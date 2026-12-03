@@ -21,7 +21,10 @@ use std::{
     net::{TcpListener, TcpStream},
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Condvar, Mutex},
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -76,6 +79,31 @@ pub struct Relay {
     changes: Mutex<Option<u64>>,
     changed: Condvar,
     pairing: Mutex<()>,
+    /// Connections that have not passed the challenge yet.
+    unproven: AtomicUsize,
+}
+
+/// How many connections may wait for their challenge at once.
+const UNPROVEN: usize = 32;
+
+/// One connection counted in `Relay::unproven` until it passes the challenge or ends.
+struct Pending<'a> {
+    count: &'a AtomicUsize,
+    done: AtomicBool,
+}
+
+impl Pending<'_> {
+    fn proven(&self) {
+        if !self.done.swap(true, Ordering::SeqCst) {
+            self.count.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+}
+
+impl Drop for Pending<'_> {
+    fn drop(&mut self) {
+        self.proven();
+    }
 }
 
 impl Relay {
@@ -99,6 +127,7 @@ impl Relay {
             changes: Mutex::default(),
             changed: Condvar::new(),
             pairing: Mutex::default(),
+            unproven: AtomicUsize::new(0),
         })
     }
 
@@ -140,18 +169,29 @@ impl Relay {
         });
         for conn in listener.incoming() {
             let Ok(stream) = conn else { continue };
+            // Anyone on the network can connect; until they pass the challenge, each connection
+            // holds a thread for seconds. Paired hosts need a few at a time.
+            if self.unproven.fetch_add(1, Ordering::SeqCst) >= UNPROVEN {
+                self.unproven.fetch_sub(1, Ordering::SeqCst);
+                continue;
+            }
             let me = self.clone();
-            thread::spawn(move || {
+            let spawned = thread::Builder::new().spawn(move || {
+                let p = Pending { count: &me.unproven, done: AtomicBool::new(false) };
                 let peer = stream.peer_addr().map(|a| a.to_string()).unwrap_or_default();
-                if let Err(e) = me.handle(stream) {
+                if let Err(e) = me.handle(stream, &p) {
                     eprintln!("{peer}: {e:#}");
                 }
             });
+            if let Err(e) = spawned {
+                self.unproven.fetch_sub(1, Ordering::SeqCst);
+                eprintln!("cannot take a connection now: {e}");
+            }
         }
         Ok(())
     }
 
-    fn handle(&self, mut s: TcpStream) -> Result<()> {
+    fn handle(&self, mut s: TcpStream, p: &Pending) -> Result<()> {
         s.set_read_timeout(Some(net::HANDSHAKE_TIMEOUT))?;
         let mut magic = [0u8; 4];
         match s.read_exact(&mut magic) {
@@ -176,11 +216,11 @@ impl Relay {
                 s.read_exact(&mut id)?;
                 bail!("host {} asked for an unencrypted connection, which this relay refuses; update Plugover on it", hex::encode(id))
             }
-            proto::DATA_ENCRYPTED => self.lend(s, bound),
-            proto::CONTROL_ENCRYPTED => self.control(s, false, bound),
-            proto::CONTROL_HID => self.control(s, true, bound),
-            proto::HID => self.lend_hid(s, bound),
-            proto::REQUEST => self.request(s, bound),
+            proto::DATA_ENCRYPTED => self.lend(s, bound, p),
+            proto::CONTROL_ENCRYPTED => self.control(s, false, bound, p),
+            proto::CONTROL_HID => self.control(s, true, bound, p),
+            proto::HID => self.lend_hid(s, bound, p),
+            proto::REQUEST => self.request(s, bound, p),
             proto::PAIR if bound.is_none() => self.pair(s),
             _ => bail!("not a Plugover host"),
         }
@@ -219,7 +259,7 @@ impl Relay {
         Ok((host, bound.map_or_else(|| nonce.to_vec(), |magic| proto::bound(&nonce, &theirs, magic))))
     }
 
-    fn lend(&self, mut s: TcpStream, bound: Option<&[u8; 4]>) -> Result<()> {
+    fn lend(&self, mut s: TcpStream, bound: Option<&[u8; 4]>, p: &Pending) -> Result<()> {
         let (host, nonce) = self.challenge(&mut s, bound)?;
         let mut tag = [0u8; auth::TAG_LEN];
         s.read_exact(&mut tag)?;
@@ -227,6 +267,7 @@ impl Relay {
         ensure!(proto::valid_busid(&busid), "{} asked for {busid:?}, which is not a busid", host.name);
         let key = state::decode_key(&host.key)?;
         let dev = if auth::verify(&key, &nonce, &busid, &tag) {
+            p.proven();
             self.reserve(&busid, &host, &s)
         } else {
             Err(anyhow!("{} failed the challenge", host.name))
@@ -374,7 +415,7 @@ impl Relay {
     }
 
     /// Lends a Bluetooth device as HID, until the host lets go or the device disconnects.
-    fn lend_hid(&self, mut s: TcpStream, bound: Option<&[u8; 4]>) -> Result<()> {
+    fn lend_hid(&self, mut s: TcpStream, bound: Option<&[u8; 4]>, p: &Pending) -> Result<()> {
         let (host, nonce) = self.challenge(&mut s, bound)?;
         let mut tag = [0u8; auth::TAG_LEN];
         s.read_exact(&mut tag)?;
@@ -385,6 +426,7 @@ impl Relay {
         let busid = asked["busid"].as_str().unwrap_or_default().to_string();
         ensure!(crate::hid::is_bluetooth(&busid) && proto::valid_busid(&busid), "{} asked for {busid:?}, which is not a Bluetooth busid", host.name);
         ensure!(auth::verify(&key, &nonce, &busid, &tag), "{} failed the challenge", host.name);
+        p.proven();
         let dev = (|| {
             let dev = crate::hid::list(&self.sys).into_iter().find(|d| d.busid == busid).with_context(|| format!("no Bluetooth device {busid} is connected"))?;
             let id = format!("{:04x}:{:04x}", dev.info.vid, dev.info.pid);
@@ -418,12 +460,13 @@ impl Relay {
     }
 
     /// One request from a paired host, on its own encrypted connection.
-    fn request(&self, mut s: TcpStream, bound: Option<&[u8; 4]>) -> Result<()> {
+    fn request(&self, mut s: TcpStream, bound: Option<&[u8; 4]>, p: &Pending) -> Result<()> {
         let (host, nonce) = self.challenge(&mut s, bound)?;
         let mut tag = [0u8; auth::TAG_LEN];
         s.read_exact(&mut tag)?;
         let key = state::decode_key(&host.key)?;
         ensure!(auth::verify(&key, &nonce, proto::REQUEST_CONTEXT, &tag), "{} failed the challenge", host.name);
+        p.proven();
         let (r, mut w) = tls::wrap(s.try_clone()?, s.try_clone()?, &key, &nonce, true);
         let req: proto::RelayRequest = proto::recv(&mut BufReader::new(r))?;
         let result = match req {
@@ -461,12 +504,13 @@ impl Relay {
     }
 
     /// `bluetooth`: the host can take Bluetooth devices, so its snapshots list them.
-    fn control(&self, mut s: TcpStream, bluetooth: bool, bound: Option<&[u8; 4]>) -> Result<()> {
+    fn control(&self, mut s: TcpStream, bluetooth: bool, bound: Option<&[u8; 4]>, p: &Pending) -> Result<()> {
         let (host, nonce) = self.challenge(&mut s, bound)?;
         let mut tag = [0u8; auth::TAG_LEN];
         s.read_exact(&mut tag)?;
         let key = state::decode_key(&host.key)?;
         ensure!(auth::verify(&key, &nonce, proto::CONTROL_CONTEXT, &tag), "{} failed the challenge", host.name);
+        p.proven();
         net::tune(&s)?;
         s.set_write_timeout(Some(HEARTBEAT))?;
         let (r, w) = tls::wrap(s.try_clone()?, s.try_clone()?, &key, &nonce, true);
@@ -987,6 +1031,44 @@ mod tests {
             }
         });
         address
+    }
+
+    #[test]
+    fn connections_that_never_prove_themselves_are_limited() {
+        let root = std::env::temp_dir().join(format!("plugover-relay-limit-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("sys/bus/usb/devices")).unwrap();
+        let relay = Arc::new(Relay::open(root.join("sys"), root.join("relay.toml")).unwrap());
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = relay.clone();
+        thread::spawn(move || server.accept(listener));
+        // Each sends half a magic and waits.
+        let idle: Vec<TcpStream> = (0..UNPROVEN)
+            .map(|_| {
+                let mut s = TcpStream::connect(address).unwrap();
+                s.write_all(b"PL").unwrap();
+                s
+            })
+            .collect();
+        let mut extra = TcpStream::connect(address).unwrap();
+        extra.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        assert_eq!(extra.read(&mut [0u8; 1]).unwrap(), 0, "one too many is hung up on");
+        drop(idle);
+        for _ in 0..50 {
+            if relay.unproven.load(Ordering::SeqCst) == 0 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(relay.unproven.load(Ordering::SeqCst), 0, "their threads end with them");
+        let mut s = TcpStream::connect(address).unwrap();
+        s.write_all(proto::CONTROL_ENCRYPTED).unwrap();
+        s.write_all(&[1u8; 8]).unwrap();
+        let mut nonce = [0u8; 32];
+        s.read_exact(&mut nonce).unwrap();
+        assert_eq!(&nonce, proto::UNPAIRED, "and others get answers again");
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
