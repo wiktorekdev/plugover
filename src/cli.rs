@@ -453,3 +453,45 @@ mod find_tests {
         assert_eq!(free.busid, "1-4");
     }
 }
+
+/// Tab completion asks these at the moment you press Tab, so it offers what is paired and plugged
+/// in now. Nothing when the host daemon does not answer.
+pub mod complete {
+    use crate::{api::Status, hostd};
+    use clap_complete::CompletionCandidate;
+
+    /// bash puts a candidate in as it is, so a name with spaces would become several words; zsh and
+    /// fish escape it themselves. Only bash's side of the handover sets this variable.
+    fn word(name: &str) -> CompletionCandidate {
+        let bash = std::env::var_os("_CLAP_COMPLETE_COMP_TYPE").is_some();
+        CompletionCandidate::new(if bash { name.replace(' ', "\\ ") } else { name.to_string() })
+    }
+
+    fn status() -> Option<Status> {
+        hostd::ask::<Status>(&crate::endpoint(), &hostd::Request::Status).ok()
+    }
+
+    /// The paired relays' devices, by the names `plugover status` shows.
+    pub fn devices() -> Vec<CompletionCandidate> {
+        let Some(st) = status() else { return Vec::new() };
+        st.relays
+            .iter()
+            .flat_map(|r| r.devices.iter().filter(|d| d.info.identity.blocked.is_none()).map(move |d| word(&d.info.identity.title).help(Some(format!("{} on {}", d.info.busid, r.name).into()))))
+            .collect()
+    }
+
+    pub fn relays() -> Vec<CompletionCandidate> {
+        status().map(|st| st.relays.iter().map(|r| word(&r.name)).collect()).unwrap_or_default()
+    }
+
+    /// Relays paired with this host, and hosts paired with this relay where its state may be read.
+    pub fn pairings() -> Vec<CompletionCandidate> {
+        let hosts = crate::state::load::<crate::state::RelayState>(&crate::relay_state()).map(|s| s.hosts).unwrap_or_default();
+        relays().into_iter().chain(hosts.into_iter().map(|h| word(&h.name).help(Some("host".into())))).collect()
+    }
+
+    /// Devices plugged in here, by vendor:product, for `share`.
+    pub fn local() -> Vec<CompletionCandidate> {
+        super::local_views(&[]).unwrap_or_default().into_iter().map(|v| CompletionCandidate::new(v.id).help(Some(v.identity.title.into()))).collect()
+    }
+}

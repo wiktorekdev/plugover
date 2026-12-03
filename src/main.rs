@@ -33,6 +33,7 @@ mod vhci;
 use anstream::{eprintln, print, println};
 use anyhow::Result;
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
+use clap_complete::ArgValueCandidates;
 use hostd::Request;
 use std::{env, path::PathBuf, process::ExitCode};
 use cli::{ask, choose_relay, print_code, print_discovered, print_share, print_status};
@@ -85,6 +86,7 @@ enum Cmd {
     /// A host loses the relay's devices within a second.
     Unpair {
         /// Its name or id, as `plugover status` shows it.
+        #[arg(add = ArgValueCandidates::new(cli::complete::pairings))]
         name: String,
         #[arg(long, hide = true, default_value_os_t = relay_state())]
         state: PathBuf,
@@ -96,11 +98,12 @@ enum Cmd {
     Auto {
         /// A port on the relay (1-4), vendor:product, or a name, as `plugover status` shows them; asks
         /// which one when left out.
+        #[arg(add = ArgValueCandidates::new(cli::complete::devices))]
         device: Option<String>,
         #[arg(value_name = "on|off", value_parser = ["on", "off"])]
         state: Option<String>,
         /// Which relay, by name or id; needed only when several are paired.
-        #[arg(long)]
+        #[arg(long, add = ArgValueCandidates::new(cli::complete::relays))]
         relay: Option<String>,
         /// Only the one on this port (busid, see `plugover status`), when several of the same
         /// model are plugged in.
@@ -117,6 +120,7 @@ enum Cmd {
     /// Fix a device model's name or kind.
     Label {
         /// A port on the relay (1-4), vendor:product, or a name, as `plugover status` shows them.
+        #[arg(add = ArgValueCandidates::new(cli::complete::devices))]
         device: String,
         /// What the console and `plugover status` call it.
         #[arg(long)]
@@ -132,22 +136,24 @@ enum Cmd {
     Attach {
         /// A port on the relay (1-4), vendor:product, or a name, as `plugover status` shows them; asks
         /// which one when left out.
+        #[arg(add = ArgValueCandidates::new(cli::complete::devices))]
         device: Option<String>,
         /// Take it over from another host that has it (it goes back there when you let go,
         /// if that host wants it).
         #[arg(long)]
         take: bool,
         /// Which relay, by name or id; needed only when several are paired.
-        #[arg(long)]
+        #[arg(long, add = ArgValueCandidates::new(cli::complete::relays))]
         relay: Option<String>,
     },
     /// Give a connected device back to the relay.
     Detach {
         /// A port on the relay (1-4), vendor:product, or a name, as `plugover status` shows them; asks
         /// which one when left out.
+        #[arg(add = ArgValueCandidates::new(cli::complete::devices))]
         device: Option<String>,
         /// Which relay, by name or id; needed only when several are paired.
-        #[arg(long)]
+        #[arg(long, add = ArgValueCandidates::new(cli::complete::relays))]
         relay: Option<String>,
     },
     /// Keep a keyboard or mouse on the desktop during gamescope streams.
@@ -156,6 +162,7 @@ enum Cmd {
     /// mice into it. `on` keeps this one with the desktop instead; `off` passes it on again.
     Desktop {
         /// A port on the relay (1-4), vendor:product, or a name, as `plugover status` shows them.
+        #[arg(add = ArgValueCandidates::new(cli::complete::devices))]
         device: String,
         #[arg(value_parser = ["on", "off"])]
         state: String,
@@ -218,6 +225,7 @@ enum Cmd {
     Share {
         /// vendor:product, see `plugover devices`.
         #[arg(requires = "toggle")]
+        #[arg(add = ArgValueCandidates::new(cli::complete::local))]
         device: Option<String>,
         #[arg(value_name = "on|off", value_parser = ["on", "off"], requires = "device")]
         toggle: Option<String>,
@@ -288,12 +296,18 @@ enum BluetoothCmd {
     Forget { address: String },
 }
 
-/// Tab completion for `shell`, which `plugover completions` prints and setup installs.
+/// Tab completion for `shell`, which `plugover completions` prints and setup installs. It only
+/// hands each Tab back to `plugover` (as `COMPLETE=<shell> plugover -- ...`), which answers from
+/// what it is now: the commands of this version, the devices and relays paired now.
 fn completion(shell: clap_complete::Shell) -> Vec<u8> {
     let mut out = Vec::new();
-    // A global argument reaches every subcommand without its hide flag.
-    let mut cli = Cli::command().mut_arg("socket", |a| a.global(false));
-    clap_complete::generate(shell, &mut cli, "plugover", &mut out);
+    if let Some(c) = clap_complete::env::Shells::builtins().completer(&shell.to_string()) {
+        let _ = c.write_registration("COMPLETE", "plugover", "plugover", "plugover", &mut out);
+    }
+    // From fpath zsh runs the file on the first Tab, which then only registers; answer that Tab too.
+    if shell == clap_complete::Shell::Zsh {
+        out.extend_from_slice(b"if [[ $zsh_eval_context[-1] == loadautofunc ]]; then _clap_dynamic_completer_plugover \"$@\"; fi\n");
+    }
     out
 }
 
@@ -585,6 +599,7 @@ fn command() -> clap::Command {
 }
 
 fn main() -> ExitCode {
+    clap_complete::CompleteEnv::with_factory(Cli::command).complete();
     #[cfg(windows)]
     if env::args_os().len() == 1 && double_clicked() {
         let args = setup::Args { pause: true, ..Default::default() };
@@ -605,4 +620,16 @@ fn main() -> ExitCode {
         eprintln!("  {} this needs more rights; {SUDO}", paint(DIM, "→"));
     }
     ExitCode::FAILURE
+}
+
+#[cfg(test)]
+mod completion_tests {
+    #[test]
+    fn every_shell_gets_a_script() {
+        use clap_complete::Shell;
+        for shell in [Shell::Bash, Shell::Zsh, Shell::Fish, Shell::PowerShell, Shell::Elvish] {
+            let script = String::from_utf8(super::completion(shell)).unwrap();
+            assert!(script.contains("plugover"), "{shell}");
+        }
+    }
 }

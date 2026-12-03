@@ -39,5 +39,6 @@ the roles installed on that computer; the others still work.
 Commands that take a device accept its port, its vendor:product id or its name; leave it out and
 they ask which one.
 
-Setup installs tab completion for bash, zsh and fish. On Windows, add it to PowerShell with
+Setup installs tab completion for bash, zsh and fish. It completes commands and options, and the
+names of the devices and relays paired at that moment. On Windows, add it to PowerShell with
 `plugover completions powershell >> $PROFILE`.
