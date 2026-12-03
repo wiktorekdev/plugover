@@ -28,7 +28,8 @@ hold all the virtual USB ports. `plugover doctor` lists what holds them.
 **A device keeps dropping out.** Almost always the network. Use a cable for both computers;
 `plugover doctor` shows the latency and how much it varies.
 
-**"Runs a Plugover too old to encrypt".** The relay is older than 0.6. Run `plugover update` on it.
+**"Hung up on the handshake".** The relay runs a Plugover older than 0.10, which this host can no
+longer talk to. Run `plugover update` on it.
 
 **The wheel works but has no force feedback.** The host is missing its driver; see
 [Wheels](wheels.md).

@@ -16,3 +16,5 @@ no-section-label = true
 additional-css = ["docs/theme/plugover.css"]
 git-repository-url = "https://github.com/wiktorekdev/plugover"
 edit-url-template = "https://github.com/wiktorekdev/plugover/edit/main/{path}"
+# Served from https://wiktorekdev.github.io/plugover/; the 404 page needs it.
+site-url = "/plugover/"

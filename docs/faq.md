@@ -11,10 +11,11 @@ relay's firewall has to let that network in (`plugover setup --relay --lan`).
 **Can two hosts use the same device?** Not at once. A device is on one host at a time; another
 host can [take it over](connecting.md#taking-a-device-over).
 
-**Does the maker's software work?** Yes, on the host: it sees the real device. Update firmware on
-the computer the device is plugged into, though ([why](wheels.md#firmware)).
+**Does the maker's software work?** It should, on the host: it sees the real device, not a copy.
+It has not been tried with every maker's app yet. Update firmware on the computer the device is
+plugged into, though ([why](wheels.md#firmware)).
 
-**Do I need punktfunk?** No. It works with Sunshine and its forks, and with any streaming app if
-devices stay connected or you call `plugover session`.
+**Do I need punktfunk?** No. See [which streaming apps Plugover follows](auto-connect.md#which-streams-plugover-sees);
+with any other, devices can stay connected all the time.
 
 **Is it free?** Yes, MIT licensed.

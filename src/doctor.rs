@@ -50,6 +50,9 @@ pub fn checks(endpoint: &Path, host_config: &Path, relay_state: &Path) -> bool {
         (true, _) => println!("{}", paint(DIM, "Nothing is broken; the warnings above are worth a look.")),
         (false, _) => println!("{}", paint(BAD, "Fix the ✗ lines above, then run plugover doctor again.")),
     }
+    if warnings > 0 || !healthy {
+        println!("{}", paint(DIM, format!("More help: {}troubleshooting.html", crate::DOCS)));
+    }
     healthy
 }
 

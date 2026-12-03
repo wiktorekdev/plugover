@@ -16,17 +16,24 @@ irm https://github.com/wiktorekdev/plugover/releases/latest/download/installer.p
 ```
 
 There are also `.deb` packages on the [releases page](https://github.com/wiktorekdev/plugover/releases/latest).
-A WinGet package (`wiktorekdev.Plugover`) is waiting for approval.
 
 ## What setup does
 
-On the **relay** it loads the `usbip-host` kernel module (or installs usbipd-win on Windows), starts
-the relay service, and opens TCP port 7275 in the firewall for your local network. It asks which
-networks to let hosts in from; give more than one with commas, such as `192.168.1.0/24,10.0.0.0/24`.
-At the end it shows a pairing code.
+It shows its plan first and changes nothing until you agree.
 
-On the **host** it loads `vhci-hcd` (or installs the usbip-win2 driver on Windows), starts the host
-daemon, adds the Plugover page to the punktfunk console, and hooks into Sunshine if it finds one.
+On the **relay** it loads the `usbip-host` kernel module (or installs usbipd-win on Windows), starts
+the relay service, and opens TCP port 7275 and mDNS in the firewall for your local network. It asks
+which networks to let hosts in from; give more than one with commas, such as
+`192.168.1.0/24,10.0.0.0/24`. At the end it shows a pairing code.
+
+On the **host** it loads `vhci-hcd` (or installs the usbip-win2 driver on Windows) and starts the
+host daemon as your user. Where needed it adds udev rules and a `plugover` group, so you may plug
+devices in and use Bluetooth devices and keyboards from a relay; after joining the group, log out
+and back in. It adds the Plugover page to the punktfunk console and a prep command to Sunshine and
+its forks, if it finds them.
+
+On Linux it also installs tab completion for bash, zsh and fish. [Files and services](files.md)
+lists everything it touches.
 
 To skip the questions:
 

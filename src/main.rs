@@ -41,6 +41,7 @@ use term::{ACCENT, BAD, BOLD, DIM, GOOD, cmd, paint};
 
 const SYS: &str = "/sys";
 const ABOUT: &str = "Use USB wheels, pedals and controllers on the PC you stream games from";
+const DOCS: &str = "https://wiktorekdev.github.io/plugover/";
 #[cfg(windows)]
 const SUDO: &str = "run it again as administrator";
 #[cfg(not(windows))]
@@ -598,7 +599,7 @@ fn command() -> clap::Command {
         }
         listing += "\n";
     }
-    let template = format!("{{about-with-newline}}\n{{usage-heading}} {{usage}}\n\n{listing}{heading}Options:{heading:#}\n{{options}}");
+    let template = format!("{{about-with-newline}}\n{{usage-heading}} {{usage}}\n\n{listing}{heading}Options:{heading:#}\n{{options}}\n\nGuide: {DOCS}");
     cli.help_template(template)
 }
 

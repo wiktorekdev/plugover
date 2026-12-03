@@ -16,8 +16,8 @@ That also means the host needs the wheel's driver, even if the wheel was never p
 | Simagic | [simagic-ff](https://github.com/JacKeTUs/simagic-ff) |
 
 When a connected wheel has no force feedback, `plugover status`, `plugover doctor` and the
-Plugover page say so and name the driver if Plugover knows it. After installing a driver, connect the wheel again: one click
-on the page, no need to touch the cable.
+Plugover page say so and name the driver if Plugover knows it. After installing a driver, connect
+the wheel again: one click on the page, no need to touch the cable.
 
 [Oversteer](https://github.com/berarma/oversteer) works on the host for rotation range and other
 settings.
@@ -27,7 +27,7 @@ settings.
 Install the maker's driver and app on the host, even though the wheel is plugged in elsewhere.
 Fanatec and Thrustmaster wheels need the driver for force feedback; for most direct drive bases
 it is only the app for settings such as rotation range. No direct drive wheel has been tried with
-Plugover yet, so tell us how it goes.
+Plugover yet, so [tell us how it goes](https://github.com/wiktorekdev/plugover/issues/new?template=2-works-with.yml).
 
 ## Firmware
 
@@ -35,11 +35,17 @@ Update firmware on the computer the wheel is plugged into, not over Plugover. Du
 wheel restarts as a different device, and a network hiccup at that moment can leave it half
 updated.
 
-## Good to know
+## Network
 
-- Use a cable for both computers. Force feedback suffers from Wi-Fi jitter more than buttons do;
-  `plugover doctor` warns when the link is uneven.
-- Some wheels restart as a different USB device when they switch modes (Thrustmaster does this at
-  start). Plugover follows the switch as long as it stays the same kind of device.
-- Pedals and shifters plugged into the wheel base come along with it. Ones with their own USB
-  cable are separate devices; connect them too.
+Use a cable for both computers. Force feedback suffers from Wi-Fi jitter more than buttons do;
+`plugover doctor` warns when the link is uneven.
+
+## Mode switches
+
+Some wheels restart as a different USB device when they switch modes (Thrustmaster does this at
+start). Plugover follows the switch as long as it stays the same kind of device.
+
+## Pedals and shifters
+
+Ones plugged into the wheel base come along with it. Ones with their own USB cable are separate
+devices; connect them too.
