@@ -377,8 +377,8 @@ impl Daemon {
         let me = self.clone();
         thread::spawn(move || {
             let mut was_online = false;
-            // Tries since the relay last answered.
-            let mut fails = 0;
+            // Tries since the relay last answered, and when it was last looked up over mDNS.
+            let (mut fails, mut browsed) = (0u32, None::<Instant>);
             loop {
                 let Some(relay) = me.relay(&id) else {
                     // Checked again under the lock: a pairing that comes in now must find this
@@ -427,26 +427,49 @@ impl Daemon {
                 }
                 me.errors.lock().unwrap().insert(id.clone(), why);
                 // A relay that restarts (an update, say) is back at its address within a second or
-                // two; looking it up over mDNS takes 3 s and is for one that moved.
+                // two; looking it up over mDNS takes 3 s and is for one that moved. One that stays
+                // away (switched off) is still tried every few seconds, but looked up less often.
                 fails += 1;
+                let browse_every = if fails < 30 { Duration::ZERO } else { Duration::from_secs(60) };
                 if fails <= 5 {
                     thread::sleep(Duration::from_millis(500));
                 } else {
-                    me.rediscover(&id);
-                    thread::sleep(Duration::from_secs(2));
+                    if browsed.is_none_or(|at| at.elapsed() >= browse_every) {
+                        me.rediscover(&id);
+                        browsed = Some(Instant::now());
+                    }
+                    // Spread out, so hosts that lost the relay together do not all knock at once.
+                    thread::sleep(Duration::from_millis(2000 + 4 * u64::from(crate::auth::random::<1>()[0])));
                 }
             }
         });
     }
 
-    /// The relay may have a new address; mDNS knows it by id.
+    /// The relay may have a new address; mDNS knows it by id. Anyone can announce that id, so a
+    /// new address is kept only once the relay there proves it has the pairing key (its first
+    /// snapshot decrypts).
     fn rediscover(&self, id: &str) {
         let Ok(found) = discovery::browse(Duration::from_secs(3)) else { return };
-        let Some(addr) = found.iter().find(|f| f.id == id).and_then(|f| discovery::reachable(&f.addresses)) else { return };
-        let mut cfg = self.cfg.lock().unwrap();
-        if let Some(r) = cfg.relay.iter_mut().find(|r| r.id == id && r.address != addr.to_string()) {
-            r.address = addr.to_string();
-            let _ = self.save(&cfg);
+        let Some(relay) = self.relay(id) else { return };
+        let Some(f) = found.iter().find(|f| f.id == id) else { return };
+        // Relays announce every interface address (docker bridges, VPNs); most never answer.
+        let answering = f.addresses.iter().filter(|a| std::net::TcpStream::connect_timeout(a, Duration::from_millis(800)).is_ok());
+        for addr in answering.map(|a| a.to_string()).filter(|a| *a != relay.address) {
+            let there = PairedRelay { address: addr.clone(), ..relay.clone() };
+            // A relay too old to encrypt cannot prove anything.
+            let mut proven = !relay.encrypts;
+            if relay.encrypts && host::watch(&there, |snap| { proven = snap.encrypted && snap.relay_id == id; false }, |_| {}).is_err() {
+                proven = false;
+            }
+            if proven {
+                let mut cfg = self.cfg.lock().unwrap();
+                if let Some(r) = cfg.relay.iter_mut().find(|r| r.id == id) {
+                    eprintln!("{} moved to {addr}", r.name);
+                    r.address = addr;
+                    let _ = self.save(&cfg);
+                }
+                return;
+            }
         }
     }
 
