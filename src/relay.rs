@@ -80,15 +80,16 @@ pub struct Relay {
 
 impl Relay {
     pub fn open(sys: PathBuf, state_path: PathBuf) -> Result<Self> {
-        let mut st: RelayState = state::load(&state_path)?;
-        if st.id.is_empty() {
-            st.id = hex::encode(auth::random::<8>());
-            state::save(&state_path, &st)?;
-        }
+        let id = state::update(&state_path, |st: &mut RelayState| {
+            if st.id.is_empty() {
+                st.id = hex::encode(auth::random::<8>());
+            }
+            Ok(st.id.clone())
+        })?;
         Ok(Self {
             sys,
             name: state::hostname(),
-            id: st.id,
+            id,
             state_path,
             ids: UsbIds::load(),
             known: Mutex::default(),
@@ -545,7 +546,7 @@ impl Relay {
         let mut r = BufReader::new(s);
         let hello: PairHello = proto::recv(&mut r)?;
         let window_path = PairingWindow::path(&self.state_path);
-        let mut window: PairingWindow = state::load(&window_path)?;
+        let window: PairingWindow = state::load(&window_path)?;
         if !window.is_open() {
             let _ = fs::remove_file(&window_path);
             return Err(refuse(&mut w, format!("pairing is closed; {CODE_HINT} on {} for a code", self.name)));
@@ -559,25 +560,26 @@ impl Relay {
         let key = auth::pake_finish(pake, &host_msg).context("pairing request has a malformed key")?;
         // The host proves the code first; a wrong guess learns nothing and costs an attempt.
         if !auth::verify(&key, &host_id, auth::CONFIRM_HOST, &hex::decode(confirm.tag).unwrap_or_default()) {
-            // `plugover code` may have opened a new window meanwhile; that one keeps its tries.
-            let current: PairingWindow = state::load(&window_path)?;
-            if current.code != window.code {
-                return Err(refuse(&mut w, format!("wrong code from {}; a new code was printed since", hello.name)));
-            }
-            window.attempts -= 1;
-            if window.attempts == 0 {
-                let _ = fs::remove_file(&window_path);
-                return Err(refuse(&mut w, format!("wrong code; too many tries, so pairing is closed until you {CODE_HINT} again")));
-            }
-            state::save(&window_path, &window)?;
-            return Err(refuse(&mut w, format!("wrong code from {} ({} tries left)", hello.name, window.attempts)));
+            let reason = state::update(&window_path, |current: &mut PairingWindow| {
+                // `plugover code` may have opened a new window meanwhile; that one keeps its tries.
+                if current.code != window.code {
+                    return Ok(format!("wrong code from {}; a new code was printed since", hello.name));
+                }
+                current.attempts = current.attempts.saturating_sub(1);
+                Ok(match current.attempts {
+                    0 => format!("wrong code; too many tries, so pairing is closed until you {CODE_HINT} again"),
+                    n => format!("wrong code from {} ({n} tries left)", hello.name),
+                })
+            })?;
+            return Err(refuse(&mut w, reason));
         }
 
         let host = PairedHost { id: hex::encode(host_id), name: hello.name.clone(), key: hex::encode(key) };
-        let mut st = self.state()?;
-        st.hosts.retain(|h| h.id != host.id);
-        st.hosts.push(host);
-        state::save(&self.state_path, &st)?;
+        state::update(&self.state_path, |st: &mut RelayState| {
+            st.hosts.retain(|h| h.id != host.id);
+            st.hosts.push(host);
+            Ok(())
+        })?;
         // A code pairs one host.
         let _ = fs::remove_file(&window_path);
         proto::send(&mut w, &PairReply::Paired { tag: hex::encode(auth::sign(&key, &host_id, auth::CONFIRM_RELAY)) })?;
@@ -653,37 +655,39 @@ fn refuse(s: &TcpStream, crypt: Option<(&auth::Key, &[u8; 32])>) -> std::io::Res
 
 /// Removes a paired host by name or id; anything it has is taken back within a second.
 pub fn unpair(state_path: &Path, who: &str) -> Result<PairedHost> {
-    let mut st: RelayState = state::load(state_path)?;
-    let host = st.host(who).cloned().with_context(|| format!("no paired host called {who} (see `plugover hosts`)"))?;
-    st.hosts.retain(|h| h.id != host.id);
-    state::save(state_path, &st)?;
-    Ok(host)
+    state::update(state_path, |st: &mut RelayState| {
+        let host = st.host(who).cloned().with_context(|| format!("no paired host called {who} (see `plugover hosts`)"))?;
+        st.hosts.retain(|h| h.id != host.id);
+        Ok(host)
+    })
 }
 
 /// Adds or removes a device on the share list; `None` shares everything again.
 pub fn share(state_path: &Path, change: Option<(&str, bool)>) -> Result<RelayState> {
-    let mut st: RelayState = state::load(state_path)?;
-    match change {
-        None => st.share = None,
-        Some((device, on)) => {
-            let device = state::device_id(device)?;
-            ensure!(on || st.share.is_some(), "{} shares every device; turn on the ones it should share instead", state::hostname());
-            let list = st.share.get_or_insert_default();
-            list.retain(|d| *d != device);
-            if on {
-                list.push(device);
+    state::update(state_path, |st: &mut RelayState| {
+        match change {
+            None => st.share = None,
+            Some((device, on)) => {
+                let device = state::device_id(device)?;
+                ensure!(on || st.share.is_some(), "{} shares every device; turn on the ones it should share instead", state::hostname());
+                let list = st.share.get_or_insert_default();
+                list.retain(|d| *d != device);
+                if on {
+                    list.push(device);
+                }
             }
         }
-    }
-    state::save(state_path, &st)?;
-    Ok(st)
+        Ok(())
+    })?;
+    state::load(state_path)
 }
 
 /// Opens pairing for `PAIR_MINUTES` and returns the code to type on the host.
 pub fn open_pairing(state_path: &Path) -> Result<String> {
-    let window = PairingWindow { code: auth::new_code(), expires: state::now() + PAIR_MINUTES * 60, attempts: PAIR_ATTEMPTS };
-    state::save(&PairingWindow::path(state_path), &window)?;
-    Ok(window.code)
+    state::update(&PairingWindow::path(state_path), |window: &mut PairingWindow| {
+        *window = PairingWindow { code: auth::new_code(), expires: state::now() + PAIR_MINUTES * 60, attempts: PAIR_ATTEMPTS };
+        Ok(window.code.clone())
+    })
 }
 
 /// Pairing on a host's behalf; the reply lists what BlueZ knows afterwards.

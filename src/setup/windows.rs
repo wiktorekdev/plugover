@@ -546,7 +546,10 @@ fn remove(relay: bool, host: bool, everything: bool, purge: bool) -> Result<()> 
         // The other role keeps its own files.
         let gone = match (everything, relay) {
             (true, _) => vec![data],
-            (false, true) => vec![crate::relay_state(), crate::state::PairingWindow::path(&crate::relay_state())],
+            (false, true) => {
+                let (state, window) = (crate::relay_state(), crate::state::PairingWindow::path(&crate::relay_state()));
+                vec![state.with_extension("lock"), window.with_extension("lock"), state, window]
+            }
             (false, false) => vec![data.join("host.toml"), data.join("api")],
         };
         for path in gone {

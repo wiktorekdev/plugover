@@ -270,17 +270,43 @@ pub fn load<T: DeserializeOwned + Default>(path: &Path) -> Result<T> {
 pub fn save<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     let dir = path.parent().context("state path has no directory")?;
     fs::create_dir_all(dir)?;
-    let tmp = path.with_extension("tmp");
+    // Its own name, so two writers never share one; the rename makes the new file appear whole.
+    let tmp = path.with_extension(format!("{}.tmp", hex::encode(auth::random::<6>())));
     let mut opts = fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
+    opts.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
-    let mut file = opts.open(&tmp)?;
-    // `mode` only applies to a new file; one left over from an older run may be looser.
+    let written = (|| -> Result<()> {
+        let mut file = opts.open(&tmp)?;
+        file.write_all(toml::to_string_pretty(value)?.as_bytes())?;
+        // On disk before the rename: a power cut must leave the old file or the new one, never an
+        // empty one (an empty relay.toml would be a relay with no pairings).
+        file.sync_all()?;
+        fs::rename(&tmp, path)?;
+        Ok(())
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    written.with_context(|| format!("writing {}", path.display()))
+}
+
+/// Loads, changes and saves `path` while holding a lock that every other `update` of it waits
+/// for, in this process or another (the relay service and the `plugover` commands that change its
+/// state). Nothing is saved when `change` fails.
+pub fn update<T: Serialize + DeserializeOwned + Default, R>(path: &Path, change: impl FnOnce(&mut T) -> Result<R>) -> Result<R> {
+    let dir = path.parent().context("state path has no directory")?;
+    fs::create_dir_all(dir)?;
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true).write(true).create(true).truncate(false);
     #[cfg(unix)]
-    file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
-    file.write_all(toml::to_string_pretty(value)?.as_bytes())?;
-    fs::rename(&tmp, path).with_context(|| format!("writing {}", path.display()))
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    let lock = opts.open(path.with_extension("lock")).with_context(|| format!("locking {}", path.display()))?;
+    lock.lock()?;
+    let mut value = load(path)?;
+    let result = change(&mut value)?;
+    save(path, &value)?;
+    Ok(result)
 }
 
 /// This machine's name, for pairing and the UI.
@@ -378,6 +404,35 @@ mod tests {
         assert!(device_id("046d-c24f").is_err());
         assert!(device_id("46d:c24f").is_err());
         assert!(device_id("046g:c24f").is_err());
+    }
+
+    #[test]
+    fn concurrent_updates_all_land() {
+        let path = std::env::temp_dir().join(format!("plugover-update-{}/relay.toml", std::process::id()));
+        let writers: Vec<_> = (0..16)
+            .map(|n| {
+                let path = path.clone();
+                std::thread::spawn(move || {
+                    update(&path, |st: &mut RelayState| {
+                        st.hosts.push(PairedHost { id: format!("{n:02}"), name: format!("host{n}"), key: String::new() });
+                        Ok(())
+                    })
+                    .unwrap()
+                })
+            })
+            .collect();
+        writers.into_iter().for_each(|w| w.join().unwrap());
+        let st: RelayState = load(&path).unwrap();
+        assert_eq!(st.hosts.len(), 16, "no update lost another");
+        let err = update(&path, |st: &mut RelayState| -> Result<()> {
+            st.hosts.clear();
+            anyhow::bail!("changed my mind")
+        });
+        assert!(err.is_err());
+        assert_eq!(load::<RelayState>(&path).unwrap().hosts.len(), 16, "a failed change saves nothing");
+        let leftovers = fs::read_dir(path.parent().unwrap()).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "tmp")).count();
+        assert_eq!(leftovers, 0);
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
     #[test]
