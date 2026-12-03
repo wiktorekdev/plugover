@@ -1,8 +1,8 @@
 # Controllers
 
-Any USB controller works: the host's drivers see the real device. Plugover also knows several
-hundred controllers from SDL's list, so the page shows them as controllers even when the device
-does not say so itself.
+Any USB controller works: the host's drivers see the real device. Plugover knows several hundred
+controllers from SDL's lists, so the page shows them as controllers with a proper name even when
+the device does not say what it is.
 
 ## Battery
 

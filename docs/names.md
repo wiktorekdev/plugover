@@ -1,7 +1,9 @@
 # Names and identical devices
 
-Plugover names devices from its own catalog, the USB ID database and what the device says about
-itself. When it gets one wrong, fix the model:
+Plugover names devices from its own catalog (with the wheel bases its force feedback drivers
+know), the USB ID database, about a thousand controllers from
+[SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB), and what the device says
+about itself, in that order. When it gets one wrong, fix the model:
 
 ```sh
 plugover label 0eb7:0020 --name "CSL DD" --kind wheel

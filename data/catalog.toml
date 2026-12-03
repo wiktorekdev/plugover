@@ -343,3 +343,312 @@ id = "054c:0ba0"
 name = "DualShock 4 Wireless Adapter"
 maker = "Sony"
 kind = "gamepad"
+
+# Wheel bases and pedals from the device tables of their Linux force feedback drivers
+# (hid-fanatecff, hid-tmff2, simagic-ff, universal-pidff).
+
+[[device]]
+id = "0eb7:0001"
+name = "ClubSport Wheel Base V2"
+maker = "Fanatec"
+kind = "wheel"
+
+[[device]]
+id = "0eb7:0004"
+name = "ClubSport Wheel Base V2.5"
+maker = "Fanatec"
+kind = "wheel"
+
+[[device]]
+id = "0eb7:0005"
+name = "CSL Elite Wheel Base (PlayStation 4 mode)"
+maker = "Fanatec"
+kind = "wheel"
+
+[[device]]
+id = "0eb7:0006"
+name = "Podium Wheel Base DD1"
+maker = "Fanatec"
+kind = "wheel"
+
+[[device]]
+id = "0eb7:0007"
+name = "Podium Wheel Base DD2"
+maker = "Fanatec"
+kind = "wheel"
+
+[[device]]
+id = "0eb7:0011"
+name = "CSR Elite Wheel Base"
+maker = "Fanatec"
+kind = "wheel"
+
+[[device]]
+id = "0eb7:0020"
+name = "CSL DD"
+maker = "Fanatec"
+kind = "wheel"
+
+[[device]]
+id = "0eb7:0e03"
+name = "CSL Elite Wheel Base"
+maker = "Fanatec"
+kind = "wheel"
+
+[[device]]
+id = "0eb7:183b"
+name = "ClubSport Pedals V3"
+maker = "Fanatec"
+kind = "pedals"
+
+[[device]]
+id = "0eb7:6204"
+name = "CSL Elite Pedals"
+maker = "Fanatec"
+kind = "pedals"
+
+[[device]]
+id = "0eb7:6205"
+name = "CSL Pedals LC"
+maker = "Fanatec"
+kind = "pedals"
+
+[[device]]
+id = "0eb7:6206"
+name = "CSL Pedals LC V2"
+maker = "Fanatec"
+kind = "pedals"
+
+[[device]]
+id = "044f:b66d"
+name = "T300RS (PlayStation 4 mode)"
+maker = "Thrustmaster"
+kind = "wheel"
+
+[[device]]
+id = "044f:b66f"
+name = "T300RS (advanced mode)"
+maker = "Thrustmaster"
+kind = "wheel"
+
+[[device]]
+id = "044f:b669"
+name = "TX Racing Wheel"
+maker = "Thrustmaster"
+kind = "wheel"
+
+[[device]]
+id = "044f:b689"
+name = "TS-PC Racer"
+maker = "Thrustmaster"
+kind = "wheel"
+
+[[device]]
+id = "044f:b692"
+name = "TS-XW Racer"
+maker = "Thrustmaster"
+kind = "wheel"
+
+[[device]]
+id = "044f:b696"
+name = "T248"
+maker = "Thrustmaster"
+kind = "wheel"
+
+[[device]]
+id = "0483:0522"
+name = "Alpha"
+maker = "Simagic"
+kind = "wheel"
+
+[[device]]
+id = "3670:0500"
+name = "Alpha EVO"
+maker = "Simagic"
+kind = "wheel"
+
+[[device]]
+id = "3670:0501"
+name = "Alpha EVO"
+maker = "Simagic"
+kind = "wheel"
+
+[[device]]
+id = "3670:0502"
+name = "Alpha EVO"
+maker = "Simagic"
+kind = "wheel"
+
+[[device]]
+id = "346e:0000"
+name = "R16 / R21"
+maker = "Moza"
+kind = "wheel"
+
+[[device]]
+id = "346e:0010"
+name = "R16 / R21"
+maker = "Moza"
+kind = "wheel"
+
+[[device]]
+id = "346e:0002"
+name = "R9"
+maker = "Moza"
+kind = "wheel"
+
+[[device]]
+id = "346e:0012"
+name = "R9"
+maker = "Moza"
+kind = "wheel"
+
+[[device]]
+id = "346e:0004"
+name = "R5"
+maker = "Moza"
+kind = "wheel"
+
+[[device]]
+id = "346e:0014"
+name = "R5"
+maker = "Moza"
+kind = "wheel"
+
+[[device]]
+id = "346e:0005"
+name = "R3"
+maker = "Moza"
+kind = "wheel"
+
+[[device]]
+id = "346e:0015"
+name = "R3"
+maker = "Moza"
+kind = "wheel"
+
+[[device]]
+id = "346e:0006"
+name = "R12"
+maker = "Moza"
+kind = "wheel"
+
+[[device]]
+id = "346e:0016"
+name = "R12"
+maker = "Moza"
+kind = "wheel"
+
+[[device]]
+id = "3416:0301"
+name = "C5"
+maker = "Cammus"
+kind = "wheel"
+
+[[device]]
+id = "3416:0302"
+name = "C12"
+maker = "Cammus"
+kind = "wheel"
+
+[[device]]
+id = "0483:a355"
+name = "DirectForce Pro"
+maker = "VRS"
+kind = "wheel"
+
+[[device]]
+id = "11ff:3245"
+name = "V10"
+maker = "PXN"
+kind = "wheel"
+
+[[device]]
+id = "11ff:1212"
+name = "V12"
+maker = "PXN"
+kind = "wheel"
+
+[[device]]
+id = "11ff:1112"
+name = "V12 Lite"
+maker = "PXN"
+kind = "wheel"
+
+[[device]]
+id = "11ff:1211"
+name = "V12 Lite"
+maker = "PXN"
+kind = "wheel"
+
+[[device]]
+id = "11ff:2141"
+name = "GT987"
+maker = "Lite Star"
+kind = "wheel"
+
+[[device]]
+id = "36e6:400f"
+name = "VD6"
+maker = "PXN"
+kind = "wheel"
+
+[[device]]
+id = "2433:f300"
+name = "Invicta"
+maker = "Asetek"
+kind = "wheel"
+
+[[device]]
+id = "2433:f301"
+name = "Forte"
+maker = "Asetek"
+kind = "wheel"
+
+[[device]]
+id = "2433:f303"
+name = "La Prima"
+maker = "Asetek"
+kind = "wheel"
+
+[[device]]
+id = "2433:f306"
+name = "Tony Kanaan"
+maker = "Asetek"
+kind = "wheel"
+
+[[device]]
+id = "045b:59d7"
+name = "Wheel"
+maker = "FFBeast"
+kind = "wheel"
+
+[[device]]
+id = "045b:58f9"
+name = "Joystick"
+maker = "FFBeast"
+kind = "joystick"
+
+[[device]]
+id = "045b:5968"
+name = "Rudder"
+maker = "FFBeast"
+kind = "pedals"
+
+[[device]]
+id = "10f5:7077"
+name = "VelocityOne Race"
+maker = "Turtle Beach"
+kind = "wheel"
+
+[[device]]
+id = "1209:ffb0"
+name = "OpenFFBoard"
+maker = "OpenFFBoard"
+kind = "wheel"
+
+[[device]]
+id = "045e:0719"
+name = "Xbox 360 Wireless Receiver"
+maker = "Microsoft"
+kind = "gamepad"

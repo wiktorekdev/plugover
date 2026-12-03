@@ -13,4 +13,5 @@ These docs are built with [mdBook](https://rust-lang.github.io/mdBook/):
 mdbook serve        # http://localhost:3000, rebuilds on save
 ```
 
-To update the list of controllers and wheels taken from SDL, see `scripts/sdl-devices.py`.
+To update the controllers and wheels taken from SDL and SDL_GameControllerDB, see
+`scripts/sdl-devices.py`.

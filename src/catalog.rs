@@ -114,7 +114,15 @@ pub enum PadFamily {
     Nintendo,
 }
 
-type Sdl = HashMap<(u16, u16), (Kind, Option<PadFamily>)>;
+/// What SDL knows of a device: its kind, whose button labels a pad has, and a name.
+#[derive(Default)]
+struct SdlDevice {
+    kind: Option<Kind>,
+    family: Option<PadFamily>,
+    name: Option<&'static str>,
+}
+
+type Sdl = HashMap<(u16, u16), SdlDevice>;
 
 /// The pads, wheels and joysticks SDL knows; see scripts/sdl-devices.py.
 static SDL: LazyLock<Sdl> = LazyLock::new(|| {
@@ -123,20 +131,21 @@ static SDL: LazyLock<Sdl> = LazyLock::new(|| {
         .lines()
         .filter(|l| !l.starts_with('#'))
         .map(|l| {
-            let mut words = l.split(' ');
-            let (v, p) = words.next().and_then(|i| i.split_once(':')).expect("lines look like 054c:09cc gamepad playstation");
-            let kind = match words.next() {
-                Some("wheel") => Kind::Wheel,
-                Some("joystick") => Kind::Joystick,
-                _ => Kind::Gamepad,
-            };
-            let family = match words.next() {
-                Some("xbox") => Some(PadFamily::Xbox),
-                Some("playstation") => Some(PadFamily::Playstation),
-                Some("nintendo") => Some(PadFamily::Nintendo),
+            let [ids, kind, family, name] = l.splitn(4, '\t').collect::<Vec<_>>()[..] else { panic!("4 tab-separated columns: {l}") };
+            let (v, p) = ids.split_once(':').expect("ids look like 054c:09cc");
+            let kind = match kind {
+                "wheel" => Some(Kind::Wheel),
+                "joystick" => Some(Kind::Joystick),
+                "gamepad" => Some(Kind::Gamepad),
                 _ => None,
             };
-            ((id(v), id(p)), (kind, family))
+            let family = match family {
+                "xbox" => Some(PadFamily::Xbox),
+                "playstation" => Some(PadFamily::Playstation),
+                "nintendo" => Some(PadFamily::Nintendo),
+                _ => None,
+            };
+            ((id(v), id(p)), SdlDevice { kind, family, name: (name != "-").then_some(name) })
         })
         .collect()
 });
@@ -144,7 +153,7 @@ static SDL: LazyLock<Sdl> = LazyLock::new(|| {
 /// Whose button labels the pad with this vendor:product id has, when SDL knows it.
 pub fn pad_family(id: &str) -> Option<PadFamily> {
     let (v, p) = id.split_once(':')?;
-    SDL.get(&(u16::from_str_radix(v, 16).ok()?, u16::from_str_radix(p, 16).ok()?))?.1
+    SDL.get(&(u16::from_str_radix(v, 16).ok()?, u16::from_str_radix(p, 16).ok()?))?.family
 }
 
 /// The usb.ids database that usbutils/hwdata install.
@@ -214,10 +223,14 @@ pub fn identify(dev: &UsbDevice, ids: Option<&UsbIds>) -> Identity {
         return Identity::new(e.name.clone(), e.maker.clone(), e.kind, Source::Catalog, blocked);
     }
     let (vendor, product) = ids.map(|i| i.lookup(dev.vid, dev.pid)).unwrap_or_default();
-    let (name, source) = match (product, &dev.product) {
-        (Some(p), _) => (p.to_string(), Source::UsbIds),
-        (None, Some(p)) => (p.clone(), Source::Device),
-        (None, None) => (Kind::Other.label().to_string(), Source::Unknown),
+    let sdl = SDL.get(&(dev.vid, dev.pid));
+    // SDL_GameControllerDB names controllers usb.ids does not know, better than they name themselves
+    // ("Wireless Controller"). Its own names count as the catalog's: older hosts know no other source.
+    let (name, source) = match (product, sdl.and_then(|s| s.name), &dev.product) {
+        (Some(p), _, _) => (p.to_string(), Source::UsbIds),
+        (None, Some(n), _) => (n.to_string(), Source::Catalog),
+        (None, None, Some(p)) => (p.clone(), Source::Device),
+        (None, None, None) => (Kind::Other.label().to_string(), Source::Unknown),
     };
     let maker = vendor
         .map(tidy_vendor)
@@ -225,7 +238,7 @@ pub fn identify(dev: &UsbDevice, ids: Option<&UsbIds>) -> Identity {
         .unwrap_or_else(|| "Unknown maker".into());
     let mut kind = classify(dev, &name);
     // SDL's lists beat guessing, but a wheel's own descriptor still beats SDL calling it a pad.
-    if let Some(&(k, _)) = SDL.get(&(dev.vid, dev.pid)) {
+    if let Some(k) = sdl.and_then(|s| s.kind) {
         kind = if kind.is_game() { kind.min(k) } else { k };
     }
     Identity::new(name, maker, kind, source, blocked)
@@ -439,6 +452,9 @@ mod tests {
         assert_eq!(pad_family("045e:0719"), Some(PadFamily::Xbox));
         assert_eq!(pad_family("054c:09cc"), Some(PadFamily::Playstation));
         assert_eq!(pad_family("046d:c24f"), None, "a wheel");
+        // A controller only SDL_GameControllerDB names.
+        let hori = identify(&device(0x0f0d, 0x009c, 0, vec![iface(3, Some(GAMEPAD))]), None);
+        assert_eq!((hori.name.as_str(), hori.source), ("Hori TAC Pro", Source::Catalog));
         assert_eq!(identify(&device(0x044f, 0xb65e, 0, vec![iface(3, Some(GAMEPAD))]), None).kind, Kind::Wheel);
 
         // A gaming keyboard with a gamepad interface counts as a game device.
