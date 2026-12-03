@@ -1220,6 +1220,7 @@ impl Daemon {
                     online: snap.is_some(),
                     encrypted: r.encrypts,
                     unencrypted: r.unencrypted && !r.encrypts,
+                    bound: r.bound,
                     version: snap.map(|s| s.version.clone()).filter(|v| !v.is_empty()),
                     error: if snap.is_some() { None } else { errors.get(&r.id).cloned() },
                     latency: snap.and(rtt.get(&r.id)).and_then(|s| api::Latency::of(&s.iter().copied().collect::<Vec<_>>())),
