@@ -1056,8 +1056,12 @@ impl Daemon {
                 }
                 let _pass = self.reconciling.lock().unwrap();
                 let slot = (relay.id.clone(), busid);
-                let dev = self.live.lock().unwrap().get(&relay.id).and_then(|s| s.devices.iter().find(|d| d.busid == slot.1).map(|d| (d.id.clone(), d.serial.clone(), d.identity.kind)));
-                let (id, serial, kind) = dev.map(|(i, s, k)| (i, s, Some(k))).unwrap_or_default();
+                let dev = self.live.lock().unwrap().get(&relay.id).and_then(|s| s.devices.iter().find(|d| d.busid == slot.1).cloned());
+                // The relay would only say no.
+                if let Some(owner) = dev.as_ref().and_then(|d| d.lent_to.as_ref()).filter(|_| !take && !self.attached.lock().unwrap().contains_key(&slot)) {
+                    anyhow::bail!("{owner} has {}; take it over with plugover attach --take {}, or from the Plugover page", slot.1, slot.1);
+                }
+                let (id, serial, kind) = dev.map(|d| (d.id, d.serial, Some(d.identity.kind))).unwrap_or_default();
                 let a = vhci::attach(&self.sys, &relay, &slot.1, vhci::vendor(&id))?;
                 let port = a.port;
                 self.plugged(&slot, &id, serial, kind, false);
