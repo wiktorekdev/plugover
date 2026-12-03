@@ -158,14 +158,10 @@ enum Cmd {
     },
     /// Open the Plugover page in a browser.
     Ui,
-    /// Print tab completion for a shell.
+    /// Print tab completion for a shell. Setup installs it for bash, zsh and fish on Linux.
     ///
-    /// Save it where your shell looks:
-    ///   bash        plugover completions bash > ~/.local/share/bash-completion/completions/plugover
-    ///   zsh         plugover completions zsh > ~/.zfunc/_plugover   (with ~/.zfunc in fpath)
-    ///   fish        plugover completions fish > ~/.config/fish/completions/plugover.fish
-    ///   PowerShell  plugover completions powershell >> $PROFILE
-    #[command(verbatim_doc_comment)]
+    /// For PowerShell: plugover completions powershell >> $PROFILE
+    #[command(verbatim_doc_comment, hide = true)]
     Completions {
         #[arg(value_enum)]
         shell: clap_complete::Shell,
@@ -298,6 +294,15 @@ enum BluetoothCmd {
     },
     /// Unpair a device.
     Forget { address: String },
+}
+
+/// Tab completion for `shell`, which `plugover completions` prints and setup installs.
+fn completion(shell: clap_complete::Shell) -> Vec<u8> {
+    let mut out = Vec::new();
+    // A global argument reaches every subcommand without its hide flag.
+    let mut cli = Cli::command().mut_arg("socket", |a| a.global(false));
+    clap_complete::generate(shell, &mut cli, "plugover", &mut out);
+    out
 }
 
 #[cfg(not(windows))]
@@ -441,7 +446,7 @@ fn run(cli: Cli) -> Result<()> {
             let setting = if on { "on" } else { "off" };
             done(format!("Auto-connect is {setting} for {what}."));
         }
-        Cmd::Completions { shell } => clap_complete::generate(shell, &mut Cli::command(), "plugover", &mut std::io::stdout()),
+        Cmd::Completions { shell } => std::io::Write::write_all(&mut std::io::stdout(), &completion(shell))?,
         Cmd::Ui => {
             anyhow::ensure!(!ui::UI.is_empty(), "this build of Plugover has no page inside; release builds from scripts/build.sh do");
             let code = call(Request::UiCode)?;
@@ -548,7 +553,7 @@ fn welcome() {
 /// Commands by where they are used, in the order `plugover --help` lists them.
 const HOST_COMMANDS: [&str; 11] = ["status", "pair", "discover", "forget", "attach", "detach", "auto", "label", "desktop", "session", "ui"];
 const RELAY_COMMANDS: [&str; 6] = ["code", "hosts", "unpair", "share", "devices", "bluetooth"];
-const SHARED_COMMANDS: [&str; 5] = ["setup", "update", "doctor", "logs", "completions"];
+const SHARED_COMMANDS: [&str; 4] = ["setup", "update", "doctor", "logs"];
 
 /// The command line. Its help lists commands by role, and only for the roles set up here (all of
 /// them when none is); the others still work.

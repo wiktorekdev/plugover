@@ -55,6 +55,9 @@ fill packaging/installer.ps1 dist/installer.ps1
 # Packages. Nothing here publishes them; the winget manifests go to winget-pkgs by hand.
 for f in packaging/winget/*.yaml; do fill "$f" "dist/winget/$(basename "$f")"; done
 mkdir -p dist/aur && fill packaging/aur/PKGBUILD dist/aur/PKGBUILD && cp packaging/aur/plugover.install dist/aur/
+# Tab completion is the same everywhere; this machine runs the x86_64 binary.
+comp=target/completions && mkdir -p "$comp"
+for shell in bash zsh fish; do "dist/plugover-$version-linux-x86_64" completions "$shell" >"$comp/$shell"; done
 for arch in "${!linux[@]}"; do
     root=target/deb/${debian[$arch]}
     rm -rf "$root" && mkdir -p "$root/DEBIAN" "$root/usr/bin" "$root/usr/share/doc/plugover"
@@ -62,6 +65,9 @@ for arch in "${!linux[@]}"; do
     install -m755 packaging/deb/postinst packaging/deb/prerm "$root/DEBIAN/"
     install -m755 "dist/plugover-$version-linux-$arch" "$root/usr/bin/plugover"
     install -m644 LICENSE "$root/usr/share/doc/plugover/copyright"
+    install -Dm644 "$comp/bash" "$root/usr/share/bash-completion/completions/plugover"
+    install -Dm644 "$comp/zsh" "$root/usr/share/zsh/vendor-completions/_plugover"
+    install -Dm644 "$comp/fish" "$root/usr/share/fish/vendor_completions.d/plugover.fish"
     dpkg-deb --root-owner-group -Zxz --build "$root" "dist/plugover_${version}_${debian[$arch]}.deb" >/dev/null
 done
 

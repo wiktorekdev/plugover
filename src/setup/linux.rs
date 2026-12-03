@@ -28,6 +28,7 @@ const VHCI_RULE: &str = "/etc/udev/rules.d/70-plugover-vhci.rules";
 /// punktfunk-host's packaged rule, which gives the `punktfunk` group vhci-hcd.
 const PUNKTFUNK_RULE: &str = "/usr/lib/udev/rules.d/60-punktfunk.rules";
 const NFT_CONF: &str = "/etc/nftables.conf";
+const ZSH_COMPLETION: &str = "/usr/local/share/zsh/site-functions/_plugover";
 const VHCI: &str = "/sys/devices/platform/vhci_hcd.0";
 const PORT: u16 = crate::proto::DEFAULT_PORT;
 
@@ -93,6 +94,51 @@ pub fn is_packaged() -> bool {
 
 fn user_units() -> PathBuf {
     std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| crate::home().join(".config")).join("systemd/user")
+}
+
+/// Where bash, zsh and fish find tab completion: for everyone, or for you alone (zsh has no
+/// such place). A package ships its own in /usr/share.
+fn completion_files(everyone: bool) -> Vec<(clap_complete::Shell, PathBuf)> {
+    use clap_complete::Shell::{Bash, Fish, Zsh};
+    if everyone {
+        return vec![
+            (Bash, "/usr/local/share/bash-completion/completions/plugover".into()),
+            (Zsh, ZSH_COMPLETION.into()),
+            (Fish, "/usr/local/share/fish/vendor_completions.d/plugover.fish".into()),
+        ];
+    }
+    let xdg = |var: &str, or: &str| std::env::var_os(var).map(PathBuf::from).unwrap_or_else(|| crate::home().join(or));
+    vec![
+        (Bash, xdg("XDG_DATA_HOME", ".local/share").join("bash-completion/completions/plugover")),
+        (Fish, xdg("XDG_CONFIG_HOME", ".config").join("fish/completions/plugover.fish")),
+    ]
+}
+
+fn add_completion(everyone: bool) -> Result<()> {
+    if packaged() {
+        return Ok(());
+    }
+    for (shell, path) in completion_files(everyone) {
+        let text = String::from_utf8(crate::completion(shell))?;
+        if everyone {
+            root_write(&path.to_string_lossy(), &text)?;
+        } else {
+            fs::create_dir_all(path.parent().context("completion path has no parent")?)?;
+            fs::write(&path, text)?;
+        }
+    }
+    Ok(())
+}
+
+fn remove_completion(everyone: bool) -> Result<()> {
+    let files: Vec<String> = completion_files(everyone).into_iter().map(|(_, p)| p.to_string_lossy().into_owned()).collect();
+    if everyone {
+        let mut args = vec!["-f"];
+        args.extend(files.iter().map(String::as_str));
+        return root("rm", &args).map(drop);
+    }
+    files.iter().for_each(|f| drop(fs::remove_file(f)));
+    Ok(())
 }
 
 fn host_unit() -> PathBuf {
@@ -342,6 +388,7 @@ fn plan_relay(found: &Found, ctx: &Ctx) -> Result<Plan> {
 
     let mut steps: Vec<(String, Action)> = vec![
         (format!("Installing plugover {VERSION}"), Box::new(|| install_self(Path::new(relay_bin()), true))),
+        ("Adding tab completion".into(), Box::new(|| add_completion(true))),
         ("Loading usbip-host".into(), Box::new(|| load_module("usbip-host"))),
         ("Starting the relay service".into(), Box::new(start_relay)),
     ];
@@ -618,7 +665,10 @@ fn plan_host(found: &Found) -> Result<Plan> {
         let user = probe("id", &["-un"]).unwrap_or_default();
         steps.push((format!("Adding you to the {group} group"), Box::new(move || root("usermod", &["-aG", group, &user]).map(drop))));
     }
+    // With sudo at hand anyway, for everyone: that includes zsh.
+    let root = !loaded || join_group || !uhid || !input;
     steps.push((format!("Installing plugover {VERSION}"), Box::new(|| install_self(&host_bin(), false))));
+    steps.push(("Adding tab completion".into(), Box::new(move || add_completion(root))));
     steps.push(("Starting the host service".into(), Box::new(start_host)));
     if plugin {
         steps.push(("Adding the console plugin".into(), Box::new(add_plugin)));
@@ -642,7 +692,7 @@ fn plan_host(found: &Found) -> Result<Plan> {
         next_steps_host();
         Ok(())
     });
-    Ok(Plan { lines, root: !loaded || join_group || !uhid || !input, steps, after })
+    Ok(Plan { lines, root, steps, after })
 }
 
 fn start_host() -> Result<()> {
@@ -698,7 +748,10 @@ fn plan_uninstall(found: &Found, ctx: &Ctx) -> Result<Plan> {
         println!("  {} {}", paint(GOOD.bold(), done), paint(DIM, "The usbip kernel modules stay; they come with your kernel."));
         Ok(())
     });
-    Ok(Plan { lines, steps, root: relay || (host && [UHID_RULE, VHCI_RULE, INPUT_RULE].iter().any(|r| Path::new(r).exists())), after })
+    // The host's completion for everyone goes with the last role.
+    let rules = [UHID_RULE, VHCI_RULE, INPUT_RULE].iter().any(|r| Path::new(r).exists());
+    let completion = found.relay.is_none() && Path::new(ZSH_COMPLETION).exists();
+    Ok(Plan { lines, steps, root: relay || (host && (rules || completion)), after })
 }
 
 fn remove_relay(purge: bool) -> Result<()> {
@@ -714,6 +767,7 @@ fn remove_relay(purge: bool) -> Result<()> {
     if let Some(bin) = ours {
         root("rm", &["-f", &bin.to_string_lossy()])?;
     }
+    remove_completion(true)?;
     root("systemctl", &["daemon-reload"])?;
     if purge {
         root("rm", &["-rf", RELAY_STATE])?;
@@ -742,6 +796,10 @@ fn remove_host(purge: bool) -> Result<()> {
         let _ = fs::remove_file(b);
     }
     exec(Command::new("systemctl").args(["--user", "daemon-reload"]))?;
+    remove_completion(false)?;
+    if !Path::new(RELAY_UNIT).exists() && Path::new(ZSH_COMPLETION).exists() {
+        remove_completion(true)?;
+    }
     if probe("punktfunk-host", &["--version"]).is_some() {
         let _ = exec(Command::new("punktfunk-host").args(["plugins", "remove", "punktfunk-plugin-plugover"]));
     }
