@@ -1,0 +1,10 @@
+name: Something else
+description: A question, a mistake in the docs, or anything the others do not fit
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What is it about?
+      description: If something does not work, the "Something doesn't work" form gets it fixed faster.
+    validations:
+      required: true
