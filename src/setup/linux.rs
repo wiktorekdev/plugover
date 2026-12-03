@@ -114,17 +114,22 @@ fn completion_files(everyone: bool) -> Vec<(clap_complete::Shell, PathBuf)> {
     ]
 }
 
+/// A nicety: a place it cannot write (SteamOS keeps /usr read-only) goes to the log, not in the
+/// way of the install.
 fn add_completion(everyone: bool) -> Result<()> {
     if packaged() {
         return Ok(());
     }
+    let everyone = everyone && os_id().as_deref() != Some("steamos");
     for (shell, path) in completion_files(everyone) {
         let text = String::from_utf8(crate::completion(shell))?;
-        if everyone {
-            root_write(&path.to_string_lossy(), &text)?;
+        let wrote = if everyone {
+            root_write(&path.to_string_lossy(), &text)
         } else {
-            fs::create_dir_all(path.parent().context("completion path has no parent")?)?;
-            fs::write(&path, text)?;
+            fs::create_dir_all(path.parent().context("completion path has no parent")?).and_then(|_| fs::write(&path, text)).map_err(Into::into)
+        };
+        if let Err(e) = wrote {
+            log(&format!("tab completion for {shell} not written to {}: {e:#}", path.display()));
         }
     }
     Ok(())
