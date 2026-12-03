@@ -107,7 +107,7 @@ pub fn print_status(st: &Status) {
     }
     let mut shareable = st.relays.iter().flat_map(|r| &r.devices).filter(|d| d.info.identity.blocked.is_none()).peekable();
     if shareable.peek().is_some() && !shareable.any(|d| d.auto) {
-        println!("\n{} pick what connects when you stream: {}", paint(DIM, "Tip:"), cmd("plugover auto <id> on"));
+        println!("\n{} pick what connects when you stream: {}", paint(DIM, "Tip:"), cmd("plugover auto <name> on"));
     }
 }
 
@@ -310,4 +310,104 @@ pub fn print_share(st: &state::RelayState) {
         println!("  {}  {what}", paint(ACCENT, id));
     }
     println!("{} {}", paint(DIM, "Share everything again with"), cmd("plugover share --all"));
+}
+
+/// A device of a paired relay, found by `find_device`.
+pub struct Found {
+    pub relay: String,
+    pub busid: String,
+    pub id: String,
+    pub title: String,
+}
+
+/// The device `query` names: a port on the relay (`1-4`), a vendor:product id (`046d:c24f`), or a
+/// name, whole or in part (`"Player 1"`, `g29`). Without a query, or when several match, asks which
+/// one on a terminal. `fits` keeps the devices the command can act on. With `models`, devices of
+/// the same model count as one match, for commands that act on a model.
+pub fn find_device(st: &Status, relay: Option<&str>, query: Option<&str>, models: bool, fits: impl Fn(&DeviceStatus) -> bool) -> Result<Found> {
+    let devices: Vec<(&RelayStatus, &DeviceStatus)> = st
+        .relays
+        .iter()
+        .filter(|r| relay.is_none_or(|q| r.id == q || r.name.eq_ignore_ascii_case(q)))
+        .flat_map(|r| r.devices.iter().map(move |d| (r, d)))
+        .filter(|(_, d)| d.info.identity.blocked.is_none() && fits(d))
+        .collect();
+    let found: Vec<_> = match query {
+        None => devices.clone(),
+        Some(q) => {
+            let names = |d: &DeviceStatus| {
+                let n = d.naming.as_ref();
+                [Some(&d.info.identity.title), Some(&d.info.identity.name), n.and_then(|n| n.instance_name.as_ref()), n.map(|n| &n.model_title)]
+                    .into_iter()
+                    .flatten()
+                    .map(|s| s.to_lowercase())
+                    .collect::<Vec<_>>()
+            };
+            let q = q.to_lowercase();
+            let by = |matches: &dyn Fn(&DeviceStatus) -> bool| devices.iter().copied().filter(|(_, d)| matches(d)).collect::<Vec<_>>();
+            [
+                by(&|d| d.info.busid == q || d.info.id == q),
+                by(&|d| names(d).contains(&q)),
+                by(&|d| names(d).iter().any(|n| n.contains(&q))),
+            ]
+            .into_iter()
+            .find(|f| !f.is_empty())
+            .unwrap_or_default()
+        }
+    };
+    let one = |(r, d): (&RelayStatus, &DeviceStatus)| Found { relay: r.id.clone(), busid: d.info.busid.clone(), id: d.info.id.clone(), title: d.info.identity.title.clone() };
+    let same_model = models && found.windows(2).all(|w| w[0].1.info.id == w[1].1.info.id);
+    match found.as_slice() {
+        [] => match query {
+            Some(q) => bail!("no device here matches {q:?}; {} lists them", cmd("plugover status")),
+            None => bail!("no device to choose; {} lists them", cmd("plugover status")),
+        },
+        [only, ..] if found.len() == 1 || same_model => Ok(one(*only)),
+        _ if !std::io::stdin().is_terminal() => bail!("{} devices match; name one by its port (see {})", found.len(), cmd("plugover status")),
+        _ => {
+            for (i, (r, d)) in found.iter().enumerate() {
+                println!("  {}  {}  {}", paint(ACCENT.bold(), i + 1), paint(BOLD, &d.info.identity.title), paint(DIM, format!("{} {}", r.name, d.info.busid)));
+            }
+            let pick = ask(&format!("Which one? [1-{}] ", found.len()))?;
+            let i: usize = pick.trim().parse().ok().filter(|i| (1..=found.len()).contains(i)).context("no such device")?;
+            Ok(one(found[i - 1]))
+        }
+    }
+}
+
+#[cfg(test)]
+mod find_tests {
+    use super::*;
+
+    fn status() -> Status {
+        let dev = |busid: &str, id: &str, title: &str, player: Option<&str>, state: &str| {
+            serde_json::json!({ "busid": busid, "id": id, "title": player.unwrap_or(title), "name": title, "maker": "Sony",
+                "kind": "gamepad", "source": "catalog", "blocked": null, "lent_to": null, "state": state, "auto": false,
+                "naming": { "model_title": title, "model_name": null, "model_kind": null, "instance_name": player, "serial": null } })
+        };
+        serde_json::from_value(serde_json::json!({ "host": "pc", "session": false, "relays": [{
+            "id": "r1", "name": "desk", "address": "10.0.0.2:7275", "online": true, "devices": [
+                dev("1-1", "046d:c24f", "Logitech G29 Driving Force", None, "free"),
+                dev("1-3", "054c:0ce6", "Sony DualSense", Some("Player 1"), "here"),
+                dev("1-4", "054c:0ce6", "Sony DualSense", Some("Player 2"), "free"),
+            ]}]}))
+        .unwrap()
+    }
+
+    #[test]
+    fn devices_are_found_by_port_id_or_name() {
+        let st = status();
+        let find = |q, models| find_device(&st, None, Some(q), models, |_| true).map(|f| f.busid);
+        assert_eq!(find("1-1", false).unwrap(), "1-1");
+        assert_eq!(find("046D:C24F", false).unwrap(), "1-1", "ids in any case");
+        assert_eq!(find("g29", false).unwrap(), "1-1", "part of a name");
+        assert_eq!(find("player 2", false).unwrap(), "1-4", "a device's own name");
+        // Both DualSenses match: fine for a command on the model, a question for one on a device.
+        assert!(find("dualsense", true).is_ok());
+        assert!(find("dualsense", false).is_err(), "tests run without a terminal, so nothing to ask");
+        assert!(find("wheel of fortune", false).is_err());
+        // Only devices the command can act on count.
+        let free = find_device(&st, None, Some("dualsense"), false, |d| d.state != DeviceState::Here).unwrap();
+        assert_eq!(free.busid, "1-4");
+    }
 }

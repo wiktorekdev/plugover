@@ -4,8 +4,8 @@ An auto-connect rule plugs a device in by itself. On the page, turn **Auto-conne
 device. From a terminal:
 
 ```sh
-plugover auto 046d:c24f on            # vendor:product, see plugover status
-plugover auto 046d:c24f off
+plugover auto g29 on                  # a name, a port or vendor:product
+plugover auto g29 off
 ```
 
 ## When it connects
@@ -17,7 +17,7 @@ plugover auto 046d:c24f off
 | `always` | All the time. |
 
 ```sh
-plugover auto 046d:c24f on --mode always
+plugover auto g29 on --mode always
 ```
 
 ## Which streams Plugover sees

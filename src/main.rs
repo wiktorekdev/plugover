@@ -90,10 +90,11 @@ enum Cmd {
     /// With --mode auto (the default for a new rule) it connects only during streams if something
     /// here reports them (punktfunk, Sunshine, `plugover session`), and always otherwise.
     Auto {
-        /// vendor:product, see `plugover status`.
-        device: String,
+        /// A port on the relay (1-4), vendor:product, or a name, as `plugover status` shows them; asks
+        /// which one when left out.
+        device: Option<String>,
         #[arg(value_name = "on|off", value_parser = ["on", "off"])]
-        state: String,
+        state: Option<String>,
         /// Which relay, by name or id; needed only when several are paired.
         #[arg(long)]
         relay: Option<String>,
@@ -111,7 +112,7 @@ enum Cmd {
     },
     /// Fix a device model's name or kind.
     Label {
-        /// vendor:product, see `plugover status`.
+        /// A port on the relay (1-4), vendor:product, or a name, as `plugover status` shows them.
         device: String,
         /// What the console and `plugover status` call it.
         #[arg(long)]
@@ -125,8 +126,9 @@ enum Cmd {
     },
     /// Connect a device from the relay now.
     Attach {
-        /// Its port on the relay, the second column of `plugover status` (such as 1-4).
-        busid: String,
+        /// A port on the relay (1-4), vendor:product, or a name, as `plugover status` shows them; asks
+        /// which one when left out.
+        device: Option<String>,
         /// Take it over from another host that has it (it goes back there when you let go,
         /// if that host wants it).
         #[arg(long)]
@@ -137,8 +139,9 @@ enum Cmd {
     },
     /// Give a connected device back to the relay.
     Detach {
-        /// Its port on the relay, the second column of `plugover status` (such as 1-4).
-        busid: String,
+        /// A port on the relay (1-4), vendor:product, or a name, as `plugover status` shows them; asks
+        /// which one when left out.
+        device: Option<String>,
         /// Which relay, by name or id; needed only when several are paired.
         #[arg(long)]
         relay: Option<String>,
@@ -148,13 +151,25 @@ enum Cmd {
     /// When a stream runs the game on a screen of its own, Plugover passes the relay's keyboards and
     /// mice into it. `on` keeps this one with the desktop instead; `off` passes it on again.
     Desktop {
-        /// vendor:product, see `plugover status`.
+        /// A port on the relay (1-4), vendor:product, or a name, as `plugover status` shows them.
         device: String,
         #[arg(value_parser = ["on", "off"])]
         state: String,
     },
     /// Open the Plugover page in a browser.
     Ui,
+    /// Print tab completion for a shell.
+    ///
+    /// Save it where your shell looks:
+    ///   bash        plugover completions bash > ~/.local/share/bash-completion/completions/plugover
+    ///   zsh         plugover completions zsh > ~/.zfunc/_plugover   (with ~/.zfunc in fpath)
+    ///   fish        plugover completions fish > ~/.config/fish/completions/plugover.fish
+    ///   PowerShell  plugover completions powershell >> $PROFILE
+    #[command(verbatim_doc_comment)]
+    Completions {
+        #[arg(value_enum)]
+        shell: clap_complete::Shell,
+    },
     /// Check this computer's setup and say what to fix.
     Doctor {
         /// Print a plain-text report with the checks and recent logs, for a bug report.
@@ -330,6 +345,7 @@ fn endpoint() -> PathBuf {
 
 fn run(cli: Cli) -> Result<()> {
     let call = |req: Request| hostd::call(&cli.socket, &req);
+    let status = || hostd::ask::<api::Status>(&cli.socket, &Request::Status);
     let done = |msg: String| println!("{} {msg}", paint(GOOD.bold(), "✓"));
     match cli.cmd {
         Cmd::Setup(args) => setup::run(args)?,
@@ -390,6 +406,7 @@ fn run(cli: Cli) -> Result<()> {
             if !reset && name.is_none() && kind.is_none() {
                 anyhow::bail!("pass --name, --kind or --reset");
             }
+            let device = if is_id(&device) { device } else { cli::find_device(&status()?, None, Some(&device), true, |_| true)?.id };
             call(Request::Label { device: device.clone(), name: name.clone(), kind })?;
             let what = match (name, kind) {
                 (None, None) => "what Plugover detects".to_string(),
@@ -400,16 +417,31 @@ fn run(cli: Cli) -> Result<()> {
             done(format!("{} now shows as {what}.", paint(ACCENT, &device)));
         }
         Cmd::Auto { device, state, relay, port, serial, mode } => {
+            // `plugover auto on` names no device: ask which.
+            let (device, state) = match (device, state) {
+                (Some(d), None) if d == "on" || d == "off" => (None, d),
+                (d, Some(s)) => (d, s),
+                (_, None) => anyhow::bail!("say on or off, such as {}", cmd("plugover auto g29 on")),
+            };
             let on = state == "on";
+            // A vendor:product id needs no device plugged in: a rule can wait for one.
+            let found = match device {
+                Some(d) if is_id(&d) => cli::Found { relay: relay.clone().unwrap_or_default(), busid: String::new(), id: d.clone(), title: d },
+                d => cli::find_device(&status()?, relay.as_deref(), d.as_deref(), true, |_| true)?,
+            };
+            let device = found.id;
+            let relay = Some(found.relay).filter(|r| !r.is_empty());
             call(Request::Auto { relay, device: device.clone(), on, port: port.clone(), serial: serial.clone(), mode })?;
             let what = match (&port, &serial) {
-                (Some(p), _) => format!("{} on port {}", paint(ACCENT, &device), paint(BOLD, p)),
-                (_, Some(s)) => format!("{} with serial number {}", paint(ACCENT, &device), paint(BOLD, s)),
-                _ => paint(ACCENT, &device),
+                (Some(p), _) => format!("{} on port {}", paint(BOLD, &found.title), paint(BOLD, p)),
+                (_, Some(s)) => format!("{} with serial number {}", paint(BOLD, &found.title), paint(BOLD, s)),
+                _ if found.title == device => paint(ACCENT, &device),
+                _ => format!("every {} ({})", paint(BOLD, &found.title), paint(ACCENT, &device)),
             };
             let setting = if on { "on" } else { "off" };
             done(format!("Auto-connect is {setting} for {what}."));
         }
+        Cmd::Completions { shell } => clap_complete::generate(shell, &mut Cli::command(), "plugover", &mut std::io::stdout()),
         Cmd::Ui => {
             anyhow::ensure!(!ui::UI.is_empty(), "this build of Plugover has no page inside; release builds from scripts/build.sh do");
             let code = call(Request::UiCode)?;
@@ -452,12 +484,14 @@ fn run(cli: Cli) -> Result<()> {
                 eprintln!("plugover: {e:#}");
             }
         }
-        Cmd::Attach { busid, relay, take } => {
-            let v = call(Request::Attach { relay, busid: busid.clone(), take, expected_owner: None })?;
-            done(format!("Connected {} (virtual port {}).", paint(BOLD, busid), v["port"]));
+        Cmd::Attach { device, relay, take } => {
+            let found = cli::find_device(&status()?, relay.as_deref(), device.as_deref(), false, |d| d.state != api::DeviceState::Here)?;
+            let v = call(Request::Attach { relay: Some(found.relay), busid: found.busid.clone(), take, expected_owner: None })?;
+            done(format!("Connected {} ({}, virtual port {}).", paint(BOLD, &found.title), found.busid, v["port"]));
         }
         Cmd::Desktop { device, state } => {
             let on = state == "on";
+            let device = if is_id(&device) { device } else { cli::find_device(&status()?, None, Some(&device), true, |_| true)?.id };
             call(Request::Desktop { device: device.clone(), on })?;
             done(if on {
                 format!("{} stays with this computer's desktop during streams.", paint(BOLD, &device))
@@ -465,9 +499,10 @@ fn run(cli: Cli) -> Result<()> {
                 format!("{} goes into the game when a stream runs it on its own screen.", paint(BOLD, &device))
             });
         }
-        Cmd::Detach { busid, relay } => {
-            call(Request::Detach { relay, busid: busid.clone() })?;
-            done(format!("Disconnected {}. It stays unplugged until the next stream.", paint(BOLD, busid)));
+        Cmd::Detach { device, relay } => {
+            let found = cli::find_device(&status()?, relay.as_deref(), device.as_deref(), false, |d| d.state == api::DeviceState::Here)?;
+            call(Request::Detach { relay: Some(found.relay), busid: found.busid })?;
+            done(format!("Disconnected {}. It stays unplugged until the next stream.", paint(BOLD, &found.title)));
         }
     }
     Ok(())
@@ -483,6 +518,11 @@ fn double_clicked() -> bool {
     let mut ids = [0u32; 2];
     // SAFETY: the buffer is valid for the two entries we say it holds.
     unsafe { GetConsoleProcessList(ids.as_mut_ptr(), 2) == 1 }
+}
+
+/// Whether `s` is a vendor:product id such as 046d:c24f.
+fn is_id(s: &str) -> bool {
+    s.len() == 9 && s.as_bytes()[4] == b':' && s.chars().enumerate().all(|(i, c)| i == 4 || c.is_ascii_hexdigit())
 }
 
 /// Whether this computer is set up as the host, and as the relay.
@@ -508,7 +548,7 @@ fn welcome() {
 /// Commands by where they are used, in the order `plugover --help` lists them.
 const HOST_COMMANDS: [&str; 11] = ["status", "pair", "discover", "forget", "attach", "detach", "auto", "label", "desktop", "session", "ui"];
 const RELAY_COMMANDS: [&str; 6] = ["code", "hosts", "unpair", "share", "devices", "bluetooth"];
-const SHARED_COMMANDS: [&str; 4] = ["setup", "update", "doctor", "logs"];
+const SHARED_COMMANDS: [&str; 5] = ["setup", "update", "doctor", "logs", "completions"];
 
 /// The command line. Its help lists commands by role, and only for the roles set up here (all of
 /// them when none is); the others still work.
@@ -524,7 +564,7 @@ fn command() -> clap::Command {
         listing += &format!("{heading}{title}:{heading:#}\n");
         for name in names {
             let about = cli.find_subcommand(name).and_then(|c| c.get_about()).map(|a| a.to_string()).unwrap_or_default();
-            listing += &format!("  {}{name:<10}{:#} {about}\n", term::ACCENT.bold(), term::ACCENT.bold());
+            listing += &format!("  {}{name:<12}{:#} {}\n", term::ACCENT.bold(), term::ACCENT.bold(), about.trim_end_matches('.'));
         }
         listing += "\n";
     }

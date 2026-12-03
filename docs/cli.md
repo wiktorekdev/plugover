@@ -34,3 +34,7 @@ the roles installed on that computer; the others still work.
 | `update` | Install the newest release |
 | `doctor` | Check the setup and say what to fix |
 | `logs` | Show the service's log |
+| `completions` | Tab completion for bash, zsh, fish or PowerShell |
+
+Commands that take a device accept its port, its vendor:product id or its name; leave it out and
+they ask which one.
