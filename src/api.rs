@@ -58,6 +58,28 @@ pub struct RelayStatus {
     pub missing: Vec<Missing>,
 }
 
+/// What one input node of a game device plugged in here reads now, for the page's input test.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct InputNode {
+    pub name: String,
+    pub axes: Vec<Axis>,
+    /// Every button it has, by Linux key code (BTN_MISC, 0x100, and up).
+    pub buttons: Vec<u16>,
+    /// Those held down now.
+    pub pressed: Vec<u16>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct Axis {
+    /// Linux ABS_* code: 0 X, 1 Y, 2 Z, 3 RX, 4 RY, 5 RZ, 16 and 17 the first hat.
+    pub code: u16,
+    pub value: i32,
+    pub min: i32,
+    pub max: i32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct DeviceStatus {

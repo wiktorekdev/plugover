@@ -12,6 +12,8 @@ mod follow;
 mod hid;
 mod host;
 mod hostd;
+#[cfg(target_os = "linux")]
+mod inputs;
 mod net;
 mod proto;
 mod relay;

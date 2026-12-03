@@ -8,7 +8,7 @@ device_name
 attach
 detach
 desktop
-unencrypted
 bt_scan
 bt_pair
 bt_forget
+inputs

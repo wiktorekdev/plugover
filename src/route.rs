@@ -61,13 +61,13 @@ const LET_GO: Duration = Duration::from_secs(5);
 /// One bitmap from `capabilities/` in sysfs: hex words of the kernel's `long`, most significant
 /// first.
 // ponytail: the word is this process's usize; an armv7 build on an arm64 kernel would misread it.
-fn bitmap(dev: &Path, file: &str) -> Vec<u64> {
+pub fn bitmap(dev: &Path, file: &str) -> Vec<u64> {
     let text = fs::read_to_string(dev.join("capabilities").join(file)).unwrap_or_default();
     let words: Vec<u64> = text.split_whitespace().filter_map(|w| u64::from_str_radix(w, 16).ok()).collect();
     words.into_iter().rev().collect()
 }
 
-fn has(map: &[u64], bit: u16) -> bool {
+pub fn has(map: &[u64], bit: u16) -> bool {
     let word = usize::BITS as usize;
     map.get(bit as usize / word).is_some_and(|w| w >> (bit as usize % word) & 1 == 1)
 }
@@ -76,18 +76,22 @@ fn has(map: &[u64], bit: u16) -> bool {
 /// Anything with joystick axes or buttons is not: a pad whose node also has a key (the Xbox
 /// share button is KEY_RECORD) must stay where games read it.
 pub fn classify(dev: &Path) -> Option<Kind> {
-    let (key, rel, abs) = (bitmap(dev, "key"), bitmap(dev, "rel"), bitmap(dev, "abs"));
-    // Sticks, triggers, hats and touch surfaces; volume (0x20) and misc (0x28) come on keyboards.
-    let axes = (0x00..=0x1f).chain(0x2f..=0x3f).any(|a| has(&abs, a));
-    let pad_buttons = (0x120..=0x13f).chain(0x2c0..=0x2e7).any(|b| has(&key, b));
-    if axes || pad_buttons {
+    if game(dev) {
         return None;
     }
+    let (key, rel) = (bitmap(dev, "key"), bitmap(dev, "rel"));
     let kind = Kind {
         keyboard: (1..0x100).any(|k| has(&key, k)),
         pointer: has(&rel, REL_X) && has(&rel, REL_Y) && has(&key, 0x110),
     };
     (kind.keyboard || kind.pointer).then_some(kind)
+}
+
+/// Whether the input device at `dev` has a game device's controls: sticks, triggers, hats or
+/// touch surfaces (volume, 0x20, and misc, 0x28, come on keyboards), or joystick and pad buttons.
+pub fn game(dev: &Path) -> bool {
+    let (key, abs) = (bitmap(dev, "key"), bitmap(dev, "abs"));
+    (0x00..=0x1f).chain(0x2f..=0x3f).any(|a| has(&abs, a)) || (0x120..=0x13f).chain(0x2c0..=0x2e7).any(|b| has(&key, b))
 }
 
 /// The keyboard and mouse nodes (`/dev/input/eventN`) of the device on `busid`, which landed on
@@ -262,12 +266,7 @@ fn parse(buf: &[u8]) -> impl Iterator<Item = (u16, u16, i32)> + '_ {
 /// Whether any key or button of the node is down now. Taking it then would leave that key pressed
 /// on the desktop, which would never see it let go.
 fn pressed(f: &File) -> bool {
-    // EVIOCGKEY: _IOR('E', 0x18, len), a bitmap of KEY_MAX (0x2ff) + 1 bits.
-    let mut bits = [0u8; 0x300 / 8];
-    let req = (2 << 30) | ((bits.len() as libc::c_ulong) << 16) | ((b'E' as libc::c_ulong) << 8) | 0x18;
-    // SAFETY: the request encodes the buffer's length, which the kernel fills at most.
-    let n = unsafe { libc::ioctl(f.as_raw_fd(), req as libc::Ioctl, bits.as_mut_ptr()) };
-    n > 0 && bits.iter().any(|b| *b != 0)
+    crate::inputs::keys_down(f).is_ok_and(|bits| bits.iter().any(|b| *b != 0))
 }
 
 fn grab(f: &File, on: bool) -> io::Result<()> {

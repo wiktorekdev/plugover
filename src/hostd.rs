@@ -92,6 +92,8 @@ pub enum Request {
         expected_owner: Option<String>,
     },
     Detach { relay: Option<String>, busid: String },
+    /// What the controls of a device plugged in here read now (`inputs`).
+    Inputs { relay: Option<String>, busid: String },
     /// Bluetooth on the relay: look for input devices, pair one, or forget one. Each answers with
     /// the devices the relay knows.
     BtScan { relay: Option<String>, seconds: u64 },
@@ -1075,6 +1077,19 @@ impl Daemon {
                 self.manual.lock().unwrap().remove(&slot);
                 self.held.lock().unwrap().insert(slot);
                 json!({ "ok": true })
+            }
+            Request::Inputs { relay, busid } => {
+                let slot = (self.pick(relay.as_deref())?.id, busid);
+                #[cfg(target_os = "linux")]
+                {
+                    let (port, devid) = self.attached.lock().unwrap().get(&slot).map(|a| (a.port, a.devid)).context("it is not plugged in here")?;
+                    json!({ "ok": true, "nodes": crate::inputs::read(&self.sys, &slot.1, port, devid)? })
+                }
+                #[cfg(not(target_os = "linux"))]
+                {
+                    let _ = slot;
+                    anyhow::bail!("the input test works on Linux hosts only, so far")
+                }
             }
             Request::BtScan { relay, seconds } => self.bluetooth(relay, proto::RelayRequest::BtScan { seconds })?,
             Request::BtPair { relay, address } => self.bluetooth(relay, proto::RelayRequest::BtPair { address })?,
