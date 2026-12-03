@@ -15,7 +15,7 @@ use std::{
 pub fn read(sys: &Path, busid: &str, port: u32, devid: u32) -> Result<Vec<InputNode>> {
     crate::route::events(sys, busid, port, devid)
         .into_iter()
-        .filter(|(_, dev)| crate::route::game(dev))
+        .filter(|(_, dev)| crate::route::game(dev) && !accelerometer(dev))
         .map(|(node, dev)| {
             let f = File::open(&node).with_context(|| match fs::metadata(&node) {
                 Ok(_) => format!("cannot read {} (plugover setup --host lets you)", node.display()),
@@ -30,6 +30,13 @@ pub fn read(sys: &Path, busid: &str, port: u32, devid: u32) -> Result<Vec<InputN
             Ok(InputNode { name, axes, buttons, pressed })
         })
         .collect()
+}
+
+/// A pad's motion sensors (INPUT_PROP_ACCELEROMETER): numbers that never sit still, and nothing a
+/// person checks by hand.
+fn accelerometer(dev: &Path) -> bool {
+    let props = fs::read_to_string(dev.join("properties")).unwrap_or_default();
+    u64::from_str_radix(props.trim(), 16).is_ok_and(|p| p >> 6 & 1 == 1)
 }
 
 /// `_IOR('E', nr, len)`.
