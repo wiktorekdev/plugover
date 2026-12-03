@@ -1,0 +1,23 @@
+# Controllers
+
+Any USB controller works: the host's drivers see the real device. Plugover also knows several
+hundred controllers from SDL's list, so the page shows them as controllers even when the device
+does not say so itself.
+
+## Battery
+
+Controllers that report their battery show it on the page and in `plugover status`, both over USB
+and Bluetooth: DualShock 4, DualSense and others whose Linux driver reports a percentage.
+Below 15% it shows as low.
+
+Xbox One and Series controllers report it through [xone](https://github.com/dlundqvist/xone) (the
+wireless adapter) or [xpadneo](https://github.com/atar-axis/xpadneo) (Bluetooth), if the host has
+them. Not tested yet.
+
+The Xbox 360 wireless receiver works, but its controllers' battery is not shown yet.
+
+## Testing the controls
+
+On a Linux host, open a connected pad, wheel or pedals on the page and press **Test controls**. It
+shows the sticks, triggers, pedals and buttons as the host reads them, so you can check a device
+before a game does. Xbox, PlayStation and Nintendo pads show the labels printed on their buttons.

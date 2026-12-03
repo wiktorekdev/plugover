@@ -1,0 +1,18 @@
+[book]
+title = "Plugover"
+description = "Use USB wheels, pedals and controllers on the PC you stream games from."
+src = "docs"
+
+[build]
+build-dir = "target/book"
+# A chapter in SUMMARY.md without its file is an error, not an empty page.
+create-missing = false
+
+[output.html]
+default-theme = "light"
+preferred-dark-theme = "navy"
+theme = "docs/theme"
+no-section-label = true
+additional-css = ["docs/theme/plugover.css"]
+git-repository-url = "https://github.com/wiktorekdev/plugover"
+edit-url-template = "https://github.com/wiktorekdev/plugover/edit/main/{path}"

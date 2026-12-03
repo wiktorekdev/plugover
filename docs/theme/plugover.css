@@ -1,0 +1,100 @@
+/* Plugover's colours and type on top of mdBook's own theme. */
+:root {
+    --content-max-width: 760px;
+    --mono-font: ui-monospace, "SF Mono", "JetBrains Mono", Consolas, monospace;
+}
+html, body { font-family: "Geist", system-ui, sans-serif; }
+.content h1 {
+    font-family: "Archivo Black", "Geist", sans-serif;
+    font-weight: 400;
+    letter-spacing: -0.02em;
+}
+.content h2, .content h3 { font-weight: 650; letter-spacing: -0.01em; }
+.content a, .content a:visited { color: var(--links); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.content a:hover { text-decoration: underline; }
+.content code { border-radius: 5px; }
+.content table { width: 100%; }
+.content th { text-align: left; }
+
+/* The logo instead of the title text. */
+.menu-title { font-size: 0; }
+.menu-title::before {
+    content: "";
+    display: inline-block;
+    width: 130px;
+    height: 22px;
+    vertical-align: middle;
+    background: url("../../img/plugover-logo-light.svg") no-repeat center / contain;
+}
+.coal .menu-title::before, .navy .menu-title::before, .ayu .menu-title::before {
+    background-image: url("../../img/plugover-logo-dark.svg");
+}
+
+/* Two themes: light and dark. */
+#mdbook-theme-rust, #mdbook-theme-coal, #mdbook-theme-ayu { display: none; }
+
+.light, .rust {
+    --bg: #ffffff;
+    --fg: #26262f;
+    --sidebar-bg: #f6f5fa;
+    --sidebar-fg: #3a3a46;
+    --sidebar-non-existant: #a0a0ab;
+    --sidebar-active: #7b2ff0;
+    --sidebar-spacer: #e8e6f0;
+    --sidebar-header-border-color: #7b2ff0;
+    --icons: #6e6e7c;
+    --icons-hover: #14141b;
+    --links: #7b2ff0;
+    --inline-code-color: #4a1fa8;
+    --theme-popup-bg: #ffffff;
+    --theme-popup-border: #e2e0ea;
+    --theme-hover: #f1eefb;
+    --quote-bg: #f6f3ff;
+    --quote-border: #e4dcfd;
+    --table-border-color: #e8e6f0;
+    --table-header-bg: #f1eefb;
+    --table-alternate-bg: #faf9fd;
+    --searchbar-border-color: #d9d6e3;
+    --searchbar-bg: #ffffff;
+    --searchbar-fg: #14141b;
+    --searchbar-shadow-color: #d9d6e3;
+    --searchresults-header-fg: #6e6e7c;
+    --searchresults-border-color: #e8e6f0;
+    --searchresults-li-bg: #f6f5fa;
+    --search-mark-bg: #e4d6ff;
+    --footnote-highlight: #7b2ff0;
+    --color-scheme: light;
+}
+
+.coal, .navy, .ayu {
+    --bg: #14141b;
+    --fg: #d4d4dc;
+    --sidebar-bg: #0f0f15;
+    --sidebar-fg: #a9a9b6;
+    --sidebar-non-existant: #55555f;
+    --sidebar-active: #b28aff;
+    --sidebar-spacer: #23232c;
+    --sidebar-header-border-color: #8b3dff;
+    --icons: #6e6e7c;
+    --icons-hover: #e8e8ee;
+    --links: #b28aff;
+    --inline-code-color: #d9c8ff;
+    --theme-popup-bg: #1b1b24;
+    --theme-popup-border: #2e2e39;
+    --theme-hover: #26263a;
+    --quote-bg: #1b1a26;
+    --quote-border: #2c2840;
+    --table-border-color: #26262f;
+    --table-header-bg: #211f2e;
+    --table-alternate-bg: #18181f;
+    --searchbar-border-color: #2e2e39;
+    --searchbar-bg: #1b1b24;
+    --searchbar-fg: #e8e8ee;
+    --searchbar-shadow-color: #000000;
+    --searchresults-header-fg: #8a8a98;
+    --searchresults-border-color: #2e2e39;
+    --searchresults-li-bg: #1b1b24;
+    --search-mark-bg: #5b2bb5;
+    --footnote-highlight: #b28aff;
+    --color-scheme: dark;
+}

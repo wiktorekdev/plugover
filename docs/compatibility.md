@@ -1,0 +1,11 @@
+# What has been tested
+
+**Works:** Linux relay and host, Windows host, punktfunk, Sunshine on Linux, Logitech G29,
+DualShock 4 over USB and Bluetooth.
+
+**Not tested yet:** Raspberry Pi, Windows relay, Sunshine on Windows, Parsec, Steam Remote Play,
+direct drive wheels.
+
+Tried something from the second list, or a device not mentioned here?
+[Tell us how it went](https://github.com/wiktorekdev/plugover/issues/new?template=2-works-with.yml),
+whether it worked or not.

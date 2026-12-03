@@ -1,0 +1,31 @@
+# How it works
+
+USB/IP, which is part of Linux, does the actual forwarding: the relay hands a device's USB traffic
+to the network and the host plugs in a virtual USB device that carries it. On Windows the same
+protocol runs through [usbipd-win](https://github.com/dorssel/usbipd-win) on a relay and
+[usbip-win2](https://github.com/vadimgrn/usbip-win2) on a host.
+
+Plain USB/IP has no pairing, no encryption and no idea when you stream. Plugover adds those:
+
+- **The relay service** lists its devices, lends them only to paired hosts, and takes them back
+  when a host lets go or disappears.
+- **The host daemon** keeps a connection to every paired relay, follows streams, and plugs devices
+  in and out by your rules. It serves the Plugover page on `127.0.0.1:7277`.
+- **Every connection** proves it holds the key from pairing and is encrypted. See
+  [Security](security.md).
+
+Relays announce themselves on the local network over mDNS (`_plugover._tcp`) and listen on TCP
+port 7275.
+
+## Bluetooth
+
+A Bluetooth device is not USB, so it takes a different path. The relay reads and writes the
+paired device through hidraw, and a Linux host recreates it with uhid, with the same ids and
+report descriptor. The host's driver then treats it like a controller paired with the host
+itself.
+
+## Keyboards and mice in gamescope
+
+A headless gamescope reads no input devices. While a stream runs on one, the host daemon takes
+the keyboard and mouse it plugged in for itself, so the desktop stops seeing them, and sends their
+events to gamescope through libei.
