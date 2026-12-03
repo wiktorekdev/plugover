@@ -28,10 +28,10 @@ mod imp {
     use anyhow::ensure;
     use std::{io::Write, os::fd::AsRawFd, thread};
 
-    pub fn attach(sys: &Path, relay: &PairedRelay, busid: &str, encrypt: bool) -> Result<Attachment> {
+    pub fn attach(sys: &Path, relay: &PairedRelay, busid: &str, encrypt: bool, vid: Option<u16>) -> Result<Attachment> {
         let (id, key) = host::credentials(relay)?;
         let mut s = host::connect(&relay.address)?;
-        anyhow::ensure!(proto::valid_busid(busid), "{busid:?} is not a busid");
+        ensure!(proto::valid_busid(busid), "{busid:?} is not a busid");
         let nonce = proto::challenge(&mut s, if encrypt { proto::DATA_ENCRYPTED } else { proto::DATA }, &id, relay.bound)?;
         let mut msg = auth::sign(&key, &nonce, busid).to_vec();
         msg.extend(usbip::import_request(busid));
@@ -39,7 +39,7 @@ mod imp {
         // The relay's reply is the first encrypted record; one that arrives before this waits.
         if !encrypt || net::encrypt(&s, &key, &nonce, false)? {
             let dev = usbip::read_import_reply(&mut s)?;
-            ensure!(dev.busid == busid, "the relay answered for {} instead of {busid}", dev.busid);
+            same_device(&dev, busid, vid)?;
             net::tune(&s)?;
             // The kernel keeps its own reference; dropping our handle afterwards is fine.
             let port = sysfs::vhci_attach(sys, s.as_raw_fd(), dev.devid(), dev.speed)?;
@@ -49,7 +49,7 @@ mod imp {
         // between the other end and the relay.
         let (mut r, w) = tls::wrap(s.try_clone()?, s.try_clone()?, &key, &nonce, false);
         let dev = usbip::read_import_reply(&mut r)?;
-        ensure!(dev.busid == busid, "the relay answered for {} instead of {busid}", dev.busid);
+        same_device(&dev, busid, vid)?;
         net::tune(&s)?;
         let mut port = 0;
         let ours = net::hand_over(|fd| sysfs::vhci_attach(sys, fd, dev.devid(), dev.speed).map(|p| port = p))?;
@@ -113,7 +113,7 @@ mod imp {
 
     /// Serves the driver's connection: Plugover's challenge upstream, then a byte pipe that
     /// encrypts towards the relay.
-    fn proxy(mut driver: TcpStream, relay: &PairedRelay, busid: &str, encrypt: bool) -> Result<()> {
+    fn proxy(mut driver: TcpStream, relay: &PairedRelay, busid: &str, encrypt: bool, vid: Option<u16>) -> Result<()> {
         driver.set_read_timeout(Some(net::HANDSHAKE_TIMEOUT))?;
         let asked = usbip::read_import_request(&mut driver)?;
         ensure!(asked == busid, "the driver asked for {asked} instead of {busid}");
@@ -126,16 +126,25 @@ mod imp {
         io::Write::write_all(&mut up, &msg)?;
         net::tune(&up)?;
         net::tune(&driver)?;
+        // The relay's answer goes to the driver only once it is the device that was asked for.
+        let mut answer = |mut from_relay: &mut dyn io::Read| -> Result<()> {
+            let dev = usbip::read_import_reply(&mut from_relay);
+            let dev = dev.map_err(anyhow::Error::from).and_then(|d| same_device(&d, busid, vid).map(|()| d));
+            usbip::write_import_reply(&mut driver, dev.as_ref().ok())?;
+            dev.map(drop)
+        };
         if encrypt {
-            let (r, w) = tls::wrap(up.try_clone()?, up.try_clone()?, &key, &nonce, false);
+            let (mut r, w) = tls::wrap(up.try_clone()?, up.try_clone()?, &key, &nonce, false);
+            answer(&mut r)?;
             net::pump(driver, up, r, w)?;
         } else {
+            answer(&mut up)?;
             net::pump(driver, up.try_clone()?, up.try_clone()?, up)?;
         }
         Ok(())
     }
 
-    pub fn attach(_sys: &Path, relay: &PairedRelay, busid: &str, encrypt: bool) -> Result<Attachment> {
+    pub fn attach(_sys: &Path, relay: &PairedRelay, busid: &str, encrypt: bool, vid: Option<u16>) -> Result<Attachment> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let local = listener.local_addr()?.port().to_string();
         let alive = Arc::new(AtomicBool::new(true));
@@ -143,7 +152,7 @@ mod imp {
         thread::spawn(move || {
             // `--once` means the driver connects a single time; the listener goes with this thread.
             if let Ok((driver, _)) = listener.accept()
-                && let Err(e) = proxy(driver, &relay2, &busid2, encrypt)
+                && let Err(e) = proxy(driver, &relay2, &busid2, encrypt, vid)
             {
                 eprintln!("{busid2} from {}: {e:#}", relay2.name);
             }
@@ -187,8 +196,28 @@ mod imp {
     }
 }
 
+/// The relay's answer is for the device asked for: the same busid and, when `vid` says which
+/// maker's device was there when it was chosen, still that maker's. Another device may have been
+/// plugged into the port since; a wheel switching modes keeps its maker.
+fn same_device(dev: &crate::usbip::ExportedDevice, busid: &str, vid: Option<u16>) -> Result<()> {
+    anyhow::ensure!(dev.busid == busid, "the relay answered for {} instead of {busid}", dev.busid);
+    anyhow::ensure!(
+        vid.is_none_or(|v| v == dev.vid),
+        "another device ({:04x}:{:04x}) is at {busid} on the relay now",
+        dev.vid,
+        dev.pid
+    );
+    Ok(())
+}
+
+/// The vendor half of a `vendor:product` id.
+pub fn vendor(id: &str) -> Option<u16> {
+    u16::from_str_radix(id.get(..4)?, 16).ok()
+}
+
 /// Plugs the relay's device at `busid` in here: USB/IP for USB devices, uhid for Bluetooth ones.
-pub fn attach(sys: &Path, relay: &PairedRelay, busid: &str, encrypt: bool) -> Result<Attachment> {
+/// `vid` is the maker of the device chosen, when known (see `same_device`).
+pub fn attach(sys: &Path, relay: &PairedRelay, busid: &str, encrypt: bool, vid: Option<u16>) -> Result<Attachment> {
     if crate::hid::is_bluetooth(busid) {
         anyhow::ensure!(encrypt, "Bluetooth devices connect only encrypted");
         #[cfg(target_os = "linux")]
@@ -196,7 +225,7 @@ pub fn attach(sys: &Path, relay: &PairedRelay, busid: &str, encrypt: bool) -> Re
         #[cfg(not(target_os = "linux"))]
         anyhow::bail!("Bluetooth devices from a relay reach Linux hosts only, so far");
     }
-    imp::attach(sys, relay, busid, encrypt)
+    imp::attach(sys, relay, busid, encrypt, vid)
 }
 
 pub fn alive(sys: &Path, a: &Attachment) -> bool {
@@ -217,3 +246,35 @@ pub fn detach(sys: &Path, a: &Attachment) -> Result<()> {
 }
 #[cfg(windows)]
 pub use imp::usbip_exe;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_device_that_was_chosen_is_plugged_in() {
+        let dev = |vid: u16, pid: u16| crate::usbip::ExportedDevice {
+            path: String::new(),
+            busid: "1-2".into(),
+            busnum: 1,
+            devnum: 5,
+            speed: 2,
+            vid,
+            pid,
+            bcd_device: 0,
+            class: 0,
+            subclass: 0,
+            protocol: 0,
+            config_value: 1,
+            num_configs: 1,
+            num_interfaces: 1,
+        };
+        assert_eq!(vendor("046d:c24f"), Some(0x046d));
+        assert_eq!(vendor(""), None);
+        assert!(same_device(&dev(0x046d, 0xc24f), "1-2", vendor("046d:c294")).is_ok(), "a wheel in another mode");
+        assert!(same_device(&dev(0x046d, 0xc24f), "1-2", None).is_ok());
+        let err = same_device(&dev(0x045e, 0x028e), "1-2", vendor("046d:c24f")).unwrap_err();
+        assert!(err.to_string().contains("045e:028e"), "{err}");
+        assert!(same_device(&dev(0x046d, 0xc24f), "1-3", None).is_err());
+    }
+}

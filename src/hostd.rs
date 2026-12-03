@@ -168,6 +168,8 @@ struct Track {
     id: String,
     /// Its serial number then, if it has one.
     serial: Option<String>,
+    /// What kind of device it was then, when known.
+    kind: Option<catalog::Kind>,
     /// When it last vanished while plugged in.
     dropped: Option<Instant>,
     /// It was plugged in to stay outside streams too; a device that follows it does as well.
@@ -178,11 +180,14 @@ struct Track {
 impl Track {
     /// Wheels such as the G29 come back with another product id when their driver switches
     /// them to another mode; a device that vanished and is back on its port is followed. A serial
-    /// number, when both have one, decides; without, the same maker on the same port does.
+    /// number, when both have one, decides; without, the same maker on the same port does, as
+    /// long as it is the same kind of device (a wheel in another mode is still a wheel, a mouse
+    /// plugged in instead is not).
     fn follows(&self, d: &proto::DeviceInfo) -> bool {
+        let known = |k: catalog::Kind| k != catalog::Kind::Other;
         let same = match (&self.serial, &d.serial) {
             (Some(was), Some(is)) => was == is,
-            _ => self.id.get(..4) == d.id.get(..4),
+            _ => self.id.get(..4) == d.id.get(..4) && self.kind.is_none_or(|k| !known(k) || !known(d.identity.kind) || k == d.identity.kind),
         };
         self.dropped.is_some_and(|at| at.elapsed() < FOLLOW) && self.id != d.id && same
     }
@@ -473,7 +478,7 @@ impl Daemon {
 
     /// Notes that the device on `slot` is plugged in here as `id`, to stay outside streams too
     /// with `always`.
-    fn plugged(&self, slot: &Slot, id: &str, serial: Option<String>, always: bool) {
+    fn plugged(&self, slot: &Slot, id: &str, serial: Option<String>, kind: Option<catalog::Kind>, always: bool) {
         let mut tracks = self.tracks.lock().unwrap();
         let t = tracks.entry(slot.clone()).or_default();
         // An id not known yet (the relay's list lags a device that just came back) keeps the old one.
@@ -483,6 +488,7 @@ impl Daemon {
             }
             t.id = id.to_string();
             t.serial = serial;
+            t.kind = kind;
         }
         (t.dropped, t.always) = (None, always);
     }
@@ -554,7 +560,7 @@ impl Daemon {
         if !unwanted.is_empty() {
             self.unplug(|slot| unwanted.contains(slot));
         }
-        let todo: Vec<(PairedRelay, String, String, Option<String>, bool)> = {
+        let todo: Vec<(PairedRelay, String, String, Option<String>, catalog::Kind, bool)> = {
             let (cfg, live) = (self.cfg.lock().unwrap(), self.live.lock().unwrap());
             let (attached, held, failed) = (self.attached.lock().unwrap(), self.held.lock().unwrap(), self.failed.lock().unwrap());
             let tracks = self.tracks.lock().unwrap();
@@ -575,18 +581,18 @@ impl Daemon {
                         })
                         .filter_map(|d| {
                             let always = wanted(&cfg.auto, &relay.id, d, tracks.get(&(relay.id.clone(), d.busid.clone())), session, watching)?;
-                            Some((relay.clone(), d.busid.clone(), d.id.clone(), d.serial.clone(), always))
+                            Some((relay.clone(), d.busid.clone(), d.id.clone(), d.serial.clone(), d.identity.kind, always))
                         })
                         .collect::<Vec<_>>()
                 })
                 .collect()
         };
-        for (relay, busid, id, serial, always) in todo {
+        for (relay, busid, id, serial, kind, always) in todo {
             let slot = (relay.id.clone(), busid);
-            match self.encryption(&relay).and_then(|encrypt| vhci::attach(&self.sys, &relay, &slot.1, encrypt)) {
+            match self.encryption(&relay).and_then(|encrypt| vhci::attach(&self.sys, &relay, &slot.1, encrypt, vhci::vendor(&id))) {
                 Ok(a) => {
                     eprintln!("plugged in {} from {} (port {})", slot.1, relay.name, a.port);
-                    self.plugged(&slot, &id, serial, always);
+                    self.plugged(&slot, &id, serial, Some(kind), always);
                     self.manual.lock().unwrap().remove(&slot);
                     self.failed.lock().unwrap().remove(&slot);
                     self.attached.lock().unwrap().insert(slot, a);
@@ -668,7 +674,7 @@ impl Daemon {
             }
             eprintln!("{} is still plugged in (port {}) from before a restart", k.busid, k.port);
             let slot = (k.relay, k.busid);
-            self.plugged(&slot, &k.id, k.serial, k.always);
+            self.plugged(&slot, &k.id, k.serial, None, k.always);
             if k.manual {
                 self.manual.lock().unwrap().insert(slot.clone());
             }
@@ -1021,12 +1027,12 @@ impl Daemon {
                     host::request(&relay, &proto::RelayRequest::Take { busid: busid.clone(), expected_owner })?;
                 }
                 let _pass = self.reconciling.lock().unwrap();
-                let a = vhci::attach(&self.sys, &relay, &busid, encrypt)?;
-                let port = a.port;
                 let slot = (relay.id.clone(), busid);
-                let dev = self.live.lock().unwrap().get(&relay.id).and_then(|s| s.devices.iter().find(|d| d.busid == slot.1).map(|d| (d.id.clone(), d.serial.clone())));
-                let (id, serial) = dev.unwrap_or_default();
-                self.plugged(&slot, &id, serial, false);
+                let dev = self.live.lock().unwrap().get(&relay.id).and_then(|s| s.devices.iter().find(|d| d.busid == slot.1).map(|d| (d.id.clone(), d.serial.clone(), d.identity.kind)));
+                let (id, serial, kind) = dev.map(|(i, s, k)| (i, s, Some(k))).unwrap_or_default();
+                let a = vhci::attach(&self.sys, &relay, &slot.1, encrypt, vhci::vendor(&id))?;
+                let port = a.port;
+                self.plugged(&slot, &id, serial, kind, false);
                 self.held.lock().unwrap().remove(&slot);
                 self.attached.lock().unwrap().insert(slot.clone(), a);
                 self.manual.lock().unwrap().insert(slot);
@@ -1579,7 +1585,7 @@ mod tests {
 
         // A missing snapshot is not evidence that a tracked attachment was unplugged.
         d.attached.lock().unwrap().insert(slot("1-2"), vhci::Attachment { port: 2, devid: 0, hid: None });
-        d.plugged(&slot("1-2"), id, None, true);
+        d.plugged(&slot("1-2"), id, None, None, true);
         d.live.lock().unwrap().remove("r");
         auto("1-2", false, None).unwrap();
         assert_eq!(fs::read_to_string(vhci.join("detach")).unwrap(), "2");
@@ -1601,7 +1607,7 @@ mod tests {
         assert_eq!(wanted(&[], "r", &d, None, true, true), None, "no rule, nothing to follow");
 
         // The G29 comes back as another product; it keeps the mode it was plugged in with.
-        let track = |always| Track { id: "046d:c294".into(), serial: None, dropped: Some(Instant::now()), always, history: api::History::default() };
+        let track = |always| Track { id: "046d:c294".into(), serial: None, kind: None, dropped: Some(Instant::now()), always, history: api::History::default() };
         assert_eq!(wanted(&[], "r", &d, Some(&track(true)), false, true), Some(true));
         assert_eq!(wanted(&[], "r", &d, Some(&track(false)), false, true), None);
         assert_eq!(wanted(&[], "r", &d, Some(&track(false)), true, true), Some(false));
@@ -1644,7 +1650,7 @@ mod tests {
         // Port 2 had ours, but punktfunk's pad took it after ours dropped out.
         d.attached.lock().unwrap().insert(slot("1-2"), vhci::Attachment { port: 2, devid: 0x0001_0006, hid: None });
         d.manual.lock().unwrap().insert(slot("1-1"));
-        d.plugged(&slot("1-1"), "046d:c24f", Some("SN1".into()), false);
+        d.plugged(&slot("1-1"), "046d:c24f", Some("SN1".into()), None, false);
         d.remember();
         drop(d);
 
@@ -1782,7 +1788,15 @@ mod tests {
     #[test]
     fn a_device_that_comes_back_with_another_id_is_followed() {
         let dev = |id: &str| device("1-2", id);
-        let mut t = Track { id: "046d:c294".into(), serial: None, dropped: Some(Instant::now()), always: false, history: api::History::default() };
+        let mut t = Track { id: "046d:c294".into(), serial: None, kind: Some(catalog::Kind::Wheel), dropped: Some(Instant::now()), always: false, history: api::History::default() };
+        let of = |id: &str, kind| {
+            let mut d = dev(id);
+            d.identity.kind = kind;
+            d
+        };
+        assert!(t.follows(&of("046d:c24f", catalog::Kind::Wheel)), "same maker, new mode");
+        assert!(t.follows(&of("046d:c24f", catalog::Kind::Other)), "a kind not known yet does not decide");
+        assert!(!t.follows(&of("046d:c077", catalog::Kind::Mouse)), "the same maker's mouse, plugged in there meanwhile");
         assert!(t.follows(&dev("046d:c24f")), "same maker, new mode");
         assert!(!t.follows(&dev("045e:028e")), "another maker is another device");
         assert!(!t.follows(&dev("046d:c294")), "the same id is plugged in by its rule, if any");
@@ -1812,9 +1826,9 @@ mod tests {
         d.attached.lock().unwrap().insert(slot.clone(), vhci::Attachment { port: 3, devid: 0, hid: None });
 
         // Plugged in again before the relay's list knows its id: the device keeps the old one.
-        d.plugged(&slot, "054c:09cc", None, false);
+        d.plugged(&slot, "054c:09cc", None, None, false);
         d.tracks.lock().unwrap().get_mut(&slot).unwrap().dropped = Some(Instant::now());
-        d.plugged(&slot, "", None, false);
+        d.plugged(&slot, "", None, None, false);
         assert_eq!(d.tracks.lock().unwrap()[&slot].id, "054c:09cc");
 
         // No vhci_hcd in this fake sysfs, so every detach fails.

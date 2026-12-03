@@ -900,7 +900,7 @@ mod tests {
         // must not outlive the attempt.
         #[cfg(target_os = "linux")]
         {
-            let Err(err) = crate::vhci::attach(&root.join("sys"), &paired, "1-2", true) else { panic!("attached without usbip-host") };
+            let Err(err) = crate::vhci::attach(&root.join("sys"), &paired, "1-2", true, None) else { panic!("attached without usbip-host") };
             assert!(format!("{err:#}").contains("refused"), "the refusal arrives encrypted: {err:#}");
             assert!(relay.lent.lock().unwrap().is_empty(), "a failed lend leaves nothing claimed");
             // Someone in the middle could turn an encrypted request into a plain one: the challenge
@@ -912,7 +912,7 @@ mod tests {
                 s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
                 assert_eq!(s.read(&mut [0u8; 32]).unwrap(), 0, "{} is refused", String::from_utf8_lossy(magic));
             }
-            let Err(_) = crate::vhci::attach(&root.join("sys"), &paired, "1-2", false) else { panic!("lent without encryption") };
+            let Err(_) = crate::vhci::attach(&root.join("sys"), &paired, "1-2", false, None) else { panic!("lent without encryption") };
             assert!(relay.lent.lock().unwrap().is_empty());
         }
 
