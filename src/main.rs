@@ -35,7 +35,7 @@ use anyhow::Result;
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use hostd::Request;
 use std::{env, path::PathBuf, process::ExitCode};
-use cli::{ask, choose_relay, print_code, print_discovered, print_hosts, print_share, print_status};
+use cli::{ask, choose_relay, print_code, print_discovered, print_share, print_status};
 use term::{ACCENT, BAD, BOLD, DIM, GOOD, cmd, paint};
 
 const SYS: &str = "/sys";
@@ -62,7 +62,7 @@ enum Cmd {
     /// Asks whether this computer is the relay (the devices are plugged in here) or the host
     /// (the games run here), unless --relay or --host says so.
     Setup(setup::Args),
-    /// Show paired relays and their devices.
+    /// Show paired relays or hosts, and the devices.
     Status {
         #[arg(long)]
         json: bool,
@@ -80,10 +80,14 @@ enum Cmd {
         #[arg(long)]
         code: Option<String>,
     },
-    /// Forget a paired relay.
-    Forget {
-        /// Its name or id, see `plugover status`.
-        relay: String,
+    /// Remove a paired relay or host.
+    ///
+    /// A host loses the relay's devices within a second.
+    Unpair {
+        /// Its name or id, as `plugover status` shows it.
+        name: String,
+        #[arg(long, hide = true, default_value_os_t = relay_state())]
+        state: PathBuf,
     },
     /// Connect a device by itself, during streams or always.
     ///
@@ -205,18 +209,6 @@ enum Cmd {
     },
     /// Show a code that pairs one host with this relay.
     Code {
-        #[arg(long, default_value_os_t = relay_state())]
-        state: PathBuf,
-    },
-    /// List the hosts paired with this relay.
-    Hosts {
-        #[arg(long, default_value_os_t = relay_state())]
-        state: PathBuf,
-    },
-    /// Remove a paired host; it loses its devices within a second.
-    Unpair {
-        /// Its name or id, from `plugover hosts`.
-        host: String,
         #[arg(long, default_value_os_t = relay_state())]
         state: PathBuf,
     },
@@ -357,10 +349,16 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Devices { json } => cli::devices(json, &state::load::<state::HostConfig>(&config_dir().join("host.toml")).unwrap_or_default().label)?,
         Cmd::Relay { port, state } => std::sync::Arc::new(relay::Relay::open(SYS.into(), state)?).serve(port)?,
         Cmd::Code { state } => print_code(&relay::open_pairing(&state)?),
-        Cmd::Hosts { state } => print_hosts(&state::load(&state)?),
-        Cmd::Unpair { host, state } => {
-            let h = relay::unpair(&state, &host)?;
-            done(format!("Unpaired {}. Devices it had come back within a second.", paint(BOLD, &h.name)));
+        Cmd::Unpair { name, state } => {
+            let (host, relay) = roles();
+            let ours = |s: api::Status| s.relays.iter().any(|r| r.name == name || r.id == name);
+            if host && (!relay || status().is_ok_and(ours)) {
+                call(Request::Forget { relay: name.clone() })?;
+                done(format!("Unpaired {}.", paint(BOLD, name)));
+            } else {
+                let h = relay::unpair(&state, &name)?;
+                done(format!("Unpaired {}. Devices it had come back within a second.", paint(BOLD, &h.name)));
+            }
         }
         Cmd::Share { device, toggle, all, state } => {
             let st = match (device, all) {
@@ -383,10 +381,21 @@ fn run(cli: Cli) -> Result<()> {
         }
         Cmd::Update { check, yes } => setup::update(check, yes)?,
         Cmd::Status { json } => {
+            let (host, relay) = roles();
             if json {
+                anyhow::ensure!(host || !relay, "on a relay, use plugover devices --json");
                 println!("{}", serde_json::to_string_pretty(&call(Request::Status)?)?)
             } else {
-                print_status(&hostd::ask(&cli.socket, &Request::Status)?)
+                if host || !relay {
+                    print_status(&status()?);
+                }
+                // Both roles here: the relay's side follows.
+                if relay {
+                    if host {
+                        println!();
+                    }
+                    cli::print_relay_status(state::load(&relay_state()).ok().as_ref());
+                }
             }
         }
         Cmd::Discover => print_discovered(&hostd::ask(&cli.socket, &Request::Discover)?),
@@ -402,10 +411,6 @@ fn run(cli: Cli) -> Result<()> {
             let v = call(Request::Pair { address, code })?;
             done(format!("Paired with {}.", paint(BOLD, v["relay"]["name"].as_str().unwrap_or("the relay"))));
             println!("{} {}", paint(DIM, "Next, pick devices:"), cmd("plugover status"));
-        }
-        Cmd::Forget { relay } => {
-            call(Request::Forget { relay: relay.clone() })?;
-            done(format!("Forgot {}.", paint(BOLD, relay)));
         }
         Cmd::Label { device, name, kind, reset } => {
             if !reset && name.is_none() && kind.is_none() {
@@ -551,8 +556,8 @@ fn welcome() {
 }
 
 /// Commands by where they are used, in the order `plugover --help` lists them.
-const HOST_COMMANDS: [&str; 11] = ["status", "pair", "discover", "forget", "attach", "detach", "auto", "label", "desktop", "session", "ui"];
-const RELAY_COMMANDS: [&str; 6] = ["code", "hosts", "unpair", "share", "devices", "bluetooth"];
+const HOST_COMMANDS: [&str; 11] = ["status", "pair", "discover", "unpair", "attach", "detach", "auto", "label", "desktop", "session", "ui"];
+const RELAY_COMMANDS: [&str; 6] = ["status", "code", "unpair", "share", "devices", "bluetooth"];
 const SHARED_COMMANDS: [&str; 4] = ["setup", "update", "doctor", "logs"];
 
 /// The command line. Its help lists commands by role, and only for the roles set up here (all of
@@ -567,7 +572,9 @@ fn command() -> clap::Command {
             continue;
         }
         listing += &format!("{heading}{title}:{heading:#}\n");
-        for name in names {
+        // status and unpair serve both roles; listed once when both are.
+        let again = |n: &&&str| title == "Relay" && (host || !relay) && HOST_COMMANDS.contains(n);
+        for name in names.iter().filter(|n| !again(n)) {
             let about = cli.find_subcommand(name).and_then(|c| c.get_about()).map(|a| a.to_string()).unwrap_or_default();
             listing += &format!("  {}{name:<12}{:#} {}\n", term::ACCENT.bold(), term::ACCENT.bold(), about.trim_end_matches('.'));
         }

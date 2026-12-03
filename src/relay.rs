@@ -822,7 +822,7 @@ fn refuse(s: &TcpStream, crypt: Option<(&auth::Key, &[u8])>) -> std::io::Result<
 /// Removes a paired host by name or id; anything it has is taken back within a second.
 pub fn unpair(state_path: &Path, who: &str) -> Result<PairedHost> {
     state::update(state_path, |st: &mut RelayState| {
-        let host = st.host(who).cloned().with_context(|| format!("no paired host called {who} (see `plugover hosts`)"))?;
+        let host = st.host(who).cloned().with_context(|| format!("no paired host called {who} (see `plugover status`)"))?;
         st.hosts.retain(|h| h.id != host.id);
         Ok(host)
     })

@@ -279,15 +279,57 @@ pub fn print_code(code: &str) {
     println!("  {}", paint(DIM, format!("It works once, for {} minutes.", relay::PAIR_MINUTES)));
 }
 
-pub fn print_hosts(st: &state::RelayState) {
-    if st.hosts.is_empty() {
-        println!("No hosts paired yet. Run {} and type the code on the host.", cmd(if cfg!(windows) { "plugover code" } else { "sudo plugover code" }));
-        return;
+/// `plugover status` on a relay: whether it runs, which hosts may use it, and what it lends.
+/// Without its state, which only root may read on Linux, it leaves out what that holds.
+pub fn print_relay_status(st: Option<&state::RelayState>) {
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], st.and_then(|s| s.port).unwrap_or(crate::proto::DEFAULT_PORT)));
+    let running = std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_ok();
+    println!(
+        "{} {} {}",
+        paint(BOLD, state::hostname()),
+        paint(DIM, format!("· Plugover relay {} ·", crate::proto::VERSION)),
+        if running { paint(GOOD, "● running") } else { paint(BAD, "● not running") }
+    );
+    match st {
+        None => println!("\n{} {}", paint(DIM, "Paired hosts and the share list need"), cmd("sudo plugover status")),
+        Some(st) if st.hosts.is_empty() => println!("\nNo hosts paired yet. Run {} and type the code on the host.", cmd(if cfg!(windows) { "plugover code" } else { "sudo plugover code" })),
+        Some(st) => {
+            println!("\n{}", paint(DIM, "Paired hosts"));
+            let wn = widest(st.hosts.iter().map(|h| h.name.as_str()));
+            for h in &st.hosts {
+                println!("  {}  {}", cell(BOLD, &h.name, wn), paint(DIM, &h.id));
+            }
+        }
     }
-    println!("{}", paint(DIM, format!("Hosts paired with {}", state::hostname())));
-    let wn = widest(st.hosts.iter().map(|h| h.name.as_str()));
-    for h in &st.hosts {
-        println!("  {}  {}", cell(BOLD, &h.name, wn), paint(DIM, &h.id));
+    let views = local_views(&[]).unwrap_or_default();
+    let state = |v: &DeviceView| {
+        #[cfg(target_os = "linux")]
+        if crate::sysfs::export_status(crate::SYS.as_ref(), &v.busid) == Some(2) {
+            return (GOOD, "in use by a host");
+        }
+        match (&v.identity.blocked, st.map(|s| s.withheld(&v.id).is_none())) {
+            (Some(_), _) => (DIM, "never shared"),
+            (None, Some(false)) => (DIM, "not shared"),
+            (None, Some(true)) => (ACCENT, "shared"),
+            (None, None) => (DIM, ""),
+        }
+    };
+    println!("\n{}", paint(DIM, "Devices"));
+    if views.is_empty() {
+        println!("  No USB devices plugged in.");
+    }
+    let (wb, wt) = (widest(views.iter().map(|v| v.busid.as_str())), widest(views.iter().map(|v| v.identity.title.as_str())).min(40));
+    for v in &views {
+        let (style, what) = state(v);
+        let (busid, title) = (cell(DIM, &v.busid, wb), short(&v.identity.title));
+        if what.is_empty() {
+            println!("  {busid}  {}", paint(BOLD, title));
+        } else {
+            println!("  {busid}  {}  {}", cell(BOLD, &title, wt), paint(style, what));
+        }
+    }
+    if st.is_some_and(|s| s.share.is_some()) {
+        println!("\n{} {}", paint(DIM, "Share everything again with"), cmd("plugover share --all"));
     }
 }
 

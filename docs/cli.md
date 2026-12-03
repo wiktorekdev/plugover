@@ -8,7 +8,7 @@ the roles installed on that computer; the others still work.
 | Command | Does |
 |---|---|
 | `status` | Paired relays, their devices and battery levels |
-| `pair`, `forget`, `discover` | Pair with a relay, forget one, find them on the network |
+| `pair`, `unpair`, `discover` | Pair with a relay, remove one, find them on the network |
 | `attach`, `detach` | Connect a device now, or give it back |
 | `auto` | Connect a device by itself, during streams or always |
 | `label` | Fix a model's name or kind |
@@ -20,8 +20,9 @@ the roles installed on that computer; the others still work.
 
 | Command | Does |
 |---|---|
+| `status` | Whether the relay runs, paired hosts, and which devices it lends |
 | `code` | Show a pairing code |
-| `hosts`, `unpair` | List the paired hosts, or remove one |
+| `unpair` | Remove a paired host |
 | `share` | Choose which devices it lends |
 | `devices` | List the USB devices plugged in |
 | `bluetooth` | Pair Bluetooth controllers and keyboards |
