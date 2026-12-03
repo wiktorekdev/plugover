@@ -6,6 +6,7 @@ import type { History } from "./History";
 import type { Kind } from "./Kind";
 import type { Mode } from "./Mode";
 import type { NoForceFeedback } from "./NoForceFeedback";
+import type { PadFamily } from "./PadFamily";
 import type { Source } from "./Source";
 
 export type DeviceStatus = { state: DeviceState, 
@@ -46,6 +47,10 @@ route_error: string | null,
  * Its keyboard and mouse stay with this computer's desktop even then.
  */
 desktop: boolean, naming: DeviceNaming | null, 
+/**
+ * Whose labels its buttons carry, for a pad SDL knows.
+ */
+pad?: PadFamily | null, 
 /**
  * A wheel plugged in here whose force feedback no driver on this computer handles.
  */

@@ -121,6 +121,9 @@ pub struct DeviceStatus {
     pub desktop: bool,
     #[serde(default)]
     pub naming: Option<DeviceNaming>,
+    /// Whose labels its buttons carry, for a pad SDL knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pad: Option<crate::catalog::PadFamily>,
     /// A wheel plugged in here whose force feedback no driver on this computer handles.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub no_force_feedback: Option<NoForceFeedback>,

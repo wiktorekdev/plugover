@@ -10,6 +10,7 @@ from pathlib import Path
 sdl = Path(sys.argv[1])
 joystick = sdl / "src/joystick"
 kinds = {}  # (vid, pid) -> kind; the more specific kind wins
+families = {}  # (vid, pid) -> whose button labels a pad has
 RANK = {"wheel": 0, "joystick": 1, "gamepad": 2}
 
 def add(vid, pid, kind):
@@ -17,11 +18,24 @@ def add(vid, pid, kind):
     if key not in kinds or RANK[kind] < RANK[kinds[key]]:
         kinds[key] = kind
 
+def family_of(sdl_type):
+    """Whose labels are printed on the buttons: an XInputPS4Controller is a PS4-style pad."""
+    if "PS4" in sdl_type or "PS3" in sdl_type or "PS5" in sdl_type:
+        return "playstation"
+    if "Switch" in sdl_type:
+        return "nintendo"
+    if "XBox" in sdl_type:
+        return "xbox"
+    return None
+
 for line in (joystick / "controller_list.h").read_text().splitlines():
     m = re.match(r"\s*\{ MAKE_CONTROLLER_ID\( 0x(\w{4}), 0x(\w{4}) \), k_eControllerType_(\w+)", line)
     # Not real pads: a generic PCB SDL cannot tell apart, Steam's own virtual pad, touch controls.
     if m and m[3] not in ("UnknownNonSteamController", "MobileTouch"):
         add(m[1], m[2], "gamepad")
+        family = family_of(m[3])
+        if family:
+            families[(m[1].lower(), m[2].lower())] = family
 
 lists = {"wheel": "wheel", "flightstick": "joystick", "throttle": "joystick", "arcadestick": "gamepad"}
 source = (joystick / "SDL_joystick.c").read_text()
@@ -41,5 +55,6 @@ with out.open("w") as f:
     f.write("".join(f"# {l}".rstrip() + "\n" for l in license.splitlines()))
     f.write("#\n# controller_list.h is Copyright (C) Valve Corporation, under the same license.\n")
     for (vid, pid), kind in sorted(kinds.items()):
-        f.write(f"{vid}:{pid} {kind}\n")
+        family = families.get((vid, pid)) if kind == "gamepad" else None
+        f.write(f"{vid}:{pid} {kind}{' ' + family if family else ''}\n")
 print(f"{len(kinds)} devices -> {out}")

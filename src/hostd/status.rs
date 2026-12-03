@@ -60,6 +60,7 @@ impl Daemon {
                         history: tracks.get(&slot).map(|t| t.history.clone()).unwrap_or_default(),
                         naming: Some(api::DeviceNaming { model_title, model_name, model_kind, instance_name, serial }),
                         no_force_feedback,
+                        pad: crate::catalog::pad_family(&d.id),
                     }
                 };
                 // Chosen devices that are not plugged into the relay (or it is offline).

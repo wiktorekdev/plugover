@@ -8,6 +8,7 @@ import type { RelayStatus } from "./generated/RelayStatus";
 export type { Axis } from "./generated/Axis";
 export type { Battery } from "./generated/Battery";
 export type { InputNode } from "./generated/InputNode";
+export type { PadFamily } from "./generated/PadFamily";
 export type { Discovered } from "./generated/Discovered";
 export type { Found } from "./generated/Found";
 export type { Kind } from "./generated/Kind";

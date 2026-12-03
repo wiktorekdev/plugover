@@ -24,6 +24,7 @@ import {
 	type Missing,
 	type Mode,
 	type Nearby,
+	type PadFamily,
 	newer,
 	type Relay,
 	SOURCE_LABEL,
@@ -925,13 +926,13 @@ function DeviceRow({
 					</dd>
 				</dl>
 			)}
-			{open && here && d.kind !== "keyboard" && d.kind !== "mouse" && <InputTest relay={relay.id} busid={d.busid} title={d.title} />}
+			{open && here && d.kind !== "keyboard" && d.kind !== "mouse" && <InputTest relay={relay.id} busid={d.busid} title={d.title} family={d.pad ?? undefined} />}
 		</div>
 	);
 }
 
 /** Live readings of a device plugged in here, to see that it works before a game does. */
-function InputTest({ relay, busid, title }: { relay: string; busid: string; title: string }) {
+function InputTest({ relay, busid, title, family }: { relay: string; busid: string; title: string; family?: PadFamily }) {
 	const [on, setOn] = useState(false);
 	const [nodes, setNodes] = useState<InputNode[]>();
 	const [error, setError] = useState<string>();
@@ -976,16 +977,22 @@ function InputTest({ relay, busid, title }: { relay: string; busid: string; titl
 			{error && <p className="text-sm text-destructive">{error}</p>}
 			{nodes?.length === 0 && <p className="text-sm text-muted-foreground">It has no sticks, pedals or buttons to show.</p>}
 			{nodes?.map((n, i) => (
-				<InputNodeView key={`${i}-${n.name}`} node={n} />
+				<InputNodeView key={`${i}-${n.name}`} node={n} family={family} />
 			))}
 		</section>
 	);
 }
 
 const AXIS_NAME: Record<number, string> = { 0: "X", 1: "Y", 2: "Z", 3: "RX", 4: "RY", 5: "RZ", 6: "Throttle", 7: "Rudder", 8: "Wheel", 9: "Gas", 10: "Brake" };
-/** Linux names for a pad's buttons, by where they sit rather than what is printed on them. */
-const PAD_BUTTON: Record<number, string> = { 0x136: "LB", 0x137: "RB", 0x138: "LT", 0x139: "RT", 0x13a: "Select", 0x13b: "Start", 0x13c: "Home", 0x13d: "L3", 0x13e: "R3" };
 const [SOUTH, EAST, NORTH, WEST] = [0x130, 0x131, 0x133, 0x134];
+/** A pad's buttons by where they sit (Linux names them so), with what is printed on them for the
+ * pads SDL knows; the face buttons are up, right, down, left. */
+const PAD_BUTTON: Record<PadFamily | "other", { face?: [string, string, string, string]; rest: Record<number, string> }> = {
+	other: { rest: { 0x136: "LB", 0x137: "RB", 0x138: "LT", 0x139: "RT", 0x13a: "Select", 0x13b: "Start", 0x13c: "Home", 0x13d: "L3", 0x13e: "R3" } },
+	xbox: { face: ["Y", "B", "A", "X"], rest: { 0x136: "LB", 0x137: "RB", 0x138: "LT", 0x139: "RT", 0x13a: "View", 0x13b: "Menu", 0x13c: "Xbox", 0x13d: "LS", 0x13e: "RS" } },
+	playstation: { face: ["△", "○", "✕", "□"], rest: { 0x136: "L1", 0x137: "R1", 0x138: "L2", 0x139: "R2", 0x13a: "Share", 0x13b: "Options", 0x13c: "PS", 0x13d: "L3", 0x13e: "R3" } },
+	nintendo: { face: ["X", "A", "B", "Y"], rest: { 0x136: "L", 0x137: "R", 0x138: "ZL", 0x139: "ZR", 0x13a: "−", 0x13b: "+", 0x13c: "Home", 0x13d: "LS", 0x13e: "RS" } },
+};
 const [DPAD_UP, DPAD_DOWN, DPAD_LEFT, DPAD_RIGHT] = [0x220, 0x221, 0x222, 0x223];
 
 /** Where an axis is between its ends, 0 to 1. */
@@ -993,7 +1000,8 @@ const share = (a: Axis) => (a.max === a.min ? 0.5 : (a.value - a.min) / (a.max -
 
 /** A pad (it has the bottom face button and a stick) is drawn as one; anything else, a wheel or
  * pedals or a flight stick, as bars and numbered buttons, the way games number them. */
-function InputNodeView({ node: n }: { node: InputNode }) {
+function InputNodeView({ node: n, family }: { node: InputNode; family?: PadFamily }) {
+	const labels = PAD_BUTTON[family ?? "other"];
 	const axis = (code: number) => n.axes.find((a) => a.code === code);
 	const down = (code: number) => n.pressed.includes(code);
 	const pad = n.buttons.includes(SOUTH) && axis(0) !== undefined && axis(1) !== undefined;
@@ -1010,7 +1018,7 @@ function InputNodeView({ node: n }: { node: InputNode }) {
 				<div className="flex flex-wrap items-center gap-6">
 					<Stick x={axis(0)} y={axis(1)} pressed={down(0x13d)} label="Left stick" />
 					<Cross label="D-pad" lit={dpad} />
-					<Cross label="Face buttons" lit={{ up: down(NORTH), right: down(EAST), down: down(SOUTH), left: down(WEST) }} round />
+					<Cross label="Face buttons" lit={{ up: down(NORTH), right: down(EAST), down: down(SOUTH), left: down(WEST) }} names={labels.face} round />
 					{axis(3) && axis(4) && <Stick x={axis(3)} y={axis(4)} pressed={down(0x13e)} label="Right stick" />}
 					{[2, 5].map((c) => {
 						const a = axis(c);
@@ -1035,7 +1043,7 @@ function InputNodeView({ node: n }: { node: InputNode }) {
 								down(b) ? "border-primary bg-primary text-primary-foreground" : "border-border text-muted-foreground",
 							)}
 						>
-							{(pad && PAD_BUTTON[b]) || n.buttons.indexOf(b) + 1}
+							{(pad && labels.rest[b]) || n.buttons.indexOf(b) + 1}
 							<span className="sr-only">{down(b) ? " pressed" : ""}</span>
 						</span>
 					))}
@@ -1055,13 +1063,20 @@ function Stick({ x, y, pressed, label }: { x?: Axis; y?: Axis; pressed: boolean;
 	);
 }
 
-function Cross({ label, lit, round }: { label: string; lit: Record<"up" | "down" | "left" | "right", boolean>; round?: boolean }) {
+function Cross({ label, lit, round, names }: { label: string; lit: Record<"up" | "down" | "left" | "right", boolean>; round?: boolean; names?: [string, string, string, string] }) {
 	const spots = { up: [24, 4], right: [44, 24], down: [24, 44], left: [4, 24] } as const;
+	const order = ["up", "right", "down", "left"] as const;
 	return (
 		<svg viewBox="0 0 64 64" className="size-16" role="img" aria-label={`${label}: ${Object.keys(lit).filter((k) => lit[k as keyof typeof lit]).join(", ") || "none"}`}>
 			{(Object.keys(spots) as (keyof typeof spots)[]).map((k) => (
 				<rect key={k} x={spots[k][0]} y={spots[k][1]} width="16" height="16" rx={round ? 8 : 3} className={lit[k] ? "fill-primary" : "fill-muted stroke-border"} />
 			))}
+			{names &&
+				order.map((k, i) => (
+					<text key={k} x={spots[k][0] + 8} y={spots[k][1] + 8} textAnchor="middle" dominantBaseline="central" fontSize="9" className={lit[k] ? "fill-primary-foreground" : "fill-muted-foreground"} aria-hidden>
+						{names[i]}
+					</text>
+				))}
 		</svg>
 	);
 }
