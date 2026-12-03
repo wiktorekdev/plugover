@@ -124,6 +124,9 @@ fn punktfunk() -> String {
 }
 
 type Slot = (String, String); // (relay id, busid)
+/// A device `reconcile` plugs in: its relay, busid, id, serial number, kind, and whether it stays
+/// outside streams.
+type Plug = (PairedRelay, String, String, Option<String>, catalog::Kind, bool);
 
 fn naming_serial(device: &proto::DeviceInfo, devices: &[proto::DeviceInfo]) -> Option<String> {
     let serial = crate::sysfs::real_serial(device.serial.as_deref()?)?;
@@ -585,7 +588,7 @@ impl Daemon {
         if !unwanted.is_empty() {
             self.unplug(|slot| unwanted.contains(slot));
         }
-        let todo: Vec<(PairedRelay, String, String, Option<String>, catalog::Kind, bool)> = {
+        let todo: Vec<Plug> = {
             let (cfg, live) = (self.cfg.lock().unwrap(), self.live.lock().unwrap());
             let (attached, held, failed) = (self.attached.lock().unwrap(), self.held.lock().unwrap(), self.failed.lock().unwrap());
             let tracks = self.tracks.lock().unwrap();
@@ -612,34 +615,54 @@ impl Daemon {
                 })
                 .collect()
         };
-        for (relay, busid, id, serial, kind, always) in todo {
-            let slot = (relay.id.clone(), busid);
-            match self.encryption(&relay).and_then(|encrypt| vhci::attach(&self.sys, &relay, &slot.1, encrypt, vhci::vendor(&id))) {
-                Ok(a) => {
-                    eprintln!("plugged in {} from {} (port {})", slot.1, relay.name, a.port);
-                    self.plugged(&slot, &id, serial, Some(kind), always);
-                    self.manual.lock().unwrap().remove(&slot);
-                    self.failed.lock().unwrap().remove(&slot);
-                    self.attached.lock().unwrap().insert(slot, a);
-                }
-                Err(e) => {
-                    let why = format!("{e:#}");
-                    let mut failed = self.failed.lock().unwrap();
-                    // Said once, not on every retry.
-                    if failed.get(&slot).is_none_or(|(old, _)| *old != why) {
-                        eprintln!("could not plug in {} from {}: {why}", slot.1, relay.name);
-                    }
-                    let mut tracks = self.tracks.lock().unwrap();
-                    let h = &mut tracks.entry(slot.clone()).or_default().history;
-                    (h.last_error, h.last_error_at) = (Some(why.clone()), Some(state::now()));
-                    failed.insert(slot, (why, Instant::now()));
-                }
+        // Each relay's devices in turn, relays side by side: one that answers slowly (a weak
+        // Wi-Fi link, say) does not hold up the devices of another.
+        let mut by_relay: Vec<Vec<Plug>> = Vec::new();
+        for p in todo {
+            match by_relay.iter_mut().find(|g| g[0].0.id == p.0.id) {
+                Some(g) => g.push(p),
+                None => by_relay.push(vec![p]),
             }
+        }
+        match by_relay.len() {
+            0 => {}
+            1 => by_relay.remove(0).into_iter().for_each(|p| self.plug_in(p)),
+            _ => thread::scope(|scope| {
+                for group in by_relay {
+                    scope.spawn(move || group.into_iter().for_each(|p| self.plug_in(p)));
+                }
+            }),
         }
         #[cfg(target_os = "linux")]
         {
             self.route();
             self.remember();
+        }
+    }
+
+    /// Plugs one device in for `reconcile`, and notes how that went.
+    fn plug_in(&self, (relay, busid, id, serial, kind, always): Plug) {
+        let slot = (relay.id.clone(), busid);
+        match self.encryption(&relay).and_then(|encrypt| vhci::attach(&self.sys, &relay, &slot.1, encrypt, vhci::vendor(&id))) {
+            Ok(a) => {
+                eprintln!("plugged in {} from {} (port {})", slot.1, relay.name, a.port);
+                self.plugged(&slot, &id, serial, Some(kind), always);
+                self.manual.lock().unwrap().remove(&slot);
+                self.failed.lock().unwrap().remove(&slot);
+                self.attached.lock().unwrap().insert(slot, a);
+            }
+            Err(e) => {
+                let why = format!("{e:#}");
+                let mut failed = self.failed.lock().unwrap();
+                // Said once, not on every retry.
+                if failed.get(&slot).is_none_or(|(old, _)| *old != why) {
+                    eprintln!("could not plug in {} from {}: {why}", slot.1, relay.name);
+                }
+                let mut tracks = self.tracks.lock().unwrap();
+                let h = &mut tracks.entry(slot.clone()).or_default().history;
+                (h.last_error, h.last_error_at) = (Some(why.clone()), Some(state::now()));
+                failed.insert(slot, (why, Instant::now()));
+            }
         }
     }
 
@@ -1662,6 +1685,31 @@ mod tests {
         let again = Daemon::open(root.join("sys"), root.join("host.toml")).unwrap();
         assert_eq!(again.cfg.lock().unwrap().sources.as_deref(), Some(&["punktfunk".to_string()][..]));
         assert!(again.watching());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_slow_relay_does_not_hold_up_another() {
+        let root = std::env::temp_dir().join(format!("plugover-hostd-slow-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let d = Daemon::open(root.join("sys"), root.join("host.toml")).unwrap();
+        // Two relays that take connections and never answer: each attach waits out the handshake.
+        let mut held = Vec::new();
+        for id in ["a", "b"] {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = l.local_addr().unwrap().to_string();
+            held.push(l);
+            let relay = PairedRelay { id: id.into(), name: id.into(), address, host_id: "00".repeat(8), key: "00".repeat(32), encrypts: true, unencrypted: false, bound: true };
+            d.cfg.lock().unwrap().relay.push(relay);
+            d.cfg.lock().unwrap().auto.push(AutoRule { relay: id.into(), ..rule("046d:c24f", state::Mode::Always) });
+            let snap = Snapshot { relay_id: id.into(), relay: id.into(), devices: vec![device("1-1", "046d:c24f")], version: proto::VERSION.into(), encrypted: true, bound: true };
+            d.live.lock().unwrap().insert(id.into(), snap);
+        }
+        let started = Instant::now();
+        d.reconcile();
+        assert_eq!(d.failed.lock().unwrap().len(), 2, "both were tried");
+        assert!(started.elapsed() < crate::net::HANDSHAKE_TIMEOUT * 2 - Duration::from_secs(1), "side by side: {:?}", started.elapsed());
+        drop(held);
         let _ = fs::remove_dir_all(root);
     }
 
