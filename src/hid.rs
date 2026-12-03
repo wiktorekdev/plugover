@@ -492,7 +492,7 @@ mod tests {
         let found = list(&root);
         assert_eq!(found.len(), 1, "the USB device is not listed here");
         let d = &found[0];
-        assert_eq!((d.busid.as_str(), d.hidraw.to_str().unwrap()), ("bt-8c41f2974f28", "/dev/hidraw3"));
+        assert_eq!((d.busid.as_str(), d.hidraw.as_path()), ("bt-8c41f2974f28", Path::new("/dev").join("hidraw3").as_path()));
         assert_eq!((d.info.vid, d.info.pid, d.info.bus, d.info.uniq.as_str()), (0x054c, 0x0ce6, BUS_BLUETOOTH, "8c:41:f2:97:4f:28"));
         assert_eq!(d.descriptor(), [0x05, 0x01]);
         let _ = fs::remove_dir_all(root);

@@ -177,7 +177,10 @@ mod tests {
     fn the_hook_joins_other_prep_commands_and_leaves_with_nothing_else() {
         let bin = Path::new("/home/me/.local/bin/plugover");
         let e = || Some(entry(&host(), bin, 47989));
-        let mine = r#"{"do":"/home/me/.local/bin/plugover session start --hook --source sunshine --port 47989","elevated":false,"undo":"/home/me/.local/bin/plugover session stop --hook --source sunshine"}"#;
+        let mine = format!(
+            r#"{{"do":"/home/me/.local/bin/plugover session start --hook --source sunshine --port 47989","elevated":{},"undo":"/home/me/.local/bin/plugover session stop --hook --source sunshine"}}"#,
+            cfg!(windows)
+        );
 
         // No prep commands yet: one line is added, and removing it leaves an empty list.
         let conf = "sunshine_name = rig\n# a comment = here\n";

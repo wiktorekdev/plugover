@@ -32,6 +32,20 @@ jobs:
       # Releases are musl builds, where some libc types differ from glibc (ioctl takes an int).
       - run: cargo clippy --all-targets --target x86_64-unknown-linux-musl -- -D warnings
 
+  # The Windows-only code and tests (named pipe, usbipd, setup) run here; clippy above only checks
+  # that they compile.
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo test
+
   plugin:
     runs-on: ubuntu-latest
     defaults:
