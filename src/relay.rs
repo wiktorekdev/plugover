@@ -159,11 +159,17 @@ impl Relay {
             r => r?,
         }
         match &magic {
-            proto::DATA => self.lend(s, false),
-            proto::DATA_ENCRYPTED => self.lend(s, true),
-            proto::CONTROL => self.control(s, false, false),
-            proto::CONTROL_ENCRYPTED => self.control(s, true, false),
-            proto::CONTROL_HID => self.control(s, true, true),
+            // The challenge does not cover which channel the host asked for, so someone in the
+            // middle could turn an encrypted request into one of these and keep the connection.
+            // Every host since 0.6 encrypts.
+            proto::DATA | proto::CONTROL => {
+                let mut id = [0u8; 8];
+                s.read_exact(&mut id)?;
+                bail!("host {} asked for an unencrypted connection, which this relay refuses; update Plugover on it", hex::encode(id))
+            }
+            proto::DATA_ENCRYPTED => self.lend(s),
+            proto::CONTROL_ENCRYPTED => self.control(s, false),
+            proto::CONTROL_HID => self.control(s, true),
             proto::HID => self.lend_hid(s),
             proto::PAIR => self.pair(s),
             proto::REQUEST => self.request(s),
@@ -185,18 +191,18 @@ impl Relay {
         Ok((host, nonce))
     }
 
-    fn lend(&self, mut s: TcpStream, encrypted: bool) -> Result<()> {
+    fn lend(&self, mut s: TcpStream) -> Result<()> {
         let (host, nonce) = self.challenge(&mut s)?;
         let mut tag = [0u8; auth::TAG_LEN];
         s.read_exact(&mut tag)?;
         let busid = usbip::read_import_request(&mut s)?;
-        let dev = if auth::verify(&state::decode_key(&host.key)?, &nonce, &busid, &tag) {
+        let key = state::decode_key(&host.key)?;
+        let dev = if auth::verify(&key, &nonce, &busid, &tag) {
             self.reserve(&busid, &host, &s)
         } else {
             Err(anyhow!("{} failed the challenge", host.name))
         };
-        let key = state::decode_key(&host.key)?;
-        let crypt = encrypted.then_some((&key, &nonce));
+        let crypt = Some((&key, &nonce));
         let dev = match dev {
             Ok(d) => d,
             Err(e) => {
@@ -212,8 +218,8 @@ impl Relay {
             let (mut relayed, mut kernel) = (None, false);
             let handed = sysfs::export_bind(&self.sys, &busid).and_then(|()| {
                 net::tune(&s)?;
-                kernel = encrypted && net::encrypt(&s, &key, &nonce, true)?;
-                if encrypted && !kernel {
+                kernel = net::encrypt(&s, &key, &nonce, true)?;
+                if !kernel {
                     relayed = Some(net::hand_over(|fd| sysfs::export_socket(&self.sys, &busid, fd))?);
                     return Ok(());
                 }
@@ -250,7 +256,7 @@ impl Relay {
         #[cfg(windows)]
         {
             eprintln!("lent {busid} to {}", host.name);
-            let crypt = encrypted.then(|| -> Result<_> { Ok(tls::wrap(s.try_clone()?, s.try_clone()?, &key, &nonce, true)) }).transpose()?;
+            let crypt = tls::wrap(s.try_clone()?, s.try_clone()?, &key, &nonce, true);
             let result = crate::usbipd::lend(s, &dev, crypt);
             self.lent.lock().unwrap().remove(&busid);
             eprintln!("{busid} is back from {}", host.name);
@@ -424,23 +430,15 @@ impl Relay {
     }
 
     /// `bluetooth`: the host can take Bluetooth devices, so its snapshots list them.
-    fn control(&self, mut s: TcpStream, encrypted: bool, bluetooth: bool) -> Result<()> {
+    fn control(&self, mut s: TcpStream, bluetooth: bool) -> Result<()> {
         let (host, nonce) = self.challenge(&mut s)?;
         let mut tag = [0u8; auth::TAG_LEN];
         s.read_exact(&mut tag)?;
         let key = state::decode_key(&host.key)?;
         ensure!(auth::verify(&key, &nonce, proto::CONTROL_CONTEXT, &tag), "{} failed the challenge", host.name);
-        if !encrypted {
-            eprintln!("{} connects without encryption; update Plugover on it", host.name);
-        }
         net::tune(&s)?;
         s.set_write_timeout(Some(HEARTBEAT))?;
-        let (r, w): (Box<dyn Read + Send>, Box<dyn Write + Send>) = if encrypted {
-            let (r, w) = tls::wrap(s.try_clone()?, s.try_clone()?, &key, &nonce, true);
-            (Box::new(r), Box::new(w))
-        } else {
-            (Box::new(s.try_clone()?), Box::new(s.try_clone()?))
-        };
+        let (r, w) = tls::wrap(s.try_clone()?, s.try_clone()?, &key, &nonce, true);
         // Pings come in on the same connection; answering them shares the writer.
         let w = Arc::new(Mutex::new(w));
         let (mut r, pong) = (BufReader::new(r), w.clone());
@@ -768,7 +766,7 @@ mod tests {
         assert_eq!((snap.relay_id.as_str(), snap.devices.len()), ("r1", 1));
 
         // A relay before 0.6 gets a plain control channel, unless it encrypted before.
-        let old = old_relay(paired.address.clone());
+        let old = old_relay(&key);
         let real = std::mem::replace(&mut paired.address, old);
         let err = host::watch(&paired, |_| false, |_| {}).unwrap_err();
         assert!(format!("{err:#}").contains("stopped encrypting"), "{err:#}");
@@ -792,11 +790,20 @@ mod tests {
         // must not outlive the attempt.
         #[cfg(target_os = "linux")]
         {
-            for encrypt in [true, false] {
-                let Err(err) = crate::vhci::attach(&root.join("sys"), &paired, "1-2", encrypt) else { panic!("attached without usbip-host") };
-                assert!(format!("{err:#}").contains("refused"), "the refusal arrives, encrypted or not: {err:#}");
-                assert!(relay.lent.lock().unwrap().is_empty(), "a failed lend leaves nothing claimed");
+            let Err(err) = crate::vhci::attach(&root.join("sys"), &paired, "1-2", true) else { panic!("attached without usbip-host") };
+            assert!(format!("{err:#}").contains("refused"), "the refusal arrives encrypted: {err:#}");
+            assert!(relay.lent.lock().unwrap().is_empty(), "a failed lend leaves nothing claimed");
+            // Someone in the middle could turn an encrypted request into a plain one: the challenge
+            // does not cover the channel. The relay answers neither with a nonce nor a device.
+            for magic in [proto::DATA, proto::CONTROL] {
+                let mut s = TcpStream::connect(&paired.address).unwrap();
+                s.write_all(magic).unwrap();
+                s.write_all(&[1u8; 8]).unwrap();
+                s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+                assert_eq!(s.read(&mut [0u8; 32]).unwrap(), 0, "{} is refused", String::from_utf8_lossy(magic));
             }
+            let Err(_) = crate::vhci::attach(&root.join("sys"), &paired, "1-2", false) else { panic!("lent without encryption") };
+            assert!(relay.lent.lock().unwrap().is_empty());
         }
 
         // The share list applies to a running relay right away.
@@ -821,7 +828,6 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
-    /// A relay before 0.6: hangs up on the encrypted channels and passes the rest to `real`.
     #[test]
     fn a_host_takes_a_device_over_and_the_relay_keeps_it_for_it() {
         let root = std::env::temp_dir().join(format!("plugover-relay-take-{}", std::process::id()));
@@ -892,22 +898,25 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
 
-    fn old_relay(real: String) -> String {
+    /// A relay before 0.6: hangs up on the encrypted channels and answers the plain control
+    /// channel with one empty snapshot.
+    fn old_relay(key: &str) -> String {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = l.local_addr().unwrap().to_string();
+        let key = state::decode_key(key).unwrap();
         thread::spawn(move || {
             for mut c in l.incoming().flatten() {
-                let real = real.clone();
-                thread::spawn(move || {
-                    let mut magic = [0u8; 4];
-                    // Relays before 0.6 know only the first version of each channel.
-                    if c.read_exact(&mut magic).is_err() || magic[3] != b'1' {
-                        return;
-                    }
-                    let mut up = TcpStream::connect(&real).unwrap();
-                    up.write_all(&magic).unwrap();
-                    let _ = net::pump(c, up.try_clone().unwrap(), up.try_clone().unwrap(), up);
-                });
+                let mut hello = [0u8; 12];
+                if c.read_exact(&mut hello).is_err() || &hello[..4] != proto::CONTROL {
+                    continue;
+                }
+                let nonce = [5u8; 32];
+                let mut tag = [0u8; 32];
+                c.write_all(&nonce).unwrap();
+                c.read_exact(&mut tag).unwrap();
+                assert!(auth::verify(&key, &nonce, proto::CONTROL_CONTEXT, &tag));
+                let snap = Snapshot { relay_id: "r1".into(), relay: "old".into(), devices: Vec::new(), version: String::new(), encrypted: false };
+                proto::send(&mut c, &snap).unwrap();
             }
         });
         address

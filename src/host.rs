@@ -53,8 +53,8 @@ pub fn pair(address: &str, our_name: &str, code: &str) -> Result<PairedRelay> {
     s.write_all(proto::PAIR)?;
     proto::send(&mut s, &PairHello { name: our_name.into(), host_id: hex::encode(host_id), pake: hex::encode(msg) })?;
     let mut r = BufReader::new(s.try_clone()?);
-    let (relay_id, relay, relay_msg, version) = match proto::recv(&mut r)? {
-        PairReply::Pake { relay_id, relay, pake, version } => (relay_id, relay, pake, version),
+    let (relay_id, relay, relay_msg) = match proto::recv(&mut r)? {
+        PairReply::Pake { relay_id, relay, pake, .. } => (relay_id, relay, pake),
         PairReply::Refused { reason } => bail!("the relay refused: {reason}"),
         PairReply::Paired { .. } => bail!("unexpected pairing message"),
     };
@@ -73,7 +73,9 @@ pub fn pair(address: &str, our_name: &str, code: &str) -> Result<PairedRelay> {
                 address: s.peer_addr()?.to_string(),
                 host_id: hex::encode(host_id),
                 key: hex::encode(key),
-                encrypts: !version.is_empty(),
+                // Not from the version the relay sent: nothing proves that came from it. A relay too
+                // old to encrypt cannot be paired anew.
+                encrypts: true,
                 unencrypted: false,
             })
         }

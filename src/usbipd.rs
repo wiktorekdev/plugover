@@ -142,9 +142,9 @@ mod imp {
         parse(&run(&["state"])?)
     }
 
-    /// Serves one import that already passed Plugover's challenge, until either side hangs up;
-    /// through `crypt` when the host encrypts.
-    pub fn lend(host: TcpStream, dev: &Device, crypt: Option<(tls::Reader<TcpStream>, tls::Writer<TcpStream>)>) -> Result<()> {
+    /// Serves one import that already passed Plugover's challenge, until either side hangs up,
+    /// encrypting towards the host through `crypt`.
+    pub fn lend(host: TcpStream, dev: &Device, crypt: (tls::Reader<TcpStream>, tls::Writer<TcpStream>)) -> Result<()> {
         let busid = dev.dev.busid.as_str();
         if !dev.bound {
             run(&["bind", "--busid", busid])?;
@@ -154,10 +154,8 @@ mod imp {
             io::Write::write_all(&mut up, &usbip::import_request(busid))?;
             net::tune(&up)?;
             net::tune(&host)?;
-            match crypt {
-                Some((r, w)) => net::pump(up, host, r, w)?,
-                None => net::pump(up, host.try_clone()?, host.try_clone()?, host)?,
-            }
+            let (r, w) = crypt;
+            net::pump(up, host, r, w)?;
             Ok(())
         })();
         if !dev.bound {
