@@ -16,6 +16,9 @@ pub struct RelayState {
     pub share: Option<Vec<String>>,
     #[serde(default)]
     pub hosts: Vec<PairedHost>,
+    /// The port the relay service listens on, when not `proto::DEFAULT_PORT`; for `doctor`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
 }
 
 impl RelayState {

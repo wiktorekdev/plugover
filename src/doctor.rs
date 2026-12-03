@@ -59,13 +59,15 @@ pub fn checks(endpoint: &Path, host_config: &Path, relay_state: &Path) -> bool {
 
 fn check_relay(state_path: &Path) -> bool {
     let mut healthy = true;
-    let local = SocketAddr::from((Ipv4Addr::LOCALHOST, proto::DEFAULT_PORT));
+    // Without sudo the state cannot be read; the service runs on the default port anyway.
+    let port = state::load::<RelayState>(state_path).ok().and_then(|s| s.port).unwrap_or(proto::DEFAULT_PORT);
+    let local = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     if TcpStream::connect_timeout(&local, Duration::from_secs(1)).is_ok() {
-        ok("Relay service", format!("listening on port {}", proto::DEFAULT_PORT));
+        ok("Relay service", format!("listening on port {port}"));
     } else {
         healthy = false;
         let hint = if cfg!(windows) { "Get-ScheduledTask 'Plugover relay' (or run the installer again)" } else { "systemctl status plugover-relay" };
-        fail("Relay service", "not listening on port 7275", Some(hint));
+        fail("Relay service", format!("not listening on port {port}"), Some(hint));
     }
 
     #[cfg(windows)]
@@ -217,7 +219,8 @@ fn check_paired(r: &RelayStatus, ours: Option<&str>) -> bool {
         let hint = if why.contains("pair again") {
             format!("{} on the relay, then {} here", cmd(&sudo("plugover code")), cmd("plugover pair"))
         } else {
-            format!("check that it runs ({} on it) and that TCP 7275 is open to this machine", cmd("plugover doctor"))
+            let port = r.address.rsplit(':').next().unwrap_or("7275");
+            format!("check that it runs ({} on it) and that TCP {port} is open to this machine", cmd("plugover doctor"))
         };
         fail(&name, format!("offline at {}: {why}", r.address), Some(&hint));
         return false;

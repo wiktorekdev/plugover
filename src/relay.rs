@@ -164,6 +164,13 @@ impl Relay {
 
     pub fn serve(self: Arc<Self>, port: u16) -> Result<()> {
         let listener = TcpListener::bind(("0.0.0.0", port)).with_context(|| format!("listening on port {port}"))?;
+        let port_now = (port != proto::DEFAULT_PORT).then_some(port);
+        if self.state()?.port != port_now {
+            state::update(&self.state_path, |st: &mut RelayState| {
+                st.port = port_now;
+                Ok(())
+            })?;
+        }
         let _mdns = discovery::advertise(&self.name, &self.id, port)
             .map_err(|e| eprintln!("not announcing over mDNS: {e:#}"))
             .ok();
@@ -860,6 +867,7 @@ mod tests {
         let st = RelayState {
             id: "r1".into(),
             share: None,
+            port: None,
             hosts: vec![PairedHost { id: hex::encode([1u8; 8]), name: "desktop".into(), key: key.clone(), bound: false }],
         };
         state::save(&root.join("relay.toml"), &st).unwrap();
@@ -968,7 +976,7 @@ mod tests {
         }
         let host = |n: u8, name: &str| PairedHost { id: hex::encode([n; 8]), name: name.into(), key: hex::encode([n; 32]), bound: false };
         let (desktop, laptop) = (host(1, "desktop"), host(2, "laptop"));
-        let st = RelayState { id: "r1".into(), share: None, hosts: vec![desktop.clone(), laptop.clone()] };
+        let st = RelayState { id: "r1".into(), share: None, port: None, hosts: vec![desktop.clone(), laptop.clone()] };
         state::save(&root.join("relay.toml"), &st).unwrap();
         let relay = Arc::new(Relay::open(root.join("sys"), root.join("relay.toml")).unwrap());
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
