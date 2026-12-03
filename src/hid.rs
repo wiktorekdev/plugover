@@ -344,9 +344,9 @@ mod linux {
     pub fn attach(relay: &PairedRelay, busid: &str) -> Result<Link> {
         let (id, key) = host::credentials(relay)?;
         let mut s = host::connect(&relay.address)?;
-        let nonce = match proto::challenge(&mut s, proto::HID, &id) {
+        let nonce = match proto::challenge(&mut s, proto::HID, &id, relay.bound) {
             Ok(n) => n,
-            Err(e) if matches!(e.kind(), io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted) => {
+            Err(e) if proto::hung_up(&e) => {
                 bail!("{} runs a Plugover older than 0.7, which cannot lend Bluetooth devices; update it", relay.name)
             }
             Err(e) => return Err(e.into()),

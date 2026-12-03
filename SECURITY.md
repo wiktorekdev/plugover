@@ -18,8 +18,10 @@ Only the latest release gets fixes.
 - **On Windows**, setup blocks usbipd-win's own port (TCP 3240), which has no authentication, so
   Plugover's pairing is the only way in.
 - **The device list and USB traffic are encrypted** with AES-128-GCM in TLS 1.3 records. There is
-  no TLS handshake: both sides derive the keys from the pairing key and a fresh nonce for every
-  connection. A record that was tampered with ends the connection. On Linux the kernel encrypts USB
+  no TLS handshake: both sides derive the keys from the pairing key, a fresh nonce from each side and
+  the kind of connection, so every connection gets its own keys and none can be replayed or passed
+  off as another. Once both sides have used this, neither accepts the older handshake (relay nonce
+  only, before 0.10) from the other again. A record that was tampered with ends the connection. On Linux the kernel encrypts USB
   traffic (kTLS) when its `tls` module is there, and Plugover does otherwise.
 - **Relays before 0.6 cannot encrypt.** A host connects their devices only after you allow it for
   that relay. Once a relay has encrypted, the host never accepts it unencrypted again. Relays refuse

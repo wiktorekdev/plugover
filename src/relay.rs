@@ -159,51 +159,79 @@ impl Relay {
             Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(()),
             r => r?,
         }
+        // With `proto::BOUND` the channel's own magic follows.
+        let bound = if &magic == proto::BOUND {
+            s.read_exact(&mut magic)?;
+            Some(magic)
+        } else {
+            None
+        };
+        let bound = bound.as_ref();
         match &magic {
-            // The challenge does not cover which channel the host asked for, so someone in the
-            // middle could turn an encrypted request into one of these and keep the connection.
-            // Every host since 0.6 encrypts.
+            // The challenge does not cover which channel the host asked for (before
+            // `proto::BOUND`), so someone in the middle could turn an encrypted request into one of
+            // these and keep the connection. Every host since 0.6 encrypts.
             proto::DATA | proto::CONTROL => {
                 let mut id = [0u8; 8];
                 s.read_exact(&mut id)?;
                 bail!("host {} asked for an unencrypted connection, which this relay refuses; update Plugover on it", hex::encode(id))
             }
-            proto::DATA_ENCRYPTED => self.lend(s),
-            proto::CONTROL_ENCRYPTED => self.control(s, false),
-            proto::CONTROL_HID => self.control(s, true),
-            proto::HID => self.lend_hid(s),
-            proto::PAIR => self.pair(s),
-            proto::REQUEST => self.request(s),
+            proto::DATA_ENCRYPTED => self.lend(s, bound),
+            proto::CONTROL_ENCRYPTED => self.control(s, false, bound),
+            proto::CONTROL_HID => self.control(s, true, bound),
+            proto::HID => self.lend_hid(s, bound),
+            proto::REQUEST => self.request(s, bound),
+            proto::PAIR if bound.is_none() => self.pair(s),
             _ => bail!("not a Plugover host"),
         }
     }
 
-    /// Reads the host id and sends the nonce. Returns the host and the nonce to verify against.
-    fn challenge(&self, s: &mut TcpStream) -> Result<(PairedHost, [u8; 32])> {
+    /// Reads the host id (and with `bound`, the host's nonce) and sends the relay's nonce. Returns
+    /// the host and what its keys and tags derive from.
+    fn challenge(&self, s: &mut TcpStream, bound: Option<&[u8; 4]>) -> Result<(PairedHost, Vec<u8>)> {
         let mut id = [0u8; 8];
         s.read_exact(&mut id)?;
+        let mut theirs = [0u8; 32];
+        if bound.is_some() {
+            s.read_exact(&mut theirs)?;
+        }
         let id = hex::encode(id);
         let Some(host) = self.state()?.hosts.into_iter().find(|h| h.id == id) else {
             let _ = s.write_all(proto::UNPAIRED);
             bail!("unknown host {id}; pair it first");
         };
+        match bound {
+            // Someone in the middle may be hiding the newer handshake from us.
+            None if host.bound => bail!("{} used the older handshake after the newer one; someone on the network may be interfering", host.name),
+            Some(_) if !host.bound => {
+                let marked = state::update(&self.state_path, |st: &mut RelayState| {
+                    st.hosts.iter_mut().filter(|h| h.id == id).for_each(|h| h.bound = true);
+                    Ok(())
+                });
+                if let Err(e) = marked {
+                    eprintln!("could not note that {} uses the newer handshake: {e:#}", host.name);
+                }
+            }
+            _ => {}
+        }
         let nonce: [u8; 32] = auth::random();
         s.write_all(&nonce)?;
-        Ok((host, nonce))
+        Ok((host, bound.map_or_else(|| nonce.to_vec(), |magic| proto::bound(&nonce, &theirs, magic))))
     }
 
-    fn lend(&self, mut s: TcpStream) -> Result<()> {
-        let (host, nonce) = self.challenge(&mut s)?;
+    fn lend(&self, mut s: TcpStream, bound: Option<&[u8; 4]>) -> Result<()> {
+        let (host, nonce) = self.challenge(&mut s, bound)?;
         let mut tag = [0u8; auth::TAG_LEN];
         s.read_exact(&mut tag)?;
         let busid = usbip::read_import_request(&mut s)?;
+        ensure!(proto::valid_busid(&busid), "{} asked for {busid:?}, which is not a busid", host.name);
         let key = state::decode_key(&host.key)?;
         let dev = if auth::verify(&key, &nonce, &busid, &tag) {
             self.reserve(&busid, &host, &s)
         } else {
             Err(anyhow!("{} failed the challenge", host.name))
         };
-        let crypt = Some((&key, &nonce));
+        let crypt = Some((&key, &nonce[..]));
         let dev = match dev {
             Ok(d) => d,
             Err(e) => {
@@ -345,8 +373,8 @@ impl Relay {
     }
 
     /// Lends a Bluetooth device as HID, until the host lets go or the device disconnects.
-    fn lend_hid(&self, mut s: TcpStream) -> Result<()> {
-        let (host, nonce) = self.challenge(&mut s)?;
+    fn lend_hid(&self, mut s: TcpStream, bound: Option<&[u8; 4]>) -> Result<()> {
+        let (host, nonce) = self.challenge(&mut s, bound)?;
         let mut tag = [0u8; auth::TAG_LEN];
         s.read_exact(&mut tag)?;
         let key = state::decode_key(&host.key)?;
@@ -354,6 +382,7 @@ impl Relay {
         let mut r = BufReader::new(r);
         let asked: serde_json::Value = proto::recv(&mut r)?;
         let busid = asked["busid"].as_str().unwrap_or_default().to_string();
+        ensure!(crate::hid::is_bluetooth(&busid) && proto::valid_busid(&busid), "{} asked for {busid:?}, which is not a Bluetooth busid", host.name);
         ensure!(auth::verify(&key, &nonce, &busid, &tag), "{} failed the challenge", host.name);
         let dev = (|| {
             let dev = crate::hid::list(&self.sys).into_iter().find(|d| d.busid == busid).with_context(|| format!("no Bluetooth device {busid} is connected"))?;
@@ -388,8 +417,8 @@ impl Relay {
     }
 
     /// One request from a paired host, on its own encrypted connection.
-    fn request(&self, mut s: TcpStream) -> Result<()> {
-        let (host, nonce) = self.challenge(&mut s)?;
+    fn request(&self, mut s: TcpStream, bound: Option<&[u8; 4]>) -> Result<()> {
+        let (host, nonce) = self.challenge(&mut s, bound)?;
         let mut tag = [0u8; auth::TAG_LEN];
         s.read_exact(&mut tag)?;
         let key = state::decode_key(&host.key)?;
@@ -431,8 +460,8 @@ impl Relay {
     }
 
     /// `bluetooth`: the host can take Bluetooth devices, so its snapshots list them.
-    fn control(&self, mut s: TcpStream, bluetooth: bool) -> Result<()> {
-        let (host, nonce) = self.challenge(&mut s)?;
+    fn control(&self, mut s: TcpStream, bluetooth: bool, bound: Option<&[u8; 4]>) -> Result<()> {
+        let (host, nonce) = self.challenge(&mut s, bound)?;
         let mut tag = [0u8; auth::TAG_LEN];
         s.read_exact(&mut tag)?;
         let key = state::decode_key(&host.key)?;
@@ -530,7 +559,7 @@ impl Relay {
                 });
             }
         }
-        Ok(Snapshot { relay_id: self.id.clone(), relay: self.name.clone(), devices, version: proto::VERSION.into(), encrypted: false })
+        Ok(Snapshot { relay_id: self.id.clone(), relay: self.name.clone(), devices, version: proto::VERSION.into(), encrypted: false, bound: false })
     }
 
     fn pair(&self, s: TcpStream) -> Result<()> {
@@ -574,7 +603,7 @@ impl Relay {
             return Err(refuse(&mut w, reason));
         }
 
-        let host = PairedHost { id: hex::encode(host_id), name: hello.name.clone(), key: hex::encode(key) };
+        let host = PairedHost { id: hex::encode(host_id), name: hello.name.clone(), key: hex::encode(key), bound: false };
         state::update(&self.state_path, |st: &mut RelayState| {
             st.hosts.retain(|h| h.id != host.id);
             st.hosts.push(host);
@@ -646,7 +675,7 @@ impl Relay {
 
 /// Tells the host its import failed; through `crypt` when it encrypts and the kernel does not
 /// already.
-fn refuse(s: &TcpStream, crypt: Option<(&auth::Key, &[u8; 32])>) -> std::io::Result<()> {
+fn refuse(s: &TcpStream, crypt: Option<(&auth::Key, &[u8])>) -> std::io::Result<()> {
     match crypt {
         Some((key, nonce)) => usbip::write_import_reply(&mut tls::wrap(std::io::empty(), s, key, nonce, true).1, None),
         None => usbip::write_import_reply(&mut &*s, None),
@@ -736,7 +765,7 @@ mod tests {
         let st = RelayState {
             id: "r1".into(),
             share: None,
-            hosts: vec![PairedHost { id: hex::encode([1u8; 8]), name: "desktop".into(), key: key.clone() }],
+            hosts: vec![PairedHost { id: hex::encode([1u8; 8]), name: "desktop".into(), key: key.clone(), bound: false }],
         };
         state::save(&root.join("relay.toml"), &st).unwrap();
 
@@ -754,6 +783,7 @@ mod tests {
             key: key.clone(),
             encrypts: true,
             unencrypted: false,
+            bound: false,
         };
         let mut seen = None;
         host::watch(
@@ -766,19 +796,28 @@ mod tests {
         )
         .unwrap();
         let snap = seen.expect("a snapshot arrives");
-        assert!(snap.encrypted);
+        assert!(snap.encrypted && snap.bound, "a relay since 0.10 answers the newer handshake");
+        let st: RelayState = state::load(&root.join("relay.toml")).unwrap();
+        assert!(st.hosts[0].bound, "and remembers that this host speaks it");
+        // The host daemon notes it too (`mark_encrypting`); from then on it is the only way in.
+        let Err(err) = host::request(&paired, &proto::RelayRequest::Take { busid: "1-2".into(), expected_owner: None }) else { panic!() };
+        assert!(format!("{err:#}").contains("older than 0.7"), "the older handshake is refused: {err:#}");
+        paired.bound = true;
         assert_eq!((snap.relay_id.as_str(), snap.devices.len()), ("r1", 1));
 
         // A relay before 0.6 gets a plain control channel, unless it encrypted before.
         let old = old_relay(&key);
         let real = std::mem::replace(&mut paired.address, old);
         let err = host::watch(&paired, |_| false, |_| {}).unwrap_err();
+        assert!(format!("{err:#}").contains("newer handshake"), "{err:#}");
+        paired.bound = false;
+        let err = host::watch(&paired, |_| false, |_| {}).unwrap_err();
         assert!(format!("{err:#}").contains("stopped encrypting"), "{err:#}");
         paired.encrypts = false;
         let mut plain = None;
         host::watch(&paired, |snap| { plain = Some(snap.encrypted); false }, |_| {}).unwrap();
         assert_eq!(plain, Some(false));
-        (paired.address, paired.encrypts) = (real, true);
+        (paired.address, paired.encrypts, paired.bound) = (real, true, true);
         assert_eq!((snap.devices[0].id.as_str(), snap.devices[0].identity.title.as_str()), ("046d:c24f", "Logitech G29 Driving Force"));
 
         // The relay answers the host's pings, so the link gets timed.
@@ -841,7 +880,7 @@ mod tests {
         for (f, v) in [("busnum", "1"), ("devnum", "5"), ("speed", "12"), ("idVendor", "046d"), ("idProduct", "c24f")] {
             fs::write(dev.join(f), v).unwrap();
         }
-        let host = |n: u8, name: &str| PairedHost { id: hex::encode([n; 8]), name: name.into(), key: hex::encode([n; 32]) };
+        let host = |n: u8, name: &str| PairedHost { id: hex::encode([n; 8]), name: name.into(), key: hex::encode([n; 32]), bound: false };
         let (desktop, laptop) = (host(1, "desktop"), host(2, "laptop"));
         let st = RelayState { id: "r1".into(), share: None, hosts: vec![desktop.clone(), laptop.clone()] };
         state::save(&root.join("relay.toml"), &st).unwrap();
@@ -858,6 +897,7 @@ mod tests {
             key: h.key.clone(),
             encrypts: true,
             unencrypted: false,
+            bound: false,
         };
         let take = |h: &PairedHost, expected_owner: Option<&str>| host::request(&paired(h), &proto::RelayRequest::Take {
             busid: "1-2".into(), expected_owner: expected_owner.map(Into::into),
@@ -919,7 +959,7 @@ mod tests {
                 c.write_all(&nonce).unwrap();
                 c.read_exact(&mut tag).unwrap();
                 assert!(auth::verify(&key, &nonce, proto::CONTROL_CONTEXT, &tag));
-                let snap = Snapshot { relay_id: "r1".into(), relay: "old".into(), devices: Vec::new(), version: String::new(), encrypted: false };
+                let snap = Snapshot { relay_id: "r1".into(), relay: "old".into(), devices: Vec::new(), version: String::new(), encrypted: false, bound: false };
                 proto::send(&mut c, &snap).unwrap();
             }
         });

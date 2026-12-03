@@ -357,7 +357,7 @@ impl Daemon {
                         fails = 0;
                         me.errors.lock().unwrap().remove(&id);
                         if snap.encrypted {
-                            me.mark_encrypting(&id);
+                            me.mark_encrypting(&id, snap.bound);
                         }
                         me.live.lock().unwrap().insert(id.clone(), snap);
                         me.reconcile();
@@ -408,11 +408,11 @@ impl Daemon {
     }
 
     /// A relay that encrypted once must encrypt from now on, which also ends any permission to
-    /// connect it without encryption.
-    fn mark_encrypting(&self, id: &str) {
+    /// connect it without encryption; one that answered `proto::BOUND` must keep doing that.
+    fn mark_encrypting(&self, id: &str, bound: bool) {
         let mut cfg = self.cfg.lock().unwrap();
-        if let Some(r) = cfg.relay.iter_mut().find(|r| r.id == id && !r.encrypts) {
-            (r.encrypts, r.unencrypted) = (true, false);
+        if let Some(r) = cfg.relay.iter_mut().find(|r| r.id == id && (!r.encrypts || (bound && !r.bound))) {
+            (r.encrypts, r.unencrypted, r.bound) = (true, false, r.bound || bound);
             let _ = self.save(&cfg);
         }
     }
@@ -1344,7 +1344,7 @@ mod tests {
         let model = "046d:c24f";
         let paired = |id: &str| PairedRelay {
             id: id.into(), name: id.into(), address: "127.0.0.1:1".into(), host_id: "00".repeat(8),
-            key: "00".repeat(32), encrypts: true, unencrypted: false,
+            key: "00".repeat(32), encrypts: true, unencrypted: false, bound: false,
         };
         {
             let mut cfg = daemon.cfg.lock().unwrap();
@@ -1355,7 +1355,7 @@ mod tests {
 
         let serial_pad = |busid: &str| proto::DeviceInfo { serial: Some("ABCD".into()), ..device(busid, model) };
         let snapshot = |relay: &str, devices: Vec<_>| Snapshot {
-            relay_id: relay.into(), relay: relay.into(), devices, version: proto::VERSION.into(), encrypted: true,
+            relay_id: relay.into(), relay: relay.into(), devices, version: proto::VERSION.into(), encrypted: true, bound: true,
         };
         let show = |relay, devices| daemon.live.lock().unwrap().insert(relay, devices);
         show("r".into(), snapshot("r", vec![serial_pad("1-1"), device("1-2", model)]));
@@ -1425,11 +1425,11 @@ mod tests {
         let devices = (1..=3).map(|p| device(&format!("1-{p}"), id)).collect();
         d.live.lock().unwrap().insert(
             "r".into(),
-            Snapshot { relay_id: "r".into(), relay: "rig".into(), devices, version: proto::VERSION.into(), encrypted: true },
+            Snapshot { relay_id: "r".into(), relay: "rig".into(), devices, version: proto::VERSION.into(), encrypted: true, bound: true },
         );
         {
             let mut cfg = d.cfg.lock().unwrap();
-            cfg.relay.push(PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), host_id: "00".repeat(8), key: "00".repeat(32), encrypts: true, unencrypted: false });
+            cfg.relay.push(PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), host_id: "00".repeat(8), key: "00".repeat(32), encrypts: true, unencrypted: false, bound: false });
             cfg.auto.push(rule(id, state::Mode::Always));
         }
         for (port, busid) in [(1, "1-1"), (2, "1-2"), (3, "1-3")] {
@@ -1524,7 +1524,7 @@ mod tests {
         let devices = vec![device("1-1", "046d:c24f"), device("1-2", "046d:c266"), device("1-3", "0eb7:0e04")];
         d.live.lock().unwrap().insert(
             "r".into(),
-            Snapshot { relay_id: "r".into(), relay: "rig".into(), devices, version: proto::VERSION.into(), encrypted: true },
+            Snapshot { relay_id: "r".into(), relay: "rig".into(), devices, version: proto::VERSION.into(), encrypted: true, bound: true },
         );
         d.cfg.lock().unwrap().auto = vec![rule("046d:c24f", state::Mode::Always), rule("046d:c266", state::Mode::Auto)];
         for (port, busid) in [(1, "1-1"), (2, "1-2"), (3, "1-3")] {
@@ -1562,11 +1562,11 @@ mod tests {
 
         let mut d = Daemon::open(sys, root.join("host.toml")).unwrap();
         Arc::get_mut(&mut d).unwrap().runtime = runtime;
-        let relay = PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), host_id: "00".repeat(8), key: "00".repeat(32), encrypts: true, unencrypted: false };
+        let relay = PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), host_id: "00".repeat(8), key: "00".repeat(32), encrypts: true, unencrypted: false, bound: false };
         d.cfg.lock().unwrap().relay.push(relay);
         let mut kbd = device("1-2", "046d:c31c");
         kbd.identity.kind = catalog::Kind::Keyboard;
-        d.live.lock().unwrap().insert("r".into(), Snapshot { relay_id: "r".into(), relay: "rig".into(), devices: vec![kbd], version: proto::VERSION.into(), encrypted: true });
+        d.live.lock().unwrap().insert("r".into(), Snapshot { relay_id: "r".into(), relay: "rig".into(), devices: vec![kbd], version: proto::VERSION.into(), encrypted: true, bound: true });
         d.attached.lock().unwrap().insert(("r".into(), "1-2".into()), vhci::Attachment { port: 3, hid: None });
         let status = || d.status().relays[0].devices[0].clone();
 
@@ -1611,6 +1611,7 @@ mod tests {
             key: "00".repeat(32),
             encrypts: false,
             unencrypted: false,
+            bound: false,
         };
         d.cfg.lock().unwrap().relay.push(old.clone());
         let err = d.encryption(&old).unwrap_err().to_string();
@@ -1619,9 +1620,13 @@ mod tests {
         assert!(!d.encryption(&d.relay("r").unwrap()).unwrap(), "allowed: connects unencrypted");
 
         // Once it encrypted, it must, and the permission is gone.
-        d.mark_encrypting("r");
+        d.mark_encrypting("r", false);
         let r = d.relay("r").unwrap();
-        assert!(r.encrypts && !r.unencrypted && d.encryption(&r).unwrap());
+        assert!(r.encrypts && !r.unencrypted && !r.bound && d.encryption(&r).unwrap());
+        d.mark_encrypting("r", true);
+        assert!(d.relay("r").unwrap().bound, "the newer handshake, once answered, is kept");
+        d.mark_encrypting("r", false);
+        assert!(d.relay("r").unwrap().bound, "and never given up");
         assert!(d.handle(Request::Unencrypted { relay: "rig".into(), on: true }).is_err());
         fs::remove_dir_all(root).unwrap();
     }
@@ -1653,7 +1658,7 @@ mod tests {
         let sys = root.join("sys");
         fs::create_dir_all(&sys).unwrap();
         let d = Daemon::open(sys.clone(), root.join("host.toml")).unwrap();
-        let relay = PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), host_id: "00".repeat(8), key: "00".repeat(32), encrypts: true, unencrypted: false };
+        let relay = PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), host_id: "00".repeat(8), key: "00".repeat(32), encrypts: true, unencrypted: false, bound: false };
         d.cfg.lock().unwrap().relay.push(relay);
         let slot = ("r".to_string(), "1-2".to_string());
         d.attached.lock().unwrap().insert(slot.clone(), vhci::Attachment { port: 3, hid: None });

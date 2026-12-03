@@ -31,17 +31,52 @@ pub const HID: &[u8; 4] = b"PLH1";
 pub const UNPAIRED: &[u8; 32] = b"plugover: this host is unpaired.";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Host side of the challenge: announce who we are, get the relay's nonce.
-pub fn challenge(s: &mut (impl Read + Write), magic: &[u8; 4], host: &auth::HostId) -> io::Result<[u8; 32]> {
-    let mut hello = magic.to_vec();
+/// Comes before the magic of any encrypted channel, and after the host id the host sends a nonce
+/// of its own. Keys and tags then derive from both nonces and the channel's magic (`bound`), so
+/// nobody in the middle can replay a relay's nonce to the host or pass one channel off as another.
+/// Since 0.10; older relays hang up on it.
+pub const BOUND: &[u8; 4] = b"PLV3";
+
+/// What a connection's keys and tags derive from with `BOUND`.
+pub fn bound(relay: &[u8; 32], host: &[u8; 32], magic: &[u8; 4]) -> Vec<u8> {
+    [&relay[..], host, magic].concat()
+}
+
+/// Host side of the challenge: announce who we are, get the relay's nonce. Returns what keys and
+/// tags derive from: with `bound`, both nonces and the magic; without, the relay's nonce alone.
+pub fn challenge(s: &mut (impl Read + Write), magic: &[u8; 4], host: &auth::HostId, bound: bool) -> io::Result<Vec<u8>> {
+    let ours: [u8; 32] = auth::random();
+    let mut hello = Vec::new();
+    if bound {
+        hello.extend(BOUND);
+    }
+    hello.extend(magic);
     hello.extend(host);
+    if bound {
+        hello.extend(ours);
+    }
     s.write_all(&hello)?;
     let mut nonce = [0u8; 32];
     s.read_exact(&mut nonce)?;
     if &nonce == UNPAIRED {
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, "the relay does not know this host anymore; pair again"));
     }
-    Ok(nonce)
+    Ok(if bound { self::bound(&nonce, &ours, magic) } else { nonce.to_vec() })
+}
+
+/// Whether the relay hung up on a channel or handshake it does not know.
+pub fn hung_up(e: &io::Error) -> bool {
+    matches!(e.kind(), io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted)
+}
+
+/// A busid as Linux (`1-2`, `3-1.4.2`) and usbipd-win (`2-11`) write them, or a Bluetooth one
+/// (`bt-8c41f2974f28`). The host signs it in the challenge, so nothing else may pass for one.
+pub fn valid_busid(busid: &str) -> bool {
+    if let Some(address) = busid.strip_prefix("bt-") {
+        return address.len() == 12 && address.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    }
+    let number = |p: &str| !p.is_empty() && p.len() <= 3 && p.bytes().all(|b| b.is_ascii_digit());
+    busid.len() < 32 && busid.split_once('-').is_some_and(|(bus, ports)| number(bus) && ports.split('.').all(number))
 }
 
 pub fn send<T: Serialize>(w: &mut impl Write, msg: &T) -> io::Result<()> {
@@ -179,11 +214,56 @@ pub struct Snapshot {
     /// Came over an encrypted channel; set by the host, not sent.
     #[serde(skip)]
     pub encrypted: bool,
+    /// Came over a `BOUND` channel; set by the host, not sent.
+    #[serde(skip)]
+    pub bound: bool,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn busids() {
+        for ok in ["1-2", "3-1.4.2", "2-11", "10-1", "bt-8c41f2974f28"] {
+            assert!(valid_busid(ok), "{ok}");
+        }
+        for bad in ["", "1", "1-", "-2", "1-2.", "1-2:1.0", "control", "plugover relay to host", "bt-8C41F2974F28", "bt-8c41", "1-2 ", "usb1"] {
+            assert!(!valid_busid(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_replayed_relay_nonce_gives_other_keys() {
+        // A fake relay that always sends the same nonce.
+        let challenge = || {
+            let mut wire = std::io::Cursor::new(Vec::new());
+            let mut s = Rw { w: &mut wire, r: &[7u8; 32][..] };
+            challenge(&mut s, DATA_ENCRYPTED, &[1; 8], true).unwrap()
+        };
+        let (a, b) = (challenge(), challenge());
+        assert_ne!(a, b, "the host's own nonce changes them");
+        assert_eq!((a.len(), &a[..32], &a[64..]), (68, &[7u8; 32][..], &DATA_ENCRYPTED[..]), "and the channel is in them");
+        assert_ne!(crate::tls::keys(&[3; 32], &a, false).0.key, crate::tls::keys(&[3; 32], &b, false).0.key);
+    }
+
+    struct Rw<'a, W, R> {
+        w: &'a mut W,
+        r: R,
+    }
+    impl<W: Write, R> Write for Rw<'_, W, R> {
+        fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+            self.w.write(b)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    impl<W, R: Read> Read for Rw<'_, W, R> {
+        fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
+            self.r.read(b)
+        }
+    }
 
     #[test]
     fn json_lines_round_trip() {
@@ -204,7 +284,7 @@ mod tests {
 
     #[test]
     fn pongs_and_snapshots_tell_apart() {
-        let snap = Snapshot { relay_id: "r".into(), relay: "rig".into(), devices: vec![], version: "0.5.1".into(), encrypted: false };
+        let snap = Snapshot { relay_id: "r".into(), relay: "rig".into(), devices: vec![], version: "0.5.1".into(), encrypted: false, bound: false };
         let mut buf = Vec::new();
         send(&mut buf, &Pong { pong: 7 }).unwrap();
         send(&mut buf, &snap).unwrap();

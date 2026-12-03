@@ -35,6 +35,9 @@ pub struct PairedHost {
     pub id: String,
     pub name: String,
     pub key: String,
+    /// It has connected with `proto::BOUND`, so the older handshake from it is refused.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bound: bool,
 }
 
 /// Open while a pairing code is valid; written by `plugover code`, read by the relay service.
@@ -173,6 +176,9 @@ pub struct PairedRelay {
     /// You allowed connecting without encryption, to a relay that cannot encrypt.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unencrypted: bool,
+    /// The relay has answered `proto::BOUND`, so every connection to it uses that from now on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bound: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -335,6 +341,7 @@ mod tests {
                 key: "00".repeat(32),
                 encrypts: true,
                 unencrypted: false,
+                bound: true,
             }],
             auto: vec![AutoRule { relay: "ab".into(), device: "046d:c24f".into(), title: Some("Logitech G29".into()), port: None, mode: Mode::Always }],
             label: Vec::new(),
@@ -414,7 +421,7 @@ mod tests {
                 let path = path.clone();
                 std::thread::spawn(move || {
                     update(&path, |st: &mut RelayState| {
-                        st.hosts.push(PairedHost { id: format!("{n:02}"), name: format!("host{n}"), key: String::new() });
+                        st.hosts.push(PairedHost { id: format!("{n:02}"), name: format!("host{n}"), key: String::new(), bound: false });
                         Ok(())
                     })
                     .unwrap()

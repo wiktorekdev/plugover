@@ -27,7 +27,8 @@ mod imp {
     pub fn attach(sys: &Path, relay: &PairedRelay, busid: &str, encrypt: bool) -> Result<Attachment> {
         let (id, key) = host::credentials(relay)?;
         let mut s = host::connect(&relay.address)?;
-        let nonce = proto::challenge(&mut s, if encrypt { proto::DATA_ENCRYPTED } else { proto::DATA }, &id)?;
+        anyhow::ensure!(proto::valid_busid(busid), "{busid:?} is not a busid");
+        let nonce = proto::challenge(&mut s, if encrypt { proto::DATA_ENCRYPTED } else { proto::DATA }, &id, relay.bound)?;
         let mut msg = auth::sign(&key, &nonce, busid).to_vec();
         msg.extend(usbip::import_request(busid));
         s.write_all(&msg)?;
@@ -114,7 +115,8 @@ mod imp {
         ensure!(asked == busid, "the driver asked for {asked} instead of {busid}");
         let (id, key) = host::credentials(relay)?;
         let mut up = host::connect(&relay.address)?;
-        let nonce = proto::challenge(&mut up, if encrypt { proto::DATA_ENCRYPTED } else { proto::DATA }, &id)?;
+        ensure!(proto::valid_busid(busid), "{busid:?} is not a busid");
+        let nonce = proto::challenge(&mut up, if encrypt { proto::DATA_ENCRYPTED } else { proto::DATA }, &id, relay.bound)?;
         let mut msg = auth::sign(&key, &nonce, busid).to_vec();
         msg.extend(usbip::import_request(busid));
         io::Write::write_all(&mut up, &msg)?;
