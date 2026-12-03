@@ -1,6 +1,6 @@
 [package]
 name = "plugover"
-version = "0.10.0"
+version = "0.11.0"
 edition = "2024"
 description = "Hands USB devices plugged into one machine to a punktfunk host over the network"
 license = "MIT"
@@ -25,7 +25,8 @@ spake2 = "0.4.0"
 toml = "1.1.8"
 aes-gcm = { version = "0.11.1", default-features = false, features = ["aes"] }
 ed25519-dalek = { version = "2", default-features = false }
-clap_complete = { version = "4.6.12", features = ["unstable-dynamic"] }
+# The dynamic completion it offers is marked unstable and may change in any release.
+clap_complete = { version = "=4.6.12", features = ["unstable-dynamic"] }
 
 [dev-dependencies]
 ts-rs = "12.0.1"
