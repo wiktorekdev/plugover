@@ -18,12 +18,12 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use std::{
     collections::HashMap,
     io::{BufReader, Read, Write},
-    net::{TcpListener, TcpStream},
+    net::{IpAddr, TcpListener, TcpStream},
     fs,
     path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
     thread,
     time::{Duration, Instant},
@@ -80,23 +80,49 @@ pub struct Relay {
     changes: Mutex<Option<u64>>,
     changed: Condvar,
     pairing: Mutex<()>,
-    /// Connections that have not passed the challenge yet.
-    unproven: AtomicUsize,
+    /// Connections that have not passed the challenge yet, by the address they come from.
+    unproven: Unproven,
 }
+
+type Unproven = Mutex<HashMap<IpAddr, usize>>;
 
 /// How many connections may wait for their challenge at once.
 const UNPROVEN: usize = 32;
+/// The same from one address. A paired host needs a few at a time; one machine must not take
+/// them all.
+const UNPROVEN_FROM_ONE: usize = 8;
+
+/// Counts a connection from `ip` in `unproven`, unless there are too many already.
+fn admit(unproven: &Unproven, ip: IpAddr) -> bool {
+    let mut m = unproven.lock().unwrap();
+    if m.values().sum::<usize>() >= UNPROVEN || m.get(&ip).is_some_and(|&n| n >= UNPROVEN_FROM_ONE) {
+        return false;
+    }
+    *m.entry(ip).or_default() += 1;
+    true
+}
+
+fn release(unproven: &Unproven, ip: IpAddr) {
+    let mut m = unproven.lock().unwrap();
+    if let Some(n) = m.get_mut(&ip) {
+        *n -= 1;
+        if *n == 0 {
+            m.remove(&ip);
+        }
+    }
+}
 
 /// One connection counted in `Relay::unproven` until it passes the challenge or ends.
 struct Pending<'a> {
-    count: &'a AtomicUsize,
+    unproven: &'a Unproven,
+    ip: IpAddr,
     done: AtomicBool,
 }
 
 impl Pending<'_> {
     fn proven(&self) {
         if !self.done.swap(true, Ordering::SeqCst) {
-            self.count.fetch_sub(1, Ordering::SeqCst);
+            release(self.unproven, self.ip);
         }
     }
 }
@@ -128,7 +154,7 @@ impl Relay {
             changes: Mutex::default(),
             changed: Condvar::new(),
             pairing: Mutex::default(),
-            unproven: AtomicUsize::new(0),
+            unproven: Mutex::default(),
         })
     }
 
@@ -174,22 +200,21 @@ impl Relay {
         });
         for conn in listener.incoming() {
             let Ok(stream) = conn else { continue };
+            let Ok(peer) = stream.peer_addr() else { continue };
             // Anyone on the network can connect; until they pass the challenge, each connection
-            // holds a thread for seconds. Paired hosts need a few at a time.
-            if self.unproven.fetch_add(1, Ordering::SeqCst) >= UNPROVEN {
-                self.unproven.fetch_sub(1, Ordering::SeqCst);
+            // holds a thread for seconds.
+            if !admit(&self.unproven, peer.ip()) {
                 continue;
             }
             let me = self.clone();
             let spawned = thread::Builder::new().spawn(move || {
-                let p = Pending { count: &me.unproven, done: AtomicBool::new(false) };
-                let peer = stream.peer_addr().map(|a| a.to_string()).unwrap_or_default();
+                let p = Pending { unproven: &me.unproven, ip: peer.ip(), done: AtomicBool::new(false) };
                 if let Err(e) = me.handle(stream, &p) {
                     eprintln!("{peer}: {e:#}");
                 }
             });
             if let Err(e) = spawned {
-                self.unproven.fetch_sub(1, Ordering::SeqCst);
+                release(&self.unproven, peer.ip());
                 eprintln!("cannot take a connection now: {e}");
             }
         }
@@ -1018,7 +1043,7 @@ mod tests {
         let server = relay.clone();
         thread::spawn(move || server.accept(listener));
         // Each sends half a magic and waits.
-        let idle: Vec<TcpStream> = (0..UNPROVEN)
+        let idle: Vec<TcpStream> = (0..UNPROVEN_FROM_ONE)
             .map(|_| {
                 let mut s = TcpStream::connect(address).unwrap();
                 s.write_all(b"PL").unwrap();
@@ -1030,12 +1055,12 @@ mod tests {
         assert_eq!(extra.read(&mut [0u8; 1]).unwrap(), 0, "one too many is hung up on");
         drop(idle);
         for _ in 0..50 {
-            if relay.unproven.load(Ordering::SeqCst) == 0 {
+            if relay.unproven.lock().unwrap().is_empty() {
                 break;
             }
             thread::sleep(Duration::from_millis(20));
         }
-        assert_eq!(relay.unproven.load(Ordering::SeqCst), 0, "their threads end with them");
+        assert!(relay.unproven.lock().unwrap().is_empty(), "their threads end with them");
         let mut s = TcpStream::connect(address).unwrap();
         s.write_all(proto::CONTROL_ENCRYPTED).unwrap();
         s.write_all(&[1u8; 8]).unwrap();
@@ -1043,6 +1068,19 @@ mod tests {
         s.read_exact(&mut nonce).unwrap();
         assert_eq!(&nonce, proto::UNPAIRED, "and others get answers again");
         fs::remove_dir_all(root).unwrap();
+
+        // One machine fills its share, others still get in, up to the limit for all.
+        let m = Unproven::default();
+        let ip = |n: u8| IpAddr::from([192, 168, 0, n]);
+        assert!((0..UNPROVEN_FROM_ONE).all(|_| admit(&m, ip(1))));
+        assert!(!admit(&m, ip(1)));
+        let mut n = 2;
+        while admit(&m, ip(n)) {
+            n += 1;
+        }
+        assert_eq!(m.lock().unwrap().values().sum::<usize>(), UNPROVEN);
+        release(&m, ip(1));
+        assert!(admit(&m, ip(n)), "a slot freed is taken again");
     }
 
     #[test]
