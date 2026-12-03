@@ -15,12 +15,10 @@ software keep working. Devices connect when a stream starts and come back when i
 
 ![The Plugover page](docs/img/console.png)
 
-The **relay** is the computer (or Raspberry Pi) the devices are plugged into. The **host** is the
-gaming PC.
-
 ## Install
 
-Run on the relay first, then on the host:
+Run on the computer the devices are plugged into (the relay) first, then on the gaming PC (the
+host). Setup asks which one it is.
 
 ```sh
 curl -fsSL https://github.com/wiktorekdev/plugover/releases/latest/download/installer.sh | sh
@@ -30,34 +28,15 @@ curl -fsSL https://github.com/wiktorekdev/plugover/releases/latest/download/inst
 irm https://github.com/wiktorekdev/plugover/releases/latest/download/installer.ps1 | iex
 ```
 
-The relay shows a six-digit code. Enter it on the host in the punktfunk console, on the page
-`plugover ui` opens, or with `plugover pair`. Then turn on the devices you want.
+The relay shows a six-digit code; enter it on the host with `plugover pair` or on the Plugover page.
 
-Works with punktfunk, Sunshine and its forks, and experimentally Parsec and Steam Remote Play.
-Anything else: keep devices always on, or call `plugover session start` and `stop`.
+## Guide
 
-Bluetooth controllers can be paired with the relay too (Linux on both sides).
+[wiktorekdev.github.io/plugover](https://wiktorekdev.github.io/plugover/): pairing, auto-connect,
+wheels and their drivers, Bluetooth, which streaming apps it follows, what has been tested, and
+troubleshooting. `plugover doctor` says what is wrong on either computer.
 
-## Tested
-
-Linux relay and host, Windows host, punktfunk, Sunshine on Linux, Logitech G29, DualShock 4.
-
-Not tested yet: Raspberry Pi, Windows relay, Sunshine on Windows, Parsec, Steam Remote Play.
-[Tell us](https://github.com/wiktorekdev/plugover/issues/new?template=2-works-with.yml) how it went.
-
-## Help
-
-`plugover doctor` on both machines says what is wrong. `plugover --help` lists every command.
-Still stuck? [Open an issue](https://github.com/wiktorekdev/plugover/issues/new?template=1-bug.yml)
-with `plugover doctor --report` from both machines.
-
-Security details are in [SECURITY.md](SECURITY.md).
-
-## Building
-
-```sh
-scripts/build.sh    # release files in dist/ (Rust, cargo-zigbuild, bun, dpkg-deb)
-cargo test
-```
+Found a bug? [Open an issue](https://github.com/wiktorekdev/plugover/issues/new?template=1-bug.yml)
+with `plugover doctor --report` from both computers. Security: [SECURITY.md](SECURITY.md).
 
 [MIT](LICENSE)
