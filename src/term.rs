@@ -2,7 +2,7 @@
 //! respect NO_COLOR and CLICOLOR.
 
 use anstream::println;
-use anstyle::{Ansi256Color, AnsiColor, Color, Style};
+use anstyle::{Ansi256Color, AnsiColor, Color, RgbColor, Style};
 use std::{
     fmt::Display,
     sync::atomic::{AtomicUsize, Ordering},
@@ -18,6 +18,24 @@ pub const WARN: Style = AnsiColor::Yellow.on_default();
 pub const BAD: Style = AnsiColor::Red.on_default();
 /// Violet, like the punktfunk console and the installer.
 pub const ACCENT: Style = Style::new().fg_color(Some(Color::Ansi256(Ansi256Color(141))));
+
+/// Plugover's violet (#8B3DFF), or the nearest of 256 colors where truecolor is not known to work.
+pub fn brand() -> Style {
+    let truecolor = matches!(std::env::var("COLORTERM").as_deref(), Ok("truecolor" | "24bit")) || std::env::var_os("WT_SESSION").is_some();
+    Style::new().fg_color(Some(if truecolor { RgbColor(0x8b, 0x3d, 0xff).into() } else { Ansi256Color(99).into() }))
+}
+
+/// The mark, drawn from its SVG with quarter blocks.
+const MARK: [&str; 4] = ["  ▟█████", " ▟██▘▗▄▄", " ▀▀▘▗██▛", " █████▛ "];
+
+/// The mark with a line of text beside each of its rows.
+pub fn logo(beside: [String; 4]) {
+    println!();
+    for (row, text) in MARK.iter().zip(beside) {
+        println!("  {}   {text}", paint(brand(), row));
+    }
+    println!();
+}
 
 pub const CLAP: clap::builder::Styles = clap::builder::Styles::styled()
     .header(BOLD.underline())

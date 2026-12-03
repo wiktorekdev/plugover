@@ -48,7 +48,7 @@ const SUDO: &str = "run it again with sudo";
 #[command(version = proto::VERSION, styles = term::CLAP, about = "Use USB wheels, pedals and controllers on the PC you stream games from")]
 struct Cli {
     /// Where the host daemon listens: its socket on Linux, its token file on Windows.
-    #[arg(long, global = true, default_value_os_t = endpoint())]
+    #[arg(long, global = true, hide = true, default_value_os_t = endpoint())]
     socket: PathBuf,
     #[command(subcommand)]
     cmd: Cmd,
@@ -56,17 +56,22 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Install, update or remove Plugover on this computer, as the relay or the host.
+    /// Install, change or remove Plugover on this computer.
+    ///
+    /// Asks whether this computer is the relay (the devices are plugged in here) or the host
+    /// (the games run here), unless --relay or --host says so.
     Setup(setup::Args),
-    /// Show paired relays and their devices (on the host).
+    /// Show paired relays and their devices.
     Status {
         #[arg(long)]
         json: bool,
     },
     /// Find relays on the network.
     Discover,
-    /// Pair with a relay using the code from `plugover code` on it. Without an address, finds
-    /// the relay on the network; without --code, asks for it.
+    /// Pair with a relay, using the code it shows.
+    ///
+    /// Without an address, finds the relay on the network; without --code, asks for the code
+    /// that `plugover code` prints on the relay.
     Pair {
         /// The relay's IP address or name; port 7275 unless you add one.
         address: Option<String>,
@@ -79,8 +84,10 @@ enum Cmd {
         /// Its name or id, see `plugover status`.
         relay: String,
     },
-    /// Plug a device in when you stream: with --mode auto (the default for a new rule) only during
-    /// streams if something here reports them (punktfunk, `plugover session`), always otherwise.
+    /// Connect a device by itself, during streams or always.
+    ///
+    /// With --mode auto (the default for a new rule) it connects only during streams if something
+    /// here reports them (punktfunk, Sunshine, `plugover session`), and always otherwise.
     Auto {
         /// vendor:product, see `plugover status`.
         device: String,
@@ -101,7 +108,7 @@ enum Cmd {
         #[arg(long, value_enum)]
         mode: Option<state::Mode>,
     },
-    /// Name a device model or correct its kind, when Plugover gets it wrong.
+    /// Fix a device model's name or kind.
     Label {
         /// vendor:product, see `plugover status`.
         device: String,
@@ -115,7 +122,7 @@ enum Cmd {
         #[arg(long, conflicts_with_all = ["name", "kind"])]
         reset: bool,
     },
-    /// Plug a device from the relay in now.
+    /// Connect a device from the relay now.
     Attach {
         /// Its port on the relay, the second column of `plugover status` (such as 1-4).
         busid: String,
@@ -127,7 +134,7 @@ enum Cmd {
         #[arg(long)]
         relay: Option<String>,
     },
-    /// Unplug a device plugged in with `attach`.
+    /// Give a connected device back to the relay.
     Detach {
         /// Its port on the relay, the second column of `plugover status` (such as 1-4).
         busid: String,
@@ -135,17 +142,19 @@ enum Cmd {
         #[arg(long)]
         relay: Option<String>,
     },
-    /// Keep a keyboard or mouse with this computer's desktop when a stream runs the game on a
-    /// screen of its own, instead of passing it into the game (`off` passes it on again).
+    /// Keep a keyboard or mouse on the desktop during gamescope streams.
+    ///
+    /// When a stream runs the game on a screen of its own, Plugover passes the relay's keyboards and
+    /// mice into it. `on` keeps this one with the desktop instead; `off` passes it on again.
     Desktop {
         /// vendor:product, see `plugover status`.
         device: String,
         #[arg(value_parser = ["on", "off"])]
         state: String,
     },
-    /// Open the Plugover page in your browser, for when you do not use the punktfunk console.
+    /// Open the Plugover page in a browser.
     Ui,
-    /// Check this machine's setup and say what to fix.
+    /// Check this computer's setup and say what to fix.
     Doctor {
         /// Print a plain-text report with the checks and recent logs, for a bug report.
         #[arg(long)]
@@ -153,7 +162,7 @@ enum Cmd {
         #[arg(long, default_value_os_t = relay_state())]
         state: PathBuf,
     },
-    /// Show the relay's or the host daemon's log.
+    /// Show the log of the relay or the host daemon.
     Logs {
         /// The relay's log.
         #[arg(long, conflicts_with = "host")]
@@ -168,7 +177,7 @@ enum Cmd {
         #[arg(long, short = 'n', default_value_t = 100)]
         lines: usize,
     },
-    /// Install the newest Plugover release over this one; pairings and settings stay.
+    /// Install the newest release; pairings and settings stay.
     Update {
         /// Only say whether there is a newer release.
         #[arg(long)]
@@ -177,30 +186,31 @@ enum Cmd {
         #[arg(long, short)]
         yes: bool,
     },
-    /// List the USB devices on this machine.
+    /// List the USB devices plugged in here.
     Devices {
         #[arg(long)]
         json: bool,
     },
-    /// Print a code that pairs one host with this relay (on the relay, as root or administrator).
+    /// Show a code that pairs one host with this relay.
     Code {
         #[arg(long, default_value_os_t = relay_state())]
         state: PathBuf,
     },
-    /// List the hosts paired with this relay (on the relay, as root or administrator).
+    /// List the hosts paired with this relay.
     Hosts {
         #[arg(long, default_value_os_t = relay_state())]
         state: PathBuf,
     },
-    /// Remove a paired host; it loses its devices within a second (on the relay).
+    /// Remove a paired host; it loses its devices within a second.
     Unpair {
         /// Its name or id, from `plugover hosts`.
         host: String,
         #[arg(long, default_value_os_t = relay_state())]
         state: PathBuf,
     },
-    /// Show or limit which devices this relay lends out (on the relay). Once a device is on the
-    /// list, only listed devices are shared.
+    /// Choose which devices this relay lends out.
+    ///
+    /// Once a device is on the list, only listed devices are shared.
     Share {
         /// vendor:product, see `plugover devices`.
         #[arg(requires = "toggle")]
@@ -213,8 +223,9 @@ enum Cmd {
         #[arg(long, default_value_os_t = relay_state())]
         state: PathBuf,
     },
-    /// Pair Bluetooth controllers and keyboards with this relay, so hosts can use them (on the
-    /// relay; hosts can also do this from the Plugover page).
+    /// Pair Bluetooth controllers and keyboards with this relay.
+    ///
+    /// Hosts use them like USB devices. Hosts can also pair them from the Plugover page.
     #[command(subcommand)]
     Bluetooth(BluetoothCmd),
     /// Lend devices to paired hosts (the relay service runs this).
@@ -231,8 +242,10 @@ enum Cmd {
         #[arg(long, default_value_os_t = config_dir().join("host.toml"))]
         config: PathBuf,
     },
-    /// Tell the host daemon a stream started or stopped, for streaming software Plugover does not
-    /// follow by itself (the punktfunk plugin does this for you).
+    /// Say that a stream started or stopped.
+    ///
+    /// For streaming apps Plugover does not follow by itself; the punktfunk plugin and the Sunshine
+    /// hook do this for you.
     Session {
         #[arg(value_parser = ["start", "stop"])]
         state: String,
@@ -471,16 +484,32 @@ fn double_clicked() -> bool {
     unsafe { GetConsoleProcessList(ids.as_mut_ptr(), 2) == 1 }
 }
 
-/// The command line, listing only the commands for the roles set up here; the others still work.
+/// Commands by where they are used, in the order `plugover --help` lists them.
+const HOST_COMMANDS: [&str; 11] = ["status", "pair", "discover", "forget", "attach", "detach", "auto", "label", "desktop", "session", "ui"];
+const RELAY_COMMANDS: [&str; 6] = ["code", "hosts", "unpair", "share", "devices", "bluetooth"];
+const SHARED_COMMANDS: [&str; 4] = ["setup", "update", "doctor", "logs"];
+
+/// The command line. Its help lists commands by role, and only for the roles set up here (all of
+/// them when none is); the others still work.
 fn command() -> clap::Command {
     let host = endpoint().exists() || config_dir().join("host.toml").exists();
     let relay = relay_state().exists();
-    let hide: &[&str] = match (host, relay) {
-        (true, false) => &["code", "hosts", "unpair", "share"],
-        (false, true) => &["status", "discover", "pair", "forget", "auto", "label", "attach", "detach"],
-        _ => &[],
-    };
-    hide.iter().fold(Cli::command(), |c, name| c.mut_subcommand(name, |s| s.hide(true)))
+    let cli = Cli::command();
+    let heading = clap::builder::styling::Style::new().bold().underline();
+    let mut listing = String::new();
+    for (title, names, shown) in [("Host", &HOST_COMMANDS[..], host || !relay), ("Relay", &RELAY_COMMANDS[..], relay || !host), ("Setup and help", &SHARED_COMMANDS[..], true)] {
+        if !shown {
+            continue;
+        }
+        listing += &format!("{heading}{title}:{heading:#}\n");
+        for name in names {
+            let about = cli.find_subcommand(name).and_then(|c| c.get_about()).map(|a| a.to_string()).unwrap_or_default();
+            listing += &format!("  {}{name:<10}{:#} {about}\n", term::ACCENT.bold(), term::ACCENT.bold());
+        }
+        listing += "\n";
+    }
+    let template = format!("{{about-with-newline}}\n{{usage-heading}} {{usage}}\n\n{listing}{heading}Options:{heading:#}\n{{options}}");
+    cli.help_template(template)
 }
 
 fn main() -> ExitCode {

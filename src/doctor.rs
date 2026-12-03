@@ -6,7 +6,7 @@ use crate::{
     api::{RelayStatus, Status},
     hostd, proto,
     state::{self, PairingWindow, RelayState},
-    term::{ACCENT, BAD, BOLD, DIM, GOOD, cmd, fail, ok, paint, warn},
+    term::{BAD, BOLD, DIM, GOOD, cmd, fail, ok, paint, warn},
 };
 use anstream::println;
 use std::{
@@ -23,7 +23,7 @@ const OLDER_HANDSHAKE: &str = "uses the older handshake, which someone on your n
 pub fn run(endpoint: &Path, host_config: &Path, relay_state: &Path) -> bool {
     println!(
         "{} {}",
-        paint(ACCENT.bold(), "◆ plugover"),
+        paint(crate::term::brand().bold(), "◆ plugover"),
         paint(DIM, format!("{} · {}", proto::VERSION, state::hostname()))
     );
     checks(endpoint, host_config, relay_state)

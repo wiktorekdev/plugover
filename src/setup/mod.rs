@@ -378,51 +378,10 @@ pub fn networks(input: &str) -> Result<Vec<String>> {
 
 // --- Terminal --------------------------------------------------------------------------------
 
-const LOGO: [&str; 6] = [
-    "██████╗ ██╗     ██╗   ██╗ ██████╗  ██████╗ ██╗   ██╗███████╗██████╗ ",
-    "██╔══██╗██║     ██║   ██║██╔════╝ ██╔═══██╗██║   ██║██╔════╝██╔══██╗",
-    "██████╔╝██║     ██║   ██║██║  ███╗██║   ██║██║   ██║█████╗  ██████╔╝",
-    "██╔═══╝ ██║     ██║   ██║██║   ██║██║   ██║╚██╗ ██╔╝██╔══╝  ██╔══██╗",
-    "██║     ███████╗╚██████╔╝╚██████╔╝╚██████╔╝ ╚████╔╝ ███████╗██║  ██║",
-    "╚═╝     ╚══════╝ ╚═════╝  ╚═════╝  ╚═════╝   ╚═══╝  ╚══════╝╚═╝  ╚═╝",
-];
 const TAGLINE: &str = "USB devices from another computer, for game streaming";
 
-/// Violet to pink across `width` columns; 256-color steps where truecolor is not known to work.
-fn gradient(text: &str, width: usize) -> String {
-    use anstyle::{Ansi256Color, RgbColor, Style};
-    let truecolor = matches!(std::env::var("COLORTERM").as_deref(), Ok("truecolor" | "24bit")) || std::env::var_os("WT_SESSION").is_some();
-    let steps = [141u8, 141, 177, 177, 213, 212, 211];
-    let width = width.max(2) - 1;
-    text.chars()
-        .enumerate()
-        .map(|(i, c)| {
-            if c == ' ' {
-                return " ".to_string();
-            }
-            let i = i.min(width);
-            let style = if truecolor {
-                let mix = |a: i32, b: i32| (a + (b - a) * i as i32 / width as i32) as u8;
-                Style::new().fg_color(Some(RgbColor(mix(167, 244), mix(139, 114), mix(250, 182)).into()))
-            } else {
-                Style::new().fg_color(Some(Ansi256Color(steps[6 * i / width]).into()))
-            };
-            paint(style, c)
-        })
-        .collect()
-}
-
 fn banner() {
-    println!();
-    let columns = terminal::size().map_or(80, |(w, _)| w);
-    if columns >= 72 {
-        for row in LOGO {
-            println!("  {}", gradient(row, LOGO[0].chars().count()));
-        }
-        println!("  {}", paint(DIM, format!("setup {VERSION} · {TAGLINE}")));
-    } else {
-        println!("  {} {}", gradient("◆ plugover", 10), paint(DIM, format!("{VERSION} · {TAGLINE}")));
-    }
+    crate::term::logo([String::new(), format!("{} {}", paint(BOLD, "plugover setup"), paint(DIM, VERSION)), paint(DIM, TAGLINE), String::new()]);
 }
 
 pub fn heading(text: &str) {
