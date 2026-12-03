@@ -231,6 +231,38 @@ pub struct Daemon {
     #[cfg(target_os = "linux")]
     runtime: PathBuf,
     reconciling: Mutex<()>,
+    /// What `remember` last wrote.
+    #[cfg(target_os = "linux")]
+    remembered: Mutex<Option<Remembered>>,
+}
+
+/// What is plugged in, for a later run of the daemon (`Daemon::adopt`).
+#[cfg(target_os = "linux")]
+#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+struct Remembered {
+    /// The boot it was written in.
+    #[serde(default)]
+    boot: String,
+    #[serde(default)]
+    kept: Vec<Kept>,
+}
+
+#[cfg(target_os = "linux")]
+fn boot_id() -> String {
+    fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap_or_default().trim().to_string()
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct Kept {
+    relay: String,
+    busid: String,
+    port: u32,
+    devid: u32,
+    manual: bool,
+    always: bool,
+    id: String,
+    serial: Option<String>,
 }
 
 impl Daemon {
@@ -266,10 +298,14 @@ impl Daemon {
             #[cfg(target_os = "linux")]
             runtime: crate::route::runtime_dir(),
             reconciling: Mutex::default(),
+            #[cfg(target_os = "linux")]
+            remembered: Mutex::default(),
         }))
     }
 
     pub fn run(self: Arc<Self>, socket: &Path) -> Result<()> {
+        #[cfg(target_os = "linux")]
+        self.adopt();
         let ids: Vec<String> = self.cfg.lock().unwrap().relay.iter().map(|r| r.id.clone()).collect();
         for id in ids {
             self.watch(id);
@@ -570,7 +606,75 @@ impl Daemon {
             }
         }
         #[cfg(target_os = "linux")]
-        self.route();
+        {
+            self.route();
+            self.remember();
+        }
+    }
+
+    /// Where `remember` keeps what is plugged in, next to this daemon's config.
+    #[cfg(target_os = "linux")]
+    fn remembered_path(&self) -> PathBuf {
+        self.config_path.with_extension("plugged.toml")
+    }
+
+    /// Notes what is plugged in, for `adopt`. The kernel keeps a device whose connection it holds
+    /// (kTLS, or unencrypted) when this daemon stops; one Plugover encrypts goes with it.
+    #[cfg(target_os = "linux")]
+    fn remember(&self) {
+        let kept = {
+            let (attached, manual, tracks) = (self.attached.lock().unwrap(), self.manual.lock().unwrap(), self.tracks.lock().unwrap());
+            let mut kept: Vec<Kept> = attached
+                .iter()
+                .filter(|(_, a)| a.hid.is_none())
+                .map(|(slot, a)| {
+                    let t = tracks.get(slot);
+                    Kept {
+                        relay: slot.0.clone(),
+                        busid: slot.1.clone(),
+                        port: a.port,
+                        devid: a.devid,
+                        manual: manual.contains(slot),
+                        always: t.is_some_and(|t| t.always),
+                        id: t.map(|t| t.id.clone()).unwrap_or_default(),
+                        serial: t.and_then(|t| t.serial.clone()),
+                    }
+                })
+                .collect();
+            kept.sort_by(|a, b| (&a.relay, &a.busid).cmp(&(&b.relay, &b.busid)));
+            Remembered { boot: boot_id(), kept }
+        };
+        let mut last = self.remembered.lock().unwrap();
+        if last.as_ref() == Some(&kept) {
+            return;
+        }
+        match state::save(&self.remembered_path(), &kept) {
+            Ok(()) => *last = Some(kept),
+            Err(e) => eprintln!("could not note what is plugged in: {e:#}"),
+        }
+    }
+
+    /// Takes back what an earlier run of this daemon left plugged in (it restarted, or was
+    /// updated), so it can still be unplugged, by hand or when the stream ends.
+    #[cfg(target_os = "linux")]
+    fn adopt(&self) {
+        let Ok(Remembered { boot, kept }) = state::load::<Remembered>(&self.remembered_path()) else { return };
+        // Nothing survives a reboot.
+        let kept = if boot == boot_id() { kept } else { Vec::new() };
+        let paired: Vec<String> = self.cfg.lock().unwrap().relay.iter().map(|r| r.id.clone()).collect();
+        for k in kept {
+            if !paired.contains(&k.relay) || !crate::sysfs::vhci_holds(&self.sys, k.port, k.devid) {
+                continue;
+            }
+            eprintln!("{} is still plugged in (port {}) from before a restart", k.busid, k.port);
+            let slot = (k.relay, k.busid);
+            self.plugged(&slot, &k.id, k.serial, k.always);
+            if k.manual {
+                self.manual.lock().unwrap().insert(slot.clone());
+            }
+            self.attached.lock().unwrap().insert(slot, vhci::Attachment { port: k.port, devid: k.devid, hid: None });
+        }
+        self.remember();
     }
 
     /// While a stream runs and a gamescope is up, passes the keyboards and mice plugged in here
@@ -750,6 +854,13 @@ impl Daemon {
     }
 
     pub fn handle(self: &Arc<Self>, req: Request) -> Result<Value> {
+        let reply = self.handle_request(req);
+        #[cfg(target_os = "linux")]
+        self.remember();
+        reply
+    }
+
+    fn handle_request(self: &Arc<Self>, req: Request) -> Result<Value> {
         Ok(match req {
             Request::Status => reply(self.status())?,
             Request::Discover => {
@@ -1509,6 +1620,43 @@ mod tests {
         let again = Daemon::open(root.join("sys"), root.join("host.toml")).unwrap();
         assert_eq!(again.cfg.lock().unwrap().sources.as_deref(), Some(&["punktfunk".to_string()][..]));
         assert!(again.watching());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_restarted_daemon_takes_back_what_it_left_plugged_in() {
+        let root = std::env::temp_dir().join(format!("plugover-hostd-adopt-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let vhci = root.join("sys/devices/platform/vhci_hcd.0");
+        fs::create_dir_all(&vhci).unwrap();
+        fs::write(vhci.join("detach"), "").unwrap();
+        let status = "hub port sta spd dev      sockfd local_busid\n\
+                      hs  0001 006 002 00010005 000003 3-1\n\
+                      hs  0002 006 002 00070002 000004 3-2\n";
+        fs::write(vhci.join("status"), status).unwrap();
+        let relay = PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), host_id: "00".repeat(8), key: "00".repeat(32), encrypts: true, unencrypted: false, bound: true };
+        let d = Daemon::open(root.join("sys"), root.join("host.toml")).unwrap();
+        d.cfg.lock().unwrap().relay.push(relay.clone());
+        d.save(&d.cfg.lock().unwrap()).unwrap();
+        let slot = |b: &str| ("r".to_string(), b.to_string());
+        d.attached.lock().unwrap().insert(slot("1-1"), vhci::Attachment { port: 1, devid: 0x0001_0005, hid: None });
+        // Port 2 had ours, but punktfunk's pad took it after ours dropped out.
+        d.attached.lock().unwrap().insert(slot("1-2"), vhci::Attachment { port: 2, devid: 0x0001_0006, hid: None });
+        d.manual.lock().unwrap().insert(slot("1-1"));
+        d.plugged(&slot("1-1"), "046d:c24f", Some("SN1".into()), false);
+        d.remember();
+        drop(d);
+
+        let d = Daemon::open(root.join("sys"), root.join("host.toml")).unwrap();
+        d.adopt();
+        assert_eq!(d.attached.lock().unwrap().keys().cloned().collect::<Vec<_>>(), [slot("1-1")], "only what is still ours");
+        assert!(d.manual.lock().unwrap().contains(&slot("1-1")));
+        assert_eq!(d.tracks.lock().unwrap()[&slot("1-1")].id, "046d:c24f");
+        d.handle(Request::Detach { relay: None, busid: "1-1".into() }).unwrap();
+        assert_eq!(fs::read_to_string(vhci.join("detach")).unwrap(), "1", "and it can be unplugged");
+        let left: Remembered = state::load(&d.remembered_path()).unwrap();
+        assert!(left.kept.is_empty());
         let _ = fs::remove_dir_all(root);
     }
 
