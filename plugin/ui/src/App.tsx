@@ -596,16 +596,6 @@ function RelayView({
 				</Card>
 			)}
 
-			{/* The version card above already says to update it. */}
-			{relay.online && !relay.bound && !mismatch && (
-				<Card muted className="border border-warn/50">
-					<p className="text-sm">
-						{relay.name} still uses the older handshake, which someone on your network could tamper with. Run <Cmd>plugover update</Cmd> on{" "}
-						{relay.name}.
-					</p>
-				</Card>
-			)}
-
 
 			{pairing && relay.online && <BluetoothPairing relay={relay} onClose={() => setPairing(false)} refresh={refresh} />}
 

@@ -75,6 +75,25 @@ pub fn devices(json: bool, labels: &[state::Label]) -> Result<()> {
     Ok(())
 }
 
+/// The vendor:product id of a device plugged in here, named by its id, its port or (part of) its
+/// name, for `share`.
+pub fn local_id(query: &str) -> Result<String> {
+    let q = query.to_lowercase();
+    let views = local_views(&[])?;
+    let found: Vec<&DeviceView> = match views.iter().find(|v| v.id == q || v.busid == q) {
+        Some(v) => vec![v],
+        None => views.iter().filter(|v| v.identity.title.to_lowercase().contains(&q)).collect(),
+    };
+    match found.as_slice() {
+        [v] => Ok(v.id.clone()),
+        [] => bail!("nothing plugged in here is called {query:?}; `plugover status` lists what is"),
+        many => {
+            let list: Vec<String> = many.iter().map(|v| format!("{} ({})", v.identity.title, v.id)).collect();
+            bail!("{query:?} fits {}; use its vendor:product id", list.join(", "))
+        }
+    }
+}
+
 /// Keeps long USB product names from pushing the other columns off screen.
 fn short(title: &str) -> String {
     const MAX: usize = 40;
@@ -85,7 +104,7 @@ fn short(title: &str) -> String {
 const LOW_BATTERY: u8 = 15;
 
 pub fn print_status(st: &Status) {
-    let version = if st.version.is_empty() { "daemon older than 0.5" } else { &st.version };
+    let version = &st.version;
     println!(
         "{} {} {}",
         paint(BOLD, &st.host),

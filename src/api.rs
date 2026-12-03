@@ -43,10 +43,6 @@ pub struct RelayStatus {
     pub name: String,
     pub address: String,
     pub online: bool,
-    /// It has answered the newer handshake, which nobody on the network can tamper with. Relays
-    /// that have not still take the older one.
-    #[serde(default)]
-    pub bound: bool,
     /// Plugover on the relay, once it answered.
     #[serde(default)]
     pub version: Option<String>,

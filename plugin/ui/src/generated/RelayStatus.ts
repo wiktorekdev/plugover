@@ -5,11 +5,6 @@ import type { Missing } from "./Missing";
 
 export type RelayStatus = { id: string, name: string, address: string, online: boolean, 
 /**
- * It has answered the newer handshake, which nobody on the network can tamper with. Relays
- * that have not still take the older one.
- */
-bound: boolean, 
-/**
  * Plugover on the relay, once it answered.
  */
 version: string | null, 

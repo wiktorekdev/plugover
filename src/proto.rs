@@ -6,62 +6,48 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::io::{self, BufRead, Read, Write};
 
 pub const DEFAULT_PORT: u16 = 7275;
-/// Lend one device: challenge, then a USB/IP import.
-pub const DATA: &[u8; 4] = b"PLG1";
-/// The same, and everything after the import request is encrypted (`tls`). Since 0.6.
+/// Lend one device: challenge, then a USB/IP import; everything after the import request is
+/// encrypted (`tls`).
 pub const DATA_ENCRYPTED: &[u8; 4] = b"PLG2";
-/// Device list and its changes, as JSON lines.
-pub const CONTROL: &[u8; 4] = b"PLC1";
-/// The same, encrypted after the challenge. Since 0.6.
+/// Device list and its changes, as JSON lines, encrypted after the challenge.
 pub const CONTROL_ENCRYPTED: &[u8; 4] = b"PLC2";
 /// Pair a new host with the code the relay printed.
 pub const PAIR: &[u8; 4] = b"PLP2";
 pub const CONTROL_CONTEXT: &str = "control";
 /// One request from a host, answered, then the connection ends. Encrypted after the challenge.
-/// Since 0.7; older relays hang up.
 pub const REQUEST: &[u8; 4] = b"PLR1";
 pub const REQUEST_CONTEXT: &str = "request";
-/// The control channel, encrypted, with the relay's Bluetooth devices in its snapshots. Since 0.7;
-/// older relays hang up and the host falls back to `CONTROL_ENCRYPTED`.
+/// The control channel, encrypted, with the relay's Bluetooth devices in its snapshots.
 pub const CONTROL_HID: &[u8; 4] = b"PLC3";
-/// Lend one Bluetooth device as HID (see `hid`). Encrypted after the challenge. Since 0.7.
+/// Lend one Bluetooth device as HID (see `hid`). Encrypted after the challenge.
 pub const HID: &[u8; 4] = b"PLH1";
 /// Sent instead of a nonce to a host the relay does not know (never paired, or unpaired since).
 /// Older hosts just fail the challenge with it.
 pub const UNPAIRED: &[u8; 32] = b"plugover: this host is unpaired.";
 pub const VERSION: &str = env!("PLUGOVER_VERSION");
 
-/// Comes before the magic of any encrypted channel, and after the host id the host sends a nonce
-/// of its own. Keys and tags then derive from both nonces and the channel's magic (`bound`), so
-/// nobody in the middle can replay a relay's nonce to the host or pass one channel off as another.
-/// Since 0.10; older relays hang up on it.
+/// Comes before the magic of every channel but pairing, and after the host id the host sends a
+/// nonce of its own. Keys and tags then derive from both nonces and the channel's magic (`bound`),
+/// so nobody in the middle can replay a relay's nonce to the host or pass one channel off as
+/// another. Since 0.10, and the only handshake since 0.11; older relays hang up on it.
 pub const BOUND: &[u8; 4] = b"PLV3";
 
-/// What a connection's keys and tags derive from with `BOUND`.
+/// What a connection's keys and tags derive from.
 pub fn bound(relay: &[u8; 32], host: &[u8; 32], magic: &[u8; 4]) -> Vec<u8> {
     [&relay[..], host, magic].concat()
 }
 
 /// Host side of the challenge: announce who we are, get the relay's nonce. Returns what keys and
-/// tags derive from: with `bound`, both nonces and the magic; without, the relay's nonce alone.
-pub fn challenge(s: &mut (impl Read + Write), magic: &[u8; 4], host: &auth::HostId, bound: bool) -> io::Result<Vec<u8>> {
+/// tags derive from: both nonces and the magic.
+pub fn challenge(s: &mut (impl Read + Write), magic: &[u8; 4], host: &auth::HostId) -> io::Result<Vec<u8>> {
     let ours: [u8; 32] = auth::random();
-    let mut hello = Vec::new();
-    if bound {
-        hello.extend(BOUND);
-    }
-    hello.extend(magic);
-    hello.extend(host);
-    if bound {
-        hello.extend(ours);
-    }
-    s.write_all(&hello)?;
+    s.write_all(&[&BOUND[..], magic, host, &ours].concat())?;
     let mut nonce = [0u8; 32];
     s.read_exact(&mut nonce)?;
     if &nonce == UNPAIRED {
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, "the relay does not know this host anymore; pair again"));
     }
-    Ok(if bound { self::bound(&nonce, &ours, magic) } else { nonce.to_vec() })
+    Ok(bound(&nonce, &ours, magic))
 }
 
 /// Whether the relay hung up on a channel or handshake it does not know.
@@ -175,7 +161,7 @@ pub enum PairReply {
         relay_id: String,
         relay: String,
         pake: String,
-        /// Plugover on the relay; relays before 0.6 send none, and cannot encrypt.
+        /// Plugover on the relay.
         #[serde(default)]
         version: String,
     },
@@ -220,9 +206,6 @@ pub struct Snapshot {
     /// Plugover version on the relay.
     #[serde(default)]
     pub version: String,
-    /// Came over a `BOUND` channel; set by the host, not sent.
-    #[serde(skip)]
-    pub bound: bool,
 }
 
 #[cfg(test)]
@@ -245,7 +228,7 @@ mod tests {
         let challenge = || {
             let mut wire = std::io::Cursor::new(Vec::new());
             let mut s = Rw { w: &mut wire, r: &[7u8; 32][..] };
-            challenge(&mut s, DATA_ENCRYPTED, &[1; 8], true).unwrap()
+            challenge(&mut s, DATA_ENCRYPTED, &[1; 8]).unwrap()
         };
         let (a, b) = (challenge(), challenge());
         assert_ne!(a, b, "the host's own nonce changes them");
@@ -290,7 +273,7 @@ mod tests {
 
     #[test]
     fn pongs_and_snapshots_tell_apart() {
-        let snap = Snapshot { relay_id: "r".into(), relay: "rig".into(), devices: vec![], version: "0.5.1".into(), bound: false };
+        let snap = Snapshot { relay_id: "r".into(), relay: "rig".into(), devices: vec![], version: "0.5.1".into() };
         let mut buf = Vec::new();
         send(&mut buf, &Pong { pong: 7 }).unwrap();
         send(&mut buf, &snap).unwrap();

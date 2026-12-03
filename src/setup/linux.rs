@@ -16,8 +16,6 @@ const RELAY_UNIT: &str = "/etc/systemd/system/plugover-relay.service";
 const RELAY_STATE: &str = "/var/lib/plugover";
 /// What setup opened in the firewall, so uninstall removes exactly that.
 const FIREWALL_RECORD: &str = "/var/lib/plugover/firewall";
-/// Before 0.5.1 both roles' modules shared this file, so removing one role dropped the other's.
-const OLD_MODULES: &str = "/etc/modules-load.d/plugover.conf";
 /// Lets the logged-in user recreate a relay's Bluetooth devices through /dev/uhid.
 const UHID_RULE: &str = "/etc/udev/rules.d/70-plugover-uhid.rules";
 /// Lets the logged-in user read keyboards and mice from a relay, to pass them into a stream's own
@@ -334,13 +332,6 @@ fn tls_loaded() -> bool {
 fn loads_at_boot(name: &str) -> bool {
     let wanted = |c: &str, m: &str| c.lines().any(|l| l.trim() == m);
     fs::read_to_string(modules_file(name)).is_ok_and(|c| wanted(&c, name) && (!has_module("tls") || wanted(&c, "tls")))
-}
-
-/// Takes `name` out of the pre-0.5.1 shared file, keeping the other role's module.
-fn forget_old_module(name: &str) -> Result<()> {
-    let Ok(conf) = fs::read_to_string(OLD_MODULES) else { return Ok(()) };
-    let rest: String = conf.lines().filter(|l| l.trim() != name).map(|l| format!("{l}\n")).collect();
-    if rest.trim().is_empty() { root("rm", &["-f", OLD_MODULES]).map(drop) } else { root_write(OLD_MODULES, &rest) }
 }
 
 // --- Relay -------------------------------------------------------------------------------------
@@ -768,7 +759,6 @@ fn remove_relay(purge: bool) -> Result<()> {
         warn("Could not remove the firewall rules", format!("{e:#}"), Some(&format!("remove the ones for TCP {PORT} by hand")));
     }
     root("rm", &["-f", RELAY_UNIT, &modules_file("usbip-host"), &format!("{NFT_CONF}.plugover-backup")])?;
-    forget_old_module("usbip-host")?;
     if let Some(bin) = ours {
         root("rm", &["-f", &bin.to_string_lossy()])?;
     }

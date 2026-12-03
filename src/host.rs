@@ -7,7 +7,7 @@ use crate::{
     proto::{self, FromRelay, PairConfirm, PairHello, PairReply, Ping, Snapshot},
     state::{self, PairedRelay},
 };
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, bail};
 use std::{
     io::{self, BufReader, Write},
     net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs},
@@ -67,10 +67,6 @@ pub fn pair(address: &str, our_name: &str, code: &str) -> Result<PairedRelay> {
                 address: s.peer_addr()?.to_string(),
                 host_id: hex::encode(host_id),
                 key: hex::encode(key),
-                // Not from the version the relay sent: nothing proves that came from it. A relay too
-                // old to encrypt cannot be paired anew.
-                // The first control connection finds out.
-                bound: false,
             })
         }
         PairReply::Refused { reason } => bail!("the relay refused: {reason}"),
@@ -83,13 +79,7 @@ pub fn pair(address: &str, our_name: &str, code: &str) -> Result<PairedRelay> {
 pub fn request(relay: &PairedRelay, req: &proto::RelayRequest) -> Result<proto::RelayReply> {
     let (id, key) = credentials(relay)?;
     let mut s = connect(&relay.address)?;
-    let nonce = match proto::challenge(&mut s, proto::REQUEST, &id, relay.bound) {
-        Ok(n) => n,
-        Err(e) if proto::hung_up(&e) => {
-            bail!("{} runs a Plugover older than 0.7, which cannot do this; update it", relay.name)
-        }
-        Err(e) => return Err(e.into()),
-    };
+    let nonce = proto::challenge(&mut s, proto::REQUEST, &id)?;
     s.write_all(&auth::sign(&key, &nonce, proto::REQUEST_CONTEXT))?;
     s.set_read_timeout(Some(std::time::Duration::from_secs(60)))?;
     let (r, mut w) = tls::wrap(s.try_clone()?, s.try_clone()?, &key, &nonce, false);
@@ -101,45 +91,18 @@ pub fn request(relay: &PairedRelay, req: &proto::RelayRequest) -> Result<proto::
     Ok(reply)
 }
 
-/// The control channel as it was opened.
-struct Control {
-    s: TcpStream,
-    nonce: Vec<u8>,
-    bound: bool,
-}
-
-/// Opens the control channel, encrypted and with `proto::BOUND` unless the relay is too old for it.
-fn open_control(relay: &PairedRelay, id: &auth::HostId) -> Result<Control> {
+/// Opens the control channel. A relay that hangs up on it runs a Plugover too old for the only
+/// handshake there is, or someone in between is in the way.
+fn open_control(relay: &PairedRelay, id: &auth::HostId) -> Result<(TcpStream, Vec<u8>)> {
     // Linux hosts can take Bluetooth devices (through uhid), so they ask for them too.
     let magic = if cfg!(target_os = "linux") { proto::CONTROL_HID } else { proto::CONTROL_ENCRYPTED };
     let mut s = connect(&relay.address)?;
-    match proto::challenge(&mut s, magic, id, true) {
-        Ok(nonce) => return Ok(Control { s, nonce, bound: true }),
-        // Relays before 0.10 hang up; one that answered it before must keep doing so, or someone in
-        // the middle could take the older handshake's weaker guarantees.
-        Err(e) if proto::hung_up(&e) => ensure!(
-            !relay.bound,
-            "{} stopped using Plugover's newer handshake. If you did not put an older Plugover on it, someone \
-             on the network may be interfering; if you did, forget it and pair again",
+    match proto::challenge(&mut s, magic, id) {
+        Ok(nonce) => Ok((s, nonce)),
+        Err(e) if proto::hung_up(&e) => bail!(
+            "{} hung up on the handshake: it runs a Plugover older than 0.10 (run plugover update on it), or something on the network is in the way",
             relay.name
         ),
-        Err(e) => return Err(e.into()),
-    }
-    #[cfg(target_os = "linux")]
-    {
-        let mut s = connect(&relay.address)?;
-        match proto::challenge(&mut s, proto::CONTROL_HID, id, false) {
-            Ok(nonce) => return Ok(Control { s, nonce, bound: false }),
-            // Relays before 0.7 hang up; ask again the way they understand.
-            Err(e) if proto::hung_up(&e) => {}
-            Err(e) => return Err(e.into()),
-        }
-    }
-    let mut s = connect(&relay.address)?;
-    match proto::challenge(&mut s, proto::CONTROL_ENCRYPTED, id, false) {
-        Ok(nonce) => Ok(Control { s, nonce, bound: false }),
-        // Relays before 0.6 hang up on a channel they do not know.
-        Err(e) if proto::hung_up(&e) => bail!("{} runs a Plugover too old to encrypt; update it", relay.name),
         Err(e) => Err(e.into()),
     }
 }
@@ -148,7 +111,7 @@ fn open_control(relay: &PairedRelay, id: &auth::HostId) -> Result<Control> {
 /// callback returns false, and each round trip of the link into `on_rtt`.
 pub fn watch(relay: &PairedRelay, mut on_snapshot: impl FnMut(Snapshot) -> bool, mut on_rtt: impl FnMut(Duration)) -> Result<()> {
     let (id, key) = credentials(relay)?;
-    let Control { mut s, nonce, bound } = open_control(relay, &id)?;
+    let (mut s, nonce) = open_control(relay, &id)?;
     s.write_all(&auth::sign(&key, &nonce, proto::CONTROL_CONTEXT))?;
     net::tune(&s)?;
     s.set_read_timeout(Some(SILENCE))?;
@@ -171,8 +134,7 @@ pub fn watch(relay: &PairedRelay, mut on_snapshot: impl FnMut(Snapshot) -> bool,
     let mut idle_since = Instant::now();
     let result = loop {
         match proto::recv(&mut r) {
-            Ok(FromRelay::Snapshot(mut snap)) => {
-                snap.bound = bound;
+            Ok(FromRelay::Snapshot(snap)) => {
                 if !on_snapshot(snap) {
                     break Ok(());
                 }

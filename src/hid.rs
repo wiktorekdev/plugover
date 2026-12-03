@@ -344,13 +344,7 @@ mod linux {
     pub fn attach(relay: &PairedRelay, busid: &str) -> Result<Link> {
         let (id, key) = host::credentials(relay)?;
         let mut s = host::connect(&relay.address)?;
-        let nonce = match proto::challenge(&mut s, proto::HID, &id, relay.bound) {
-            Ok(n) => n,
-            Err(e) if proto::hung_up(&e) => {
-                bail!("{} runs a Plugover older than 0.7, which cannot lend Bluetooth devices; update it", relay.name)
-            }
-            Err(e) => return Err(e.into()),
-        };
+        let nonce = proto::challenge(&mut s, proto::HID, &id)?;
         s.write_all(&auth::sign(&key, &nonce, busid))?;
         net::tune(&s)?;
         s.set_read_timeout(Some(net::HANDSHAKE_TIMEOUT))?;

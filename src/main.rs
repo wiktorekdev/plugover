@@ -223,7 +223,7 @@ enum Cmd {
     ///
     /// Once a device is on the list, only listed devices are shared.
     Share {
-        /// vendor:product, see `plugover devices`.
+        /// vendor:product, a port or a name, as `plugover status` shows them.
         #[arg(requires = "toggle")]
         #[arg(add = ArgValueCandidates::new(cli::complete::local))]
         device: Option<String>,
@@ -376,7 +376,11 @@ fn run(cli: Cli) -> Result<()> {
         }
         Cmd::Share { device, toggle, all, state } => {
             let st = match (device, all) {
-                (Some(d), _) => relay::share(&state, Some((&d, toggle.as_deref() == Some("on"))))?,
+                // A device that is not plugged in can still be named by its id.
+                (Some(d), _) => {
+                    let id = if is_id(&d) { d } else { cli::local_id(&d)? };
+                    relay::share(&state, Some((&id, toggle.as_deref() == Some("on"))))?
+                }
                 (None, true) => relay::share(&state, None)?,
                 (None, false) => state::load(&state)?,
             };

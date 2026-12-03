@@ -33,7 +33,6 @@ impl Daemon {
                         }
                         fails = 0;
                         me.errors.lock().unwrap().remove(&id);
-                        me.mark_bound(&id, snap.bound);
                         me.live.lock().unwrap().insert(id.clone(), snap);
                         me.reconcile();
                         me.relay(&id).is_some()
@@ -99,15 +98,6 @@ impl Daemon {
                 }
                 return;
             }
-        }
-    }
-
-    /// A relay that answered `proto::BOUND` must keep doing that.
-    pub(super) fn mark_bound(&self, id: &str, bound: bool) {
-        let mut cfg = self.cfg.lock().unwrap();
-        if let Some(r) = cfg.relay.iter_mut().find(|r| r.id == id && bound && !r.bound) {
-            r.bound = true;
-            let _ = self.save(&cfg);
         }
     }
 }

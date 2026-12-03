@@ -15,10 +15,6 @@ use std::{
     time::Duration,
 };
 
-/// Until both sides run a Plugover with `proto::BOUND`; a host that has not connected since the
-/// relay was updated looks the same.
-const OLDER_HANDSHAKE: &str = "uses the older handshake, which someone on your network could tamper with";
-
 /// Returns false if something is broken.
 pub fn run(endpoint: &Path, host_config: &Path, relay_state: &Path) -> bool {
     println!(
@@ -94,10 +90,6 @@ fn check_relay(state_path: &Path) -> bool {
                 warn("Paired hosts", "none yet", Some(&format!("{} and type the code on the host", cmd(&sudo("plugover code")))));
             } else {
                 ok("Paired hosts", names.join(", "));
-            }
-            let older: Vec<&str> = st.hosts.iter().filter(|h| !h.bound).map(|h| h.name.as_str()).collect();
-            if !older.is_empty() {
-                warn("Encryption", format!("{}: {OLDER_HANDSHAKE}", older.join(", ")), Some(&format!("{} on them", cmd("plugover update"))));
             }
             match &st.share {
                 None => ok("Sharing", "all eligible devices"),
@@ -186,7 +178,7 @@ fn check_host(endpoint: &Path) -> bool {
         } else {
             "run the installer again to update it (or systemctl --user restart plugover-host)"
         };
-        warn("Host daemon", format!("runs Plugover {}, this command {}", daemon.unwrap_or("older than 0.5"), proto::VERSION), Some(hint));
+        warn("Host daemon", format!("runs Plugover {}, this command {}", daemon.unwrap_or("an unknown version"), proto::VERSION), Some(hint));
     }
     #[cfg(not(windows))]
     {
@@ -260,9 +252,6 @@ fn check_paired(r: &RelayStatus, ours: Option<&str>) -> bool {
         Some(l) => format!("online at {}, {:.1} ms", r.address, l.average),
         None => format!("online at {}", r.address),
     };
-    if !r.bound {
-        warn("Encryption", OLDER_HANDSHAKE, Some(&format!("{} on {}", cmd("plugover update"), r.name)));
-    }
     match (r.version.as_deref(), ours) {
         (Some(theirs), Some(ours)) if theirs != ours => warn(
             &name,

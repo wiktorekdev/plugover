@@ -20,11 +20,11 @@ Only the latest release gets fixes.
 - **The device list and USB traffic are encrypted** with AES-128-GCM in TLS 1.3 records. There is
   no TLS handshake: both sides derive the keys from the pairing key, a fresh nonce from each side and
   the kind of connection, so every connection gets its own keys and none can be replayed or passed
-  off as another. Once both sides have used this, neither accepts the older handshake (relay nonce
-  only, before 0.10) from the other again. A record that was tampered with ends the connection. On Linux the kernel encrypts USB
-  traffic (kTLS) when its `tls` module is there, and Plugover does otherwise.
-- **Nothing connects unencrypted.** Plugover before 0.6 could not encrypt; hosts and relays that old
-  need an update before they work with this one.
+  off as another. This is the only handshake: hosts and relays older than 0.10 used a weaker one and
+  need an update before they work with this one. A record that was tampered with ends the
+  connection. On Linux the kernel encrypts USB traffic (kTLS) when its `tls` module is there, and
+  Plugover does otherwise.
+- **Nothing connects unencrypted.**
 - **Releases** are signed: `plugover update` installs only a release whose `SHA256SUMS` carries a
   valid signature from the key in `packaging/release-key.pem`.
 - **Not hidden:** that two machines run Plugover, which relay port a host asks for, and how much

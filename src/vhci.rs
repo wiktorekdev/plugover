@@ -32,7 +32,7 @@ mod imp {
         let (id, key) = host::credentials(relay)?;
         let mut s = host::connect(&relay.address)?;
         ensure!(proto::valid_busid(busid), "{busid:?} is not a busid");
-        let nonce = proto::challenge(&mut s, proto::DATA_ENCRYPTED, &id, relay.bound)?;
+        let nonce = proto::challenge(&mut s, proto::DATA_ENCRYPTED, &id)?;
         let mut msg = auth::sign(&key, &nonce, busid).to_vec();
         msg.extend(usbip::import_request(busid));
         s.write_all(&msg)?;
@@ -120,7 +120,7 @@ mod imp {
         let (id, key) = host::credentials(relay)?;
         let mut up = host::connect(&relay.address)?;
         ensure!(proto::valid_busid(busid), "{busid:?} is not a busid");
-        let nonce = proto::challenge(&mut up, proto::DATA_ENCRYPTED, &id, relay.bound)?;
+        let nonce = proto::challenge(&mut up, proto::DATA_ENCRYPTED, &id)?;
         let mut msg = auth::sign(&key, &nonce, busid).to_vec();
         msg.extend(usbip::import_request(busid));
         io::Write::write_all(&mut up, &msg)?;
