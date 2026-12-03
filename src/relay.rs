@@ -256,13 +256,14 @@ impl Relay {
                 sysfs::export_socket(&self.sys, &busid, s.as_raw_fd())
             });
             if let Err(e) = handed {
-                self.lent.lock().unwrap().remove(&busid);
-                // Half a hand-over would leave the device with no driver on the relay.
+                // Half a hand-over would leave the device with no driver on the relay. Still claimed
+                // meanwhile, so `tend` does not give it back too.
                 if sysfs::export_claimed(&self.sys).contains(&busid)
                     && let Err(e) = sysfs::export_release(&self.sys, &busid)
                 {
                     eprintln!("could not give {busid} back: {e}");
                 }
+                self.lent.lock().unwrap().remove(&busid);
                 let _ = refuse(&s, crypt.filter(|_| !kernel));
                 return Err(anyhow!(e).context(format!("lending {busid} to {}", host.name)));
             }
@@ -619,6 +620,8 @@ impl Relay {
     /// Takes devices back from hosts that let go, died or were unpaired.
     // ponytail: runs every second; a uevent watch would react to a dropped link instantly.
     fn tend(&self) {
+        #[cfg(target_os = "linux")]
+        self.reclaim();
         if self.lent.lock().unwrap().is_empty() {
             return;
         }
@@ -632,6 +635,26 @@ impl Relay {
             let revoked = unpaired || (l.live && l.taken);
             self.keep(busid, l, revoked)
         });
+    }
+
+    /// Gives back what usbip-host holds for no host. A device unplugged while lent stays in its
+    /// table (the kernel cannot drop the entry while the device is gone), so whatever is plugged
+    /// into that port next goes to usbip-host instead of its own driver; and a release that failed
+    /// is tried again here.
+    #[cfg(target_os = "linux")]
+    fn reclaim(&self) {
+        let claimed = sysfs::export_claimed(&self.sys);
+        if claimed.is_empty() {
+            return;
+        }
+        // Held throughout, so a host claiming the device now waits until it is back.
+        let lent = self.lent.lock().unwrap();
+        for busid in claimed.iter().filter(|b| !lent.contains_key(*b) && sysfs::export_holds(&self.sys, b)) {
+            match sysfs::export_release(&self.sys, busid) {
+                Ok(()) => eprintln!("gave {busid} back to its local driver (usbip-host held it for no host)"),
+                Err(e) => eprintln!("could not give {busid} back: {e}"),
+            }
+        }
     }
 
     /// Whether `tend` keeps tracking the device.
@@ -964,6 +987,29 @@ mod tests {
             }
         });
         address
+    }
+
+    #[test]
+    fn devices_usbip_host_holds_for_no_host_go_back() {
+        let root = std::env::temp_dir().join(format!("plugover-reclaim-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let sys = root.join("sys");
+        let stub = sys.join("bus/usb/drivers/usbip-host");
+        fs::create_dir_all(&stub).unwrap();
+        // 1-2 was unplugged while lent and whatever came next went to usbip-host; 1-3 is lent;
+        // 1-4 is gone, and its stale entry must not be touched.
+        fs::write(stub.join("match_busid"), "1-2 1-3 1-4 \n").unwrap();
+        for busid in ["1-2", "1-3"] {
+            let dev = sys.join("bus/usb/devices").join(busid);
+            fs::create_dir_all(&dev).unwrap();
+            std::os::unix::fs::symlink(&stub, dev.join("driver")).unwrap();
+        }
+        let relay = Relay::open(sys.clone(), root.join("relay.toml")).unwrap();
+        relay.lent.lock().unwrap().insert("1-3".into(), Lend { host_id: "h".into(), host: "desktop".into(), live: false, conn: None, taken: false });
+        relay.tend();
+        assert_eq!(fs::read_to_string(stub.join("unbind")).unwrap(), "1-2");
+        assert_eq!(fs::read_to_string(stub.join("rebind")).unwrap(), "1-2", "only the one no host has");
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

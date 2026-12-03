@@ -152,13 +152,27 @@ fn write(path: &Path, value: &str) -> io::Result<()> {
 pub fn export_bind(sys: &Path, busid: &str) -> io::Result<()> {
     let dev = sys.join("bus/usb/devices").join(busid);
     let stub = sys.join("bus/usb/drivers/usbip-host");
+    if !stub.is_dir() {
+        return Err(io::Error::new(io::ErrorKind::NotFound, "usbip-host is not loaded (sudo modprobe usbip-host)"));
+    }
     match driver_name(&dev).as_deref() {
         Some("usbip-host") => return Ok(()),
         Some(_) => write(&dev.join("driver/unbind"), busid)?,
         None => {}
     }
-    write(&stub.join("match_busid"), &format!("add {busid}"))?;
-    write(&stub.join("bind"), busid)
+    let bound = write(&stub.join("match_busid"), &format!("add {busid}")).and_then(|()| write(&stub.join("bind"), busid));
+    // Unbound but not in usbip-host's table (it is full, say): nothing would give the device its
+    // driver back, so probe for one now. One in the table is the caller's to `export_release`.
+    if bound.is_err() && !export_claimed(sys).iter().any(|b| b == busid) {
+        let _ = write(&sys.join("bus/usb/drivers_probe"), busid);
+    }
+    bound
+}
+
+/// usbip-host holds the device at `busid` right now. Only then may `export_release` run while it
+/// is plugged in: usbip-host keeps a pointer to the device it probed, which `rebind` uses.
+pub fn export_holds(sys: &Path, busid: &str) -> bool {
+    driver_name(&sys.join("bus/usb/devices").join(busid)).as_deref() == Some("usbip-host")
 }
 
 /// Hand the connected socket to the kernel; from here on USB traffic never leaves it.
@@ -376,6 +390,29 @@ mod tests {
         assert_eq!(claimed, ["1-9"]);
         assert_eq!(export_release(&sys, &claimed[0]).unwrap_err().kind(), io::ErrorKind::NotFound);
         assert!(fs::read(stub.join("rebind")).unwrap().is_empty());
+        fs::remove_dir_all(sys).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_bind_leaves_the_device_a_driver() {
+        let sys = std::env::temp_dir().join(format!("plugover-bind-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&sys);
+        let (dev, usb) = (sys.join("bus/usb/devices/1-2"), sys.join("bus/usb/drivers/usb"));
+        fs::create_dir_all(&dev).unwrap();
+        fs::create_dir_all(&usb).unwrap();
+        std::os::unix::fs::symlink(&usb, dev.join("driver")).unwrap();
+        let err = export_bind(&sys, "1-2").unwrap_err();
+        assert!(err.to_string().contains("modprobe usbip-host"), "{err}");
+        assert!(!usb.join("unbind").exists(), "no usbip-host: the local driver keeps it");
+
+        // usbip-host is there but will not take the busid.
+        let stub = sys.join("bus/usb/drivers/usbip-host");
+        fs::create_dir_all(stub.join("match_busid")).unwrap();
+        assert!(export_bind(&sys, "1-2").is_err());
+        assert_eq!(fs::read_to_string(usb.join("unbind")).unwrap(), "1-2");
+        assert_eq!(fs::read_to_string(sys.join("bus/usb/drivers_probe")).unwrap(), "1-2", "probed for its driver again");
+        assert!(!export_holds(&sys, "1-2"));
         fs::remove_dir_all(sys).unwrap();
     }
 
