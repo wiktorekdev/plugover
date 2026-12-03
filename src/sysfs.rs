@@ -428,6 +428,7 @@ fn is_usb_event(msg: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::path::PathBuf;
 
     #[cfg(target_os = "linux")]
@@ -438,6 +439,7 @@ mod tests {
         assert!(!is_usb_event(b"add@/x\0SUBSYSTEM=usbmisc\0"));
     }
 
+    #[cfg(unix)] // Windows names cannot hold the colons sysfs uses
     fn fake_sys() -> PathBuf {
         let root = std::env::temp_dir().join(format!("plugover-sysfs-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
@@ -463,6 +465,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn lists_devices_with_interfaces() {
         let sys = fake_sys();
         let devs = list(&sys).unwrap();
