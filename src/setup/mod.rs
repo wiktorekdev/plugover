@@ -283,7 +283,8 @@ const RELEASE_KEY: &str = "36f00a35e08acd30f5b87010dfa33c62c9e4b4e8318f5a332e5c4
 
 /// "0.10.1" > "0.9.3", compared as numbers.
 pub fn newer(a: &str, b: &str) -> bool {
-    let parse = |v: &str| v.split('.').map(|p| p.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>();
+    // A build between releases (`0.9.0+abc1234`) counts as the release it follows.
+    let parse = |v: &str| v.split('+').next().unwrap_or(v).split('.').map(|p| p.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>();
     parse(a) > parse(b)
 }
 
@@ -719,6 +720,12 @@ pub fn unhook_streaming_hosts() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_build_between_releases_counts_as_the_one_it_follows() {
+        assert!(newer("0.10.0", "0.9.0+abc1234") && !newer("0.9.0+abc1234", "0.9.0") && !newer("0.9.0", "0.9.0+abc1234"));
+        assert!(newer("0.9.1", "0.9.0") && !newer("0.9.0", "0.10.0"));
+    }
 
     #[test]
     fn releases_must_be_signed_with_the_release_key() {

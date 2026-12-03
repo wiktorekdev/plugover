@@ -29,7 +29,7 @@ pub const HID: &[u8; 4] = b"PLH1";
 /// Sent instead of a nonce to a host the relay does not know (never paired, or unpaired since).
 /// Older hosts just fail the challenge with it.
 pub const UNPAIRED: &[u8; 32] = b"plugover: this host is unpaired.";
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const VERSION: &str = env!("PLUGOVER_VERSION");
 
 /// Comes before the magic of any encrypted channel, and after the host id the host sends a nonce
 /// of its own. Keys and tags then derive from both nonces and the channel's magic (`bound`), so

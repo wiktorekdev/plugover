@@ -67,7 +67,8 @@ export function steady(l: Latency) {
 
 /** Whether version `a` is newer than `b`, both like 0.5.1. */
 export function newer(a: string, b: string) {
-	const [x, y] = [a, b].map((v) => v.split(".").map(Number));
+	// A build between releases (`0.9.0+abc1234`) counts as the release it follows.
+	const [x, y] = [a, b].map((v) => v.split("+")[0].split(".").map(Number));
 	for (let i = 0; i < Math.max(x.length, y.length); i++) {
 		if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
 	}

@@ -2,10 +2,15 @@
 //! scripts/build.sh does), so `plugover setup` installs everything from one file. PLUGOVER_UI
 //! points at the built console page (plugin/dist/ui), which the host daemon also serves itself
 //! for `plugover ui`.
+//!
+//! Also sets PLUGOVER_VERSION: the crate's version, with `+<commit>` added for a build that is not
+//! of the release tag (or PLUGOVER_RELEASE, set by scripts/build.sh), so two builds that differ
+//! never say the same version.
 
-use std::{env, fs, path::Path, path::PathBuf};
+use std::{env, fs, path::Path, path::PathBuf, process::Command};
 
 fn main() {
+    println!("cargo:rustc-env=PLUGOVER_VERSION={}", version());
     println!("cargo:rerun-if-env-changed=PLUGOVER_PLUGIN");
     println!("cargo:rerun-if-env-changed=PLUGOVER_UI");
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
@@ -27,6 +32,32 @@ fn main() {
     }
     let entries: String = files.iter().map(|(name, path)| format!("    ({name:?}, include_bytes!({path:?})),\n")).collect();
     fs::write(out_dir.join("ui.rs"), format!("pub const UI: &[(&str, &[u8])] = &[\n{entries}];\n")).expect("writing to OUT_DIR");
+}
+
+fn version() -> String {
+    let release = env::var("CARGO_PKG_VERSION").expect("cargo sets CARGO_PKG_VERSION");
+    println!("cargo:rerun-if-env-changed=PLUGOVER_RELEASE");
+    if env::var_os("PLUGOVER_RELEASE").is_some() {
+        return release;
+    }
+    let git = |args: &[&str]| {
+        let out = Command::new("git").args(args).output().ok().filter(|o| o.status.success())?;
+        Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    };
+    // Not from a checkout (a source tarball): nothing to tell builds apart by.
+    let Some(dir) = git(&["rev-parse", "--git-dir"]) else { return release };
+    println!("cargo:rerun-if-changed={dir}/HEAD");
+    if let Some(r) = git(&["symbolic-ref", "-q", "HEAD"]) {
+        println!("cargo:rerun-if-changed={dir}/{r}");
+    }
+    println!("cargo:rerun-if-changed={dir}/packed-refs");
+    if git(&["describe", "--tags", "--exact-match", "HEAD"]).as_deref() == Some(&format!("v{release}")) {
+        return release;
+    }
+    match git(&["rev-parse", "--short=7", "HEAD"]) {
+        Some(commit) => format!("{release}+{commit}"),
+        None => release,
+    }
 }
 
 fn collect(root: &Path, dir: &Path, files: &mut Vec<(String, String)>) {
