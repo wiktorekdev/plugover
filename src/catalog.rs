@@ -104,6 +104,25 @@ static CATALOG: LazyLock<HashMap<(u16, u16), Entry>> = LazyLock::new(|| {
         .collect()
 });
 
+/// The pads, wheels and joysticks SDL knows; see scripts/sdl-devices.py.
+static SDL: LazyLock<HashMap<(u16, u16), Kind>> = LazyLock::new(|| {
+    let id = |s: &str| u16::from_str_radix(s, 16).unwrap();
+    include_str!("../data/sdl-devices.txt")
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .map(|l| {
+            let (v, rest) = l.split_once(':').expect("lines look like 046d:c24f wheel");
+            let (p, kind) = rest.split_once(' ').expect("lines look like 046d:c24f wheel");
+            let kind = match kind {
+                "wheel" => Kind::Wheel,
+                "joystick" => Kind::Joystick,
+                _ => Kind::Gamepad,
+            };
+            ((id(v), id(p)), kind)
+        })
+        .collect()
+});
+
 /// The usb.ids database that usbutils/hwdata install.
 pub struct UsbIds(String);
 
@@ -180,7 +199,11 @@ pub fn identify(dev: &UsbDevice, ids: Option<&UsbIds>) -> Identity {
         .map(tidy_vendor)
         .or_else(|| dev.manufacturer.clone())
         .unwrap_or_else(|| "Unknown maker".into());
-    let kind = classify(dev, &name);
+    let mut kind = classify(dev, &name);
+    // SDL's lists beat guessing, but a wheel's own descriptor still beats SDL calling it a pad.
+    if let Some(&k) = SDL.get(&(dev.vid, dev.pid)) {
+        kind = if kind.is_game() { kind.min(k) } else { k };
+    }
     Identity::new(name, maker, kind, source, blocked)
 }
 
@@ -385,6 +408,11 @@ mod tests {
         assert_eq!(blocked_reason(&borrowed), Some("plugged in from another relay"));
         let g29 = identify(&device(0x046d, 0xc24f, 0, vec![iface(3, Some(GAMEPAD))]), None);
         assert_eq!((g29.title.as_str(), g29.kind, g29.source), ("Logitech G29 Driving Force", Kind::Wheel, Source::Catalog));
+
+        // SDL's lists: the Xbox 360 wireless receiver is vendor-class; a wheel that says it is a pad.
+        let x360 = Interface { class: 0xff, subclass: 0x5d, protocol: 0x81, hid: None, net: false };
+        assert_eq!(identify(&device(0x045e, 0x0719, 0xff, vec![x360]), None).kind, Kind::Gamepad);
+        assert_eq!(identify(&device(0x044f, 0xb65e, 0, vec![iface(3, Some(GAMEPAD))]), None).kind, Kind::Wheel);
 
         // A gaming keyboard with a gamepad interface counts as a game device.
         let combo = identify(&device(0x1234, 0x0001, 0, vec![iface(3, Some(KEYBOARD)), iface(3, Some(GAMEPAD))]), None);
