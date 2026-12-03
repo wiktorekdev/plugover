@@ -220,13 +220,16 @@ pub fn export_claimed(sys: &Path) -> Vec<String> {
 // take all of them.
 const VHCI: &str = "devices/platform/vhci_hcd.0";
 const VDEV_ST_NULL: u32 = 4;
+/// Enumerated; until then (`VDEV_ST_NOTASSIGNED`, a fraction of a second after attaching) the
+/// line shows no device id.
+const VDEV_ST_USED: u32 = 6;
 
 /// One line of vhci's status: `hub port sta spd dev sockfd local_busid`.
 struct VhciPort {
     hub: String,
     port: u32,
     used: bool,
-    /// The id the device was attached with; `None` where the line leaves it out.
+    /// The id the device was attached with; `None` where the line leaves it out, or has none yet.
     devid: Option<u32>,
     /// Its busid here, once the kernel enumerated it.
     local: Option<String>,
@@ -242,7 +245,7 @@ fn vhci_ports(status: &str) -> Vec<VhciPort> {
                 hub: f[0].to_string(),
                 port,
                 used: sta != VDEV_ST_NULL,
-                devid: f.get(4).and_then(|d| u32::from_str_radix(d, 16).ok()),
+                devid: f.get(4).and_then(|d| u32::from_str_radix(d, 16).ok()).filter(|_| sta == VDEV_ST_USED),
                 local: f.get(6).filter(|b| **b != "0-0").map(|b| b.to_string()),
             })
         })
@@ -568,6 +571,9 @@ mod tests {
             let line = format!("hub port sta spd dev      sockfd local_busid\nhs  0003 006 002 {devid} 000003 3-1\n");
             fs::write(sys.join(VHCI).join("status"), line).unwrap();
         };
+        // Just attached: until the kernel has enumerated it, the line shows no id.
+        fs::write(sys.join(VHCI).join("status"), "hub port sta spd dev      sockfd local_busid\nhs  0003 005 000 00000000 000003 0-0\n").unwrap();
+        assert!(vhci_holds(&sys, 3, 0x0001_0005), "not dropped out yet");
         status("00010005");
         assert!(vhci_holds(&sys, 3, 0x0001_0005));
         assert_eq!(vhci_local_busid(&sys, 3, 0x0001_0005).as_deref(), Some("3-1"));
