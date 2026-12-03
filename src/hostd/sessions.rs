@@ -1,0 +1,104 @@
+//! Streams: the leases sources hold, the host apps that are probed, and what a stream starting
+//! or ending changes.
+
+use super::*;
+
+impl Daemon {
+    /// Something here reports streams: a source holds a lease or spoke recently, or, for a while
+    /// after a restart, one did before.
+    pub(super) fn watching(&self) -> bool {
+        !self.sessions().is_empty()
+            || self.heard.lock().unwrap().values().any(|at| at.elapsed() < WATCH)
+            || (self.started.elapsed() < WATCH && !self.cfg.lock().unwrap().remembered_sources().is_empty())
+    }
+
+    pub(super) fn set_session(&self, source: &str, active: bool, ttl: Option<Duration>) {
+        let _pass = self.reconciling.lock().unwrap();
+        self.heard.lock().unwrap().insert(source.to_string(), Instant::now());
+        {
+            let mut cfg = self.cfg.lock().unwrap();
+            if !cfg.remembered_sources().iter().any(|s| s == source) {
+                cfg.remembered_sources().push(source.to_string());
+                if let Err(e) = self.save(&cfg) {
+                    eprintln!("could not note {source} as a stream source: {e:#}");
+                }
+            }
+        }
+        let mut leases = self.leases.lock().unwrap();
+        if active {
+            leases.insert(source.to_string(), ttl.map(|t| Instant::now() + t));
+        } else {
+            leases.remove(source);
+        }
+        drop(leases);
+        self.apply_session();
+    }
+
+    /// Checks the host apps of hooked sources: one that answers keeps its source watching; one that
+    /// stopped answering mid-stream (it crashed, so its hook never said stop) ends its stream. Also
+    /// follows the apps Plugover watches without a hook (Parsec, Steam Remote Play).
+    pub(super) fn probe_hosts(&self) {
+        let mut misses: HashMap<String, u32> = HashMap::new();
+        let mut apps = crate::follow::find();
+        loop {
+            for app in &mut apps {
+                let Some(streaming) = app.poll() else { continue };
+                let source = app.source();
+                let held = self.leases.lock().unwrap().contains_key(source);
+                if streaming != held {
+                    eprintln!("{} {}", app.title(), if streaming { "started a stream" } else { "stopped streaming" });
+                    self.set_session(source, streaming, None);
+                } else if self.cfg.lock().unwrap().remembered_sources().iter().any(|s| s == source) {
+                    // An app that streamed here before keeps this host watching while it can be asked.
+                    // Only having it installed does not: Steam is on nearly every gaming PC.
+                    self.heard.lock().unwrap().insert(source.to_string(), Instant::now());
+                }
+            }
+            let watch = self.cfg.lock().unwrap().watch.clone();
+            for (source, port) in watch {
+                let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+                if std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(500)).is_ok() {
+                    self.heard.lock().unwrap().insert(source.clone(), Instant::now());
+                    misses.remove(&source);
+                    continue;
+                }
+                let n = misses.entry(source.clone()).or_default();
+                *n += 1;
+                if *n == PROBE_MISSES && self.leases.lock().unwrap().contains_key(&source) {
+                    eprintln!("{source} stopped answering on port {port}; its stream is over");
+                    let _pass = self.reconciling.lock().unwrap();
+                    self.leases.lock().unwrap().remove(&source);
+                    self.apply_session();
+                }
+            }
+            thread::sleep(PROBE);
+        }
+    }
+
+    /// Sources whose lease holds, dropping the ones that ran out.
+    pub(super) fn sessions(&self) -> Vec<String> {
+        let mut leases = self.leases.lock().unwrap();
+        leases.retain(|_, until| until.is_none_or(|u| Instant::now() < u));
+        let mut held: Vec<String> = leases.keys().cloned().collect();
+        held.sort();
+        held
+    }
+
+    /// Starts or ends the stream when the leases say so. The caller holds `reconciling`.
+    pub(super) fn apply_session(&self) {
+        let active = !self.sessions().is_empty();
+        // Sources repeat the current state now and then; only a change does anything.
+        if self.session.swap(active, Ordering::SeqCst) == active {
+            return;
+        }
+        self.failed.lock().unwrap().clear();
+        if active {
+            self.held.lock().unwrap().clear();
+            return;
+        }
+        let watching = self.watching();
+        let slots: Vec<Slot> = self.attached.lock().unwrap().keys().cloned().collect();
+        let going: Vec<Slot> = slots.into_iter().filter(|s| !self.stays(s, watching)).collect();
+        self.unplug(|slot| going.contains(slot));
+    }
+}

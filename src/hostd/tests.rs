@@ -1,0 +1,539 @@
+use super::*;
+#[cfg(target_os = "linux")]
+use super::remember::*;
+use super::serve::*;
+
+#[test]
+fn requests_need_the_token_when_one_is_set() {
+    assert!(matches!(parse(r#"{"op":"status"}"#, None), Ok(Request::Status)));
+    assert!(parse(r#"{"op":"status"}"#, Some("t")).is_err());
+    assert!(parse(r#"{"op":"status","token":"x"}"#, Some("t")).is_err());
+    assert!(matches!(parse(r#"{"op":"status","token":"t"}"#, Some("t")), Ok(Request::Status)));
+    assert!(parse("POST / HTTP/1.1", Some("t")).is_err());
+}
+
+#[cfg(windows)]
+#[test]
+fn the_plugin_pipe_answers_and_names_the_plugins_package() {
+    use sha2::{Digest, Sha256};
+    use std::io::BufRead;
+    let name: Vec<u8> = "punktfunk.plugin.plugover".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let hash = Sha256::digest(&name);
+    let rids: Vec<String> = hash[..28].as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c).to_string()).collect();
+    assert_eq!(pipe::PLUGIN_PACKAGE, format!("S-1-15-2-{}", rids.join("-")));
+
+    let name = r"\\.\pipe\plugover-test";
+    thread::spawn(move || {
+        pipe::serve(name, |conn| {
+            let mut line = String::new();
+            BufReader::new(conn.try_clone()?).read_line(&mut line)?;
+            (&conn).write_all(line.to_uppercase().as_bytes())
+        })
+    });
+    for _ in 0..2 {
+        let mut conn = loop {
+            match fs::OpenOptions::new().read(true).write(true).open(name) {
+                Ok(c) => break c,
+                Err(_) => thread::sleep(Duration::from_millis(50)),
+            }
+        };
+        conn.write_all(b"hi\n").unwrap();
+        let mut back = String::new();
+        BufReader::new(conn).read_line(&mut back).unwrap();
+        assert_eq!(back, "HI\n");
+    }
+}
+
+#[test]
+fn a_stream_runs_while_any_source_holds_a_lease() {
+    // What the punktfunk plugin of 0.6 sends: no source, so it is punktfunk's lease.
+    let Ok(Request::Session { active: true, source, ttl: None, port: None }) = parse(r#"{"op":"session","active":true}"#, None) else { panic!() };
+    assert_eq!(source, "punktfunk");
+
+    let root = std::env::temp_dir().join(format!("plugover-hostd-leases-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let d = Daemon::open(root.join("sys"), root.join("host.toml")).unwrap();
+    let on = || d.session.load(Ordering::SeqCst);
+    let session = |source: &str, active: bool| d.handle(Request::Session { active, source: source.into(), ttl: None, port: None }).unwrap();
+
+    session("punktfunk", true);
+    session("cli", true);
+    assert_eq!(d.status().sessions, ["cli", "punktfunk"]);
+    session("punktfunk", false);
+    assert!(on(), "the CLI still says a stream runs");
+    session("cli", false);
+    assert!(!on() && d.status().sessions.is_empty());
+
+    // A lease that is not renewed ends the stream by itself.
+    d.set_session("sunshine", true, Some(Duration::from_millis(50)));
+    assert!(on());
+    thread::sleep(Duration::from_millis(80));
+    d.reconcile();
+    assert!(!on(), "the lease ran out");
+
+    assert!(d.handle(Request::Session { active: true, source: String::new(), ttl: None, port: None }).is_err());
+    assert!(d.handle(Request::Session { active: true, source: "x".into(), ttl: Some(u64::MAX), port: None }).is_err());
+    let _ = fs::remove_dir_all(root);
+}
+
+fn device(busid: &str, id: &str) -> proto::DeviceInfo {
+    proto::DeviceInfo {
+        busid: busid.into(),
+        id: id.into(),
+        identity: catalog::Identity {
+            title: "wheel".into(),
+            name: "wheel".into(),
+            maker: String::new(),
+            kind: catalog::Kind::Wheel,
+            source: catalog::Source::Unknown,
+            blocked: None,
+        },
+        lent_to: None,
+        reserved: false,
+        serial: None,
+        battery: None,
+    }
+}
+
+fn rule(device: &str, mode: state::Mode) -> AutoRule {
+    AutoRule { relay: "r".into(), device: device.into(), title: None, port: None, serial: None, mode }
+}
+
+#[test]
+fn device_names_follow_a_serial_or_stay_with_the_port() {
+    let root = std::env::temp_dir().join(format!("plugover-hostd-naming-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let open = || Daemon::open(root.join("sys"), root.join("host.toml")).unwrap();
+    let daemon = open();
+    let model = "046d:c24f";
+    let paired = |id: &str| PairedRelay {
+        id: id.into(), name: id.into(), address: "127.0.0.1:1".into(), host_id: "00".repeat(8),
+        key: "00".repeat(32), bound: false,
+    };
+    {
+        let mut cfg = daemon.cfg.lock().unwrap();
+        cfg.relay = vec![paired("r"), paired("other")];
+        cfg.auto.push(AutoRule { port: Some("1-2".into()), ..rule(model, state::Mode::Session) });
+    }
+    daemon.handle(Request::Label { device: model.into(), name: Some("Wheel model".into()), kind: Some(catalog::Kind::Other) }).unwrap();
+
+    let serial_pad = |busid: &str| proto::DeviceInfo { serial: Some("ABCD".into()), ..device(busid, model) };
+    let snapshot = |relay: &str, devices: Vec<_>| Snapshot {
+        relay_id: relay.into(), relay: relay.into(), devices, version: proto::VERSION.into(), bound: true,
+    };
+    let show = |relay, devices| daemon.live.lock().unwrap().insert(relay, devices);
+    show("r".into(), snapshot("r", vec![serial_pad("1-1"), device("1-2", model)]));
+    show("other".into(), snapshot("other", vec![serial_pad("1-1"), device("1-2", model)]));
+    let request = |busid: &str, serial: Option<&str>, name: Option<&str>| Request::DeviceName {
+        relay: "r".into(), device: model.into(), busid: busid.into(), serial: serial.map(str::to_string), name: name.map(str::to_string),
+    };
+    let titles = || daemon.status().relays.into_iter().map(|relay| {
+        relay.devices.into_iter().map(|d| d.info.identity.title).collect::<Vec<_>>()
+    }).collect::<Vec<_>>();
+
+    assert!(daemon.handle(request("1-1", None, Some("Stale selection"))).is_err());
+    daemon.handle(request("1-1", Some("ABCD"), Some(" Driver "))).unwrap();
+    daemon.handle(request("1-2", None, Some("Passenger"))).unwrap();
+    assert_eq!(titles(), [vec!["Driver", "Passenger"], vec!["Wheel model", "Wheel model"]]);
+
+    show("r".into(), snapshot("r", vec![device("1-1", model), serial_pad("1-3"), device("1-2", "045e:028e")]));
+    assert_eq!(titles()[0], ["Wheel model", "Driver", "wheel"]);
+    assert_eq!(daemon.status().relays[0].devices[1].info.identity.kind, catalog::Kind::Other);
+
+    let restarted = open();
+    let missing = &restarted.status().relays[0].missing[0];
+    assert_eq!(missing.title, "Passenger");
+    assert!(missing.named.is_some());
+    restarted.handle(request("1-2", None, None)).unwrap();
+    assert_eq!(restarted.status().relays[0].missing[0].title, "Wheel model");
+    assert_eq!(restarted.cfg.lock().unwrap().device_name.len(), 1);
+    restarted.handle(request("1-3", Some("ABCD"), None)).unwrap();
+    assert!(restarted.cfg.lock().unwrap().device_name.is_empty());
+    assert_eq!(restarted.cfg.lock().unwrap().label[0].name.as_deref(), Some("Wheel model"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn duplicate_and_placeholder_serials_fall_back_to_ports() {
+    let first = proto::DeviceInfo { serial: Some("SAME".into()), ..device("1-1", "046d:c24f") };
+    let second = proto::DeviceInfo { busid: "1-2".into(), ..first.clone() };
+    let saved = |port: &str, serial: Option<&str>| state::DeviceName {
+        relay: "r".into(), device: first.id.clone(), port: port.into(),
+        serial: serial.map(str::to_string), name: port.into(),
+    };
+    let serial_name = saved("1-1", Some("SAME"));
+    let port_name = saved("1-2", None);
+    let names = [serial_name.clone(), port_name.clone()];
+    let twins = &[first.clone(), second.clone()];
+    assert_eq!(device_name(&names, "r", &first, twins), (None, None));
+    assert_eq!(device_name(&names, "r", &second, twins), (None, Some(&port_name)));
+    assert_eq!(device_name(&names, "r", &second, std::slice::from_ref(&second)), (None, Some(&port_name)));
+    assert_eq!(device_name(std::slice::from_ref(&port_name), "r", &second, std::slice::from_ref(&second)), (None, Some(&port_name)));
+
+    assert_eq!(naming_serial(&first, std::slice::from_ref(&first)).as_deref(), Some("SAME"));
+    let placeholder = proto::DeviceInfo { serial: Some(" 00000 ".into()), ..first };
+    assert_eq!(naming_serial(&placeholder, std::slice::from_ref(&placeholder)), None);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn narrowing_auto_connect_releases_only_connections_that_lose_their_rule() {
+    let root = std::env::temp_dir().join(format!("plugover-hostd-auto-ports-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let vhci = root.join("sys/devices/platform/vhci_hcd.0");
+    fs::create_dir_all(&vhci).unwrap();
+    fs::write(vhci.join("detach"), "").unwrap();
+    fs::write(vhci.join("status"), "hub port sta\nhs 1 6\nhs 2 6\nhs 3 6\n").unwrap();
+    let d = Daemon::open(root.join("sys"), root.join("host.toml")).unwrap();
+    let id = "046d:c24f";
+    let devices = (1..=3).map(|p| device(&format!("1-{p}"), id)).collect();
+    d.live.lock().unwrap().insert(
+        "r".into(),
+        Snapshot { relay_id: "r".into(), relay: "rig".into(), devices, version: proto::VERSION.into(), bound: true },
+    );
+    {
+        let mut cfg = d.cfg.lock().unwrap();
+        cfg.relay.push(PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), host_id: "00".repeat(8), key: "00".repeat(32), bound: false });
+        cfg.auto.push(rule(id, state::Mode::Always));
+    }
+    for (port, busid) in [(1, "1-1"), (2, "1-2"), (3, "1-3")] {
+        d.attached.lock().unwrap().insert(("r".into(), busid.into()), vhci::Attachment { port, devid: 0, hid: None });
+    }
+    let slot = |busid: &str| ("r".to_string(), busid.to_string());
+    d.manual.lock().unwrap().insert(slot("1-3"));
+
+    let auto = |busid: &str, on, mode| d.handle(Request::Auto {
+        relay: Some("r".into()), device: id.into(), on, port: Some(busid.into()), serial: None, mode,
+    });
+    assert!(auto("1-1", false, None).is_err(), "a port-specific disable cannot remove a model-wide rule");
+    auto("1-1", true, None).unwrap();
+    assert_eq!(fs::read_to_string(vhci.join("detach")).unwrap(), "2");
+    assert_eq!(d.cfg.lock().unwrap().auto[0].mode, state::Mode::Always, "narrowing preserves the inherited mode");
+    assert!(d.attached.lock().unwrap().contains_key(&slot("1-1")));
+    assert!(d.attached.lock().unwrap().contains_key(&slot("1-3")), "a manual connection survives narrowing");
+
+    {
+        let mut live = d.live.lock().unwrap();
+        let reserved = &mut live.get_mut("r").unwrap().devices[1];
+        reserved.lent_to = Some(d.name.clone());
+        reserved.reserved = true;
+    }
+    auto("1-2", true, Some(state::Mode::Always)).unwrap();
+    let status = d.status();
+    let rows = &status.relays[0].devices;
+    assert!(rows[0].auto_port && rows[1].auto_port && !rows[2].auto);
+    assert!(matches!(rows[1].state, api::DeviceState::Elsewhere), "a reservation is not a local attachment");
+
+    auto("1-1", false, None).unwrap();
+    assert_eq!(fs::read_to_string(vhci.join("detach")).unwrap(), "1");
+    let cfg: HostConfig = state::load(&root.join("host.toml")).unwrap();
+    assert_eq!(cfg.auto.len(), 1);
+    assert_eq!(cfg.auto[0].port.as_deref(), Some("1-2"));
+
+    // A missing snapshot is not evidence that a tracked attachment was unplugged.
+    d.attached.lock().unwrap().insert(slot("1-2"), vhci::Attachment { port: 2, devid: 0, hid: None });
+    d.plugged(&slot("1-2"), id, None, None, true);
+    d.live.lock().unwrap().remove("r");
+    auto("1-2", false, None).unwrap();
+    assert_eq!(fs::read_to_string(vhci.join("detach")).unwrap(), "2");
+    assert!(!d.attached.lock().unwrap().contains_key(&slot("1-2")));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn modes_decide_when_a_device_is_wanted() {
+    use state::Mode::*;
+    let d = device("1-2", "046d:c24f");
+    let want = |mode, session, watching| wanted(&[rule("046d:c24f", mode)], "r", &d, None, session, watching);
+    assert_eq!(want(Auto, false, false), Some(true), "nothing reports streams: always");
+    assert_eq!(want(Auto, false, true), None, "something does: only during streams");
+    assert_eq!(want(Auto, true, true), Some(false));
+    assert_eq!(want(Always, false, true), Some(true));
+    assert_eq!(want(Session, false, false), None);
+    assert_eq!(want(Session, true, false), Some(false));
+    assert_eq!(wanted(&[], "r", &d, None, true, true), None, "no rule, nothing to follow");
+
+    // The G29 comes back as another product; it keeps the mode it was plugged in with.
+    let track = |always| Track { id: "046d:c294".into(), serial: None, kind: None, dropped: Some(Instant::now()), always, history: api::History::default() };
+    assert_eq!(wanted(&[], "r", &d, Some(&track(true)), false, true), Some(true));
+    assert_eq!(wanted(&[], "r", &d, Some(&track(false)), false, true), None);
+    assert_eq!(wanted(&[], "r", &d, Some(&track(false)), true, true), Some(false));
+}
+
+#[test]
+fn sources_that_report_streams_are_remembered() {
+    let root = std::env::temp_dir().join(format!("plugover-hostd-watch-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let d = Daemon::open(root.join("sys"), root.join("host.toml")).unwrap();
+    assert!(!d.watching(), "a fresh host with nothing reporting streams");
+    d.set_session("punktfunk", false, None);
+    assert!(d.watching(), "a stop counts too: punktfunk is there, just not streaming");
+    assert!(d.status().watching);
+    // After a restart it has a while to speak up before auto devices connect outside streams.
+    let again = Daemon::open(root.join("sys"), root.join("host.toml")).unwrap();
+    assert_eq!(again.cfg.lock().unwrap().sources.as_deref(), Some(&["punktfunk".to_string()][..]));
+    assert!(again.watching());
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_slow_relay_does_not_hold_up_another() {
+    let root = std::env::temp_dir().join(format!("plugover-hostd-slow-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let d = Daemon::open(root.join("sys"), root.join("host.toml")).unwrap();
+    // Two relays that take connections and never answer: each attach waits out the handshake.
+    let mut held = Vec::new();
+    for id in ["a", "b"] {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = l.local_addr().unwrap().to_string();
+        held.push(l);
+        let relay = PairedRelay { id: id.into(), name: id.into(), address, host_id: "00".repeat(8), key: "00".repeat(32), bound: true };
+        d.cfg.lock().unwrap().relay.push(relay);
+        d.cfg.lock().unwrap().auto.push(AutoRule { relay: id.into(), ..rule("046d:c24f", state::Mode::Always) });
+        let snap = Snapshot { relay_id: id.into(), relay: id.into(), devices: vec![device("1-1", "046d:c24f")], version: proto::VERSION.into(), bound: true };
+        d.live.lock().unwrap().insert(id.into(), snap);
+    }
+    let started = Instant::now();
+    d.reconcile();
+    assert_eq!(d.failed.lock().unwrap().len(), 2, "both were tried");
+    assert!(started.elapsed() < crate::net::HANDSHAKE_TIMEOUT * 2 - Duration::from_secs(1), "side by side: {:?}", started.elapsed());
+    drop(held);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_rule_for_one_serial_number_follows_that_device_to_any_port() {
+    let root = std::env::temp_dir().join(format!("plugover-hostd-serial-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let d = Daemon::open(root.join("sys"), root.join("host.toml")).unwrap();
+    let relay = PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), host_id: "00".repeat(8), key: "00".repeat(32), bound: true };
+    d.cfg.lock().unwrap().relay.push(relay);
+    let pad = |busid: &str, serial: &str| proto::DeviceInfo { serial: Some(serial.into()), ..device(busid, "054c:0ce6") };
+    let show = |devices| {
+        let snap = Snapshot { relay_id: "r".into(), relay: "rig".into(), devices, version: proto::VERSION.into(), bound: true };
+        d.live.lock().unwrap().insert("r".into(), snap);
+    };
+    show(vec![pad("1-1", "AAA"), pad("1-2", "BBB")]);
+    let rule = |serial: &str, on, port: Option<&str>| Request::Auto {
+        relay: None, device: "054c:0ce6".into(), on, port: port.map(Into::into), serial: Some(serial.into()), mode: Some(state::Mode::Session),
+    };
+    let auto = |serial: &str, on| rule(serial, on, None);
+    assert!(d.handle(rule("AAA", true, Some("1-1"))).is_err(), "one port or one serial number");
+    d.handle(auto("AAA", true)).unwrap();
+    let rows = || d.status().relays.remove(0);
+    let r = rows();
+    assert!(r.devices[0].auto && r.devices[0].auto_serial && !r.devices[0].auto_port);
+    assert!(!r.devices[1].auto, "its twin is not covered");
+
+    // Moved to another port, it is still the one; unplugged, it shows as missing by serial.
+    show(vec![pad("1-3", "AAA"), pad("1-2", "BBB")]);
+    assert!(rows().devices[0].auto && rows().devices[0].info.busid == "1-3");
+    show(vec![pad("1-2", "BBB")]);
+    let missing = rows().missing;
+    assert_eq!((missing.len(), missing[0].serial.as_deref(), missing[0].port.as_deref()), (1, Some("AAA"), None));
+    d.handle(auto("AAA", false)).unwrap();
+    assert!(d.cfg.lock().unwrap().auto.is_empty());
+    let _ = fs::remove_dir_all(root);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_restarted_daemon_takes_back_what_it_left_plugged_in() {
+    let root = std::env::temp_dir().join(format!("plugover-hostd-adopt-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let vhci = root.join("sys/devices/platform/vhci_hcd.0");
+    fs::create_dir_all(&vhci).unwrap();
+    fs::write(vhci.join("detach"), "").unwrap();
+    let status = "hub port sta spd dev      sockfd local_busid\n\
+                  hs  0001 006 002 00010005 000003 3-1\n\
+                  hs  0002 006 002 00070002 000004 3-2\n";
+    fs::write(vhci.join("status"), status).unwrap();
+    let relay = PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), host_id: "00".repeat(8), key: "00".repeat(32), bound: true };
+    let d = Daemon::open(root.join("sys"), root.join("host.toml")).unwrap();
+    d.cfg.lock().unwrap().relay.push(relay.clone());
+    d.save(&d.cfg.lock().unwrap()).unwrap();
+    let slot = |b: &str| ("r".to_string(), b.to_string());
+    d.attached.lock().unwrap().insert(slot("1-1"), vhci::Attachment { port: 1, devid: 0x0001_0005, hid: None });
+    // Port 2 had ours, but punktfunk's pad took it after ours dropped out.
+    d.attached.lock().unwrap().insert(slot("1-2"), vhci::Attachment { port: 2, devid: 0x0001_0006, hid: None });
+    d.manual.lock().unwrap().insert(slot("1-1"));
+    d.plugged(&slot("1-1"), "046d:c24f", Some("SN1".into()), None, false);
+    d.remember();
+    drop(d);
+
+    let d = Daemon::open(root.join("sys"), root.join("host.toml")).unwrap();
+    d.adopt();
+    assert_eq!(d.attached.lock().unwrap().keys().cloned().collect::<Vec<_>>(), [slot("1-1")], "only what is still ours");
+    assert!(d.manual.lock().unwrap().contains(&slot("1-1")));
+    assert_eq!(d.tracks.lock().unwrap()[&slot("1-1")].id, "046d:c24f");
+    d.handle(Request::Detach { relay: None, busid: "1-1".into() }).unwrap();
+    assert_eq!(fs::read_to_string(vhci.join("detach")).unwrap(), "1", "and it can be unplugged");
+    let left: Remembered = state::load(&d.remembered_path()).unwrap();
+    assert!(left.kept.is_empty());
+    let _ = fs::remove_dir_all(root);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_stream_ending_keeps_only_what_stays_connected() {
+    let root = std::env::temp_dir().join(format!("plugover-hostd-end-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let vhci = root.join("sys/devices/platform/vhci_hcd.0");
+    fs::create_dir_all(&vhci).unwrap();
+    fs::write(vhci.join("detach"), "").unwrap();
+    let d = Daemon::open(root.join("sys"), root.join("host.toml")).unwrap();
+    let devices = vec![device("1-1", "046d:c24f"), device("1-2", "046d:c266"), device("1-3", "0eb7:0e04")];
+    d.live.lock().unwrap().insert(
+        "r".into(),
+        Snapshot { relay_id: "r".into(), relay: "rig".into(), devices, version: proto::VERSION.into(), bound: true },
+    );
+    d.cfg.lock().unwrap().auto = vec![rule("046d:c24f", state::Mode::Always), rule("046d:c266", state::Mode::Auto)];
+    for (port, busid) in [(1, "1-1"), (2, "1-2"), (3, "1-3")] {
+        d.attached.lock().unwrap().insert(("r".into(), busid.into()), vhci::Attachment { port, devid: 0, hid: None });
+    }
+    d.manual.lock().unwrap().insert(("r".into(), "1-3".into()));
+
+    d.set_session("punktfunk", true, None);
+    d.set_session("punktfunk", false, None);
+    let left: Vec<String> = d.attached.lock().unwrap().keys().map(|(_, b)| b.clone()).collect();
+    assert_eq!(left, ["1-1"], "the always wheel stays; auto (punktfunk watches) and by-hand go back");
+    assert!(d.manual.lock().unwrap().is_empty());
+    let _ = fs::remove_dir_all(root);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn keyboards_go_into_a_streams_own_screen_only_during_it() {
+    use std::os::unix::{fs::symlink, net::UnixListener};
+    let root = std::env::temp_dir().join(format!("plugover-hostd-route-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let (sys, runtime) = (root.join("sys"), root.join("run"));
+    let vhci = sys.join("devices/platform/vhci_hcd.0");
+    fs::create_dir_all(&vhci).unwrap();
+    fs::write(vhci.join("status"), "hub port sta spd dev      sockfd local_busid\nhs  0003 006 002 00030002 000003 3-1\n").unwrap();
+    // A keyboard node that sysfs lists but /dev/input does not have, so passing it on fails.
+    let input = vhci.join("usb3/3-1/3-1:1.0/0003:046D:C31C.0001/input/input9999");
+    fs::create_dir_all(input.join("capabilities")).unwrap();
+    fs::write(input.join("capabilities/key"), "fffffffffffffffe").unwrap();
+    fs::create_dir_all(sys.join("class/input")).unwrap();
+    symlink(&input, sys.join("class/input/event9999")).unwrap();
+    symlink(&input, input.join("device")).unwrap();
+    fs::create_dir_all(&runtime).unwrap();
+    let _screen = UnixListener::bind(runtime.join("gamescope-0-ei")).unwrap();
+
+    let mut d = Daemon::open(sys, root.join("host.toml")).unwrap();
+    Arc::get_mut(&mut d).unwrap().runtime = runtime;
+    let relay = PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), host_id: "00".repeat(8), key: "00".repeat(32), bound: false };
+    d.cfg.lock().unwrap().relay.push(relay);
+    let mut kbd = device("1-2", "046d:c31c");
+    kbd.identity.kind = catalog::Kind::Keyboard;
+    d.live.lock().unwrap().insert("r".into(), Snapshot { relay_id: "r".into(), relay: "rig".into(), devices: vec![kbd], version: proto::VERSION.into(), bound: true });
+    d.attached.lock().unwrap().insert(("r".into(), "1-2".into()), vhci::Attachment { port: 3, devid: 0x0003_0002, hid: None });
+    let status = || d.status().relays[0].devices[0].clone();
+
+    d.route();
+    assert!(d.routes.lock().unwrap().is_empty(), "no stream: the desktop keeps it");
+    d.set_session("punktfunk", true, None);
+    d.route();
+    assert_eq!(d.routes.lock().unwrap().keys().collect::<Vec<_>>(), [Path::new("/dev/input/event9999")]);
+    while !d.routes.lock().unwrap().values().all(|(_, f)| f.finished()) {
+        thread::sleep(Duration::from_millis(10));
+    }
+    d.route();
+    let st = status();
+    assert!(st.routed.is_none());
+    assert!(st.route_error.as_deref().is_some_and(|e| e.contains("cannot read /dev/input/event9999")), "{:?}", st.route_error);
+    d.route();
+    assert!(d.routes.lock().unwrap().is_empty(), "a failed node waits before it is tried again");
+
+    // Kept with the desktop: not passed on, and no problem to show.
+    d.handle(Request::Desktop { device: "046d:c31c".into(), on: true }).unwrap();
+    let st = status();
+    assert!(st.desktop && st.route_error.is_none() && d.routes.lock().unwrap().is_empty());
+    d.handle(Request::Desktop { device: "046d:c31c".into(), on: false }).unwrap();
+    assert!(!status().desktop && d.cfg.lock().unwrap().desktop.is_empty());
+
+    d.set_session("punktfunk", false, None);
+    d.route();
+    assert!(status().route_error.is_none(), "the stream is over, and with it the problem");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn the_newer_handshake_once_answered_is_kept() {
+    let root = std::env::temp_dir().join(format!("plugover-hostd-bound-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let d = Daemon::open(root.join("sys"), root.join("host.toml")).unwrap();
+    let relay = PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), host_id: "00".repeat(8), key: "00".repeat(32), bound: false };
+    d.cfg.lock().unwrap().relay.push(relay);
+    d.mark_bound("r", false);
+    assert!(!d.relay("r").unwrap().bound);
+    d.mark_bound("r", true);
+    assert!(d.relay("r").unwrap().bound, "the newer handshake, once answered, is kept");
+    d.mark_bound("r", false);
+    assert!(d.relay("r").unwrap().bound, "and never given up");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_device_that_comes_back_with_another_id_is_followed() {
+    let dev = |id: &str| device("1-2", id);
+    let mut t = Track { id: "046d:c294".into(), serial: None, kind: Some(catalog::Kind::Wheel), dropped: Some(Instant::now()), always: false, history: api::History::default() };
+    let of = |id: &str, kind| {
+        let mut d = dev(id);
+        d.identity.kind = kind;
+        d
+    };
+    assert!(t.follows(&of("046d:c24f", catalog::Kind::Wheel)), "same maker, new mode");
+    assert!(t.follows(&of("046d:c24f", catalog::Kind::Other)), "a kind not known yet does not decide");
+    assert!(!t.follows(&of("046d:c077", catalog::Kind::Mouse)), "the same maker's mouse, plugged in there meanwhile");
+    assert!(t.follows(&dev("046d:c24f")), "same maker, new mode");
+    assert!(!t.follows(&dev("045e:028e")), "another maker is another device");
+    assert!(!t.follows(&dev("046d:c294")), "the same id is plugged in by its rule, if any");
+
+    // With serial numbers on both sides, they decide.
+    let with = |id: &str, serial: &str| proto::DeviceInfo { serial: Some(serial.into()), ..dev(id) };
+    t.serial = Some("A00SA5292S0K9Z".into());
+    assert!(t.follows(&with("046d:c24f", "A00SA5292S0K9Z")));
+    assert!(!t.follows(&with("046d:c24f", "B11")), "another wheel of the same maker, plugged in there meanwhile");
+    assert!(t.follows(&with("0eb7:0e04", "A00SA5292S0K9Z")), "the same device under another maker's id");
+    assert!(t.follows(&dev("046d:c24f")), "the relay sent no serial: as before");
+    t.dropped = Some(Instant::now() - FOLLOW);
+    assert!(!t.follows(&dev("046d:c24f")), "too long ago");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn devices_that_will_not_unplug_stay_tracked_and_forget_unplugs() {
+    let root = std::env::temp_dir().join(format!("plugover-hostd-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let sys = root.join("sys");
+    fs::create_dir_all(&sys).unwrap();
+    let d = Daemon::open(sys.clone(), root.join("host.toml")).unwrap();
+    let relay = PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), host_id: "00".repeat(8), key: "00".repeat(32), bound: false };
+    d.cfg.lock().unwrap().relay.push(relay);
+    let slot = ("r".to_string(), "1-2".to_string());
+    d.attached.lock().unwrap().insert(slot.clone(), vhci::Attachment { port: 3, devid: 0, hid: None });
+
+    // Plugged in again before the relay's list knows its id: the device keeps the old one.
+    d.plugged(&slot, "054c:09cc", None, None, false);
+    d.tracks.lock().unwrap().get_mut(&slot).unwrap().dropped = Some(Instant::now());
+    d.plugged(&slot, "", None, None, false);
+    assert_eq!(d.tracks.lock().unwrap()[&slot].id, "054c:09cc");
+
+    // No vhci_hcd in this fake sysfs, so every detach fails.
+    d.set_session("punktfunk", true, None);
+    d.set_session("punktfunk", false, None);
+    assert!(d.attached.lock().unwrap().contains_key(&slot), "a failed unplug at the end of a stream keeps the device");
+    let req = || Request::Detach { relay: None, busid: "1-2".into() };
+    assert!(d.handle(req()).is_err());
+    assert!(d.attached.lock().unwrap().contains_key(&slot), "so does a failed detach by hand");
+
+    let vhci = sys.join("devices/platform/vhci_hcd.0");
+    fs::create_dir_all(&vhci).unwrap();
+    fs::write(vhci.join("detach"), "").unwrap();
+    d.handle(Request::Forget { relay: "rig".into() }).unwrap();
+    assert!(d.attached.lock().unwrap().is_empty(), "forgetting a relay unplugs its devices");
+    assert_eq!(fs::read_to_string(vhci.join("detach")).unwrap(), "3");
+    fs::remove_dir_all(root).unwrap();
+}

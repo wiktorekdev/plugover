@@ -1,0 +1,237 @@
+//! Answers to the CLI, the page and the punktfunk plugin.
+
+use super::*;
+
+impl Daemon {
+    pub fn handle(self: &Arc<Self>, req: Request) -> Result<Value> {
+        let reply = self.handle_request(req);
+        #[cfg(target_os = "linux")]
+        self.remember();
+        reply
+    }
+
+    pub(super) fn handle_request(self: &Arc<Self>, req: Request) -> Result<Value> {
+        Ok(match req {
+            Request::Status => reply(self.status())?,
+            Request::Discover => {
+                let paired: HashSet<String> = self.cfg.lock().unwrap().relay.iter().map(|r| r.id.clone()).collect();
+                let relays = discovery::browse(Duration::from_secs(3))?
+                    .into_iter()
+                    .map(|f| api::Found {
+                        paired: paired.contains(&f.id),
+                        // Relays announce docker bridges and VPNs too; this is the one that answers.
+                        address: discovery::reachable(&f.addresses).map(|a| a.to_string()),
+                        addresses: f.addresses.iter().map(|a| a.to_string()).collect(),
+                        id: f.id,
+                        name: f.name,
+                    })
+                    .collect();
+                reply(api::Discovered { relays })?
+            }
+            Request::Pair { address, code } => {
+                let relay = host::pair(&address, &self.name, &code)?;
+                let mut cfg = self.cfg.lock().unwrap();
+                cfg.relay.retain(|r| r.id != relay.id);
+                cfg.relay.push(relay.clone());
+                self.save(&cfg)?;
+                drop(cfg);
+                self.watch(relay.id.clone());
+                json!({ "ok": true, "relay": { "id": relay.id, "name": relay.name } })
+            }
+            Request::Forget { relay } => {
+                let id = self.pick(Some(&relay))?.id;
+                let mut cfg = self.cfg.lock().unwrap();
+                cfg.relay.retain(|r| r.id != id);
+                cfg.auto.retain(|a| a.relay != id);
+                cfg.device_name.retain(|n| n.relay != id);
+                self.save(&cfg)?;
+                drop(cfg);
+                // Its devices go back too, even mid-stream.
+                let _pass = self.reconciling.lock().unwrap();
+                self.unplug(|(r, _)| *r == id);
+                self.live.lock().unwrap().remove(&id);
+                self.errors.lock().unwrap().remove(&id);
+                self.held.lock().unwrap().retain(|(r, _)| *r != id);
+                self.failed.lock().unwrap().retain(|(r, _), _| *r != id);
+                self.tracks.lock().unwrap().retain(|(r, _), _| *r != id);
+                json!({ "ok": true })
+            }
+            Request::Auto { relay, device, on, port, serial, mode } => {
+                let (relay, device) = (self.pick(relay.as_deref())?.id, state::device_id(&device)?);
+                let serial = serial.map(|s| crate::sysfs::real_serial(&s).context("that is not a serial number")).transpose()?;
+                anyhow::ensure!(port.is_none() || serial.is_none(), "a rule is for one port or one serial number, not both");
+                let pass = self.reconciling.lock().unwrap();
+                let mut cfg = self.cfg.lock().unwrap();
+                anyhow::ensure!(cfg.relay.iter().any(|r| r.id == relay), "relay is no longer paired");
+                let live = self.live.lock().unwrap();
+                let devices = live.get(&relay).map_or(&[][..], |s| &s.devices[..]);
+                let one = AutoRule { relay: relay.clone(), device: device.clone(), title: None, port: port.clone(), serial: serial.clone(), mode: state::Mode::Auto };
+                let targets = devices.iter().filter(|d| one.matches(&relay, d));
+                let title = targets.clone().next().map(|d| d.identity.title.clone());
+                let busids: Vec<String> = targets.map(|d| d.busid.clone()).collect();
+                let same_model = cfg.auto.iter().filter(|a| a.relay == relay && a.device == device);
+                anyhow::ensure!(
+                    on || !one.narrow() || !same_model.clone().any(|a| !a.narrow()),
+                    "auto-connect covers all ports for this model; turn off the all-ports rule or narrow it first"
+                );
+                let mode = mode
+                    .or_else(|| {
+                        same_model.clone().find(|a| (&a.port, &a.serial) == (&port, &serial))
+                            .or_else(|| same_model.clone().find(|a| !a.narrow() || !one.narrow()))
+                            .map(|a| a.mode)
+                    })
+                    .unwrap_or_default();
+                let previous = cfg.auto.clone();
+                state::set_auto(&mut cfg.auto, AutoRule { title, mode, ..one }, on);
+                let released: Vec<Slot> = {
+                    let (attached, tracks) = (self.attached.lock().unwrap(), self.tracks.lock().unwrap());
+                    attached.keys().filter(|slot| {
+                        let (r, busid) = slot;
+                        if r != &relay {
+                            return false;
+                        }
+                        // Attachments can outlast an interrupted control connection to the relay.
+                        let track = tracks.get(*slot).filter(|t| !t.id.is_empty());
+                        let live = devices.iter().find(|d| d.busid == *busid);
+                        let id = track.map(|t| t.id.as_str()).or_else(|| live.map(|d| d.id.as_str()));
+                        let sn = track.and_then(|t| t.serial.as_deref()).or_else(|| live.and_then(|d| d.serial.as_deref()));
+                        id == Some(device.as_str())
+                            && previous.iter().any(|a| a.matches_one(r, &device, busid, sn))
+                            && !cfg.auto.iter().any(|a| a.matches_one(r, &device, busid, sn))
+                    }).cloned().collect()
+                };
+                drop(live);
+                if let Err(error) = self.save(&cfg) {
+                    cfg.auto = previous;
+                    return Err(error);
+                }
+                drop(cfg);
+                if on {
+                    // Turning it on again undoes unplugging it by hand.
+                    self.held.lock().unwrap().retain(|(r, b)| !(*r == relay && busids.contains(b)));
+                }
+                // A narrower rule gives back automatic connections outside its scope.
+                if !released.is_empty() {
+                    let manual = self.manual.lock().unwrap().clone();
+                    self.unplug(|slot| released.contains(slot) && (!on || !manual.contains(slot)));
+                }
+                drop(pass);
+                self.reconcile();
+                json!({ "ok": true })
+            }
+            Request::Label { device, name, kind } => {
+                let mut cfg = self.cfg.lock().unwrap();
+                state::set_label(&mut cfg.label, state::device_id(&device)?, name, kind)?;
+                self.save(&cfg)?;
+                json!({ "ok": true })
+            }
+            Request::DeviceName { relay, device, busid, serial, name } => {
+                let device = state::device_id(&device)?;
+                let name = state::checked_name(name)?;
+                let mut cfg = self.cfg.lock().unwrap();
+                anyhow::ensure!(cfg.relay.iter().any(|r| r.id == relay), "no such relay");
+                if name.is_some() {
+                    let live = self.live.lock().unwrap();
+                    let devices = live.get(&relay).map_or(&[][..], |s| &s.devices[..]);
+                    let current = devices.iter().find(|d| d.busid == busid && d.id == device);
+                    anyhow::ensure!(
+                        current.is_some_and(|d| device_name(&cfg.device_name, &relay, d, devices).0 == serial),
+                        "the device changed or is unavailable; refresh and try again"
+                    );
+                }
+                let mut names = cfg.device_name.clone();
+                names.retain(|n| !n.matches(&relay, &device, &busid, serial.as_deref()));
+                if let Some(name) = name {
+                    names.push(state::DeviceName { relay, device, port: busid, serial, name });
+                }
+                if names != cfg.device_name {
+                    let previous = std::mem::replace(&mut cfg.device_name, names);
+                    if let Err(error) = self.save(&cfg) {
+                        cfg.device_name = previous;
+                        return Err(error);
+                    }
+                }
+                json!({ "ok": true })
+            }
+            Request::Desktop { device, on } => {
+                anyhow::ensure!(
+                    cfg!(target_os = "linux"),
+                    "only Linux hosts pass keyboards and mice into a stream's own screen; here they always reach the game"
+                );
+                let device = state::device_id(&device)?;
+                let mut cfg = self.cfg.lock().unwrap();
+                cfg.desktop.retain(|d| *d != device);
+                if on {
+                    cfg.desktop.push(device);
+                }
+                self.save(&cfg)?;
+                drop(cfg);
+                self.reconcile();
+                json!({ "ok": true })
+            }
+            Request::Attach { relay, busid, take, expected_owner } => {
+                let relay = self.pick(relay.as_deref())?;
+                if take {
+                    host::request(&relay, &proto::RelayRequest::Take { busid: busid.clone(), expected_owner })?;
+                }
+                let _pass = self.reconciling.lock().unwrap();
+                let slot = (relay.id.clone(), busid);
+                let dev = self.live.lock().unwrap().get(&relay.id).and_then(|s| s.devices.iter().find(|d| d.busid == slot.1).cloned());
+                // The relay would only say no.
+                if let Some(owner) = dev.as_ref().and_then(|d| d.lent_to.as_ref()).filter(|_| !take && !self.attached.lock().unwrap().contains_key(&slot)) {
+                    anyhow::bail!("{owner} has {}; take it over with plugover attach --take {}, or from the Plugover page", slot.1, slot.1);
+                }
+                let (id, serial, kind) = dev.map(|d| (d.id, d.serial, Some(d.identity.kind))).unwrap_or_default();
+                let a = vhci::attach(&self.sys, &relay, &slot.1, vhci::vendor(&id))?;
+                let port = a.port;
+                self.plugged(&slot, &id, serial, kind, false);
+                self.held.lock().unwrap().remove(&slot);
+                self.attached.lock().unwrap().insert(slot.clone(), a);
+                self.manual.lock().unwrap().insert(slot);
+                json!({ "ok": true, "port": port })
+            }
+            Request::Detach { relay, busid } => {
+                let slot = (self.pick(relay.as_deref())?.id, busid);
+                let _pass = self.reconciling.lock().unwrap();
+                let mut attached = self.attached.lock().unwrap();
+                let a = attached.get(&slot).context("that device is not plugged in here")?;
+                vhci::detach(&self.sys, a)?;
+                attached.remove(&slot);
+                drop(attached);
+                self.manual.lock().unwrap().remove(&slot);
+                self.held.lock().unwrap().insert(slot);
+                json!({ "ok": true })
+            }
+            Request::Inputs { relay, busid } => {
+                let slot = (self.pick(relay.as_deref())?.id, busid);
+                #[cfg(target_os = "linux")]
+                {
+                    let (port, devid) = self.attached.lock().unwrap().get(&slot).map(|a| (a.port, a.devid)).context("it is not plugged in here")?;
+                    json!({ "ok": true, "nodes": crate::inputs::read(&self.sys, &slot.1, port, devid)? })
+                }
+                #[cfg(not(target_os = "linux"))]
+                {
+                    let _ = slot;
+                    anyhow::bail!("the input test works on Linux hosts only, so far")
+                }
+            }
+            Request::BtScan { relay, seconds } => self.bluetooth(relay, proto::RelayRequest::BtScan { seconds })?,
+            Request::BtPair { relay, address } => self.bluetooth(relay, proto::RelayRequest::BtPair { address })?,
+            Request::BtForget { relay, address } => self.bluetooth(relay, proto::RelayRequest::BtForget { address })?,
+            Request::UiCode => json!({ "ok": true, "code": self.ui.code(), "port": crate::ui::PORT }),
+            Request::Session { active, source, ttl, port } => {
+                anyhow::ensure!(!source.is_empty() && source.len() <= 64, "a session source needs a short name");
+                anyhow::ensure!(ttl.is_none_or(|t| (1..=86_400).contains(&t)), "a session lease lasts 1 second to 1 day");
+                if let Some(port) = port {
+                    let mut cfg = self.cfg.lock().unwrap();
+                    if cfg.watch.insert(source.clone(), port) != Some(port) {
+                        self.save(&cfg)?;
+                    }
+                }
+                self.set_session(&source, active, ttl.map(Duration::from_secs));
+                self.reconcile();
+                json!({ "ok": true })
+            }
+        })
+    }
+}

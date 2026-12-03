@@ -1,0 +1,364 @@
+//! The host daemon: keeps a live view of every paired relay, plugs the devices you chose in
+//! while a stream runs (and again after a dropout), and answers the punktfunk plugin and the
+//! CLI with one JSON object per line: over a socket file on Linux; on Windows over loopback TCP
+//! with a token for the CLI and a named pipe for the plugin.
+
+use crate::{
+    api, catalog, discovery, host,
+    proto::{self, Snapshot},
+    state::{self, AutoRule, HostConfig, PairedRelay},
+    vhci,
+};
+
+mod reconcile;
+mod relays;
+#[cfg(target_os = "linux")]
+mod remember;
+mod requests;
+mod routing;
+mod serve;
+mod sessions;
+mod status;
+#[cfg(test)]
+mod tests;
+
+pub use serve::{ask, call};
+#[cfg(target_os = "linux")]
+use remember::Remembered;
+use serve::reply;
+
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    fs,
+    io::{BufReader, Read, Write},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+/// Round trips kept per relay for its latency.
+const SAMPLES: usize = 10;
+/// A device that failed to connect is tried again after this long, not on every snapshot.
+const RETRY: Duration = Duration::from_secs(5);
+/// How long after a device vanished one with the same maker on its port counts as the same one.
+const FOLLOW: Duration = Duration::from_secs(20);
+/// A source that reported streams this recently still watches them, so devices in auto mode
+/// connect only during streams. punktfunk's plugin reports every 10 s.
+const WATCH: Duration = Duration::from_secs(60);
+/// How often the host apps of hooked sources are checked, and how many checks in a row they may
+/// miss before their stream counts as over.
+const PROBE: Duration = Duration::from_secs(5);
+const PROBE_MISSES: u32 = 3;
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum Request {
+    Status,
+    Discover,
+    /// `code` is what `plugover code` printed on the relay.
+    Pair { address: String, code: String },
+    Forget { relay: String },
+    /// Pass `device` (vendor:product) through whenever a stream runs; with `port`, only the one
+    /// plugged in there; with `serial`, only the one with that serial number, wherever it is.
+    Auto {
+        relay: Option<String>,
+        device: String,
+        on: bool,
+        #[serde(default)]
+        port: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        serial: Option<String>,
+        /// When it connects; left out, an existing rule keeps its mode and a new one is auto.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mode: Option<state::Mode>,
+    },
+    /// Names a model, or corrects its kind; neither removes the label.
+    Label {
+        device: String,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        kind: Option<catalog::Kind>,
+    },
+    /// Names one device. A missing or empty name removes its override.
+    DeviceName {
+        relay: String,
+        device: String,
+        busid: String,
+        #[serde(default)]
+        serial: Option<String>,
+        #[serde(default)]
+        name: Option<String>,
+    },
+    /// Keep the keyboard and mouse of `device` (vendor:product) with this computer's desktop when
+    /// a stream runs the game on a screen of its own, or let them go there again.
+    Desktop { device: String, on: bool },
+    /// Plug a device in now; with `take`, first take it over from the host that has it.
+    Attach {
+        relay: Option<String>,
+        busid: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        take: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_owner: Option<String>,
+    },
+    Detach { relay: Option<String>, busid: String },
+    /// What the controls of a device plugged in here read now (`inputs`).
+    Inputs { relay: Option<String>, busid: String },
+    /// Bluetooth on the relay: look for input devices, pair one, or forget one. Each answers with
+    /// the devices the relay knows.
+    BtScan { relay: Option<String>, seconds: u64 },
+    BtPair { relay: Option<String>, address: String },
+    BtForget { relay: Option<String>, address: String },
+    /// A one-time code for `plugover ui`. Not for the page itself, which cannot ask for one.
+    UiCode,
+    /// A stream started or stopped. Each `source` (the punktfunk plugin, a host app's hook, the
+    /// CLI) holds its own lease; a stream runs while any lease does. With `ttl` (seconds) a lease
+    /// ends by itself unless renewed, for sources that may die without saying stop. With `port`,
+    /// the source's host app listens there while it runs: the source counts as watching streams
+    /// while it answers, and its lease ends when it stops answering (the app crashed mid-stream).
+    Session {
+        active: bool,
+        #[serde(default = "punktfunk")]
+        source: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ttl: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        port: Option<u16>,
+    },
+}
+
+/// Who sent a session request that names no source: the punktfunk plugin, the only sender
+/// before 0.7.
+fn punktfunk() -> String {
+    "punktfunk".into()
+}
+
+type Slot = (String, String); // (relay id, busid)
+/// A device `reconcile` plugs in: its relay, busid, id, serial number, kind, and whether it stays
+/// outside streams.
+type Plug = (PairedRelay, String, String, Option<String>, catalog::Kind, bool);
+
+fn naming_serial(device: &proto::DeviceInfo, devices: &[proto::DeviceInfo]) -> Option<String> {
+    let serial = crate::sysfs::real_serial(device.serial.as_deref()?)?;
+    (!devices.iter().any(|other| {
+        other.busid != device.busid
+            && other.id == device.id
+            && other.serial.as_deref().is_some_and(|value| value.trim() == serial)
+    }))
+    .then_some(serial)
+}
+
+fn device_name<'a>(
+    names: &'a [state::DeviceName],
+    relay: &str,
+    device: &proto::DeviceInfo,
+    devices: &[proto::DeviceInfo],
+) -> (Option<String>, Option<&'a state::DeviceName>) {
+    let named = |serial| names.iter().find(|n| n.matches(relay, &device.id, &device.busid, serial));
+    if let Some(name) = named(None) {
+        return (None, Some(name));
+    }
+    let serial = naming_serial(device, devices);
+    let name = serial.as_deref().and_then(|serial| named(Some(serial)));
+    (serial, name)
+}
+
+/// Whether `d` should be plugged in here now, given its rules, and if so whether it stays outside
+/// streams. Without a rule, a device that came back with another id is followed in the mode the
+/// one before it had.
+fn wanted(rules: &[AutoRule], relay: &str, d: &proto::DeviceInfo, track: Option<&Track>, session: bool, watching: bool) -> Option<bool> {
+    let matched: Vec<&AutoRule> = rules.iter().filter(|a| a.matches(relay, d)).collect();
+    let always = if matched.is_empty() {
+        track.filter(|t| t.follows(d))?.always
+    } else {
+        matched.iter().any(|a| a.always(watching))
+    };
+    (session || always).then_some(always)
+}
+
+/// What happened to one device while the daemon runs.
+#[derive(Default)]
+struct Track {
+    /// vendor:product it had when it was last plugged in here.
+    id: String,
+    /// Its serial number then, if it has one.
+    serial: Option<String>,
+    /// What kind of device it was then, when known.
+    kind: Option<catalog::Kind>,
+    /// When it last vanished while plugged in.
+    dropped: Option<Instant>,
+    /// It was plugged in to stay outside streams too; a device that follows it does as well.
+    always: bool,
+    history: api::History,
+}
+
+impl Track {
+    /// Wheels such as the G29 come back with another product id when their driver switches
+    /// them to another mode; a device that vanished and is back on its port is followed. A serial
+    /// number, when both have one, decides; without, the same maker on the same port does, as
+    /// long as it is the same kind of device (a wheel in another mode is still a wheel, a mouse
+    /// plugged in instead is not).
+    fn follows(&self, d: &proto::DeviceInfo) -> bool {
+        let known = |k: catalog::Kind| k != catalog::Kind::Other;
+        let same = match (&self.serial, &d.serial) {
+            (Some(was), Some(is)) => was == is,
+            _ => self.id.get(..4) == d.id.get(..4) && self.kind.is_none_or(|k| !known(k) || !known(d.identity.kind) || k == d.identity.kind),
+        };
+        self.dropped.is_some_and(|at| at.elapsed() < FOLLOW) && self.id != d.id && same
+    }
+}
+
+pub struct Daemon {
+    sys: PathBuf,
+    config_path: PathBuf,
+    name: String,
+    cfg: Mutex<HostConfig>,
+    /// Latest snapshot per relay id; present means online.
+    live: Mutex<HashMap<String, Snapshot>>,
+    /// Why each offline relay is offline.
+    errors: Mutex<HashMap<String, String>>,
+    /// Devices we plugged in, and the vhci port each one landed on.
+    attached: Mutex<HashMap<Slot, vhci::Attachment>>,
+    /// Detached by hand; not plugged back in until the next stream, or until you plug it in or
+    /// turn it on again.
+    held: Mutex<HashSet<Slot>>,
+    /// Plugged in by hand; stays until you unplug it or a stream ends.
+    manual: Mutex<HashSet<Slot>>,
+    /// Why plugging a chosen device in failed, and when, while it keeps failing.
+    failed: Mutex<HashMap<Slot, (String, Instant)>>,
+    /// Latest round trips to each relay.
+    rtt: Mutex<HashMap<String, VecDeque<Duration>>>,
+    tracks: Mutex<HashMap<Slot, Track>>,
+    watched: Mutex<HashSet<String>>,
+    /// Sources that say a stream runs, and when their lease ends if they set one.
+    leases: Mutex<HashMap<String, Option<Instant>>>,
+    /// When each source last said anything about streams.
+    heard: Mutex<HashMap<String, Instant>>,
+    started: Instant,
+    /// A newer release, from the daily look at GitHub.
+    update: Mutex<Option<String>>,
+    /// Who may use the page `plugover ui` opens.
+    pub ui: crate::ui::Gate,
+    /// Some lease holds, as last applied.
+    session: AtomicBool,
+    /// Keyboard and mouse nodes passed into a stream's own screen, by node.
+    #[cfg(target_os = "linux")]
+    routes: Mutex<HashMap<PathBuf, (Slot, crate::route::Forward)>>,
+    /// Why passing a node on failed, and when, while it keeps failing.
+    #[cfg(target_os = "linux")]
+    unrouted: Mutex<HashMap<PathBuf, (Slot, String, Instant)>>,
+    /// Where gamescope puts its sockets.
+    #[cfg(target_os = "linux")]
+    runtime: PathBuf,
+    reconciling: Mutex<()>,
+    /// What `remember` last wrote.
+    #[cfg(target_os = "linux")]
+    remembered: Mutex<Option<Remembered>>,
+}
+
+impl Daemon {
+    pub fn open(sys: PathBuf, config_path: PathBuf) -> Result<Arc<Self>> {
+        Ok(Arc::new(Self {
+            sys,
+            cfg: Mutex::new({
+                let mut cfg: HostConfig = state::load(&config_path)?;
+                cfg.remembered_sources();
+                cfg
+            }),
+            config_path,
+            name: state::hostname(),
+            live: Mutex::default(),
+            errors: Mutex::default(),
+            attached: Mutex::default(),
+            held: Mutex::default(),
+            manual: Mutex::default(),
+            failed: Mutex::default(),
+            rtt: Mutex::default(),
+            tracks: Mutex::default(),
+            watched: Mutex::default(),
+            leases: Mutex::default(),
+            heard: Mutex::default(),
+            started: Instant::now(),
+            update: Mutex::default(),
+            ui: crate::ui::Gate::new(),
+            session: AtomicBool::new(false),
+            #[cfg(target_os = "linux")]
+            routes: Mutex::default(),
+            #[cfg(target_os = "linux")]
+            unrouted: Mutex::default(),
+            #[cfg(target_os = "linux")]
+            runtime: crate::route::runtime_dir(),
+            reconciling: Mutex::default(),
+            #[cfg(target_os = "linux")]
+            remembered: Mutex::default(),
+        }))
+    }
+
+    pub fn run(self: Arc<Self>, socket: &Path) -> Result<()> {
+        #[cfg(target_os = "linux")]
+        self.adopt();
+        let ids: Vec<String> = self.cfg.lock().unwrap().relay.iter().map(|r| r.id.clone()).collect();
+        for id in ids {
+            self.watch(id);
+        }
+        let page = self.clone();
+        thread::spawn(move || crate::ui::serve(page));
+        let probe = self.clone();
+        thread::spawn(move || probe.probe_hosts());
+        let releases = self.clone();
+        thread::spawn(move || {
+            // A while after starting, then twice a day; a failed look just waits for the next.
+            thread::sleep(Duration::from_secs(60));
+            loop {
+                if let Ok(v) = crate::setup::latest_release()
+                    && crate::setup::newer(&v, proto::VERSION)
+                {
+                    *releases.update.lock().unwrap() = Some(v);
+                }
+                thread::sleep(Duration::from_secs(12 * 3600));
+            }
+        });
+        let me = self.clone();
+        // Also notices a device that dropped out, to plug it in again; reading vhci's status is cheap.
+        thread::spawn(move || loop {
+            thread::sleep(Duration::from_millis(500));
+            me.reconcile();
+        });
+        self.serve(socket)
+    }
+
+    fn save(&self, cfg: &HostConfig) -> Result<()> {
+        state::save(&self.config_path, cfg)
+    }
+
+    fn relay(&self, id: &str) -> Option<PairedRelay> {
+        self.cfg.lock().unwrap().relay.iter().find(|r| r.id == id).cloned()
+    }
+
+    /// One relay by id or name; with a single paired relay the argument may be left out.
+    /// Asks the relay to scan, pair or forget, and answers with the devices it then knows.
+    fn bluetooth(&self, relay: Option<String>, req: proto::RelayRequest) -> Result<Value> {
+        let reply = host::request(&self.pick(relay.as_deref())?, &req)?;
+        Ok(json!({ "ok": true, "nearby": reply.nearby.unwrap_or_default() }))
+    }
+
+    fn pick(&self, relay: Option<&str>) -> Result<PairedRelay> {
+        let cfg = self.cfg.lock().unwrap();
+        match relay {
+            Some(want) => cfg.relay.iter().find(|r| r.id == want || r.name == want).cloned().context("no such relay"),
+            None => match cfg.relay.as_slice() {
+                [only] => Ok(only.clone()),
+                [] => bail!("no relay is paired yet"),
+                _ => bail!("several relays are paired; say which one"),
+            },
+        }
+    }
+}
