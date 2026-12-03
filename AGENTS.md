@@ -51,6 +51,13 @@ cd plugin && bun test && bun run typecheck && bun run build
 - Docs, error messages and help are written for users: plain, short, no internals they cannot act
   on. Commit messages are one plain sentence about the effect, no prefixes.
 
+## Pull requests
+
+Say in the description of a pull request you open that an AI agent wrote it, on a line of its own:
+`**AI:** <tool>, <model>`, such as `**AI:** Codex, gpt-5.5`. Give only what you know for certain;
+when you are not sure of the model, name the tool and the vendor and say the model is unknown.
+Never guess a version. The same goes for a pull request a person opens with your help.
+
 ## Releases
 
 Bump the version in `Cargo.toml` and `plugin/package.json` (CI checks they match), push a
