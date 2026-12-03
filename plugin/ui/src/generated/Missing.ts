@@ -9,4 +9,8 @@ id: string, title: string,
 /**
  * Set when the rule is for one port.
  */
-port: string | null, named: MissingName | null, };
+port: string | null, 
+/**
+ * Set when the rule is for the device with this serial number.
+ */
+serial: string | null, named: MissingName | null, };

@@ -16,6 +16,10 @@ auto: boolean,
  */
 auto_port: boolean, 
 /**
+ * The rule is for this device's serial number, on whichever port.
+ */
+auto_serial: boolean, 
+/**
  * When it connects, as its rule says (auto without one).
  */
 mode: Mode, 

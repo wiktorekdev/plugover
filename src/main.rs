@@ -97,8 +97,12 @@ enum Cmd {
         relay: Option<String>,
         /// Only the one on this port (busid, see `plugover status`), when several of the same
         /// model are plugged in.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "serial")]
         port: Option<String>,
+        /// Only the one with this serial number, on whichever port (`plugover status --json` shows
+        /// it), when several of the same model each have their own.
+        #[arg(long)]
+        serial: Option<String>,
         /// When it connects; an existing rule keeps its mode if you leave this out.
         #[arg(long, value_enum)]
         mode: Option<state::Mode>,
@@ -396,12 +400,13 @@ fn run(cli: Cli) -> Result<()> {
             };
             done(format!("{} now shows as {what}.", paint(ACCENT, &device)));
         }
-        Cmd::Auto { device, state, relay, port, mode } => {
+        Cmd::Auto { device, state, relay, port, serial, mode } => {
             let on = state == "on";
-            call(Request::Auto { relay, device: device.clone(), on, port: port.clone(), mode })?;
-            let what = match &port {
-                Some(p) => format!("{} on port {}", paint(ACCENT, &device), paint(BOLD, p)),
-                None => paint(ACCENT, &device),
+            call(Request::Auto { relay, device: device.clone(), on, port: port.clone(), serial: serial.clone(), mode })?;
+            let what = match (&port, &serial) {
+                (Some(p), _) => format!("{} on port {}", paint(ACCENT, &device), paint(BOLD, p)),
+                (_, Some(s)) => format!("{} with serial number {}", paint(ACCENT, &device), paint(BOLD, s)),
+                _ => paint(ACCENT, &device),
             };
             let setting = if on { "on" } else { "off" };
             done(format!("Auto-connect is {setting} for {what}."));

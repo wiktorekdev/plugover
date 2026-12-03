@@ -48,13 +48,15 @@ pub enum Request {
     Pair { address: String, code: String },
     Forget { relay: String },
     /// Pass `device` (vendor:product) through whenever a stream runs; with `port`, only the one
-    /// plugged in there.
+    /// plugged in there; with `serial`, only the one with that serial number, wherever it is.
     Auto {
         relay: Option<String>,
         device: String,
         on: bool,
         #[serde(default)]
         port: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        serial: Option<String>,
         /// When it connects; left out, an existing rule keeps its mode and a new one is auto.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         mode: Option<state::Mode>,
@@ -912,30 +914,33 @@ impl Daemon {
                 self.tracks.lock().unwrap().retain(|(r, _), _| *r != id);
                 json!({ "ok": true })
             }
-            Request::Auto { relay, device, on, port, mode } => {
+            Request::Auto { relay, device, on, port, serial, mode } => {
                 let (relay, device) = (self.pick(relay.as_deref())?.id, state::device_id(&device)?);
+                let serial = serial.map(|s| crate::sysfs::real_serial(&s).context("that is not a serial number")).transpose()?;
+                anyhow::ensure!(port.is_none() || serial.is_none(), "a rule is for one port or one serial number, not both");
                 let pass = self.reconciling.lock().unwrap();
                 let mut cfg = self.cfg.lock().unwrap();
                 anyhow::ensure!(cfg.relay.iter().any(|r| r.id == relay), "relay is no longer paired");
                 let live = self.live.lock().unwrap();
                 let devices = live.get(&relay).map_or(&[][..], |s| &s.devices[..]);
-                let targets = devices.iter().filter(|d| d.id == device && port.as_ref().is_none_or(|p| *p == d.busid));
+                let one = AutoRule { relay: relay.clone(), device: device.clone(), title: None, port: port.clone(), serial: serial.clone(), mode: state::Mode::Auto };
+                let targets = devices.iter().filter(|d| one.matches(&relay, d));
                 let title = targets.clone().next().map(|d| d.identity.title.clone());
                 let busids: Vec<String> = targets.map(|d| d.busid.clone()).collect();
                 let same_model = cfg.auto.iter().filter(|a| a.relay == relay && a.device == device);
                 anyhow::ensure!(
-                    on || port.is_none() || !same_model.clone().any(|a| a.port.is_none()),
+                    on || !one.narrow() || !same_model.clone().any(|a| !a.narrow()),
                     "auto-connect covers all ports for this model; turn off the all-ports rule or narrow it first"
                 );
                 let mode = mode
                     .or_else(|| {
-                        same_model.clone().find(|a| a.port == port)
-                            .or_else(|| same_model.clone().find(|a| a.port.is_none() || port.is_none()))
+                        same_model.clone().find(|a| (&a.port, &a.serial) == (&port, &serial))
+                            .or_else(|| same_model.clone().find(|a| !a.narrow() || !one.narrow()))
                             .map(|a| a.mode)
                     })
                     .unwrap_or_default();
                 let previous = cfg.auto.clone();
-                state::set_auto(&mut cfg.auto, AutoRule { relay: relay.clone(), device: device.clone(), title, port, mode }, on);
+                state::set_auto(&mut cfg.auto, AutoRule { title, mode, ..one }, on);
                 let released: Vec<Slot> = {
                     let (attached, tracks) = (self.attached.lock().unwrap(), self.tracks.lock().unwrap());
                     attached.keys().filter(|slot| {
@@ -944,11 +949,13 @@ impl Daemon {
                             return false;
                         }
                         // Attachments can outlast an interrupted control connection to the relay.
-                        let id = tracks.get(*slot).map(|t| t.id.as_str()).filter(|id| !id.is_empty())
-                            .or_else(|| devices.iter().find(|d| d.busid == *busid).map(|d| d.id.as_str()));
+                        let track = tracks.get(*slot).filter(|t| !t.id.is_empty());
+                        let live = devices.iter().find(|d| d.busid == *busid);
+                        let id = track.map(|t| t.id.as_str()).or_else(|| live.map(|d| d.id.as_str()));
+                        let sn = track.and_then(|t| t.serial.as_deref()).or_else(|| live.and_then(|d| d.serial.as_deref()));
                         id == Some(device.as_str())
-                            && previous.iter().any(|a| a.matches_port(r, &device, busid))
-                            && !cfg.auto.iter().any(|a| a.matches_port(r, &device, busid))
+                            && previous.iter().any(|a| a.matches_one(r, &device, busid, sn))
+                            && !cfg.auto.iter().any(|a| a.matches_one(r, &device, busid, sn))
                     }).cloned().collect()
                 };
                 drop(live);
@@ -1120,6 +1127,7 @@ impl Daemon {
                         state: if here { api::DeviceState::Here } else if d.lent_to.is_some() { api::DeviceState::Elsewhere } else { api::DeviceState::Free },
                         auto: !matched.is_empty(),
                         auto_port: matched.iter().any(|a| a.port.is_some()),
+                        auto_serial: matched.iter().any(|a| a.serial.is_some()),
                         mode: matched.first().map(|a| a.mode).unwrap_or_default(),
                         always: matched.iter().any(|a| a.always(watching)),
                         error: (!here && d.lent_to.is_none() && !matched.is_empty()).then(|| failed.get(&slot).map(|(why, _)| why.clone())).flatten(),
@@ -1133,10 +1141,14 @@ impl Daemon {
                     .filter(|a| !devices.iter().any(|d| a.matches(&r.id, d)))
                     .map(|a| {
                         let mut names = cfg.device_name.iter().filter(|n| {
-                            n.relay == r.id && n.device == a.device && a.port.as_ref() == Some(&n.port)
-                                && n.serial.as_ref().is_none_or(|serial| {
-                                    !devices.iter().any(|d| d.id == n.device && d.serial.as_ref() == Some(serial))
-                                })
+                            n.relay == r.id && n.device == a.device && match &a.serial {
+                                // The name given to that very device.
+                                Some(serial) => n.serial.as_ref() == Some(serial),
+                                None => a.port.as_ref() == Some(&n.port)
+                                    && n.serial.as_ref().is_none_or(|serial| {
+                                        !devices.iter().any(|d| d.id == n.device && d.serial.as_ref() == Some(serial))
+                                    }),
+                            }
                         });
                         let named = names.clone().find(|n| n.serial.is_none())
                             .or_else(|| names.next().filter(|_| names.next().is_none()));
@@ -1150,6 +1162,7 @@ impl Daemon {
                             id: a.device.clone(),
                             title,
                             port: a.port.clone(),
+                            serial: a.serial.clone(),
                             named: named.map(|n| api::MissingName { port: n.port.clone(), serial: n.serial.clone() }),
                         }
                     })
@@ -1449,7 +1462,7 @@ mod tests {
     }
 
     fn rule(device: &str, mode: state::Mode) -> AutoRule {
-        AutoRule { relay: "r".into(), device: device.into(), title: None, port: None, mode }
+        AutoRule { relay: "r".into(), device: device.into(), title: None, port: None, serial: None, mode }
     }
 
     #[test]
@@ -1556,7 +1569,7 @@ mod tests {
         d.manual.lock().unwrap().insert(slot("1-3"));
 
         let auto = |busid: &str, on, mode| d.handle(Request::Auto {
-            relay: Some("r".into()), device: id.into(), on, port: Some(busid.into()), mode,
+            relay: Some("r".into()), device: id.into(), on, port: Some(busid.into()), serial: None, mode,
         });
         assert!(auto("1-1", false, None).is_err(), "a port-specific disable cannot remove a model-wide rule");
         auto("1-1", true, None).unwrap();
@@ -1626,6 +1639,41 @@ mod tests {
         let again = Daemon::open(root.join("sys"), root.join("host.toml")).unwrap();
         assert_eq!(again.cfg.lock().unwrap().sources.as_deref(), Some(&["punktfunk".to_string()][..]));
         assert!(again.watching());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_rule_for_one_serial_number_follows_that_device_to_any_port() {
+        let root = std::env::temp_dir().join(format!("plugover-hostd-serial-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let d = Daemon::open(root.join("sys"), root.join("host.toml")).unwrap();
+        let relay = PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), host_id: "00".repeat(8), key: "00".repeat(32), encrypts: true, unencrypted: false, bound: true };
+        d.cfg.lock().unwrap().relay.push(relay);
+        let pad = |busid: &str, serial: &str| proto::DeviceInfo { serial: Some(serial.into()), ..device(busid, "054c:0ce6") };
+        let show = |devices| {
+            let snap = Snapshot { relay_id: "r".into(), relay: "rig".into(), devices, version: proto::VERSION.into(), encrypted: true, bound: true };
+            d.live.lock().unwrap().insert("r".into(), snap);
+        };
+        show(vec![pad("1-1", "AAA"), pad("1-2", "BBB")]);
+        let rule = |serial: &str, on, port: Option<&str>| Request::Auto {
+            relay: None, device: "054c:0ce6".into(), on, port: port.map(Into::into), serial: Some(serial.into()), mode: Some(state::Mode::Session),
+        };
+        let auto = |serial: &str, on| rule(serial, on, None);
+        assert!(d.handle(rule("AAA", true, Some("1-1"))).is_err(), "one port or one serial number");
+        d.handle(auto("AAA", true)).unwrap();
+        let rows = || d.status().relays.remove(0);
+        let r = rows();
+        assert!(r.devices[0].auto && r.devices[0].auto_serial && !r.devices[0].auto_port);
+        assert!(!r.devices[1].auto, "its twin is not covered");
+
+        // Moved to another port, it is still the one; unplugged, it shows as missing by serial.
+        show(vec![pad("1-3", "AAA"), pad("1-2", "BBB")]);
+        assert!(rows().devices[0].auto && rows().devices[0].info.busid == "1-3");
+        show(vec![pad("1-2", "BBB")]);
+        let missing = rows().missing;
+        assert_eq!((missing.len(), missing[0].serial.as_deref(), missing[0].port.as_deref()), (1, Some("AAA"), None));
+        d.handle(auto("AAA", false)).unwrap();
+        assert!(d.cfg.lock().unwrap().auto.is_empty());
         let _ = fs::remove_dir_all(root);
     }
 

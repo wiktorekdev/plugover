@@ -765,7 +765,12 @@ function DeviceRow({
 	const here = d.state === "here";
 	const showPort = twins || duplicateName || d.auto_port;
 	const deviceName = showPort ? `${d.title} at port ${d.busid}` : d.title;
-	const modelRule = d.auto && !d.auto_port && twins;
+	/** Its own serial number, which no twin shares: a rule for it follows it to any port. */
+	const serial = d.naming?.serial ?? undefined;
+	const narrowed = d.auto_port || d.auto_serial;
+	const modelRule = d.auto && !narrowed && twins;
+	/** A rule for just this device: by its serial number when it has its own, else by its port. */
+	const justThis = () => (d.auto_port || !serial ? { port: d.busid } : { serial });
 	const owner = d.state === "elsewhere" && !d.reserved && d.lent_to !== "another USB/IP client" ? d.lent_to ?? undefined : undefined;
 	const confirmingTake = owner !== undefined && takeFrom === owner;
 	useEffect(() => setTakeFrom(undefined), [owner]);
@@ -778,8 +783,8 @@ function DeviceRow({
 		? `${d.reserved ? "Reserved for" : "In use by"} ${d.lent_to}`
 		: d.auto && !here && !session && !d.always ? "Connects when a stream starts" : undefined);
 	const toggleAuto = (on: boolean) => {
-		const port = d.auto_port || (on && twins) ? d.busid : undefined;
-		return run("auto", { device: d.id, on, port }, undefined, "Saving…");
+		const scope = narrowed || (on && twins) ? justThis() : {};
+		return run("auto", { device: d.id, on, ...scope }, undefined, "Saving…");
 	};
 
 	return (
@@ -908,7 +913,7 @@ function DeviceRow({
 									onValueChange={(mode) =>
 										run(
 											"auto",
-											{ device: d.id, on: true, port: d.auto_port ? d.busid : undefined, mode },
+											{ device: d.id, on: true, ...(narrowed ? justThis() : {}), mode },
 										`Auto-connect timing saved for ${modelRule ? `all ports for ${d.title}` : deviceName}`,
 											"Saving…",
 										)
@@ -928,20 +933,24 @@ function DeviceRow({
 							</dd>
 						</>
 					)}
-					{d.auto && (twins || d.auto_port) && (
+					{d.auto && (twins || narrowed) && (
 						<>
-							<dt className="text-muted-foreground">Only this port</dt>
+							<dt className="text-muted-foreground">{d.auto_port || !serial ? "Only this port" : "Only this one"}</dt>
 							<dd>
 								<Switch
 									className={OFF_RING}
-									checked={d.auto_port}
+									checked={narrowed}
 									disabled={busy !== undefined}
-									aria-label={`Auto-connect only the ${d.title} on port ${d.busid}`}
+									aria-label={d.auto_port || !serial ? `Auto-connect only the ${d.title} on port ${d.busid}` : `Auto-connect only this ${d.title}, on any port`}
 									onCheckedChange={(only) =>
 										run(
 											"auto",
-											{ device: d.id, on: true, port: only ? d.busid : undefined, mode: d.mode },
-										only ? `Port ${d.busid} saved for ${d.title}` : `Auto-connect enabled on all ports for ${d.title}`,
+											{ device: d.id, on: true, ...(only ? justThis() : {}), mode: d.mode },
+											only
+												? serial && !d.auto_port
+													? `Auto-connect saved for this ${d.title}, on any port`
+													: `Port ${d.busid} saved for ${d.title}`
+												: `Auto-connect enabled on all ports for ${d.title}`,
 											"Saving…",
 										)
 									}
@@ -1092,7 +1101,7 @@ function MissingRow({ relay, device: m, refresh }: { relay: Relay; device: Missi
 	const [busy, setBusy] = useState(false);
 	const off = async () => {
 		setBusy(true);
-		await act("auto", { relay: relay.id, device: m.id, on: false, port: m.port ?? undefined }, `${m.title} removed`, refresh);
+		await act("auto", { relay: relay.id, device: m.id, on: false, port: m.port ?? undefined, serial: m.serial ?? undefined }, `${m.title} removed`, refresh);
 		setBusy(false);
 	};
 	const reset = async () => {

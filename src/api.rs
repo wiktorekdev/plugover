@@ -71,6 +71,9 @@ pub struct DeviceStatus {
     /// The auto-connect rule names this port, not only the model.
     #[serde(default)]
     pub auto_port: bool,
+    /// The rule is for this device's serial number, on whichever port.
+    #[serde(default)]
+    pub auto_serial: bool,
     /// When it connects, as its rule says (auto without one).
     #[serde(default)]
     pub mode: Mode,
@@ -168,6 +171,9 @@ pub struct Missing {
     /// Set when the rule is for one port.
     #[serde(default)]
     pub port: Option<String>,
+    /// Set when the rule is for the device with this serial number.
+    #[serde(default)]
+    pub serial: Option<String>,
     #[serde(default)]
     pub named: Option<MissingName>,
 }

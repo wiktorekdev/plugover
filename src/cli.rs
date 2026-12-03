@@ -166,11 +166,15 @@ fn print_relay(r: &RelayStatus, ours: &str) {
             DeviceState::Elsewhere => (paint(WARN, "◐"), paint(WARN, format!("in use by {}", d.info.lent_to.as_deref().unwrap_or("someone")))),
             DeviceState::Free => (paint(DIM, "○"), paint(DIM, "free")),
         };
-        let auto = match (d.auto, d.always, d.auto_port) {
-            (false, ..) => String::new(),
-            (true, always, port) => paint(
+        let auto = match (d.auto, d.always) {
+            (false, _) => String::new(),
+            (true, always) => paint(
                 ACCENT,
-                format!("  {}{}", if always { "auto-connect always" } else { "auto-connect during streams" }, if port { ", this port only" } else { "" }),
+                format!(
+                    "  {}{}",
+                    if always { "auto-connect always" } else { "auto-connect during streams" },
+                    if d.auto_serial { ", this one only" } else if d.auto_port { ", this port only" } else { "" }
+                ),
             ),
         };
         let drops = match d.history.drops {

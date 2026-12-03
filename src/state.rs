@@ -192,17 +192,30 @@ pub struct AutoRule {
     /// Only the device on this port (busid), for when several of the same model are plugged in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port: Option<String>,
+    /// Only the device with this serial number, on whichever port: for several of the same model
+    /// that each have their own serial number. Ones without need `port`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub serial: Option<String>,
     #[serde(default, skip_serializing_if = "Mode::is_auto")]
     pub mode: Mode,
 }
 
 impl AutoRule {
     pub fn matches(&self, relay: &str, device: &crate::proto::DeviceInfo) -> bool {
-        self.matches_port(relay, &device.id, &device.busid)
+        self.matches_one(relay, &device.id, &device.busid, device.serial.as_deref())
     }
 
-    pub fn matches_port(&self, relay: &str, device: &str, busid: &str) -> bool {
-        self.relay == relay && self.device == device && self.port.as_deref().is_none_or(|p| p == busid)
+    /// The device `device` (vendor:product) at `busid` with the serial number `serial`.
+    pub fn matches_one(&self, relay: &str, device: &str, busid: &str, serial: Option<&str>) -> bool {
+        self.relay == relay
+            && self.device == device
+            && self.port.as_deref().is_none_or(|p| p == busid)
+            && self.serial.as_deref().is_none_or(|want| serial.and_then(crate::sysfs::real_serial).as_deref() == Some(want))
+    }
+
+    /// Covers one port or one serial number, not the whole model.
+    pub fn narrow(&self) -> bool {
+        self.port.is_some() || self.serial.is_some()
     }
 
     /// Connects outside streams too. `watching`: something here reports streams.
@@ -243,17 +256,18 @@ pub fn device_id(input: &str) -> Result<String> {
     Ok(id)
 }
 
-/// Turns one auto-connect rule on or off. An any-port operation applies to the whole model.
-/// Enabling one port narrows an any-port rule. Disabling one port removes only its explicit rule.
+/// Turns one auto-connect rule on or off. A whole-model operation applies to every rule of the
+/// model. Enabling one port or serial number narrows a whole-model rule; disabling one removes
+/// only its own rule.
 pub fn set_auto(rules: &mut Vec<AutoRule>, rule: AutoRule, on: bool) {
     rules.retain(|a| {
         if a.relay != rule.relay || a.device != rule.device {
             return true;
         }
-        match (&rule.port, &a.port) {
-            (None, _) => false,
-            (Some(_), None) => !on,
-            (Some(port), Some(other)) => port != other,
+        match (rule.narrow(), a.narrow()) {
+            (false, _) => false,
+            (true, false) => !on,
+            (true, true) => (&a.port, &a.serial) != (&rule.port, &rule.serial),
         }
     });
     if on {
@@ -343,7 +357,7 @@ mod tests {
                 unencrypted: false,
                 bound: true,
             }],
-            auto: vec![AutoRule { relay: "ab".into(), device: "046d:c24f".into(), title: Some("Logitech G29".into()), port: None, mode: Mode::Always }],
+            auto: vec![AutoRule { relay: "ab".into(), device: "046d:c24f".into(), title: Some("Logitech G29".into()), port: None, serial: None, mode: Mode::Always }],
             label: Vec::new(),
             device_name: Vec::new(),
             desktop: vec!["046d:c31c".into()],
@@ -374,7 +388,7 @@ mod tests {
 
     #[test]
     fn auto_rules_per_port() {
-        let rule = |port: Option<&str>| AutoRule { relay: "r".into(), device: "045e:028e".into(), title: None, port: port.map(Into::into), mode: Mode::Auto };
+        let rule = |port: Option<&str>| AutoRule { relay: "r".into(), device: "045e:028e".into(), title: None, port: port.map(Into::into), serial: None, mode: Mode::Auto };
         let dev = |busid: &str| crate::proto::DeviceInfo {
             busid: busid.into(),
             id: "045e:028e".into(),
@@ -403,6 +417,18 @@ mod tests {
         assert_eq!(rules.iter().map(|r| r.port.as_deref()).collect::<Vec<_>>(), [Some("1-3")]);
         set_auto(&mut rules, rule(None), false);
         assert!(rules.is_empty());
+
+        // One of two pads with serial numbers, on whichever port it is.
+        let one = AutoRule { serial: Some("SN1".into()), ..rule(None) };
+        set_auto(&mut rules, rule(None), true);
+        set_auto(&mut rules, one.clone(), true);
+        assert_eq!(rules, std::slice::from_ref(&one), "it narrows the whole-model rule");
+        let with = |busid: &str, serial: Option<&str>| crate::proto::DeviceInfo { serial: serial.map(Into::into), ..dev(busid) };
+        assert!(rules[0].matches("r", &with("1-4", Some(" SN1 "))), "any port");
+        assert!(!rules[0].matches("r", &with("1-4", Some("SN2"))) && !rules[0].matches("r", &with("1-4", None)));
+        set_auto(&mut rules, rule(Some("1-2")), true);
+        set_auto(&mut rules, one.clone(), false);
+        assert_eq!(rules, [rule(Some("1-2"))], "turning it off leaves the port rule");
     }
 
     #[test]
