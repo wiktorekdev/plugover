@@ -36,5 +36,6 @@ zbus = { version = "6.3", default-features = false, features = ["default-rt", "p
 reis = { version = "0.7.1", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
-# The punktfunk plugin's named pipe: its AppContainer may not reach loopback TCP.
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Pipes"] }
+# The punktfunk plugin's named pipe: its AppContainer may not reach loopback TCP. USB classes and
+# plug notifications on a Windows relay.
+windows-sys = { version = "0.61.2", features = ["Win32_Devices_DeviceAndDriverInstallation", "Win32_Devices_Usb", "Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Pipes"] }

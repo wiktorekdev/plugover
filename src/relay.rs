@@ -36,10 +36,11 @@ const CODE_HINT: &str = "run `plugover code` as administrator";
 #[cfg(not(windows))]
 const CODE_HINT: &str = "run `sudo plugover code`";
 const HEARTBEAT: Duration = Duration::from_secs(2);
-/// How often hosts hear about plugs without uevents (Windows); also how long one device scan is
-/// reused between them.
+/// How often hosts hear about plugs when nothing reports them (no uevents on Linux, no plug
+/// notifications on Windows); also how long one device scan is reused between them.
 const POLL: Duration = Duration::from_millis(500);
-/// How often hosts hear about changes with uevents, for what they do not cover (share lists).
+/// How often hosts hear about changes when plugs are reported, for what that does not cover
+/// (share lists, and on Windows other USB/IP clients taking a device).
 const SLOW_POLL: Duration = Duration::from_secs(2);
 /// Plug events come in bursts (device, interfaces, drivers); let one settle before scanning.
 const SETTLE: Duration = Duration::from_millis(150);
@@ -153,11 +154,15 @@ impl Relay {
                 Err(e) => eprintln!("could not give {busid} back: {e}"),
             }
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         {
             *self.changes.lock().unwrap() = Some(0);
             let me = self.clone();
-            if let Err(e) = sysfs::watch(move || me.bump()) {
+            #[cfg(target_os = "linux")]
+            let watched = sysfs::watch(move || me.bump());
+            #[cfg(windows)]
+            let watched = crate::usbipd::watch(move || me.bump());
+            if let Err(e) = watched {
                 *self.changes.lock().unwrap() = None;
                 eprintln!("not watching for USB plugs, polling instead: {e}");
             }
@@ -358,7 +363,6 @@ impl Relay {
         }
     }
 
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     fn bump(&self) {
         if let Some(n) = self.changes.lock().unwrap().as_mut() {
             *n += 1;
@@ -535,7 +539,6 @@ impl Relay {
                     proto::send(&mut *w.lock().unwrap(), &snap)?;
                     (last, sent_at) = (Some(snap), Instant::now());
                 }
-                // ponytail: Windows still polls `usbipd state`; device notifications would make it instant.
                 self.wait(&mut seen);
             }
         })();
