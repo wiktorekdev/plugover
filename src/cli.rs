@@ -81,6 +81,9 @@ fn short(title: &str) -> String {
     if title.chars().count() <= MAX { title.into() } else { format!("{}…", title.chars().take(MAX - 1).collect::<String>().trim_end()) }
 }
 
+/// From here on a battery shows as low (the same in the page).
+const LOW_BATTERY: u8 = 15;
+
 pub fn print_status(st: &Status) {
     let version = if st.version.is_empty() { "daemon older than 0.5" } else { &st.version };
     println!(
@@ -169,7 +172,14 @@ fn print_relay(r: &RelayStatus, ours: &str) {
             1 => paint(WARN, "  dropped out once"),
             n => paint(WARN, format!("  dropped out {n} times")),
         };
-        println!("  {dot} {}  {}  {}  {state}{auto}{drops}", cell(BOLD, title, wt), cell(DIM, &d.info.busid, wb), cell(ACCENT, &d.info.id, 9));
+        let battery = match d.info.battery {
+            None => String::new(),
+            Some(b) => paint(
+                if b.percent <= LOW_BATTERY && !b.charging { WARN } else { DIM },
+                format!("  battery {}%{}", b.percent, if b.charging { ", charging" } else { "" }),
+            ),
+        };
+        println!("  {dot} {}  {}  {}  {state}{battery}{auto}{drops}", cell(BOLD, title, wt), cell(DIM, &d.info.busid, wb), cell(ACCENT, &d.info.id, 9));
         if let Some(why) = &d.error {
             println!("    {} could not connect: {why}", paint(BAD, "✗"));
         }

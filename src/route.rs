@@ -93,32 +93,41 @@ pub fn classify(dev: &Path) -> Option<Kind> {
 /// The keyboard and mouse nodes (`/dev/input/eventN`) of the device on `busid`, which landed on
 /// vhci port `port`, or for a Bluetooth device, was recreated through uhid.
 pub fn nodes(sys: &Path, busid: &str, port: u32, devid: u32) -> Vec<(PathBuf, Kind)> {
-    let usb = if crate::hid::is_bluetooth(busid) { None } else { crate::sysfs::vhci_local_busid(sys, port, devid) };
-    if usb.is_none() && !crate::hid::is_bluetooth(busid) {
-        return Vec::new();
-    }
+    events(sys, busid, port, devid).into_iter().filter_map(|(node, dev)| Some((node, classify(&dev)?))).collect()
+}
+
+/// Every input node of the device on `busid` (see `nodes`), with its `inputN` directory in sysfs.
+pub fn events(sys: &Path, busid: &str, port: u32, devid: u32) -> Vec<(PathBuf, PathBuf)> {
+    let Some(ours) = ours(sys, busid, port, devid) else { return Vec::new() };
     let Ok(dir) = fs::read_dir(sys.join("class/input")) else { return Vec::new() };
-    let mut found: Vec<(PathBuf, Kind)> = dir
+    let mut found: Vec<(PathBuf, PathBuf)> = dir
         .flatten()
         .filter(|e| e.file_name().to_string_lossy().starts_with("event"))
         .filter_map(|e| {
             let dev = fs::canonicalize(e.path().join("device")).ok()?;
-            let ours = match &usb {
-                // The USB device is a path component under the vhci controller: .../vhci_hcd.0/usb3/3-1/3-1:1.0/...
-                Some(local) => {
-                    dev.components().any(|c| c.as_os_str().to_string_lossy().starts_with("vhci_hcd."))
-                        && dev.components().any(|c| c.as_os_str() == local.as_str())
-                }
-                None => {
-                    let uniq = fs::read_to_string(dev.join("uniq")).unwrap_or_default().trim().to_lowercase().replace(':', "");
-                    dev.components().any(|c| c.as_os_str() == "uhid") && !uniq.is_empty() && busid.strip_prefix("bt-") == Some(uniq.as_str())
-                }
-            };
-            ours.then(|| Some((Path::new("/dev/input").join(e.file_name()), classify(&dev)?))).flatten()
+            ours(&dev).then(|| (Path::new("/dev/input").join(e.file_name()), dev))
         })
         .collect();
-    found.sort_by(|a, b| a.0.cmp(&b.0));
+    found.sort();
     found
+}
+
+/// Says of a device directory in sysfs (canonical) whether it belongs to the device on `busid`
+/// plugged in here: under its USB device on the vhci controller, or for a Bluetooth device, one
+/// that uhid made with its address.
+pub fn ours(sys: &Path, busid: &str, port: u32, devid: u32) -> Option<impl Fn(&Path) -> bool> {
+    let address = busid.strip_prefix("bt-").map(str::to_string);
+    let usb = match address {
+        Some(_) => None,
+        None => Some(crate::sysfs::vhci_local_busid(sys, port, devid)?),
+    };
+    Some(move |dev: &Path| match &usb {
+        // The USB device is a path component under the vhci controller: .../vhci_hcd.0/usb3/3-1/3-1:1.0/...
+        Some(local) => {
+            dev.components().any(|c| c.as_os_str().to_string_lossy().starts_with("vhci_hcd.")) && dev.components().any(|c| c.as_os_str() == local.as_str())
+        }
+        None => dev.components().any(|c| c.as_os_str() == "uhid") && crate::sysfs::uniq(dev).is_some_and(|u| Some(u) == address),
+    })
 }
 
 /// EIS sockets of the gamescopes running here, best first: the ones punktfunk names as its

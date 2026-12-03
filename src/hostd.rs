@@ -1113,6 +1113,11 @@ impl Daemon {
                     let here = attached.contains_key(&slot);
                     let matched: Vec<&&AutoRule> = rules.iter().filter(|a| a.matches(&r.id, d)).collect();
                     let mut info = d.clone();
+                    // Plugged in here, its driver runs here, not on the relay.
+                    #[cfg(target_os = "linux")]
+                    if let Some(a) = attached.get(&slot) {
+                        info.battery = crate::route::ours(&self.sys, &d.busid, a.port, a.devid).and_then(|ours| crate::sysfs::battery(&self.sys, ours));
+                    }
                     let model = cfg.model_label(&d.id);
                     let model_name = model.and_then(|l| l.name.clone());
                     let model_kind = model.and_then(|l| l.kind);
@@ -1460,6 +1465,7 @@ mod tests {
             lent_to: None,
             reserved: false,
             serial: None,
+            battery: None,
         }
     }
 

@@ -25,7 +25,7 @@ pub fn address(input: &str) -> anyhow::Result<String> {
 }
 
 #[cfg(target_os = "linux")]
-pub use linux::{forget, pair, scan};
+pub use linux::{batteries, forget, pair, scan};
 
 #[cfg(target_os = "linux")]
 mod linux {
@@ -172,6 +172,24 @@ mod linux {
     }
 
     /// Unpairs the device at `address`.
+    /// How full BlueZ says each device's battery is, by address as busids spell it (lowercase, no
+    /// colons): the devices that report it over Bluetooth LE's battery service rather than to the
+    /// kernel.
+    pub fn batteries() -> Result<HashMap<String, u8>> {
+        zbus::block_on(async {
+            let c = Connection::system().await?;
+            Ok(objects(&c)
+                .await?
+                .values()
+                .filter_map(|ifaces| {
+                    let address = String::try_from(ifaces.get("org.bluez.Device1")?.get("Address")?.clone()).ok()?;
+                    let percent = u8::try_from(ifaces.get("org.bluez.Battery1")?.get("Percentage")?.clone()).ok()?;
+                    Some((address.to_lowercase().replace(':', ""), percent.min(100)))
+                })
+                .collect())
+        })
+    }
+
     pub fn forget(address: &str) -> Result<()> {
         zbus::block_on(async {
             let c = Connection::system().await.context("connecting to the system bus")?;

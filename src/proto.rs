@@ -199,6 +199,16 @@ pub struct DeviceInfo {
     /// Its USB serial number, when it has a real one; older relays send none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub serial: Option<String>,
+    /// Its own battery, when it has one and says how full it is; older relays send none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub battery: Option<Battery>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Battery {
+    pub percent: u8,
+    pub charging: bool,
 }
 
 /// Sent by the relay on connect, on every change, and every few seconds as a heartbeat.

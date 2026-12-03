@@ -398,6 +398,7 @@ mod tests {
             lent_to: None,
             reserved: false,
             serial: None,
+            battery: None,
         };
         let mut rules = Vec::new();
         set_auto(&mut rules, rule(None), true);

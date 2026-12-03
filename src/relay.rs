@@ -82,7 +82,12 @@ pub struct Relay {
     pairing: Mutex<()>,
     /// Connections that have not passed the challenge yet, by the address they come from.
     unproven: Unproven,
+    /// What BlueZ last said of Bluetooth batteries, and when.
+    bluez_batteries: Mutex<Option<(Instant, HashMap<String, u8>)>>,
 }
+
+/// How long what BlueZ says of batteries is reused; they drain slowly.
+const BLUEZ_BATTERIES: Duration = Duration::from_secs(60);
 
 type Unproven = Mutex<HashMap<IpAddr, usize>>;
 
@@ -155,6 +160,7 @@ impl Relay {
             changed: Condvar::new(),
             pairing: Mutex::default(),
             unproven: Mutex::default(),
+            bluez_batteries: Mutex::default(),
         })
     }
 
@@ -614,6 +620,10 @@ impl Relay {
                     lent_to: lent.get(&d.busid).map(|(name, _)| name.clone()).or_else(|| attached.then(|| "another USB/IP client".into())),
                     reserved: lent.get(&d.busid).is_some_and(|(_, reserved)| *reserved),
                     serial: d.serial.clone(),
+                    #[cfg(target_os = "linux")]
+                    battery: sysfs::battery(&self.sys, sysfs::under_usb(&self.sys, &d.busid)),
+                    #[cfg(not(target_os = "linux"))]
+                    battery: None,
                 }
             })
             .collect();
@@ -622,6 +632,7 @@ impl Relay {
                 let id = format!("{:04x}:{:04x}", d.info.vid, d.info.pid);
                 let name = catalog::catalog_title(&id).unwrap_or_else(|| d.info.name.clone());
                 devices.push(DeviceInfo {
+                    battery: self.bt_battery(&d.busid),
                     lent_to: lent.get(&d.busid).map(|(name, _)| name.clone()),
                     reserved: lent.get(&d.busid).is_some_and(|(_, reserved)| *reserved),
                     identity: Identity {
@@ -640,6 +651,28 @@ impl Relay {
             }
         }
         Ok(Snapshot { relay_id: self.id.clone(), relay: self.name.clone(), devices, version: proto::VERSION.into(), bound: false })
+    }
+
+    /// A Bluetooth device's battery: from its kernel driver, or else from BlueZ (asked at most
+    /// every `BLUEZ_BATTERIES`).
+    #[cfg(target_os = "linux")]
+    fn bt_battery(&self, busid: &str) -> Option<proto::Battery> {
+        let address = busid.strip_prefix("bt-")?;
+        if let Some(b) = sysfs::battery(&self.sys, |dev| sysfs::uniq(dev).as_deref() == Some(address)) {
+            return Some(b);
+        }
+        let mut cache = self.bluez_batteries.lock().unwrap();
+        if cache.as_ref().is_none_or(|(at, _)| at.elapsed() >= BLUEZ_BATTERIES) {
+            *cache = Some((Instant::now(), crate::bluetooth::batteries().unwrap_or_default()));
+        }
+        let percent = *cache.as_ref()?.1.get(address)?;
+        Some(proto::Battery { percent, charging: false })
+    }
+
+    /// Bluetooth devices are forwarded from Linux relays only.
+    #[cfg(not(target_os = "linux"))]
+    fn bt_battery(&self, _busid: &str) -> Option<proto::Battery> {
+        None
     }
 
     fn pair(&self, s: TcpStream) -> Result<()> {

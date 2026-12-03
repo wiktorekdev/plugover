@@ -8,10 +8,11 @@ import { Switch } from "@unom/ui/form/switch";
 import { cn } from "@unom/ui/lib/utils";
 import { Spinner } from "@unom/ui/spinner";
 import { Toaster, toast } from "@unom/ui/toast";
-import { Bluetooth, ChevronDown, ChevronLeft, Ellipsis, Monitor, Pause, Play, Plus, RotateCw, Unplug, X } from "lucide-react";
+import { BatteryCharging, BatteryFull, BatteryLow, BatteryMedium, BatteryWarning, Bluetooth, ChevronDown, ChevronLeft, Ellipsis, Monitor, Pause, Play, Plus, RotateCw, Unplug, X } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 import {
 	ApiError,
+	type Battery,
 	call,
 	type Device,
 	type Found,
@@ -687,6 +688,21 @@ function KindTile({ device }: { device?: Device }) {
 	);
 }
 
+/** Same as LOW_BATTERY in src/cli.rs. */
+const LOW_BATTERY = 15;
+
+function BatteryLevel({ battery: b }: { battery: Battery }) {
+	const low = b.percent <= LOW_BATTERY && !b.charging;
+	const Icon = b.charging ? BatteryCharging : low ? BatteryWarning : b.percent < 40 ? BatteryLow : b.percent < 80 ? BatteryMedium : BatteryFull;
+	return (
+		<span className={cn("inline-flex items-center gap-1", low && "text-warn")}>
+			<Icon className="size-4" aria-hidden />
+			<span className="sr-only">Battery </span>
+			{b.percent}%{b.charging && <span className="sr-only">, charging</span>}
+		</span>
+	);
+}
+
 function DeviceRow({
 	relay,
 	device: d,
@@ -741,6 +757,7 @@ function DeviceRow({
 							{modelRule && " · auto-connect on all ports"}
 							{note && ` · ${note}`}
 						</span>
+						{d.battery && <BatteryLevel battery={d.battery} />}
 						{here && <Badge size="sm">Connected</Badge>}
 					</div>
 					{d.error && !busy && <p className="mt-1 break-words text-sm text-destructive">Could not connect: {d.error}</p>}

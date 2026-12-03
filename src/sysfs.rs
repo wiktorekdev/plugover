@@ -320,6 +320,38 @@ pub fn vhci_writable(sys: &Path) -> bool {
     fs::OpenOptions::new().write(true).open(sys.join(VHCI).join("attach")).is_ok()
 }
 
+/// The battery a device's own driver reports (a controller's, not this computer's), for the
+/// device whose directories in sysfs `ours` picks.
+pub fn battery(sys: &Path, ours: impl Fn(&Path) -> bool) -> Option<crate::proto::Battery> {
+    fs::read_dir(sys.join("class/power_supply")).ok()?.flatten().find_map(|e| {
+        let read = |f: &str| fs::read_to_string(e.path().join(f)).ok().map(|s| s.trim().to_string());
+        if read("scope").as_deref() != Some("Device") || !ours(&fs::canonicalize(e.path().join("device")).ok()?) {
+            return None;
+        }
+        // Drivers that only know "Low" or "Full" are left out: a number is what helps here.
+        let percent = read("capacity")?.parse::<u8>().ok()?.min(100);
+        Some(crate::proto::Battery { percent, charging: read("status").as_deref() == Some("Charging") })
+    })
+}
+
+/// The Bluetooth address of an input or HID device in sysfs, spelled as in busids (lowercase, no
+/// colons).
+pub fn uniq(dev: &Path) -> Option<String> {
+    let text = match fs::read_to_string(dev.join("uniq")) {
+        Ok(t) => t,
+        Err(_) => fs::read_to_string(dev.join("uevent")).ok()?.lines().find_map(|l| l.strip_prefix("HID_UNIQ="))?.to_string(),
+    };
+    let u = text.trim().to_lowercase().replace(':', "");
+    (!u.is_empty()).then_some(u)
+}
+
+/// Says of a device directory in sysfs (canonical) whether it is the USB device at `busid`, or
+/// part of it.
+pub fn under_usb(sys: &Path, busid: &str) -> impl Fn(&Path) -> bool {
+    let base = fs::canonicalize(sys.join("bus/usb/devices").join(busid)).ok();
+    move |dev: &Path| base.as_ref().is_some_and(|b| dev.starts_with(b))
+}
+
 pub fn export_available(sys: &Path) -> bool {
     sys.join("bus/usb/drivers/usbip-host").is_dir()
 }
@@ -443,6 +475,46 @@ mod tests {
         assert_eq!(export_release(&sys, &claimed[0]).unwrap_err().kind(), io::ErrorKind::NotFound);
         assert!(fs::read(stub.join("rebind")).unwrap().is_empty());
         fs::remove_dir_all(sys).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn batteries_of_devices_not_of_this_computer() {
+        let sys = std::env::temp_dir().join(format!("plugover-battery-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&sys);
+        // A wired pad at 1-2 and a Bluetooth one, each with its driver's battery; the laptop's
+        // own battery belongs to no device.
+        let devices = sys.join("devices");
+        let pad = devices.join("pci0000:00/usb1/1-2");
+        let pad_hid = pad.join("1-2:1.3/0003:054C:0CE6.0001");
+        let bt_hid = devices.join("virtual/misc/uhid/0005:054C:0CE6.0002");
+        let laptop = devices.join("LNXSYSTM:00/PNP0C0A:00");
+        for d in [&pad_hid, &bt_hid, &laptop] {
+            fs::create_dir_all(d).unwrap();
+        }
+        fs::write(bt_hid.join("uevent"), "HID_NAME=DualSense\nHID_UNIQ=8c:41:f2:97:4f:28\n").unwrap();
+        fs::create_dir_all(sys.join("bus/usb/devices")).unwrap();
+        std::os::unix::fs::symlink(&pad, sys.join("bus/usb/devices/1-2")).unwrap();
+        let supply = |name: &str, dev: &Path, scope: Option<&str>, capacity: &str, status: &str| {
+            let p = sys.join("class/power_supply").join(name);
+            fs::create_dir_all(&p).unwrap();
+            std::os::unix::fs::symlink(dev, p.join("device")).unwrap();
+            if let Some(s) = scope {
+                fs::write(p.join("scope"), format!("{s}\n")).unwrap();
+            }
+            fs::write(p.join("capacity"), format!("{capacity}\n")).unwrap();
+            fs::write(p.join("status"), format!("{status}\n")).unwrap();
+        };
+        supply("BAT0", &laptop, None, "77", "Discharging");
+        supply("ps-controller-battery-wired", &pad_hid, Some("Device"), "40", "Charging");
+        supply("ps-controller-battery-8c:41:f2:97:4f:28", &bt_hid, Some("Device"), "90", "Discharging");
+
+        let battery = |ours: &dyn Fn(&Path) -> bool| super::battery(&sys, ours);
+        assert_eq!(battery(&under_usb(&sys, "1-2")), Some(crate::proto::Battery { percent: 40, charging: true }));
+        assert_eq!(battery(&|d| uniq(d).as_deref() == Some("8c41f2974f28")), Some(crate::proto::Battery { percent: 90, charging: false }));
+        assert_eq!(battery(&under_usb(&sys, "1-3")), None, "no device there");
+        assert_eq!(battery(&|d| d.starts_with(fs::canonicalize(&laptop).unwrap())), None, "this computer's own battery");
+        fs::remove_dir_all(&sys).unwrap();
     }
 
     #[cfg(unix)]

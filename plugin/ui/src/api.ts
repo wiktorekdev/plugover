@@ -5,6 +5,7 @@ import type { Kind } from "./generated/Kind";
 import type { Latency } from "./generated/Latency";
 import type { RelayStatus } from "./generated/RelayStatus";
 
+export type { Battery } from "./generated/Battery";
 export type { Discovered } from "./generated/Discovered";
 export type { Found } from "./generated/Found";
 export type { Kind } from "./generated/Kind";
