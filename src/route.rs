@@ -536,9 +536,73 @@ fn send(conv: &EiEventConverter, em: &Emulated, f: Pending, held: &mut HashSet<(
     }
 }
 
+/// Wheels whose force feedback needs a driver that is not in every kernel: (driver, where, vendor,
+/// products), from each driver's own device table.
+const PIDFF: &str = "universal-pidff";
+const FF_DRIVERS: &[(&str, &str, u16, &[u16])] = &[
+    ("hid-fanatecff", "github.com/gotzl/hid-fanatecff", 0x0eb7, &[0x0001, 0x0004, 0x0005, 0x0006, 0x0007, 0x0011, 0x0020, 0x0197, 0x0e03]),
+    ("hid-tmff2", "github.com/Kimplul/hid-tmff2", 0x044f, &[0xb669, 0xb66d, 0xb66e, 0xb66f, 0xb689, 0xb692, 0xb696]),
+    ("simagic-ff", "github.com/JacKeTUs/simagic-ff", 0x0483, &[0x0522]),
+    ("simagic-ff", "github.com/JacKeTUs/simagic-ff", 0x3670, &[0x0500, 0x0501, 0x0502]),
+    (PIDFF, "github.com/JacKeTUs/universal-pidff", 0x346e, &[0x0000, 0x0002, 0x0004, 0x0005, 0x0006, 0x0010, 0x0012, 0x0014, 0x0015, 0x0016]),
+    (PIDFF, "github.com/JacKeTUs/universal-pidff", 0x3416, &[0x0301, 0x0302]),
+    (PIDFF, "github.com/JacKeTUs/universal-pidff", 0x0483, &[0xa355]),
+    (PIDFF, "github.com/JacKeTUs/universal-pidff", 0x045b, &[0x58f9, 0x5968, 0x59d7]),
+    (PIDFF, "github.com/JacKeTUs/universal-pidff", 0x11ff, &[0x1112, 0x1211, 0x1212, 0x2141, 0x3245]),
+    (PIDFF, "github.com/JacKeTUs/universal-pidff", 0x36e6, &[0x400f]),
+    (PIDFF, "github.com/JacKeTUs/universal-pidff", 0x2433, &[0xf300, 0xf301, 0xf303, 0xf306]),
+    (PIDFF, "github.com/JacKeTUs/universal-pidff", 0x10f5, &[0x7077]),
+    (PIDFF, "github.com/JacKeTUs/universal-pidff", 0x1209, &[0xffb0]),
+];
+
+/// For a wheel plugged in here: what to do when none of its input nodes takes force feedback.
+/// None while it has it, or before its nodes show up.
+pub fn no_force_feedback(sys: &Path, busid: &str, port: u32, devid: u32, vid: u16, pid: u16) -> Option<crate::api::NoForceFeedback> {
+    let nodes = events(sys, busid, port, devid);
+    if nodes.is_empty() || nodes.iter().any(|(_, dev)| bitmap(dev, "ff").iter().any(|&w| w != 0)) {
+        return None;
+    }
+    let release = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
+    Some(ff_advice(vid, pid, release.trim()))
+}
+
+fn ff_advice(vid: u16, pid: u16, release: &str) -> crate::api::NoForceFeedback {
+    let Some(&(driver, url, ..)) = FF_DRIVERS.iter().find(|d| d.2 == vid && d.3.contains(&pid)) else {
+        let advice = "No driver on this computer handles its force feedback. Look for a Linux driver from its maker or the community.";
+        return crate::api::NoForceFeedback { driver: None, advice: advice.into() };
+    };
+    let advice = if driver == PIDFF {
+        // In the kernel since 6.15, and backported to 6.12.24, 6.13.12 and 6.14.3.
+        let v: Vec<u32> = release.split(|c: char| !c.is_ascii_digit()).take(3).map(|n| n.parse().unwrap_or(0)).collect();
+        let built_in = matches!(v[..], [a, b, _] if (a, b) >= (6, 15)) || matches!(v[..], [6, 12, c] if c >= 24) || matches!(v[..], [6, 13, c] if c >= 12) || matches!(v[..], [6, 14, c] if c >= 3);
+        if built_in {
+            format!("Linux {release} should drive it. Install {driver} ({url}) for newer fixes, then connect it again.")
+        } else {
+            format!("Linux 6.15 and newer drive it; this computer runs {release}. Update Linux, or install {driver} ({url}), then connect it again.")
+        }
+    } else {
+        format!("Install {driver} ({url}), then connect it again.")
+    };
+    crate::api::NoForceFeedback { driver: Some(driver.into()), advice }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn force_feedback_advice_names_the_driver() {
+        let csl_dd = ff_advice(0x0eb7, 0x0020, "6.8.0-45-generic");
+        assert_eq!(csl_dd.driver.as_deref(), Some("hid-fanatecff"));
+        assert!(csl_dd.advice.starts_with("Install hid-fanatecff"));
+        // universal-pidff is in the kernel since 6.15, and in 6.12.24 and later 6.12s.
+        let r5 = |release| ff_advice(0x346e, 0x0004, release).advice;
+        assert!(r5("6.8.0-45-generic").contains("Update Linux"));
+        assert!(r5("6.12.20").contains("Update Linux"));
+        assert!(r5("6.12.24-1-lts").contains("should drive it"));
+        assert!(r5("7.0.0-42-generic").contains("should drive it"));
+        assert_eq!(ff_advice(0x1234, 0x5678, "6.8.0").driver, None);
+    }
 
     /// A fake `inputN` directory with these capability bitmaps.
     fn input(root: &Path, name: &str, key: &str, rel: &str, abs: &str) -> PathBuf {

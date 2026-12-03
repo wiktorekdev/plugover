@@ -765,6 +765,8 @@ function DeviceRow({
 					{d.error && !busy && <p className="mt-1 break-words text-sm text-destructive">Could not connect: {d.error}</p>}
 					{d.routed && <p className="mt-1 text-sm text-muted-foreground">Keyboard and mouse go into the stream's own screen ({d.routed})</p>}
 					{d.route_error && <p className="mt-1 break-words text-sm text-destructive">The game's screen does not get its keyboard or mouse: {d.route_error}</p>}
+					{/* Only for wheels whose driver is known; plugover doctor also names the others. */}
+					{d.no_force_feedback?.driver && <p className="mt-1 break-words text-sm text-destructive">No force feedback. {d.no_force_feedback.advice}</p>}
 				</div>
 				{owner && (
 					<div className="flex shrink-0 items-center gap-1">

@@ -5,6 +5,7 @@ import type { DeviceState } from "./DeviceState";
 import type { History } from "./History";
 import type { Kind } from "./Kind";
 import type { Mode } from "./Mode";
+import type { NoForceFeedback } from "./NoForceFeedback";
 import type { Source } from "./Source";
 
 export type DeviceStatus = { state: DeviceState, 
@@ -44,7 +45,11 @@ route_error: string | null,
 /**
  * Its keyboard and mouse stay with this computer's desktop even then.
  */
-desktop: boolean, naming: DeviceNaming | null, busid: string, 
+desktop: boolean, naming: DeviceNaming | null, 
+/**
+ * A wheel plugged in here whose force feedback no driver on this computer handles.
+ */
+no_force_feedback?: NoForceFeedback | null, busid: string, 
 /**
  * vendor:product, e.g. 046d:c24f.
  */

@@ -1149,6 +1149,13 @@ impl Daemon {
                     let instance_name = named.map(|n| n.name.clone());
                     let model_title = info.identity.title.clone();
                     info.identity.relabel(instance_name.as_deref(), None);
+                    #[cfg(target_os = "linux")]
+                    let no_force_feedback = attached.get(&slot).filter(|_| info.identity.kind == crate::catalog::Kind::Wheel).and_then(|a| {
+                        let (vid, pid) = d.id.split_once(':').and_then(|(v, p)| Some((u16::from_str_radix(v, 16).ok()?, u16::from_str_radix(p, 16).ok()?)))?;
+                        crate::route::no_force_feedback(&self.sys, &d.busid, a.port, a.devid, vid, pid)
+                    });
+                    #[cfg(not(target_os = "linux"))]
+                    let no_force_feedback = None;
                     let (routed, route_error) = if attached.contains_key(&slot) { self.routing(&slot) } else { (None, None) };
                     api::DeviceStatus {
                         routed,
@@ -1164,6 +1171,7 @@ impl Daemon {
                         error: (!here && d.lent_to.is_none() && !matched.is_empty()).then(|| failed.get(&slot).map(|(why, _)| why.clone())).flatten(),
                         history: tracks.get(&slot).map(|t| t.history.clone()).unwrap_or_default(),
                         naming: Some(api::DeviceNaming { model_title, model_name, model_kind, instance_name, serial }),
+                        no_force_feedback,
                     }
                 };
                 // Chosen devices that are not plugged into the relay (or it is offline).

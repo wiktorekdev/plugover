@@ -121,6 +121,17 @@ pub struct DeviceStatus {
     pub desktop: bool,
     #[serde(default)]
     pub naming: Option<DeviceNaming>,
+    /// A wheel plugged in here whose force feedback no driver on this computer handles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_force_feedback: Option<NoForceFeedback>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct NoForceFeedback {
+    /// The driver it needs, when Plugover knows it.
+    pub driver: Option<String>,
+    pub advice: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

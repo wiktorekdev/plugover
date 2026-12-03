@@ -286,6 +286,11 @@ fn check_paired(r: &RelayStatus, ours: Option<&str>) -> bool {
     for d in r.devices.iter().filter(|d| d.history.drops > 0) {
         warn(&d.info.identity.title, format!("dropped out {} since the host daemon started", times(d.history.drops)), Some("usually the network; see the latency above"));
     }
+    for d in r.devices.iter() {
+        if let Some(ff) = &d.no_force_feedback {
+            warn(&d.info.identity.title, "no force feedback on this computer", Some(&ff.advice));
+        }
+    }
     for d in r.devices.iter().filter(|d| d.error.is_some()) {
         healthy = false;
         fail(&d.info.identity.title, format!("could not connect: {}", d.error.as_deref().unwrap_or_default()), None);
