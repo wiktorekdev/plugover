@@ -30,6 +30,10 @@ pub struct Status {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub update: Option<String>,
     pub relays: Vec<RelayStatus>,
+    /// The vhci ports this daemon's devices are on (Linux), so `doctor` can tell which ports
+    /// other programs hold.
+    #[serde(default)]
+    pub ports: Vec<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

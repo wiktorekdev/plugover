@@ -1115,6 +1115,10 @@ impl Daemon {
         let (watching, sessions) = (self.watching(), self.sessions());
         let (cfg, live) = (self.cfg.lock().unwrap(), self.live.lock().unwrap());
         let (attached, errors) = (self.attached.lock().unwrap(), self.errors.lock().unwrap());
+        #[cfg(target_os = "linux")]
+        let ports = attached.values().filter(|a| a.hid.is_none()).map(|a| a.port).collect();
+        #[cfg(not(target_os = "linux"))]
+        let ports = Vec::new();
         let (failed, rtt, tracks) = (self.failed.lock().unwrap(), self.rtt.lock().unwrap(), self.tracks.lock().unwrap());
         let relays = cfg
             .relay
@@ -1204,7 +1208,7 @@ impl Daemon {
                 }
             })
             .collect();
-        api::Status { host: self.name.clone(), version: proto::VERSION.into(), session: self.session.load(Ordering::SeqCst), sessions, watching, bluetooth: cfg!(target_os = "linux"), screens: cfg!(target_os = "linux"), update: self.update.lock().unwrap().clone(), relays }
+        api::Status { host: self.name.clone(), version: proto::VERSION.into(), session: self.session.load(Ordering::SeqCst), sessions, watching, bluetooth: cfg!(target_os = "linux"), screens: cfg!(target_os = "linux"), update: self.update.lock().unwrap().clone(), relays, ports }
     }
 
     fn answer<S: Read + Write>(me: &Arc<Self>, read: S, mut write: S, token: Option<&str>) {

@@ -188,6 +188,10 @@ fn check_host(endpoint: &Path) -> bool {
         };
         warn("Host daemon", format!("runs Plugover {}, this command {}", daemon.unwrap_or("older than 0.5"), proto::VERSION), Some(hint));
     }
+    #[cfg(not(windows))]
+    {
+        healthy &= vhci_others(SYS.as_ref(), &status.ports);
+    }
     for h in crate::sunshine::find() {
         let what = format!("{} streams", h.title());
         match std::fs::read_to_string(&h.config) {
@@ -210,6 +214,33 @@ fn check_host(endpoint: &Path) -> bool {
         healthy &= check_paired(r, daemon);
     }
     healthy
+}
+
+/// The vhci ports other programs hold (punktfunk's virtual pads, usbip, another USB/IP client),
+/// given those of the host daemon's own devices. False when they leave Plugover no port.
+#[cfg(not(windows))]
+fn vhci_others(sys: &Path, ours: &[u32]) -> bool {
+    // vhci-hcd's own line above already says when it cannot be read.
+    let (Ok(used), Ok((usb2, usb3))) = (crate::sysfs::vhci_in_use(sys), crate::sysfs::vhci_free(sys)) else { return true };
+    let mut names = std::collections::BTreeMap::<String, usize>::new();
+    for (_, name) in used.into_iter().filter(|(p, _)| !ours.contains(p)) {
+        *names.entry(name.unwrap_or_else(|| "a device still connecting".into())).or_default() += 1;
+    }
+    if names.is_empty() {
+        return true;
+    }
+    let held = names.into_iter().map(|(n, c)| if c > 1 { format!("{n} ×{c}") } else { n }).collect::<Vec<_>>().join(", ");
+    if usb2 == 0 || usb3 == 0 {
+        let full = if usb2 == 0 { "USB 2" } else { "USB 3" };
+        fail(
+            "Virtual USB ports",
+            format!("every {full} port is in use, some by other programs: {held}"),
+            Some("unplug those in the program that plugged them in, or give vhci-hcd more ports (vhci_hcd.num_controllers=2)"),
+        );
+        return false;
+    }
+    ok("Virtual USB ports", format!("other programs hold some: {held}"));
+    true
 }
 
 fn check_paired(r: &RelayStatus, ours: Option<&str>) -> bool {

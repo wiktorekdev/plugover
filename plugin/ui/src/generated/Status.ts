@@ -30,4 +30,9 @@ screens: boolean,
 /**
  * A newer Plugover release, once the daemon has seen one.
  */
-update?: string | null, relays: Array<RelayStatus>, };
+update?: string | null, relays: Array<RelayStatus>, 
+/**
+ * The vhci ports this daemon's devices are on (Linux), so `doctor` can tell which ports
+ * other programs hold.
+ */
+ports: Array<number>, };

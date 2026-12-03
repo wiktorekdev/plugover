@@ -291,7 +291,7 @@ pub fn vhci_attach(sys: &Path, fd: RawFd, devid: u32, speed: u32) -> io::Result<
             r => return r.map(|()| port),
         }
     }
-    Err(io::Error::other("every vhci port is in use"))
+    Err(io::Error::other("every vhci port is in use; plugover doctor says what holds them"))
 }
 
 /// The line for `port` while it holds the device attached as `devid`. Once the kernel drops that
@@ -310,6 +310,18 @@ pub fn vhci_holds(sys: &Path, port: u32, devid: u32) -> bool {
 /// nodes appear in sysfs.
 pub fn vhci_local_busid(sys: &Path, port: u32, devid: u32) -> Option<String> {
     vhci_holding(sys, port, devid)?.local
+}
+
+/// The vhci ports in use, with the name of the device on each when the kernel has one for it.
+pub fn vhci_in_use(sys: &Path) -> io::Result<Vec<(u32, Option<String>)>> {
+    Ok(vhci_ports(&vhci_status(sys)?)
+        .into_iter()
+        .filter(|p| p.used)
+        .map(|p| {
+            let name = p.local.and_then(|b| read(&sys.join("bus/usb/devices").join(b), "product"));
+            (p.port, name)
+        })
+        .collect())
 }
 
 /// Free vhci ports for (USB 2, USB 3) devices, or why vhci_hcd cannot be used.
@@ -574,9 +586,13 @@ mod tests {
         // Just attached: until the kernel has enumerated it, the line shows no id.
         fs::write(sys.join(VHCI).join("status"), "hub port sta spd dev      sockfd local_busid\nhs  0003 005 000 00000000 000003 0-0\n").unwrap();
         assert!(vhci_holds(&sys, 3, 0x0001_0005), "not dropped out yet");
+        assert_eq!(vhci_in_use(&sys).unwrap(), [(3, None)], "no name until it is enumerated");
         status("00010005");
         assert!(vhci_holds(&sys, 3, 0x0001_0005));
         assert_eq!(vhci_local_busid(&sys, 3, 0x0001_0005).as_deref(), Some("3-1"));
+        fs::create_dir_all(sys.join("bus/usb/devices/3-1")).unwrap();
+        fs::write(sys.join("bus/usb/devices/3-1/product"), "Xbox 360 Controller\n").unwrap();
+        assert_eq!(vhci_in_use(&sys).unwrap(), [(3, Some("Xbox 360 Controller".into()))]);
         // Ours dropped out and punktfunk's pad took the port.
         status("00070002");
         assert!(!vhci_holds(&sys, 3, 0x0001_0005));
