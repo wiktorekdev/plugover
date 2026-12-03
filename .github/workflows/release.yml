@@ -67,11 +67,12 @@ jobs:
       - uses: actions/attest-build-provenance@96278af6caaf10aea03fd8d33a09a777ca52d62f # v3.2.0
         with:
           subject-checksums: dist/SHA256SUMS
-      # A draft, so the notes get written before anyone is offered the update.
+      # A draft, so the summary for users gets written above GitHub's list of pull requests and new
+      # contributors (grouped by .github/release.yml) before anyone is offered the update.
       - name: Draft release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           version=${GITHUB_REF_NAME#v}
-          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Plugover $version" --notes "" \
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Plugover $version" --generate-notes \
             dist/plugover* dist/installer.* dist/SHA256SUMS dist/SHA256SUMS.sig

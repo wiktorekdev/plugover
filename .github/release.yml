@@ -1,0 +1,17 @@
+# Groups the pull requests in a release's generated notes (`gh release create --generate-notes`).
+# The summary for users is written by hand above them.
+changelog:
+  exclude:
+    labels: [skip-notes, dependencies, github_actions]
+    authors: [dependabot, "dependabot[bot]"]
+  categories:
+    - title: New
+      labels: [enhancement]
+    - title: Fixes
+      labels: [bug]
+    - title: Devices and compatibility
+      labels: [compatibility]
+    - title: Docs
+      labels: [documentation]
+    - title: Other changes
+      labels: ["*"]

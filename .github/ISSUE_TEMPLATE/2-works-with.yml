@@ -21,7 +21,7 @@ body:
     id: relay
     attributes:
       label: Relay
-      options: [Linux PC, Raspberry Pi or other ARM board, Windows]
+      options: [Linux PC, Steam Deck or SteamOS, Raspberry Pi or other ARM board, Windows]
     validations:
       required: true
   - type: dropdown
@@ -35,12 +35,17 @@ body:
     id: app
     attributes:
       label: Streaming app
-      options: [punktfunk, Sunshine or a fork, Parsec, Steam Remote Play, None]
+      options: [punktfunk, Sunshine or a fork, Parsec, Steam Remote Play, Other, None]
+  - type: dropdown
+    id: network
+    attributes:
+      label: Network between them
+      options: [Both on a cable, Wi-Fi on one or both, Over a VPN or the internet]
   - type: input
     id: version
     attributes:
       label: Plugover version
-      placeholder: "0.9.0"
+      placeholder: "0.11.0"
   - type: textarea
     id: notes
     attributes:

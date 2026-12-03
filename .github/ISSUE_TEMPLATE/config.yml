@@ -1,5 +1,8 @@
 blank_issues_enabled: false
 contact_links:
+  - name: Guide
+    url: https://wiktorekdev.github.io/plugover/
+    about: Install, pairing, wheels and their drivers, troubleshooting and the FAQ
   - name: Security problem
     url: https://github.com/wiktorekdev/plugover/security/advisories/new
     about: Report it privately, not in a public issue

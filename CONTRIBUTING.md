@@ -1,0 +1,37 @@
+# Contributing
+
+Bug reports, reports of how Plugover ran on your hardware, and pull requests are all welcome. For
+something bigger than a fix, open an [idea](https://github.com/wiktorekdev/plugover/issues/new?template=3-idea.yml)
+first, so we can agree on the shape before you write it. Security problems go
+[privately](https://github.com/wiktorekdev/plugover/security/advisories/new), not in an issue.
+
+## Building and checking
+
+[Building](docs/building.md) has the basics. CI runs these, so run them before you push:
+
+```sh
+cargo test
+cargo clippy --all-targets -- -D warnings
+cargo clippy --all-targets --target x86_64-pc-windows-gnu -- -D warnings   # the Windows code
+
+cd plugin
+bun install
+bun test
+bun run typecheck
+```
+
+- `cargo test` regenerates the page's TypeScript types in `plugin/ui/src/generated/`; commit them
+  with the Rust change that caused them.
+- The version in `Cargo.toml` and `plugin/package.json` stays the same.
+
+## Pull requests
+
+- One change per pull request, with what it changes and why.
+- Say what you tested it on: which relay and host, which device. USB, kernels and drivers behave
+  differently on real hardware than in tests, so this matters more than usual.
+- When it changes something users see, update the page in `docs/` that describes it (`mdbook serve`
+  shows the result).
+- Write for people who use Plugover, not for those who wrote it: in the docs, in error messages and
+  in the CLI's help.
+
+By contributing you agree that your work is released under the [MIT license](LICENSE).
