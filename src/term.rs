@@ -28,11 +28,18 @@ pub fn brand() -> Style {
 /// The mark, drawn from its SVG with quarter blocks.
 const MARK: [&str; 4] = ["  ▟█████", " ▟██▘▗▄▄", " ▀▀▘▗██▛", " █████▛ "];
 
-/// The mark with a line of text beside each of its rows.
+/// The mark with a line of text beside each of its rows. The old Windows console's fonts have no
+/// quarter blocks, so there it is a diamond and the lines alone.
 pub fn logo(beside: [String; 4]) {
     println!();
-    for (row, text) in MARK.iter().zip(beside) {
-        println!("  {}   {text}", paint(brand(), row));
+    if cfg!(windows) && std::env::var_os("WT_SESSION").is_none() {
+        for (i, text) in beside.iter().filter(|t| !t.is_empty()).enumerate() {
+            println!("  {} {text}", if i == 0 { paint(brand(), "◆") } else { " ".into() });
+        }
+    } else {
+        for (row, text) in MARK.iter().zip(beside) {
+            println!("{}", format!("  {}   {text}", paint(brand(), row)).trim_end());
+        }
     }
     println!();
 }

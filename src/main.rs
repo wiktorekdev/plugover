@@ -30,7 +30,7 @@ mod usbip;
 mod usbipd;
 mod vhci;
 
-use anstream::{eprintln, println};
+use anstream::{eprintln, print, println};
 use anyhow::Result;
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use hostd::Request;
@@ -39,13 +39,14 @@ use cli::{ask, choose_relay, print_code, print_discovered, print_hosts, print_sh
 use term::{ACCENT, BAD, BOLD, DIM, GOOD, cmd, paint};
 
 const SYS: &str = "/sys";
+const ABOUT: &str = "Use USB wheels, pedals and controllers on the PC you stream games from";
 #[cfg(windows)]
 const SUDO: &str = "run it again as administrator";
 #[cfg(not(windows))]
 const SUDO: &str = "run it again with sudo";
 
 #[derive(Parser)]
-#[command(version = proto::VERSION, styles = term::CLAP, about = "Use USB wheels, pedals and controllers on the PC you stream games from")]
+#[command(version = proto::VERSION, styles = term::CLAP, about = ABOUT)]
 struct Cli {
     /// Where the host daemon listens: its socket on Linux, its token file on Windows.
     #[arg(long, global = true, hide = true, default_value_os_t = endpoint())]
@@ -484,6 +485,26 @@ fn double_clicked() -> bool {
     unsafe { GetConsoleProcessList(ids.as_mut_ptr(), 2) == 1 }
 }
 
+/// Whether this computer is set up as the host, and as the relay.
+fn roles() -> (bool, bool) {
+    (endpoint().exists() || config_dir().join("host.toml").exists(), relay_state().exists())
+}
+
+/// `plugover` on its own: the mark, what to do next, and the commands.
+fn welcome() {
+    let (host, relay) = roles();
+    let paired = || state::load::<state::HostConfig>(&config_dir().join("host.toml")).is_ok_and(|c| !c.relay.is_empty());
+    let next = match (host, relay) {
+        (false, false) => format!("Start with {}", cmd("plugover setup")),
+        (true, _) if !paired() => format!("Next, pair a relay: {}", cmd("plugover pair")),
+        _ => String::new(),
+    };
+    term::logo([String::new(), format!("{} {}", paint(BOLD, "plugover"), paint(DIM, proto::VERSION)), paint(DIM, ABOUT), next]);
+    let help = command().render_help().ansi().to_string();
+    // The first line says what Plugover is, which the mark already does.
+    print!("{}", help.split_once("\n\n").map_or(help.as_str(), |(_, rest)| rest));
+}
+
 /// Commands by where they are used, in the order `plugover --help` lists them.
 const HOST_COMMANDS: [&str; 11] = ["status", "pair", "discover", "forget", "attach", "detach", "auto", "label", "desktop", "session", "ui"];
 const RELAY_COMMANDS: [&str; 6] = ["code", "hosts", "unpair", "share", "devices", "bluetooth"];
@@ -492,8 +513,7 @@ const SHARED_COMMANDS: [&str; 4] = ["setup", "update", "doctor", "logs"];
 /// The command line. Its help lists commands by role, and only for the roles set up here (all of
 /// them when none is); the others still work.
 fn command() -> clap::Command {
-    let host = endpoint().exists() || config_dir().join("host.toml").exists();
-    let relay = relay_state().exists();
+    let (host, relay) = roles();
     let cli = Cli::command();
     let heading = clap::builder::styling::Style::new().bold().underline();
     let mut listing = String::new();
@@ -517,6 +537,10 @@ fn main() -> ExitCode {
     if env::args_os().len() == 1 && double_clicked() {
         let args = setup::Args { pause: true, ..Default::default() };
         return if setup::run(args).is_ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
+    }
+    if env::args_os().len() == 1 {
+        welcome();
+        return ExitCode::SUCCESS;
     }
     let cli = Cli::from_arg_matches(&command().get_matches()).unwrap_or_else(|e| e.exit());
     let Err(e) = run(cli) else { return ExitCode::SUCCESS };
