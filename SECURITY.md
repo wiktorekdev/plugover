@@ -23,9 +23,8 @@ Only the latest release gets fixes.
   off as another. Once both sides have used this, neither accepts the older handshake (relay nonce
   only, before 0.10) from the other again. A record that was tampered with ends the connection. On Linux the kernel encrypts USB
   traffic (kTLS) when its `tls` module is there, and Plugover does otherwise.
-- **Relays before 0.6 cannot encrypt.** A host connects their devices only after you allow it for
-  that relay. Once a relay has encrypted, the host never accepts it unencrypted again. Relays refuse
-  unencrypted connections from hosts, so hosts before 0.6 need an update.
+- **Nothing connects unencrypted.** Plugover before 0.6 could not encrypt; hosts and relays that old
+  need an update before they work with this one.
 - **Releases** are signed: `plugover update` installs only a release whose `SHA256SUMS` carries a
   valid signature from the key in `packaging/release-key.pem`.
 - **Not hidden:** that two machines run Plugover, which relay port a host asks for, and how much

@@ -39,17 +39,11 @@ pub struct RelayStatus {
     pub name: String,
     pub address: String,
     pub online: bool,
-    /// The relay encrypts; once it has, it always must.
-    #[serde(default)]
-    pub encrypted: bool,
-    /// It cannot encrypt, and you allowed connecting it without.
-    #[serde(default)]
-    pub unencrypted: bool,
     /// It has answered the newer handshake, which nobody on the network can tamper with. Relays
     /// that have not still take the older one.
     #[serde(default)]
     pub bound: bool,
-    /// Plugover on the relay, once it answered; none before 0.5.
+    /// Plugover on the relay, once it answered.
     #[serde(default)]
     pub version: Option<String>,
     /// Why it is offline.

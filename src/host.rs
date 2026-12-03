@@ -9,23 +9,17 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use std::{
-    io::{self, BufReader, Read, Write},
+    io::{self, BufReader, Write},
     net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs},
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
 };
 
-/// Relays send a snapshot at least every 2 s (every 5 s before 0.5.1, checked every 2 s); silence
-/// for longer means the link is dead.
+/// Relays send a snapshot at least every 2 s; silence for longer means the link is dead.
 const SILENCE: Duration = Duration::from_secs(8);
 /// How often the link is timed.
 const PING: Duration = Duration::from_secs(1);
-/// Pings without a pong before giving up: relays before 0.5.1 never read them.
-const UNANSWERED: u64 = 5;
 
 pub fn resolve(address: &str) -> Result<SocketAddr> {
     let target = if address.contains(':') { address.to_string() } else { format!("{address}:{}", proto::DEFAULT_PORT) };
@@ -75,8 +69,6 @@ pub fn pair(address: &str, our_name: &str, code: &str) -> Result<PairedRelay> {
                 key: hex::encode(key),
                 // Not from the version the relay sent: nothing proves that came from it. A relay too
                 // old to encrypt cannot be paired anew.
-                encrypts: true,
-                unencrypted: false,
                 // The first control connection finds out.
                 bound: false,
             })
@@ -113,17 +105,16 @@ pub fn request(relay: &PairedRelay, req: &proto::RelayRequest) -> Result<proto::
 struct Control {
     s: TcpStream,
     nonce: Vec<u8>,
-    encrypted: bool,
     bound: bool,
 }
 
-/// Opens the control channel, with `proto::BOUND` and encrypted unless the relay is too old to.
+/// Opens the control channel, encrypted and with `proto::BOUND` unless the relay is too old for it.
 fn open_control(relay: &PairedRelay, id: &auth::HostId) -> Result<Control> {
     // Linux hosts can take Bluetooth devices (through uhid), so they ask for them too.
     let magic = if cfg!(target_os = "linux") { proto::CONTROL_HID } else { proto::CONTROL_ENCRYPTED };
     let mut s = connect(&relay.address)?;
     match proto::challenge(&mut s, magic, id, true) {
-        Ok(nonce) => return Ok(Control { s, nonce, encrypted: true, bound: true }),
+        Ok(nonce) => return Ok(Control { s, nonce, bound: true }),
         // Relays before 0.10 hang up; one that answered it before must keep doing so, or someone in
         // the middle could take the older handshake's weaker guarantees.
         Err(e) if proto::hung_up(&e) => ensure!(
@@ -138,7 +129,7 @@ fn open_control(relay: &PairedRelay, id: &auth::HostId) -> Result<Control> {
     {
         let mut s = connect(&relay.address)?;
         match proto::challenge(&mut s, proto::CONTROL_HID, id, false) {
-            Ok(nonce) => return Ok(Control { s, nonce, encrypted: true, bound: false }),
+            Ok(nonce) => return Ok(Control { s, nonce, bound: false }),
             // Relays before 0.7 hang up; ask again the way they understand.
             Err(e) if proto::hung_up(&e) => {}
             Err(e) => return Err(e.into()),
@@ -146,19 +137,9 @@ fn open_control(relay: &PairedRelay, id: &auth::HostId) -> Result<Control> {
     }
     let mut s = connect(&relay.address)?;
     match proto::challenge(&mut s, proto::CONTROL_ENCRYPTED, id, false) {
-        Ok(nonce) => Ok(Control { s, nonce, encrypted: true, bound: false }),
+        Ok(nonce) => Ok(Control { s, nonce, bound: false }),
         // Relays before 0.6 hang up on a channel they do not know.
-        Err(e) if proto::hung_up(&e) => {
-            ensure!(
-                !relay.encrypts,
-                "{} stopped encrypting. If you did not put an older Plugover on it, someone on the network may be \
-                 interfering; if you did, forget it and pair again",
-                relay.name
-            );
-            let mut s = connect(&relay.address)?;
-            let nonce = proto::challenge(&mut s, proto::CONTROL, id, false)?;
-            Ok(Control { s, nonce, encrypted: false, bound: false })
-        }
+        Err(e) if proto::hung_up(&e) => bail!("{} runs a Plugover too old to encrypt; update it", relay.name),
         Err(e) => Err(e.into()),
     }
 }
@@ -167,26 +148,16 @@ fn open_control(relay: &PairedRelay, id: &auth::HostId) -> Result<Control> {
 /// callback returns false, and each round trip of the link into `on_rtt`.
 pub fn watch(relay: &PairedRelay, mut on_snapshot: impl FnMut(Snapshot) -> bool, mut on_rtt: impl FnMut(Duration)) -> Result<()> {
     let (id, key) = credentials(relay)?;
-    let Control { mut s, nonce, encrypted, bound } = open_control(relay, &id)?;
+    let Control { mut s, nonce, bound } = open_control(relay, &id)?;
     s.write_all(&auth::sign(&key, &nonce, proto::CONTROL_CONTEXT))?;
     net::tune(&s)?;
     s.set_read_timeout(Some(SILENCE))?;
-    let (r, mut w): (Box<dyn Read + Send>, Box<dyn Write + Send>) = if encrypted {
-        let (r, w) = tls::wrap(s.try_clone()?, s.try_clone()?, &key, &nonce, false);
-        (Box::new(r), Box::new(w))
-    } else {
-        (Box::new(s.try_clone()?), Box::new(s.try_clone()?))
-    };
+    let (r, mut w) = tls::wrap(s.try_clone()?, s.try_clone()?, &key, &nonce, false);
     let last_ping: Arc<Mutex<(u64, Instant)>> = Arc::new(Mutex::new((0, Instant::now())));
-    let answered = Arc::new(AtomicBool::new(false));
-    let (pinged, heard) = (last_ping.clone(), answered.clone());
+    let pinged = last_ping.clone();
     thread::spawn(move || {
         for n in 1.. {
             thread::sleep(PING);
-            // An older relay would only pile them up unread.
-            if n > UNANSWERED && !heard.load(Ordering::Relaxed) {
-                break;
-            }
             *pinged.lock().unwrap() = (n, Instant::now());
             // Fails once `watch` returns and shuts the socket down.
             if proto::send(&mut w, &Ping { ping: n }).is_err() {
@@ -201,14 +172,13 @@ pub fn watch(relay: &PairedRelay, mut on_snapshot: impl FnMut(Snapshot) -> bool,
     let result = loop {
         match proto::recv(&mut r) {
             Ok(FromRelay::Snapshot(mut snap)) => {
-                (snap.encrypted, snap.bound) = (encrypted, bound);
+                snap.bound = bound;
                 if !on_snapshot(snap) {
                     break Ok(());
                 }
                 idle_since = Instant::now();
             }
             Ok(FromRelay::Pong(p)) => {
-                answered.store(true, Ordering::Relaxed);
                 let (n, at) = *last_ping.lock().unwrap();
                 if p.pong == n && at >= idle_since {
                     on_rtt(at.elapsed());

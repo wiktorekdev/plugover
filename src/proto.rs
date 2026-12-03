@@ -107,7 +107,6 @@ pub fn recv<T: DeserializeOwned>(r: &mut impl BufRead) -> io::Result<T> {
 }
 
 /// Sent by the host on the control channel to time the link; the relay answers with `Pong`.
-/// Relays before 0.5.1 never read the channel and do not answer.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Ping {
     pub ping: u64,
@@ -208,12 +207,9 @@ pub struct Snapshot {
     pub relay_id: String,
     pub relay: String,
     pub devices: Vec<DeviceInfo>,
-    /// Plugover version on the relay; empty before 0.5.
+    /// Plugover version on the relay.
     #[serde(default)]
     pub version: String,
-    /// Came over an encrypted channel; set by the host, not sent.
-    #[serde(skip)]
-    pub encrypted: bool,
     /// Came over a `BOUND` channel; set by the host, not sent.
     #[serde(skip)]
     pub bound: bool,
@@ -284,7 +280,7 @@ mod tests {
 
     #[test]
     fn pongs_and_snapshots_tell_apart() {
-        let snap = Snapshot { relay_id: "r".into(), relay: "rig".into(), devices: vec![], version: "0.5.1".into(), encrypted: false, bound: false };
+        let snap = Snapshot { relay_id: "r".into(), relay: "rig".into(), devices: vec![], version: "0.5.1".into(), bound: false };
         let mut buf = Vec::new();
         send(&mut buf, &Pong { pong: 7 }).unwrap();
         send(&mut buf, &snap).unwrap();

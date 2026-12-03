@@ -226,26 +226,17 @@ fn check_paired(r: &RelayStatus, ours: Option<&str>) -> bool {
         Some(l) => format!("online at {}, {:.1} ms", r.address, l.average),
         None => format!("online at {}", r.address),
     };
-    if r.unencrypted {
-        warn("Encryption", "off: anyone on your network could watch its devices or fake their input", Some(&format!("update Plugover on {}", r.name)));
-    } else if !r.encrypted {
-        fail(
-            "Encryption",
-            format!("{} cannot encrypt, so its devices do not connect", r.name),
-            Some(&format!("update Plugover on it, or {}", cmd(&format!("plugover unencrypted {} on", r.name)))),
-        );
-    } else if !r.bound {
+    if !r.bound {
         warn("Encryption", OLDER_HANDSHAKE, Some(&format!("{} on {}", cmd("plugover update"), r.name)));
     }
     match (r.version.as_deref(), ours) {
-        (theirs, Some(ours)) if theirs != Some(ours) => warn(
+        (Some(theirs), Some(ours)) if theirs != ours => warn(
             &name,
-            format!("{at}, but runs Plugover {} and this host {ours}", theirs.unwrap_or("older than 0.5")),
-            Some(&match theirs {
-                Some(t) if crate::setup::newer(t, ours) => format!("{} here", cmd("plugover update")),
-                Some(_) => format!("{} on {}", cmd("plugover update"), r.name),
-                // Only 0.5 and later have `update`.
-                None => format!("run the installer on {}", r.name),
+            format!("{at}, but runs Plugover {theirs} and this host {ours}"),
+            Some(&if crate::setup::newer(theirs, ours) {
+                format!("{} here", cmd("plugover update"))
+            } else {
+                format!("{} on {}", cmd("plugover update"), r.name)
             }),
         ),
         _ => ok(&name, at),
@@ -257,7 +248,7 @@ fn check_paired(r: &RelayStatus, ours: Option<&str>) -> bool {
             Some("force feedback needs a steady link; connect both computers by cable"),
         );
     }
-    let mut healthy = r.encrypted || r.unencrypted;
+    let mut healthy = true;
     for d in r.devices.iter().filter(|d| d.history.drops > 0) {
         warn(&d.info.identity.title, format!("dropped out {} since the host daemon started", times(d.history.drops)), Some("usually the network; see the latency above"));
     }

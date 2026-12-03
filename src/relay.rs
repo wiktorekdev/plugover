@@ -607,7 +607,7 @@ impl Relay {
                 });
             }
         }
-        Ok(Snapshot { relay_id: self.id.clone(), relay: self.name.clone(), devices, version: proto::VERSION.into(), encrypted: false, bound: false })
+        Ok(Snapshot { relay_id: self.id.clone(), relay: self.name.clone(), devices, version: proto::VERSION.into(), bound: false })
     }
 
     fn pair(&self, s: TcpStream) -> Result<()> {
@@ -851,8 +851,6 @@ mod tests {
             address,
             host_id: hex::encode([1u8; 8]),
             key: key.clone(),
-            encrypts: true,
-            unencrypted: false,
             bound: false,
         };
         let mut seen = None;
@@ -866,7 +864,7 @@ mod tests {
         )
         .unwrap();
         let snap = seen.expect("a snapshot arrives");
-        assert!(snap.encrypted && snap.bound, "a relay since 0.10 answers the newer handshake");
+        assert!(snap.bound, "a relay since 0.10 answers the newer handshake");
         let st: RelayState = state::load(&root.join("relay.toml")).unwrap();
         assert!(st.hosts[0].bound, "and remembers that this host speaks it");
         // The host daemon notes it too (`mark_encrypting`); from then on it is the only way in.
@@ -875,19 +873,14 @@ mod tests {
         paired.bound = true;
         assert_eq!((snap.relay_id.as_str(), snap.devices.len()), ("r1", 1));
 
-        // A relay before 0.6 gets a plain control channel, unless it encrypted before.
-        let old = old_relay(&key);
-        let real = std::mem::replace(&mut paired.address, old);
+        // An older relay hangs up: a bound one must not, and one before 0.6 cannot encrypt at all.
+        let real = std::mem::replace(&mut paired.address, old_relay());
         let err = host::watch(&paired, |_| false, |_| {}).unwrap_err();
         assert!(format!("{err:#}").contains("newer handshake"), "{err:#}");
         paired.bound = false;
         let err = host::watch(&paired, |_| false, |_| {}).unwrap_err();
-        assert!(format!("{err:#}").contains("stopped encrypting"), "{err:#}");
-        paired.encrypts = false;
-        let mut plain = None;
-        host::watch(&paired, |snap| { plain = Some(snap.encrypted); false }, |_| {}).unwrap();
-        assert_eq!(plain, Some(false));
-        (paired.address, paired.encrypts, paired.bound) = (real, true, true);
+        assert!(format!("{err:#}").contains("too old to encrypt"), "{err:#}");
+        (paired.address, paired.bound) = (real, true);
         assert_eq!((snap.devices[0].id.as_str(), snap.devices[0].identity.title.as_str()), ("046d:c24f", "Logitech G29 Driving Force"));
 
         // The relay answers the host's pings, so the link gets timed.
@@ -903,7 +896,7 @@ mod tests {
         // must not outlive the attempt.
         #[cfg(target_os = "linux")]
         {
-            let Err(err) = crate::vhci::attach(&root.join("sys"), &paired, "1-2", true, None) else { panic!("attached without usbip-host") };
+            let Err(err) = crate::vhci::attach(&root.join("sys"), &paired, "1-2", None) else { panic!("attached without usbip-host") };
             assert!(format!("{err:#}").contains("refused"), "the refusal arrives encrypted: {err:#}");
             assert!(relay.lent.lock().unwrap().is_empty(), "a failed lend leaves nothing claimed");
             // Someone in the middle could turn an encrypted request into a plain one: the challenge
@@ -915,8 +908,6 @@ mod tests {
                 s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
                 assert_eq!(s.read(&mut [0u8; 32]).unwrap(), 0, "{} is refused", String::from_utf8_lossy(magic));
             }
-            let Err(_) = crate::vhci::attach(&root.join("sys"), &paired, "1-2", false, None) else { panic!("lent without encryption") };
-            assert!(relay.lent.lock().unwrap().is_empty());
         }
 
         // The share list applies to a running relay right away.
@@ -965,8 +956,6 @@ mod tests {
             address: address.clone(),
             host_id: h.id.clone(),
             key: h.key.clone(),
-            encrypts: true,
-            unencrypted: false,
             bound: false,
         };
         let take = |h: &PairedHost, expected_owner: Option<&str>| host::request(&paired(h), &proto::RelayRequest::Take {
@@ -999,38 +988,20 @@ mod tests {
         assert!(relay.promised.lock().unwrap().is_empty(), "the promise is kept");
 
         // A relay before 0.7 hangs up on the request.
-        let old = TcpListener::bind("127.0.0.1:0").unwrap();
         let mut too_old = paired(&laptop);
-        too_old.address = old.local_addr().unwrap().to_string();
-        thread::spawn(move || {
-            for mut c in old.incoming().flatten() {
-                let _ = c.read_exact(&mut [0u8; 4]);
-            }
-        });
+        too_old.address = old_relay();
         let err = host::request(&too_old, &proto::RelayRequest::Take { busid: "1-2".into(), expected_owner: None }).unwrap_err();
         assert!(format!("{err:#}").contains("older than 0.7"), "{err:#}");
         let _ = fs::remove_dir_all(root);
     }
 
-    /// A relay before 0.6: hangs up on the encrypted channels and answers the plain control
-    /// channel with one empty snapshot.
-    fn old_relay(key: &str) -> String {
+    /// An older relay: hangs up on any channel it does not know, here all of them.
+    fn old_relay() -> String {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = l.local_addr().unwrap().to_string();
-        let key = state::decode_key(key).unwrap();
         thread::spawn(move || {
             for mut c in l.incoming().flatten() {
-                let mut hello = [0u8; 12];
-                if c.read_exact(&mut hello).is_err() || &hello[..4] != proto::CONTROL {
-                    continue;
-                }
-                let nonce = [5u8; 32];
-                let mut tag = [0u8; 32];
-                c.write_all(&nonce).unwrap();
-                c.read_exact(&mut tag).unwrap();
-                assert!(auth::verify(&key, &nonce, proto::CONTROL_CONTEXT, &tag));
-                let snap = Snapshot { relay_id: "r1".into(), relay: "old".into(), devices: Vec::new(), version: String::new(), encrypted: false, bound: false };
-                proto::send(&mut c, &snap).unwrap();
+                let _ = c.read_exact(&mut [0u8; 4]);
             }
         });
         address
@@ -1117,7 +1088,6 @@ mod tests {
         assert!(err.contains("wrong code") && err.contains("4 tries left"), "{err}");
 
         let paired = host::pair(&address, "desktop", &code).unwrap();
-        assert!(paired.encrypts, "a relay that says its version when pairing encrypts");
         assert!(host::watch(&paired, |_| false, |_| {}).is_ok(), "the new key opens the control channel");
         let st: RelayState = state::load(&state_path).unwrap();
         assert_eq!(st.hosts.iter().map(|h| h.name.as_str()).collect::<Vec<_>>(), ["desktop"]);

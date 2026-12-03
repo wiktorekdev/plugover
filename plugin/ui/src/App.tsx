@@ -486,10 +486,8 @@ function RelayView({
 	const excluded = relay.devices.filter((d) => d.blocked);
 	const missing = relay.missing ?? [];
 	const unpaired = relay.error?.includes("pair again") ?? false;
-	// A relay too old to encrypt gets its own card, which says to update it too.
-	const mismatch = relay.online && relay.encrypted && hostVersion && relay.version !== hostVersion;
-	// Which side to update: the relay before 0.5 does not say its version, so it is the old one.
-	const relayOlder = !relay.version || (hostVersion !== undefined && newer(hostVersion, relay.version));
+	const mismatch = relay.online && relay.version && hostVersion && relay.version !== hostVersion;
+	const relayOlder = !!relay.version && hostVersion !== undefined && newer(hostVersion, relay.version);
 	const slow = relay.online && relay.latency && !steady(relay.latency);
 	const [repairing, setRepairing] = useState(false);
 	const [pairing, setPairing] = useState(false);
@@ -517,11 +515,6 @@ function RelayView({
 					<div className="min-w-0 flex-1">
 						<h2 className="flex items-center gap-2 text-lg font-medium">
 							<span className="truncate">{relay.name}</span>
-							{relay.unencrypted && (
-								<Badge size="sm" variant="warn">
-									Not encrypted
-								</Badge>
-							)}
 						</h2>
 						<p className="truncate text-sm text-muted-foreground">
 							{relay.online ? "Online" : unpaired ? "Unpaired" : "Offline"}
@@ -532,7 +525,7 @@ function RelayView({
 							)}
 							{` · ${relay.address}`}
 							{relay.version && ` · Plugover ${relay.version}`}
-							{relay.encrypted && " · Encrypted"}
+							{relay.online && " · Encrypted"}
 						</p>
 					</div>
 					<Button size="icon" variant="ghost" aria-label={`Options for ${relay.name}`} aria-expanded={menu} onClick={() => setMenu((m) => !m)}>
@@ -585,15 +578,11 @@ function RelayView({
 			{mismatch && (
 				<Card muted className="border border-warn/50">
 					<p className="text-sm">
-						{relay.name} runs Plugover {relay.version ?? "older than 0.5"} and this computer {hostVersion}.{" "}
+						{relay.name} runs Plugover {relay.version} and this computer {hostVersion}.{" "}
 						{relayOlder ? (
-							relay.version ? (
-								<>
-									Run <Cmd>plugover update</Cmd> on {relay.name}.
-								</>
-							) : (
-								`Run the installer on ${relay.name} again.`
-							)
+							<>
+								Run <Cmd>plugover update</Cmd> on {relay.name}.
+							</>
 						) : (
 							<>
 								Run <Cmd>plugover update</Cmd> on this computer.
@@ -604,7 +593,7 @@ function RelayView({
 			)}
 
 			{/* The version card above already says to update it. */}
-			{relay.online && relay.encrypted && !relay.bound && !mismatch && (
+			{relay.online && !relay.bound && !mismatch && (
 				<Card muted className="border border-warn/50">
 					<p className="text-sm">
 						{relay.name} still uses the older handshake, which someone on your network could tamper with. Run <Cmd>plugover update</Cmd> on{" "}
@@ -613,7 +602,6 @@ function RelayView({
 				</Card>
 			)}
 
-			{relay.online && !relay.encrypted && <Unencrypted relay={relay} refresh={refresh} />}
 
 			{pairing && relay.online && <BluetoothPairing relay={relay} onClose={() => setPairing(false)} refresh={refresh} />}
 
@@ -659,64 +647,6 @@ function RelayView({
 				)}
 			</div>
 		</section>
-	);
-}
-
-/** A relay too old to encrypt: its devices stay off until it is updated, or you allow it. */
-function Unencrypted({ relay, refresh }: { relay: Relay; refresh: () => Promise<void> }) {
-	const [confirming, setConfirming] = useState(false);
-	const [busy, setBusy] = useState(false);
-	const set = async (on: boolean) => {
-		setBusy(true);
-		await act(
-			"unencrypted",
-			{ relay: relay.id, on },
-			on ? `${relay.name} connects without encryption` : `${relay.name} connects only encrypted`,
-			refresh,
-		);
-		setBusy(false);
-		setConfirming(false);
-	};
-	const version = relay.version ?? "older than 0.5";
-	const risk = "anyone on your network could watch these devices or fake their input, such as keystrokes";
-	if (relay.unencrypted) {
-		return (
-			<Card muted className="border border-warn/50">
-				<p className="text-sm">
-					{relay.name} runs Plugover {version}, which cannot encrypt, and you allowed it to connect anyway: {risk}. Update
-					Plugover on {relay.name} to encrypt again.
-				</p>
-				<Button className="mt-3 self-start" size="sm" variant="secondary" disabled={busy} onClick={() => set(false)}>
-					Stop connecting without encryption
-				</Button>
-			</Card>
-		);
-	}
-	return (
-		<Card muted className="border border-destructive/50">
-			<p className="font-medium">{relay.name} cannot encrypt, so its devices do not connect.</p>
-			<p className="mt-1 max-w-prose text-sm text-muted-foreground">
-				It runs Plugover {version}. Run <Cmd>plugover update</Cmd> on {relay.name}, or connect without encryption until you
-				do.
-			</p>
-			{confirming ? (
-				<div role="alert" className="mt-3 flex flex-col gap-3">
-					<p className="max-w-prose text-sm">Without encryption, {risk}. Do this only on a network you trust.</p>
-					<div className="flex flex-wrap gap-2">
-						<Button size="sm" variant="destructive" disabled={busy} onClick={() => set(true)}>
-							Connect without encryption
-						</Button>
-						<Button size="sm" variant="ghost" onClick={() => setConfirming(false)}>
-							Cancel
-						</Button>
-					</div>
-				</div>
-			) : (
-				<Button className="mt-3 self-start" size="sm" variant="secondary" onClick={() => setConfirming(true)}>
-					Connect without encryption…
-				</Button>
-			)}
-		</Card>
 	);
 }
 

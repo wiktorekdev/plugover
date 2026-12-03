@@ -170,12 +170,6 @@ pub struct PairedRelay {
     /// Our id towards this relay.
     pub host_id: String,
     pub key: String,
-    /// The relay has encrypted before (or said it can when pairing), so it must from now on.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub encrypts: bool,
-    /// You allowed connecting without encryption, to a relay that cannot encrypt.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub unencrypted: bool,
     /// The relay has answered `proto::BOUND`, so every connection to it uses that from now on.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub bound: bool,
@@ -353,8 +347,6 @@ mod tests {
                 address: "192.168.1.50:7275".into(),
                 host_id: "01".into(),
                 key: "00".repeat(32),
-                encrypts: true,
-                unencrypted: false,
                 bound: true,
             }],
             auto: vec![AutoRule { relay: "ab".into(), device: "046d:c24f".into(), title: Some("Logitech G29".into()), port: None, serial: None, mode: Mode::Always }],

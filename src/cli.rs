@@ -116,19 +116,8 @@ fn print_relay(r: &RelayStatus, ours: &str) {
         if r.online { paint(GOOD, "● online") } else { paint(BAD, "● offline") },
         paint(DIM, &r.address),
         r.version.as_ref().map(|v| paint(DIM, format!("  v{v}"))).unwrap_or_default(),
-        if r.encrypted { paint(DIM, "  encrypted") } else { String::new() }
+        if r.online { paint(DIM, "  encrypted") } else { String::new() }
     );
-    if r.unencrypted {
-        println!("  {} not encrypted: anyone on your network could watch its devices or fake their input", paint(WARN, "!"));
-        println!("    {} update Plugover on {} to encrypt, or stop with {}", paint(DIM, "→"), r.name, cmd(&format!("plugover unencrypted {} off", r.name)));
-    } else if r.online && !r.encrypted {
-        println!("  {} {} cannot encrypt, so its devices do not connect", paint(BAD, "✗"), r.name);
-        println!(
-            "    {} update Plugover on it, or connect without encryption: {}",
-            paint(DIM, "→"),
-            cmd(&format!("plugover unencrypted {} on", r.name))
-        );
-    }
     if let Some(l) = r.latency.filter(|l| !l.good()) {
         println!(
             "  {} the link is slow or uneven ({:.1} ms, varies by {:.1} ms); force feedback needs a steady one, so wire both machines if you can",
@@ -146,13 +135,11 @@ fn print_relay(r: &RelayStatus, ours: &str) {
         } else {
             println!("    {} run {} on {} to see why", paint(DIM, "→"), cmd("plugover doctor"), r.name);
         }
-    } else if !ours.is_empty() && r.version.as_deref() != Some(ours) {
-        match r.version.as_deref() {
-            Some(theirs) if crate::setup::newer(theirs, ours) => {
-                println!("  {} {} runs Plugover {theirs}; update this computer too ({})", paint(WARN, "!"), r.name, cmd("plugover update"));
-            }
-            Some(theirs) => println!("  {} {} runs Plugover {theirs}; update it to {ours} too ({})", paint(WARN, "!"), r.name, cmd("plugover update")),
-            None => println!("  {} {} runs Plugover older than 0.5; update it to {ours} too (run the installer there)", paint(WARN, "!"), r.name),
+    } else if let Some(theirs) = r.version.as_deref().filter(|t| !ours.is_empty() && *t != ours) {
+        if crate::setup::newer(theirs, ours) {
+            println!("  {} {} runs Plugover {theirs}; update this computer too ({})", paint(WARN, "!"), r.name, cmd("plugover update"));
+        } else {
+            println!("  {} {} runs Plugover {theirs}; update it to {ours} too ({})", paint(WARN, "!"), r.name, cmd("plugover update"));
         }
     }
     let (shown, hidden): (Vec<&DeviceStatus>, Vec<&DeviceStatus>) = r.devices.iter().partition(|d| d.info.identity.blocked.is_none());

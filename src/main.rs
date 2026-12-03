@@ -77,14 +77,6 @@ enum Cmd {
         /// Its name or id, see `plugover status`.
         relay: String,
     },
-    /// Connect a relay's devices without encryption, for a relay whose Plugover is too old to
-    /// encrypt. Anyone on the network could then watch them, or fake input.
-    Unencrypted {
-        /// Its name or id, see `plugover status`.
-        relay: String,
-        #[arg(value_name = "on|off", value_parser = ["on", "off"])]
-        state: String,
-    },
     /// Plug a device in when you stream: with --mode auto (the default for a new rule) only during
     /// streams if something here reports them (punktfunk, `plugover session`), always otherwise.
     Auto {
@@ -378,15 +370,6 @@ fn run(cli: Cli) -> Result<()> {
             call(Request::Forget { relay: relay.clone() })?;
             done(format!("Forgot {}.", paint(BOLD, relay)));
         }
-        Cmd::Unencrypted { relay, state } => {
-            let on = state == "on";
-            call(Request::Unencrypted { relay: relay.clone(), on })?;
-            done(if on {
-                format!("{}'s devices now connect without encryption. Update Plugover on it to encrypt them again.", paint(BOLD, relay))
-            } else {
-                format!("{}'s devices connect only encrypted again.", paint(BOLD, relay))
-            });
-        }
         Cmd::Label { device, name, kind, reset } => {
             if !reset && name.is_none() && kind.is_none() {
                 anyhow::bail!("pass --name, --kind or --reset");
@@ -492,7 +475,7 @@ fn command() -> clap::Command {
     let relay = relay_state().exists();
     let hide: &[&str] = match (host, relay) {
         (true, false) => &["code", "hosts", "unpair", "share"],
-        (false, true) => &["status", "discover", "pair", "forget", "unencrypted", "auto", "label", "attach", "detach"],
+        (false, true) => &["status", "discover", "pair", "forget", "auto", "label", "attach", "detach"],
         _ => &[],
     };
     hide.iter().fold(Cli::command(), |c, name| c.mut_subcommand(name, |s| s.hide(true)))
