@@ -185,9 +185,11 @@ impl Relay {
     }
 
     fn accept(self: Arc<Self>, listener: TcpListener) -> Result<()> {
-        // Nothing is lent yet, so anything usbip-host still claims is left over from a crash.
+        // Nothing is lent yet, so anything usbip-host still holds is left over from a crash. Its
+        // entries for devices unplugged since stay (the kernel keeps them); `reclaim` gives back
+        // whatever gets plugged into those ports.
         #[cfg(target_os = "linux")]
-        for busid in sysfs::export_claimed(&self.sys) {
+        for busid in sysfs::export_claimed(&self.sys).into_iter().filter(|b| sysfs::export_holds(&self.sys, b)) {
             match sysfs::export_release(&self.sys, &busid) {
                 Ok(()) => eprintln!("gave {busid} back to its local driver (left over from an earlier run)"),
                 Err(e) => eprintln!("could not give {busid} back: {e}"),
