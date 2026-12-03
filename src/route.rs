@@ -92,8 +92,8 @@ pub fn classify(dev: &Path) -> Option<Kind> {
 
 /// The keyboard and mouse nodes (`/dev/input/eventN`) of the device on `busid`, which landed on
 /// vhci port `port`, or for a Bluetooth device, was recreated through uhid.
-pub fn nodes(sys: &Path, busid: &str, port: u32) -> Vec<(PathBuf, Kind)> {
-    let usb = if crate::hid::is_bluetooth(busid) { None } else { crate::sysfs::vhci_local_busid(sys, port) };
+pub fn nodes(sys: &Path, busid: &str, port: u32, devid: u32) -> Vec<(PathBuf, Kind)> {
+    let usb = if crate::hid::is_bluetooth(busid) { None } else { crate::sysfs::vhci_local_busid(sys, port, devid) };
     if usb.is_none() && !crate::hid::is_bluetooth(busid) {
         return Vec::new();
     }
@@ -105,7 +105,10 @@ pub fn nodes(sys: &Path, busid: &str, port: u32) -> Vec<(PathBuf, Kind)> {
             let dev = fs::canonicalize(e.path().join("device")).ok()?;
             let ours = match &usb {
                 // The USB device is a path component under the vhci controller: .../vhci_hcd.0/usb3/3-1/3-1:1.0/...
-                Some(local) => dev.components().any(|c| c.as_os_str() == "vhci_hcd.0") && dev.components().any(|c| c.as_os_str() == local.as_str()),
+                Some(local) => {
+                    dev.components().any(|c| c.as_os_str().to_string_lossy().starts_with("vhci_hcd."))
+                        && dev.components().any(|c| c.as_os_str() == local.as_str())
+                }
                 None => {
                     let uniq = fs::read_to_string(dev.join("uniq")).unwrap_or_default().trim().to_lowercase().replace(':', "");
                     dev.components().any(|c| c.as_os_str() == "uhid") && !uniq.is_empty() && busid.strip_prefix("bt-") == Some(uniq.as_str())
@@ -598,14 +601,15 @@ mod tests {
         let bt = node(10, sys.join("devices/virtual/misc/uhid/0005:046D:B342.0002/input"), "fffffffffffffffe", "0");
         fs::write(bt.join("uniq"), "8c:41:f2:97:4f:28\n").unwrap();
 
-        let found = nodes(&sys, "1-2", 0);
+        let found = nodes(&sys, "1-2", 0, 0x0003_0002);
         assert_eq!(found.iter().map(|(n, _)| n.to_string_lossy().into_owned()).collect::<Vec<_>>(), ["/dev/input/event7", "/dev/input/event8"]);
         assert!(found[1].1.pointer);
-        assert!(nodes(&sys, "1-2", 1).is_empty(), "a free port has no device");
-        let bt = nodes(&sys, "bt-8c41f2974f28", 0);
+        assert!(nodes(&sys, "1-2", 1, 0x0003_0002).is_empty(), "a free port has no device");
+        assert!(nodes(&sys, "1-2", 0, 0x0001_0005).is_empty(), "another device on the port is not ours");
+        let bt = nodes(&sys, "bt-8c41f2974f28", 0, 0);
         assert_eq!(bt.len(), 1);
         assert_eq!(bt[0].0, Path::new("/dev/input/event10"));
-        assert!(nodes(&sys, "bt-000000000000", 0).is_empty());
+        assert!(nodes(&sys, "bt-000000000000", 0, 0).is_empty());
         fs::remove_dir_all(root).unwrap();
     }
 

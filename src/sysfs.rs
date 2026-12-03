@@ -215,26 +215,74 @@ pub fn export_claimed(sys: &Path) -> Vec<String> {
 // Host side: vhci_hcd. punktfunk-host's udev rule makes attach/detach writable for the
 // `punktfunk` group, so this works without root there.
 
-// ponytail: only the first vhci controller (8 ports per speed); add vhci_hcd.N if that fills up.
+// Every vhci controller (`vhci_hcd.num_controllers`) reports in a file of the first one: `status`,
+// then `status.1` and on, with port numbers that run on across them; its `attach` and `detach`
+// take all of them.
 const VHCI: &str = "devices/platform/vhci_hcd.0";
 const VDEV_ST_NULL: u32 = 4;
 
-fn free_ports<'a>(status: &'a str, hub: &'a str) -> impl Iterator<Item = u32> + 'a {
-    status.lines().skip(1).filter_map(move |l| {
-        let f: Vec<&str> = l.split_whitespace().collect();
-        (f.len() >= 3 && f[0] == hub && f[2].parse() == Ok(VDEV_ST_NULL)).then(|| f[1].parse().ok()).flatten()
-    })
+/// One line of vhci's status: `hub port sta spd dev sockfd local_busid`.
+struct VhciPort {
+    hub: String,
+    port: u32,
+    used: bool,
+    /// The id the device was attached with; `None` where the line leaves it out.
+    devid: Option<u32>,
+    /// Its busid here, once the kernel enumerated it.
+    local: Option<String>,
+}
+
+fn vhci_ports(status: &str) -> Vec<VhciPort> {
+    status
+        .lines()
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            let (port, sta) = (f.get(1)?.parse().ok()?, f.get(2)?.parse::<u32>().ok()?);
+            Some(VhciPort {
+                hub: f[0].to_string(),
+                port,
+                used: sta != VDEV_ST_NULL,
+                devid: f.get(4).and_then(|d| u32::from_str_radix(d, 16).ok()),
+                local: f.get(6).filter(|b| **b != "0-0").map(|b| b.to_string()),
+            })
+        })
+        .collect()
+}
+
+/// The status of every vhci controller.
+fn vhci_status(sys: &Path) -> io::Result<String> {
+    let dir = sys.join(VHCI);
+    let mut names: Vec<String> = fs::read_dir(&dir)?
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n == "status" || n.strip_prefix("status.").is_some_and(|i| i.parse::<u32>().is_ok()))
+        .collect();
+    // `status` first, then by controller number.
+    names.sort_by_key(|n| n.strip_prefix("status.").map_or(0, |i| i.parse::<u32>().unwrap_or(0)));
+    if names.is_empty() {
+        return Err(io::Error::new(io::ErrorKind::NotFound, format!("{} has no status", dir.display())));
+    }
+    let mut all = String::new();
+    for n in names {
+        all += &fs::read_to_string(dir.join(n))?;
+        all.push('\n');
+    }
+    Ok(all)
+}
+
+fn free_ports<'a>(ports: &'a [VhciPort], hub: &'a str) -> impl Iterator<Item = u32> + 'a {
+    ports.iter().filter(move |p| p.hub == hub && !p.used).map(|p| p.port)
 }
 
 /// Plugs the device in and returns the vhci port it landed on.
 #[cfg(unix)]
 pub fn vhci_attach(sys: &Path, fd: RawFd, devid: u32, speed: u32) -> io::Result<u32> {
     let vhci = sys.join(VHCI);
-    let status = fs::read_to_string(vhci.join("status"))
-        .map_err(|e| io::Error::new(e.kind(), format!("vhci_hcd is not loaded ({e}); run `modprobe vhci-hcd`")))?;
+    let status = vhci_status(sys).map_err(|e| io::Error::new(e.kind(), format!("vhci_hcd is not loaded ({e}); run `modprobe vhci-hcd`")))?;
+    let ports = vhci_ports(&status);
     // punktfunk plugs its own virtual pads into vhci too, often at the same stream start: a port
     // it took since `status` was read refuses with EBUSY, and the next free one is tried.
-    for port in free_ports(&status, if speed >= 5 { "ss" } else { "hs" }) {
+    for port in free_ports(&ports, if speed >= 5 { "ss" } else { "hs" }) {
         match write(&vhci.join("attach"), &format!("{port} {fd} {devid} {speed}")) {
             Err(e) if e.kind() == io::ErrorKind::ResourceBusy => continue,
             r => return r.map(|()| port),
@@ -243,29 +291,28 @@ pub fn vhci_attach(sys: &Path, fd: RawFd, devid: u32, speed: u32) -> io::Result<
     Err(io::Error::other("every vhci port is in use"))
 }
 
-/// False once the kernel has dropped the device (relay gone, cable pulled).
-pub fn vhci_port_used(sys: &Path, port: u32) -> bool {
-    let Ok(status) = fs::read_to_string(sys.join(VHCI).join("status")) else { return false };
-    status.lines().skip(1).any(|l| {
-        let f: Vec<&str> = l.split_whitespace().collect();
-        f.len() >= 3 && f[1].parse() == Ok(port) && f[2].parse() != Ok(VDEV_ST_NULL)
-    })
+/// The line for `port` while it holds the device attached as `devid`. Once the kernel drops that
+/// device (relay gone, cable pulled) the port may soon hold another one, punktfunk's say.
+fn vhci_holding(sys: &Path, port: u32, devid: u32) -> Option<VhciPort> {
+    let status = vhci_status(sys).ok()?;
+    vhci_ports(&status).into_iter().find(|p| p.port == port && p.used && p.devid.is_none_or(|d| d == devid))
+}
+
+/// False once the kernel has dropped the device attached as `devid` on `port`.
+pub fn vhci_holds(sys: &Path, port: u32, devid: u32) -> bool {
+    vhci_holding(sys, port, devid).is_some()
 }
 
 /// The busid the device on vhci `port` has here (`3-1`), under which its interfaces and input
 /// nodes appear in sysfs.
-pub fn vhci_local_busid(sys: &Path, port: u32) -> Option<String> {
-    let status = fs::read_to_string(sys.join(VHCI).join("status")).ok()?;
-    status.lines().skip(1).find_map(|l| {
-        let f: Vec<&str> = l.split_whitespace().collect();
-        (f.len() >= 7 && f[1].parse() == Ok(port) && f[2].parse() != Ok(VDEV_ST_NULL) && f[6] != "0-0").then(|| f[6].to_string())
-    })
+pub fn vhci_local_busid(sys: &Path, port: u32, devid: u32) -> Option<String> {
+    vhci_holding(sys, port, devid)?.local
 }
 
 /// Free vhci ports for (USB 2, USB 3) devices, or why vhci_hcd cannot be used.
 pub fn vhci_free(sys: &Path) -> io::Result<(usize, usize)> {
-    let status = fs::read_to_string(sys.join(VHCI).join("status"))?;
-    Ok((free_ports(&status, "hs").count(), free_ports(&status, "ss").count()))
+    let ports = vhci_ports(&vhci_status(sys)?);
+    Ok((free_ports(&ports, "hs").count(), free_ports(&ports, "ss").count()))
 }
 
 /// Whether this user may plug devices in (opening `attach` writes nothing).
@@ -277,7 +324,12 @@ pub fn export_available(sys: &Path) -> bool {
     sys.join("bus/usb/drivers/usbip-host").is_dir()
 }
 
-pub fn vhci_detach(sys: &Path, port: u32) -> io::Result<()> {
+/// Unplugs the device attached as `devid` from `port`, unless another device has the port now.
+pub fn vhci_detach(sys: &Path, port: u32, devid: u32) -> io::Result<()> {
+    let other = vhci_status(sys).ok().and_then(|s| vhci_ports(&s).into_iter().find(|p| p.port == port && p.used && p.devid.is_some_and(|d| d != devid)));
+    if other.is_some() {
+        return Err(io::Error::other(format!("vhci port {port} holds another device now")));
+    }
     write(&sys.join(VHCI).join("detach"), &port.to_string())
 }
 
@@ -422,13 +474,40 @@ mod tests {
                       hs  0000 006 002 00010005 000003 1-2\n\
                       hs  0001 004 000 00000000 000000 0-0\n\
                       ss  0008 004 000 00000000 000000 0-0\n";
-        assert_eq!(free_ports(status, "hs").next(), Some(1));
-        assert_eq!(free_ports(status, "ss").next(), Some(8));
-        assert_eq!(free_ports("hub port sta\nhs  0000 006\n", "hs").next(), None);
+        let ports = vhci_ports(status);
+        assert_eq!(free_ports(&ports, "hs").next(), Some(1));
+        assert_eq!(free_ports(&ports, "ss").next(), Some(8));
+        assert_eq!(free_ports(&vhci_ports("hub port sta\nhs  0000 006\n"), "hs").next(), None);
         let sys = std::env::temp_dir().join(format!("plugover-vhci-{}", std::process::id()));
         fs::create_dir_all(sys.join(VHCI)).unwrap();
         fs::write(sys.join(VHCI).join("status"), status).unwrap();
-        assert_eq!(vhci_free(&sys).unwrap(), (1, 1));
+        // A second controller's ports carry on from the first's.
+        fs::write(sys.join(VHCI).join("status.1"), "hub port sta spd dev      sockfd local_busid\nhs  0016 004 000 00000000 000000 0-0\n").unwrap();
+        assert_eq!(vhci_free(&sys).unwrap(), (2, 1));
+        fs::remove_dir_all(sys).unwrap();
+    }
+
+    #[test]
+    fn a_port_counts_as_ours_only_with_our_device_on_it() {
+        let sys = std::env::temp_dir().join(format!("plugover-vhci-own-{}", std::process::id()));
+        fs::create_dir_all(sys.join(VHCI)).unwrap();
+        fs::write(sys.join(VHCI).join("detach"), "").unwrap();
+        let status = |devid: &str| {
+            let line = format!("hub port sta spd dev      sockfd local_busid\nhs  0003 006 002 {devid} 000003 3-1\n");
+            fs::write(sys.join(VHCI).join("status"), line).unwrap();
+        };
+        status("00010005");
+        assert!(vhci_holds(&sys, 3, 0x0001_0005));
+        assert_eq!(vhci_local_busid(&sys, 3, 0x0001_0005).as_deref(), Some("3-1"));
+        // Ours dropped out and punktfunk's pad took the port.
+        status("00070002");
+        assert!(!vhci_holds(&sys, 3, 0x0001_0005));
+        assert_eq!(vhci_local_busid(&sys, 3, 0x0001_0005), None);
+        assert!(vhci_detach(&sys, 3, 0x0001_0005).is_err(), "someone else's device stays");
+        assert_eq!(fs::read_to_string(sys.join(VHCI).join("detach")).unwrap(), "");
+        status("00010005");
+        vhci_detach(&sys, 3, 0x0001_0005).unwrap();
+        assert_eq!(fs::read_to_string(sys.join(VHCI).join("detach")).unwrap(), "3");
         fs::remove_dir_all(sys).unwrap();
     }
 }

@@ -589,7 +589,7 @@ impl Daemon {
             attached
                 .iter()
                 .filter(|(slot, _)| !stays(slot))
-                .flat_map(|(slot, a)| route::nodes(&self.sys, &slot.1, a.port).into_iter().map(|(node, kind)| (node, slot.clone(), kind)))
+                .flat_map(|(slot, a)| route::nodes(&self.sys, &slot.1, a.port, a.devid).into_iter().map(|(node, kind)| (node, slot.clone(), kind)))
                 .collect()
         };
         let (mut routes, mut unrouted) = (self.routes.lock().unwrap(), self.unrouted.lock().unwrap());
@@ -1433,7 +1433,7 @@ mod tests {
             cfg.auto.push(rule(id, state::Mode::Always));
         }
         for (port, busid) in [(1, "1-1"), (2, "1-2"), (3, "1-3")] {
-            d.attached.lock().unwrap().insert(("r".into(), busid.into()), vhci::Attachment { port, hid: None });
+            d.attached.lock().unwrap().insert(("r".into(), busid.into()), vhci::Attachment { port, devid: 0, hid: None });
         }
         let slot = |busid: &str| ("r".to_string(), busid.to_string());
         d.manual.lock().unwrap().insert(slot("1-3"));
@@ -1467,7 +1467,7 @@ mod tests {
         assert_eq!(cfg.auto[0].port.as_deref(), Some("1-2"));
 
         // A missing snapshot is not evidence that a tracked attachment was unplugged.
-        d.attached.lock().unwrap().insert(slot("1-2"), vhci::Attachment { port: 2, hid: None });
+        d.attached.lock().unwrap().insert(slot("1-2"), vhci::Attachment { port: 2, devid: 0, hid: None });
         d.plugged(&slot("1-2"), id, None, true);
         d.live.lock().unwrap().remove("r");
         auto("1-2", false, None).unwrap();
@@ -1528,7 +1528,7 @@ mod tests {
         );
         d.cfg.lock().unwrap().auto = vec![rule("046d:c24f", state::Mode::Always), rule("046d:c266", state::Mode::Auto)];
         for (port, busid) in [(1, "1-1"), (2, "1-2"), (3, "1-3")] {
-            d.attached.lock().unwrap().insert(("r".into(), busid.into()), vhci::Attachment { port, hid: None });
+            d.attached.lock().unwrap().insert(("r".into(), busid.into()), vhci::Attachment { port, devid: 0, hid: None });
         }
         d.manual.lock().unwrap().insert(("r".into(), "1-3".into()));
 
@@ -1567,7 +1567,7 @@ mod tests {
         let mut kbd = device("1-2", "046d:c31c");
         kbd.identity.kind = catalog::Kind::Keyboard;
         d.live.lock().unwrap().insert("r".into(), Snapshot { relay_id: "r".into(), relay: "rig".into(), devices: vec![kbd], version: proto::VERSION.into(), encrypted: true, bound: true });
-        d.attached.lock().unwrap().insert(("r".into(), "1-2".into()), vhci::Attachment { port: 3, hid: None });
+        d.attached.lock().unwrap().insert(("r".into(), "1-2".into()), vhci::Attachment { port: 3, devid: 0x0003_0002, hid: None });
         let status = || d.status().relays[0].devices[0].clone();
 
         d.route();
@@ -1661,7 +1661,7 @@ mod tests {
         let relay = PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), host_id: "00".repeat(8), key: "00".repeat(32), encrypts: true, unencrypted: false, bound: false };
         d.cfg.lock().unwrap().relay.push(relay);
         let slot = ("r".to_string(), "1-2".to_string());
-        d.attached.lock().unwrap().insert(slot.clone(), vhci::Attachment { port: 3, hid: None });
+        d.attached.lock().unwrap().insert(slot.clone(), vhci::Attachment { port: 3, devid: 0, hid: None });
 
         // Plugged in again before the relay's list knows its id: the device keeps the old one.
         d.plugged(&slot, "054c:09cc", None, false);

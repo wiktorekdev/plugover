@@ -10,6 +10,10 @@ use std::path::Path;
 pub struct Attachment {
     /// Virtual hub port, as the OS numbers it; 0 for a Bluetooth device.
     pub port: u32,
+    /// What vhci_hcd knows the device by (`ExportedDevice::devid`), to tell it from whatever
+    /// takes the port after it.
+    #[cfg(target_os = "linux")]
+    pub devid: u32,
     /// A Bluetooth device, recreated through uhid instead of USB/IP.
     #[cfg(target_os = "linux")]
     pub hid: Option<crate::hid::Link>,
@@ -39,7 +43,7 @@ mod imp {
             net::tune(&s)?;
             // The kernel keeps its own reference; dropping our handle afterwards is fine.
             let port = sysfs::vhci_attach(sys, s.as_raw_fd(), dev.devid(), dev.speed)?;
-            return Ok(Attachment { port, hid: None });
+            return Ok(Attachment { port, devid: dev.devid(), hid: None });
         }
         // This kernel cannot encrypt, so it gets one end of a local socket and Plugover encrypts
         // between the other end and the relay.
@@ -51,15 +55,15 @@ mod imp {
         let ours = net::hand_over(|fd| sysfs::vhci_attach(sys, fd, dev.devid(), dev.speed).map(|p| port = p))?;
         // Ends when either side hangs up; the kernel then frees the port, which `alive` sees.
         thread::spawn(move || ours.pump(s, r, w));
-        Ok(Attachment { port, hid: None })
+        Ok(Attachment { port, devid: dev.devid(), hid: None })
     }
 
     pub fn alive(sys: &Path, a: &Attachment) -> bool {
-        sysfs::vhci_port_used(sys, a.port)
+        sysfs::vhci_holds(sys, a.port, a.devid)
     }
 
     pub fn detach(sys: &Path, a: &Attachment) -> Result<()> {
-        Ok(sysfs::vhci_detach(sys, a.port)?)
+        Ok(sysfs::vhci_detach(sys, a.port, a.devid)?)
     }
 }
 
@@ -188,7 +192,7 @@ pub fn attach(sys: &Path, relay: &PairedRelay, busid: &str, encrypt: bool) -> Re
     if crate::hid::is_bluetooth(busid) {
         anyhow::ensure!(encrypt, "Bluetooth devices connect only encrypted");
         #[cfg(target_os = "linux")]
-        return Ok(Attachment { port: 0, hid: Some(crate::hid::attach(relay, busid)?) });
+        return Ok(Attachment { port: 0, devid: 0, hid: Some(crate::hid::attach(relay, busid)?) });
         #[cfg(not(target_os = "linux"))]
         anyhow::bail!("Bluetooth devices from a relay reach Linux hosts only, so far");
     }
