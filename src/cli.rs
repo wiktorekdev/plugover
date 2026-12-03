@@ -192,6 +192,9 @@ fn print_relay(r: &RelayStatus, ours: &str) {
         if let Some(why) = &d.route_error {
             println!("    {} the game's screen does not get its keyboard or mouse: {why}", paint(WARN, "!"));
         }
+        if let Some(ff) = &d.no_force_feedback {
+            println!("    {} no force feedback on this computer. {}", paint(WARN, "!"), ff.advice);
+        }
     }
     for (m, title) in r.missing.iter().zip(&titles[shown.len()..]) {
         println!(
