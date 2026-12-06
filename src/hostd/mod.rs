@@ -56,6 +56,9 @@ const WATCH: Duration = Duration::from_secs(60);
 /// miss before their stream counts as over.
 const PROBE: Duration = Duration::from_secs(5);
 const PROBE_MISSES: u32 = 3;
+/// How long Sunshine and its forks may stream a game with no client before devices go back, so a
+/// short dropout or a minimized Moonlight does not pull a wheel out mid-race.
+const AWAY: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]

@@ -36,12 +36,26 @@ impl Daemon {
 
     /// Checks the host apps of hooked sources: one that answers keeps its source watching; one that
     /// stopped answering mid-stream (it crashed, so its hook never said stop) ends its stream. Also
-    /// follows the apps Plugover watches without a hook (Parsec, Steam Remote Play).
+    /// follows the apps Plugover watches without a hook (Parsec, Steam Remote Play), and the clients
+    /// of Sunshine and its forks, whose hook says nothing when the client goes away mid-game.
     pub(super) fn probe_hosts(&self) {
         let mut misses: HashMap<String, u32> = HashMap::new();
         let mut apps = crate::follow::find();
         loop {
             for app in &mut apps {
+                if app.hooked() {
+                    let source = app.source().to_string();
+                    let held = self.leases.lock().unwrap().contains_key(&source);
+                    if let Some(back) = app.client(held, AWAY) {
+                        if back {
+                            eprintln!("{}: the client is back", app.title());
+                        } else {
+                            eprintln!("{}: no client for {} s while the game runs; its stream is over here", app.title(), AWAY.as_secs());
+                        }
+                        self.set_session(&source, back, None);
+                    }
+                    continue;
+                }
                 let Some(streaming) = app.poll() else { continue };
                 let source = app.source();
                 let held = self.leases.lock().unwrap().contains_key(source);

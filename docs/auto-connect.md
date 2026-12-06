@@ -24,7 +24,9 @@ plugover auto g29 on --mode always
 
 - **punktfunk**: through its plugin, which setup installs.
 - **Sunshine** and the hosts built from it (Apollo, Vibeshine, Vibepollo, Polaris and others):
-  setup adds a prep command, so devices are in before the game starts.
+  setup adds a prep command, so devices are in before the game starts. If the client goes away
+  while the game keeps running (Moonlight closed or minimized, the network dropped), devices go
+  back after a minute and come back when it reconnects.
 - **Parsec** and **Steam Remote Play**: from their logs. Experimental.
 
 For anything else, tell the host yourself, for example from your app's start and stop scripts:

@@ -77,6 +77,13 @@ pub fn port(conf: &str) -> u16 {
     conf.lines().filter_map(setting).find(|(k, _)| *k == "port").and_then(|(_, v)| v.parse().ok()).unwrap_or(DEFAULT_PORT)
 }
 
+/// Its log: `log_path` in its config, or sunshine.log beside the config (in the forks too). A
+/// relative path is taken from the config's folder, as Sunshine does.
+pub fn log(host: &Host, conf: &str) -> PathBuf {
+    let dir = host.config.parent().unwrap_or(Path::new("."));
+    dir.join(conf.lines().filter_map(setting).find(|(k, _)| *k == "log_path").map_or("sunshine.log", |(_, v)| v))
+}
+
 /// `name = value` from one config line, if it is one. As in Sunshine's parser, a `#` anywhere
 /// starts a comment, even inside a value.
 fn setting(line: &str) -> Option<(&str, &str)> {
@@ -171,6 +178,14 @@ mod tests {
 
     fn host() -> Host {
         Host { name: "sunshine".into(), config: PathBuf::from("/x/sunshine.conf"), flatpak: false }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn the_log_is_beside_the_config_unless_set() {
+        assert_eq!(log(&host(), "port = 48000\n"), Path::new("/x/sunshine.log"));
+        assert_eq!(log(&host(), "log_path = logs/s.log\n"), Path::new("/x/logs/s.log"));
+        assert_eq!(log(&host(), "log_path = /var/log/sunshine.log\n"), Path::new("/var/log/sunshine.log"));
     }
 
     #[test]
