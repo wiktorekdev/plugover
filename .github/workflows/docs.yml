@@ -23,6 +23,20 @@ jobs:
           echo "3f28de05dafca9d0f2eab99c662116b0e37b89b1d96a08f8f430b9eeae958cd7  mdbook.tar.gz" | sha256sum -c
           tar xzf mdbook.tar.gz
       - run: ./mdbook build
+      # mdBook writes no sitemap, and its sidebar is built by JavaScript, so crawlers that skip it
+      # see only the next and previous page from each one.
+      - name: Sitemap
+        working-directory: target/book
+        run: |
+          {
+            echo '<?xml version="1.0" encoding="UTF-8"?>'
+            echo '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+            for f in *.html; do
+              case $f in 404.html|print.html|toc.html|google*.html) continue ;; index.html) f= ;; esac
+              echo "<url><loc>https://wiktorekdev.github.io/plugover/$f</loc></url>"
+            done
+            echo '</urlset>'
+          } > sitemap.xml
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         if: github.event_name == 'push'
         with:

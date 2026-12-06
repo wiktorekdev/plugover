@@ -19,3 +19,14 @@ plugged into, though ([why](wheels.md#firmware)).
 with any other, devices can stay connected all the time.
 
 **Is it free?** Yes, MIT licensed.
+
+**Can it replace VirtualHere?** For game streaming, yes: both forward USB devices over the network.
+Plugover is free and open source, pairs and encrypts the connection, and connects devices when a
+stream starts. VirtualHere runs on more systems; Plugover runs on Linux and Windows.
+
+**Does it work with Moonlight?** Yes. Moonlight is the client, so the relay usually runs on the
+computer you play on and the host on the PC running Sunshine, Apollo or punktfunk. That computer
+has to run Linux or Windows: a Shield, phone or TV box can't be the relay yet.
+
+**How is it different from usbip or usbipd-win?** It uses them. Plain USB/IP has no pairing, no
+encryption and no idea when you stream; Plugover adds those ([how it works](how-it-works.md)).

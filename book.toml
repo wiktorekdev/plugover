@@ -1,6 +1,6 @@
 [book]
 title = "Plugover"
-description = "Use USB wheels, pedals and controllers on the PC you stream games from."
+description = "Free, open-source USB over IP for game streaming: use wheels, pedals and controllers with Moonlight, Sunshine, Apollo and punktfunk. A VirtualHere alternative."
 src = "docs"
 
 [build]

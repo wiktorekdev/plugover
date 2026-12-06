@@ -13,6 +13,17 @@ Plug a wheel, pedals or controller into the computer next to you and use it on t
 stream from. Plugover forwards the real USB device over your network, so force feedback and vendor
 software keep working. Devices connect when a stream starts and come back when it ends.
 
+A free, open-source alternative to VirtualHere for Moonlight with Sunshine, Apollo or punktfunk.
+Under the hood it is USB/IP, with pairing and encryption added.
+
+| | Plugover | VirtualHere | Plain USB/IP |
+|---|---|---|---|
+| Price | Free | Paid licence for the server | Free |
+| Open source | Yes, MIT | No | Yes |
+| Connects devices when a stream starts | Yes | No | No, scripts by hand |
+| Pairing and encryption | Yes, always | Paid licence, certificates by hand | No |
+| Systems | Linux, Windows ([Android relay](https://github.com/wiktorekdev/plugover/issues/13) being researched) | Windows, Linux, macOS, Android and more | Linux, Windows |
+
 ![The Plugover page](docs/img/console.png)
 
 ## Install
