@@ -32,10 +32,17 @@ alternative to VirtualHere, built on USB/IP.
 
 | | Plugover | VirtualHere | Plain USB/IP |
 |---|---|---|---|
-| Price | Free | Paid licence for the server | Free |
-| Open source | Yes, MIT | No | Yes |
-| Connects devices when a stream starts | Yes | No | No, scripts by hand |
-| Pairing and encryption | Yes, always | Paid licence, certificates by hand | No |
-| Systems | Linux, Windows ([Android relay](https://github.com/wiktorekdev/plugover/issues/13) being researched) | Windows, Linux, macOS, Android and more | Linux, Windows (usbipd-win, usbip-win2) |
+| Price | Free | One-device trial | Free |
+| Open source | MIT | Proprietary | Yes |
+| Encryption | Always on | SSL with a server licence | None built in |
+| Stream handoff | Built in | Via client API | Via scripts |
+| Setup | Guided setup | Graphical client | Command line |
+
+Stream handoff means connecting devices when streaming starts and returning them to the relay
+afterward. Plugover integrates with [Sunshine, Apollo and punktfunk](auto-connect.md#which-streams-plugover-sees).
+VirtualHere's [client API](https://www.virtualhere.com/client_api) can attach and release devices from
+scripts. Its [server licence](https://www.virtualhere.com/purchase) unlocks multiple devices and
+[certificate-based SSL](https://www.virtualhere.com/ssl_setup). It also offers servers for
+[Android](https://www.virtualhere.com/android) and [macOS](https://www.virtualhere.com/osx_server_software).
 
 Start with [Install](install.md).

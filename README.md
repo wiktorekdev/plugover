@@ -16,15 +16,14 @@ software keep working. Devices connect when a stream starts and come back when i
 A free, open-source alternative to VirtualHere for Moonlight with Sunshine, Apollo or punktfunk.
 Under the hood it is USB/IP, with pairing and encryption added.
 
-| | Plugover | VirtualHere | Plain USB/IP |
-|---|---|---|---|
-| Price | Free | Paid licence for the server | Free |
-| Open source | Yes, MIT | No | Yes |
-| Connects devices when a stream starts | Yes | No | No, scripts by hand |
-| Pairing and encryption | Yes, always | Paid licence, certificates by hand | No |
-| Systems | Linux, Windows ([Android relay](https://github.com/wiktorekdev/plugover/issues/13) being researched) | Windows, Linux, macOS, Android and more | Linux, Windows |
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/comparison-dark.webp">
+  <img alt="Plugover, VirtualHere and plain USB/IP compared by price, open source, encryption, stream handoff and setup. See the text comparison in the guide." src="docs/img/comparison-light.webp" width="760">
+</picture>
 
-![The Plugover page](docs/img/console.png)
+VirtualHere also shares devices from [Android](https://www.virtualhere.com/android) and
+[macOS](https://www.virtualhere.com/osx_server_software). Plugover supports Linux and Windows.
+[Text comparison](docs/index.md#compared-with).
 
 ## Install
 
