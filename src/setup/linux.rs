@@ -157,6 +157,12 @@ pub fn input_readable() -> bool {
     user_in_group("input") || Path::new(INPUT_RULE).exists()
 }
 
+/// The networks setup opened the relay's port for, from its record; `None` when it cannot be read.
+pub fn firewall_networks() -> Option<Vec<String>> {
+    let record = fs::read_to_string(FIREWALL_RECORD).ok()?;
+    Some(record.split_whitespace().skip(1).map(str::to_string).collect())
+}
+
 /// punktfunk is here but its console has no Plugover page: it came after Plugover's setup.
 pub fn console_lacks_plugin() -> bool {
     let added = fs::read_dir(plugin_vendor()).into_iter().flatten().flatten().any(|e| e.file_name().to_string_lossy().starts_with("punktfunk-plugin-plugover-"));
@@ -373,9 +379,16 @@ fn plan_relay(found: &Found, ctx: &Ctx) -> Result<Plan> {
         (_, Some(l)) => Some(networks(l)?),
         _ => Some(networks(&ctx.ask("Let hosts in from which networks? (comma-separated)", &guess_lan())?)?),
     };
+    let remote = if lan.is_some() { remote_networks(ctx)? } else { Vec::new() };
     match &lan {
         None => lines.push(line(Mark::Ok, "Firewall", format!("none running, port {PORT} is reachable"))),
         Some(l) => lines.push(line(Mark::Todo, format!("Open TCP {PORT} and mDNS in {}", firewall.name()), format!("for {}", l.join(", ")))),
+    }
+    if !remote.is_empty() {
+        lines.push(line(Mark::Todo, format!("Open TCP {PORT} in {}", firewall.name()), format!("for {}", remote.join(", "))));
+    }
+    if open_to_all(&remote) {
+        lines.push(line(Mark::Warn, "Any address on the internet can reach the relay", "it still pairs only with hosts that have the code"));
     }
     let new_code = found.relay.is_none() || (ctx.interactive && !ctx.args.yes && ctx.confirm("Print a new pairing code at the end?", false)?);
     if new_code {
@@ -389,7 +402,8 @@ fn plan_relay(found: &Found, ctx: &Ctx) -> Result<Plan> {
         ("Starting the relay service".into(), Box::new(start_relay)),
     ];
     if let Some(lan) = lan.clone() {
-        steps.push((format!("Opening the firewall for {}", lan.join(", ")), Box::new(move || open_firewall(firewall, &lan))));
+        let all = [&lan[..], &remote].concat().join(", ");
+        steps.push((format!("Opening the firewall for {all}"), Box::new(move || open_firewall(firewall, &lan, &remote))));
     }
     steps.push(("Checking that the relay answers".into(), Box::new(|| wait_for("the relay", relay_answers))));
 
@@ -416,56 +430,78 @@ fn start_relay() -> Result<()> {
     root("systemctl", &["restart", "plugover-relay"]).map(drop)
 }
 
-fn firewalld_rules(lan: &str) -> [String; 2] {
-    [
-        format!("rule family=ipv4 source address={lan} port port={PORT} protocol=tcp accept"),
-        format!("rule family=ipv4 source address={lan} service name=mdns accept"),
-    ]
+/// TCP 7275 for every network, mDNS only for the LAN: hosts further away cannot find the relay
+/// by it anyway, and it would tell anyone there what runs here.
+fn openings<'a>(lan: &'a [String], remote: &'a [String]) -> impl Iterator<Item = (&'a str, bool)> {
+    lan.iter().map(|n| (n.as_str(), true)).chain(remote.iter().map(|n| (n.as_str(), false)))
 }
 
-fn open_firewall(firewall: Firewall, lan: &[String]) -> Result<()> {
+fn family(network: &str) -> &'static str {
+    if network.contains(':') { "ipv6" } else { "ipv4" }
+}
+
+fn firewalld_rules(network: &str, mdns: bool) -> Vec<String> {
+    let f = family(network);
+    let mut rules = vec![format!("rule family={f} source address={network} port port={PORT} protocol=tcp accept")];
+    if mdns {
+        rules.push(format!("rule family={f} source address={network} service name=mdns accept"));
+    }
+    rules
+}
+
+/// The nftables rules, in the form `nft list` prints them.
+fn nft_rules(lan: &[String], remote: &[String]) -> Vec<String> {
+    let mut rules = Vec::new();
+    for (network, mdns) in openings(lan, remote) {
+        let saddr = if family(network) == "ipv6" { "ip6 saddr" } else { "ip saddr" };
+        rules.push(format!("tcp dport {PORT} {saddr} {network} accept comment \"plugover\""));
+        if mdns {
+            rules.push(format!("udp dport 5353 {saddr} {network} accept comment \"plugover\""));
+        }
+    }
+    rules
+}
+
+fn open_firewall(firewall: Firewall, lan: &[String], remote: &[String]) -> Result<()> {
     root("mkdir", &["-p", RELAY_STATE])?;
     // A run before may have opened it for other networks; only the record knows those rules.
     let _ = close_firewall();
-    root_write(FIREWALL_RECORD, &format!("{} {}\n", firewall.name(), lan.join(" ")))?;
+    root_write(FIREWALL_RECORD, &format!("{} {}\n", firewall.name(), [lan, remote].concat().join(" ")))?;
     match firewall {
         Firewall::None => {}
         Firewall::Firewalld => {
-            for rule in lan.iter().flat_map(|l| firewalld_rules(l)) {
+            for rule in openings(lan, remote).flat_map(|(n, mdns)| firewalld_rules(n, mdns)) {
                 root("firewall-cmd", &["-q", "--permanent", &format!("--add-rich-rule={rule}")])?;
             }
             root("firewall-cmd", &["-q", "--reload"])?;
         }
         Firewall::Ufw => {
-            for l in lan {
-                for (port, proto) in [(PORT.to_string(), "tcp"), ("5353".into(), "udp")] {
-                    root("ufw", &["allow", "from", l, "to", "any", "port", &port, "proto", proto, "comment", "plugover"])?;
+            for (network, mdns) in openings(lan, remote) {
+                root("ufw", &["allow", "from", network, "to", "any", "port", &PORT.to_string(), "proto", "tcp", "comment", "plugover"])?;
+                if mdns {
+                    root("ufw", &["allow", "from", network, "to", "any", "port", "5353", "proto", "udp", "comment", "plugover"])?;
                 }
             }
         }
-        Firewall::Nftables => open_nftables(lan)?,
+        Firewall::Nftables => open_nftables(&nft_rules(lan, remote))?,
     }
     Ok(())
 }
 
-fn open_nftables(lan: &[String]) -> Result<()> {
+fn open_nftables(rules: &[String]) -> Result<()> {
     let chain = root("nft", &["list", "chain", "inet", "filter", "input"])
         .context("there is no nftables 'inet filter input' chain; open TCP 7275 and UDP 5353 yourself")?;
-    let rules = [format!("tcp dport {PORT}"), "udp dport 5353".to_string()];
-    for (rule, l) in rules.iter().flat_map(|r| lan.iter().map(move |l| (r, l))) {
-        if !chain.contains(&format!("{rule} ip saddr {l} accept comment \"plugover\"")) {
-            let mut args = vec!["insert", "rule", "inet", "filter", "input"];
-            args.extend(rule.split(' '));
-            args.extend(["ip", "saddr", l, "accept", "comment", "\"plugover\""]);
-            root("nft", &args)?;
-        }
+    for rule in rules.iter().filter(|r| !chain.contains(r.as_str())) {
+        let mut args = vec!["insert", "rule", "inet", "filter", "input"];
+        args.extend(rule.split(' '));
+        root("nft", &args)?;
     }
     // The live rules are gone after a reboot; the config keeps them.
     let Some(conf) = root_read(NFT_CONF) else { return Ok(()) };
     if conf.contains("comment \"plugover\"") {
         return Ok(());
     }
-    let added = with_nft_rules(&conf, lan).context("could not find the input hook in /etc/nftables.conf")?;
+    let added = with_nft_rules(&conf, rules).context("could not find the input hook in /etc/nftables.conf")?;
     root_write(&format!("{NFT_CONF}.plugover-backup"), &conf)?;
     root_write(NFT_CONF, &added)?;
     if let Err(e) = root("nft", &["-c", "-f", NFT_CONF]) {
@@ -475,9 +511,9 @@ fn open_nftables(lan: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// The config with our two rules right after the input hook of `inet filter`, the chain the live
+/// The config with our rules right after the input hook of `inet filter`, the chain the live
 /// rules went into, so nothing earlier in it can drop the traffic.
-fn with_nft_rules(conf: &str, lan: &[String]) -> Option<String> {
+fn with_nft_rules(conf: &str, rules: &[String]) -> Option<String> {
     let mut out = String::new();
     let (mut done, mut in_filter) = (false, false);
     for l in conf.lines() {
@@ -487,9 +523,8 @@ fn with_nft_rules(conf: &str, lan: &[String]) -> Option<String> {
             in_filter = l.split_whitespace().take(3).eq(["table", "inet", "filter"]);
         }
         if !done && in_filter && l.contains("hook input") {
-            for l in lan {
-                out.push_str(&format!("    tcp dport {PORT} ip saddr {l} accept comment \"plugover\"\n"));
-                out.push_str(&format!("    udp dport 5353 ip saddr {l} accept comment \"plugover\"\n"));
+            for rule in rules {
+                out.push_str(&format!("    {rule}\n"));
             }
             done = true;
         }
@@ -504,7 +539,8 @@ fn close_firewall() -> Result<()> {
     match firewall {
         Firewall::None => {}
         Firewall::Firewalld => {
-            for rule in words.flat_map(firewalld_rules) {
+            // Removing a rule that is not there (mDNS for a remote network) fails harmlessly.
+            for rule in words.flat_map(|n| firewalld_rules(n, true)) {
                 let _ = root("firewall-cmd", &["-q", "--permanent", &format!("--remove-rich-rule={rule}")]);
             }
             root("firewall-cmd", &["-q", "--reload"])?;
@@ -819,16 +855,36 @@ mod tests {
     #[test]
     fn nft_rules_go_right_after_the_input_hook() {
         let conf = "table inet filter {\n  chain input {\n    type filter hook input priority 0; policy drop;\n    ct state established accept\n  }\n}\n";
-        let out = with_nft_rules(conf, &["192.168.1.0/24".into()]).unwrap();
+        let out = with_nft_rules(conf, &nft_rules(&["192.168.1.0/24".into()], &[])).unwrap();
         let lines: Vec<&str> = out.lines().collect();
         assert!(lines[3].contains("tcp dport 7275 ip saddr 192.168.1.0/24 accept comment \"plugover\""), "{out}");
         assert!(lines[4].contains("udp dport 5353"));
         assert_eq!(lines[5].trim(), "ct state established accept");
         assert!(with_nft_rules("table inet filter {}\n", &["x".into()]).is_none());
         let other = format!("table ip mangle {{\n  chain input {{\n    type filter hook input priority -150;\n  }}\n}}\n{conf}");
-        let out = with_nft_rules(&other, &["192.168.1.0/24".into(), "10.0.0.0/8".into()]).unwrap();
+        let out = with_nft_rules(&other, &nft_rules(&["192.168.1.0/24".into(), "10.0.0.0/8".into()], &[])).unwrap();
         assert!(out.lines().nth(2).is_some_and(|l| !l.contains("plugover")), "not into another table: {out}");
         assert!(out.lines().nth(8).is_some_and(|l| l.contains("tcp dport 7275")), "{out}");
         assert!(out.lines().nth(10).is_some_and(|l| l.contains("tcp dport 7275 ip saddr 10.0.0.0/8")), "both networks: {out}");
+    }
+
+    #[test]
+    fn remote_networks_get_the_port_and_not_mdns() {
+        let lan = ["192.168.1.0/24".to_string()];
+        let remote = ["100.64.0.0/10".to_string(), "fd7a:115c:a1e0::/48".to_string()];
+        assert_eq!(
+            nft_rules(&lan, &remote),
+            [
+                "tcp dport 7275 ip saddr 192.168.1.0/24 accept comment \"plugover\"",
+                "udp dport 5353 ip saddr 192.168.1.0/24 accept comment \"plugover\"",
+                "tcp dport 7275 ip saddr 100.64.0.0/10 accept comment \"plugover\"",
+                "tcp dport 7275 ip6 saddr fd7a:115c:a1e0::/48 accept comment \"plugover\"",
+            ]
+        );
+        assert_eq!(
+            firewalld_rules("fd7a:115c:a1e0::/48", false),
+            ["rule family=ipv6 source address=fd7a:115c:a1e0::/48 port port=7275 protocol=tcp accept"]
+        );
+        assert_eq!(firewalld_rules("192.168.1.0/24", true).len(), 2);
     }
 }

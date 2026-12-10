@@ -48,6 +48,9 @@ pub struct PairingWindow {
     pub expires: u64,
     /// Wrong codes left before the window closes.
     pub attempts: u8,
+    /// Hosts may pair from internet addresses too, not only from local networks and VPNs.
+    #[serde(default)]
+    pub anywhere: bool,
 }
 
 impl PairingWindow {
@@ -165,8 +168,12 @@ impl DeviceName {
 pub struct PairedRelay {
     pub id: String,
     pub name: String,
-    /// Last address that worked, ip:port.
+    /// Where the relay is reached: ip:port, or the name it was paired by.
     pub address: String,
+    /// The name it was paired by (dynamic DNS, Tailscale), tried again when `address` stops
+    /// answering, which happens after mDNS found the relay on a LAN and the host left it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub named: Option<String>,
     /// Our id towards this relay.
     pub host_id: String,
     pub key: String,
@@ -342,6 +349,7 @@ mod tests {
                 id: "ab".into(),
                 name: "simrig".into(),
                 address: "192.168.1.50:7275".into(),
+                named: None,
                 host_id: "01".into(),
                 key: "00".repeat(32),
             }],

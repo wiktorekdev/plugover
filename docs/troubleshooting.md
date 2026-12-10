@@ -20,7 +20,11 @@ plugover logs --relay -f # follow the relay's log
 
 **The host does not find the relay.** Discovery works only on the same local network. Pair by
 address: `plugover pair 192.168.1.20`. If that fails too, the relay's firewall may not let your
-network in; run `plugover setup --relay --lan <your network>` on the relay.
+network in; run `plugover setup --relay --lan <your network>` on the relay. Over a VPN or the
+internet, see [Playing away from home](remote.md).
+
+**"The relay pairs only with hosts on its own network or a VPN".** The host reached the relay from
+an internet address. Get the code with `sudo plugover code --anywhere`, or pair over a VPN.
 
 **"Every vhci port is in use".** Other programs, such as a streaming app's virtual controllers, can
 hold all the virtual USB ports. `plugover doctor` lists what holds them.

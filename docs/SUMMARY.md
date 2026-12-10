@@ -15,6 +15,7 @@
 - [Keyboards and mice in games](keyboards.md)
 - [Bluetooth](bluetooth.md)
 - [Choosing what the relay shares](sharing.md)
+- [Playing away from home](remote.md)
 
 # Devices
 

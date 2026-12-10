@@ -2,11 +2,46 @@ use crate::{sysfs::UsbDevice, usbip::ExportedDevice};
 use socket2::{SockRef, TcpKeepalive};
 use std::{
     io::{self, Read, Write},
-    net::{Shutdown, TcpStream},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream},
     time::Duration,
 };
 
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Listens on IPv4 and IPv6 alike, or on IPv4 alone where IPv6 is turned off. Windows makes IPv6
+/// sockets IPv6-only unless told otherwise, so this says so on every system.
+pub fn listen(port: u16) -> io::Result<TcpListener> {
+    let both = || -> io::Result<TcpListener> {
+        let s = socket2::Socket::new(socket2::Domain::IPV6, socket2::Type::STREAM, Some(socket2::Protocol::TCP))?;
+        s.set_only_v6(false)?;
+        // What std does for TcpListener::bind, so a restarted relay gets its port back at once.
+        #[cfg(unix)]
+        s.set_reuse_address(true)?;
+        s.bind(&SocketAddr::from((Ipv6Addr::UNSPECIFIED, port)).into())?;
+        s.listen(128)?;
+        Ok(s.into())
+    };
+    both().or_else(|_| TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)))
+}
+
+/// Whether `ip` is on a network of one's own: the LAN, a VPN, this machine. Tailscale hands out
+/// addresses from 100.64.0.0/10 and fd7a:115c:a1e0::/48, both counted here. Everything else is
+/// the internet.
+pub fn local(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            v4.is_private() || v4.is_loopback() || v4.is_link_local() || (a == 100 && (64..128).contains(&b))
+        }
+        IpAddr::V6(v6) => v6.is_loopback() || v6.is_unique_local() || v6.is_unicast_link_local(),
+    }
+}
+
+/// Whether Tailscale is up on this machine, by its network interface.
+pub fn tailscale() -> bool {
+    let ours = |ip: IpAddr| matches!(ip, IpAddr::V6(v6) if v6.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0]);
+    if_addrs::get_if_addrs().is_ok_and(|all| all.iter().any(|i| i.name.to_lowercase().contains("tailscale") || ours(i.ip())))
+}
 /// How long unanswered data may wait before the connection counts as dead.
 #[cfg(target_os = "linux")]
 const DEAD_LINK: Duration = Duration::from_secs(5);
@@ -187,6 +222,32 @@ pub fn exported(d: &UsbDevice) -> ExportedDevice {
         config_value: d.config_value,
         num_configs: d.num_configs,
         num_interfaces: d.interfaces.len() as u8,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn local_networks_are_told_from_the_internet() {
+    let local = |ip: &str| local(ip.parse().unwrap());
+    for ip in ["192.168.1.5", "10.0.0.2", "172.16.4.1", "127.0.0.1", "169.254.3.3", "100.101.102.103", "fd7a:115c:a1e0::1", "fe80::1", "::1"] {
+        assert!(local(ip), "{ip}");
+    }
+    // An IPv4 host reaching a dual-stack socket shows up as ::ffff:a.b.c.d.
+    assert!(local("::ffff:192.168.1.5"));
+    for ip in ["8.8.8.8", "100.128.0.1", "2a01:4f8::1", "::ffff:8.8.8.8"] {
+        assert!(!local(ip), "{ip}");
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn the_relay_listens_on_ipv4_and_ipv6() {
+    let l = listen(0).unwrap();
+    let port = l.local_addr().unwrap().port();
+    TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    // Machines with IPv6 turned off fall back to IPv4 alone.
+    if l.local_addr().unwrap().is_ipv6() {
+        TcpStream::connect((Ipv6Addr::LOCALHOST, port)).unwrap();
     }
 }
 

@@ -12,9 +12,11 @@ Only the latest release gets fixes.
 
 - **Pairing** uses a one-time six-digit code in a SPAKE2 key exchange, so the code never crosses
   the network and cannot be guessed offline. A code works once, for 15 minutes, and the relay
-  closes pairing after five wrong guesses.
+  closes pairing after five wrong guesses. It works only for hosts on a local network or a VPN
+  (private, link-local and Tailscale addresses), unless it was made with `plugover code --anywhere`.
 - **Every connection** to the relay must prove it holds the key from pairing. Unpaired machines get
-  no device list and cannot connect devices.
+  no device list and cannot connect devices. An internet address whose connections fail ten times
+  is turned away for ten minutes, so it cannot keep the relay busy; local networks never are.
 - **On Windows**, setup blocks usbipd-win's own port (TCP 3240), which has no authentication, so
   Plugover's pairing is the only way in.
 - **The device list and USB traffic are encrypted** with AES-128-GCM in TLS 1.3 records. There is

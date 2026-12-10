@@ -217,6 +217,9 @@ enum Cmd {
     },
     /// Show a code that pairs one host with this relay.
     Code {
+        /// Let a host on the internet pair with it too, not only one on this network or a VPN.
+        #[arg(long)]
+        anywhere: bool,
         #[arg(long, default_value_os_t = relay_state())]
         state: PathBuf,
     },
@@ -363,7 +366,7 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Setup(args) => setup::run(args)?,
         Cmd::Devices { json } => cli::devices(json, &state::load::<state::HostConfig>(&config_dir().join("host.toml")).unwrap_or_default().label)?,
         Cmd::Relay { port, state } => std::sync::Arc::new(relay::Relay::open(SYS.into(), state)?).serve(port)?,
-        Cmd::Code { state } => print_code(&relay::open_pairing(&state)?),
+        Cmd::Code { anywhere, state } => print_code(&relay::open_pairing(&state, anywhere)?, anywhere),
         Cmd::Unpair { name, state } => {
             let (host, relay) = roles();
             let ours = |s: api::Status| s.relays.iter().any(|r| r.name == name || r.id == name);

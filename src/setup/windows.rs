@@ -370,9 +370,14 @@ fn plan_relay(found: &Found, d: &Detected, ctx: &Ctx) -> Result<Plan> {
     lines.push(install_line(&found.relay, "relay"));
     // Windows knows the local network by itself; --lan narrows or widens it.
     let lan = ctx.args.lan.as_deref().map(networks).transpose()?;
-    let remote = lan.as_ref().map_or("LocalSubnet".into(), |l| l.iter().map(|n| format!("'{n}'")).collect::<Vec<_>>().join(","));
-    let from = lan.map_or("the local network".into(), |l| l.join(", "));
+    let further = remote_networks(ctx)?;
+    let all = [lan.unwrap_or_else(|| vec!["LocalSubnet".into()]), further.clone()].concat();
+    let from = all.join(", ").replace("LocalSubnet", "the local network");
+    let remote = all.iter().map(|n| format!("'{n}'")).collect::<Vec<_>>().join(",");
     lines.push(line(Mark::Todo, "Set up the firewall", format!("Plugover on TCP 7275 from {from}; usbipd's own port 3240 blocked")));
+    if open_to_all(&further) {
+        lines.push(line(Mark::Warn, "Any address on the internet can reach the relay", "it still pairs only with hosts that have the code"));
+    }
     let new_code = found.relay.is_none() || (ctx.interactive && !ctx.args.yes && ctx.confirm("Print a new pairing code at the end?", false)?);
     if new_code {
         lines.push(line(Mark::Todo, "Print a pairing code", "you type it on the host"));
@@ -389,7 +394,7 @@ fn plan_relay(found: &Found, d: &Detected, ctx: &Ctx) -> Result<Plan> {
     let after: Action = Box::new(move || {
         restart_note("usbipd-win starts");
         if new_code {
-            crate::cli::print_code(&crate::relay::open_pairing(&crate::relay_state())?);
+            crate::cli::print_code(&crate::relay::open_pairing(&crate::relay_state(), false)?, false);
             println!("\n  {}", paint(DIM, "For a new code later, run \"plugover code\" in an administrator terminal."));
         } else {
             ok("The relay is up to date", "pairings are kept");

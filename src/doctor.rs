@@ -106,7 +106,20 @@ fn check_relay(state_path: &Path) -> bool {
         && w.is_open()
     {
         let left = w.expires.saturating_sub(state::now()).div_ceil(60);
-        ok("Pairing", format!("open for {left} more min, {} tries left", w.attempts));
+        let open = format!("open for {left} more min, {} tries left", w.attempts);
+        if w.anywhere {
+            warn("Pairing", format!("{open}, also to hosts on the internet"), Some(&format!("{} closes it to them", cmd(&sudo("plugover code")))));
+        } else {
+            ok("Pairing", open);
+        }
+    }
+    #[cfg(not(windows))]
+    if crate::setup::firewall_networks().is_some_and(|n| crate::setup::open_to_all(&n)) {
+        warn(
+            "Firewall",
+            format!("TCP {port} is open to every address"),
+            Some(&format!("only pairing keeps others out; a VPN such as Tailscale is safer ({}remote.html)", crate::DOCS)),
+        );
     }
     healthy
 }
@@ -245,7 +258,7 @@ fn check_paired(r: &RelayStatus, ours: Option<&str>) -> bool {
         let hint = if why.contains("pair again") {
             format!("{} on the relay, then {} here", cmd(&sudo("plugover code")), cmd("plugover pair"))
         } else {
-            let port = r.address.rsplit(':').next().unwrap_or("7275");
+            let port = crate::host::split(&r.address).1;
             format!("check that it runs ({} on it) and that TCP {port} is open to this machine", cmd("plugover doctor"))
         };
         fail(&name, format!("offline at {}: {why}", r.address), Some(&hint));

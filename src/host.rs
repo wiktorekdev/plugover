@@ -10,7 +10,7 @@ use crate::{
 use anyhow::{Context, Result, bail};
 use std::{
     io::{self, BufReader, Write},
-    net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs},
+    net::{IpAddr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs},
     sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
@@ -21,16 +21,42 @@ const SILENCE: Duration = Duration::from_secs(8);
 /// How often the link is timed.
 const PING: Duration = Duration::from_secs(1);
 
-pub fn resolve(address: &str) -> Result<SocketAddr> {
-    let target = if address.contains(':') { address.to_string() } else { format!("{address}:{}", proto::DEFAULT_PORT) };
-    target.to_socket_addrs()?.next().with_context(|| format!("cannot resolve {address}"))
+/// The host and port in an address as people type it: a name or an IP address, with or without
+/// a port; an IPv6 address takes one only in brackets, like `[fd7a::1]:7275`.
+pub fn split(address: &str) -> (&str, u16) {
+    if address.parse::<IpAddr>().is_ok() {
+        return (address, proto::DEFAULT_PORT);
+    }
+    if let Some((ip, rest)) = address.strip_prefix('[').and_then(|a| a.split_once(']')) {
+        return (ip, rest.strip_prefix(':').and_then(|p| p.parse().ok()).unwrap_or(proto::DEFAULT_PORT));
+    }
+    match address.rsplit_once(':') {
+        Some((name, port)) if let Ok(port) = port.parse() => (name, port),
+        _ => (address, proto::DEFAULT_PORT),
+    }
 }
 
+/// Every address a name stands for. A name can have IPv4 and IPv6 ones, and not all of them
+/// need to work from here.
+pub fn resolve(address: &str) -> Result<Vec<SocketAddr>> {
+    let all: Vec<SocketAddr> = split(address).to_socket_addrs().with_context(|| format!("cannot resolve {address}"))?.collect();
+    anyhow::ensure!(!all.is_empty(), "cannot resolve {address}");
+    Ok(all)
+}
+
+/// Connects to the first of the address's IPs that answers.
 pub fn connect(address: &str) -> Result<TcpStream> {
-    let s = TcpStream::connect_timeout(&resolve(address)?, net::HANDSHAKE_TIMEOUT)
-        .with_context(|| format!("connecting to {address}"))?;
-    s.set_read_timeout(Some(net::HANDSHAKE_TIMEOUT))?;
-    Ok(s)
+    let mut last = io::Error::from(io::ErrorKind::NotFound);
+    for a in resolve(address)? {
+        match TcpStream::connect_timeout(&a, net::HANDSHAKE_TIMEOUT) {
+            Ok(s) => {
+                s.set_read_timeout(Some(net::HANDSHAKE_TIMEOUT))?;
+                return Ok(s);
+            }
+            Err(e) => last = e,
+        }
+    }
+    Err(last).with_context(|| format!("connecting to {address}"))
 }
 
 pub fn credentials(relay: &PairedRelay) -> Result<(auth::HostId, auth::Key)> {
@@ -61,10 +87,18 @@ pub fn pair(address: &str, our_name: &str, code: &str) -> Result<PairedRelay> {
             if !auth::verify(&key, &host_id, auth::CONFIRM_RELAY, &tag) {
                 bail!("{relay} could not prove it knows the code; is that really your relay?");
             }
+            // A name stays a name, so the relay is found after its IP address changes (dynamic
+            // DNS, Tailscale's MagicDNS). An IP address is kept with the port that answered.
+            let named = split(address).0.parse::<IpAddr>().is_err().then(|| address.to_string());
+            let at = match &named {
+                Some(name) => name.clone(),
+                None => s.peer_addr()?.to_string(),
+            };
             Ok(PairedRelay {
                 id: relay_id,
                 name: relay,
-                address: s.peer_addr()?.to_string(),
+                address: at,
+                named,
                 host_id: hex::encode(host_id),
                 key: hex::encode(key),
             })
@@ -100,7 +134,7 @@ fn open_control(relay: &PairedRelay, id: &auth::HostId) -> Result<(TcpStream, Ve
     match proto::challenge(&mut s, magic, id) {
         Ok(nonce) => Ok((s, nonce)),
         Err(e) if proto::hung_up(&e) => bail!(
-            "{} hung up on the handshake: it runs a Plugover older than 0.10 (run plugover update on it), or something on the network is in the way",
+            "{} hung up on the handshake: it runs a Plugover older than 0.10 (run plugover update on it), turned this address away for ten minutes after failed connections from it, or something on the network is in the way",
             relay.name
         ),
         Err(e) => Err(e.into()),
@@ -151,4 +185,21 @@ pub fn watch(relay: &PairedRelay, mut on_snapshot: impl FnMut(Snapshot) -> bool,
     };
     let _ = s.shutdown(Shutdown::Both);
     result
+}
+
+#[cfg(test)]
+#[test]
+fn addresses_split_as_typed() {
+    for (typed, host, port) in [
+        ("192.168.1.20", "192.168.1.20", 7275),
+        ("192.168.1.20:7300", "192.168.1.20", 7300),
+        ("rig.tail1234.ts.net", "rig.tail1234.ts.net", 7275),
+        ("home.example.org:7300", "home.example.org", 7300),
+        ("fd7a:115c:a1e0::1", "fd7a:115c:a1e0::1", 7275),
+        ("[fd7a:115c:a1e0::1]", "fd7a:115c:a1e0::1", 7275),
+        ("[fd7a:115c:a1e0::1]:7300", "fd7a:115c:a1e0::1", 7300),
+    ] {
+        assert_eq!(split(typed), (host, port), "{typed}");
+    }
+    assert_eq!(resolve("[::1]:7300").unwrap(), ["[::1]:7300".parse().unwrap()]);
 }

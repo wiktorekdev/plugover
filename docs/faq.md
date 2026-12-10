@@ -4,9 +4,9 @@
 on your network. A cable keeps it low and steady; Wi-Fi varies more. `plugover doctor` shows the
 latency to each relay and how much it varies.
 
-**Does it work over the internet or a VPN?** It is made for a local network and not tested
-further. Pairing by address works wherever the host can reach the relay's port 7275, and the
-relay's firewall has to let that network in (`plugover setup --relay --lan`).
+**Does it work over the internet or a VPN?** Yes, wherever the host can reach the relay's port
+7275: over Tailscale or another VPN, or through a forwarded port. [Playing away from
+home](remote.md) has the steps. Expect more delay than at home.
 
 **Can two hosts use the same device?** Not at once. A device is on one host at a time; another
 host can [take it over](connecting.md#taking-a-device-over).

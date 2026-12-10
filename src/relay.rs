@@ -18,7 +18,7 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use std::{
     collections::HashMap,
     io::{BufReader, Read, Write},
-    net::{IpAddr, TcpListener, TcpStream},
+    net::{IpAddr, SocketAddr, TcpListener, TcpStream},
     fs,
     path::{Path, PathBuf},
     sync::{
@@ -82,6 +82,7 @@ pub struct Relay {
     pairing: Mutex<()>,
     /// Connections that have not passed the challenge yet, by the address they come from.
     unproven: Unproven,
+    strikes: Strikes,
     /// What BlueZ last said of Bluetooth batteries, and when.
     bluez_batteries: Mutex<Option<(Instant, HashMap<String, u8>)>>,
 }
@@ -96,6 +97,49 @@ const UNPROVEN: usize = 32;
 /// The same from one address. A paired host needs a few at a time; one machine must not take
 /// them all.
 const UNPROVEN_FROM_ONE: usize = 8;
+
+/// Internet addresses whose connections failed before proving anything: how often, and when
+/// last.
+type Strikes = Mutex<HashMap<IpAddr, (u32, Instant)>>;
+
+/// Failed connections an internet address may make before it is turned away for `BAN`. A paired
+/// host does not fail, so this only slows down scanners and guessers that would otherwise keep
+/// every `UNPROVEN` slot busy. Local networks are never turned away: a host there that lost its
+/// pairing keeps asking, and should keep hearing why.
+const STRIKES: u32 = 10;
+const BAN: Duration = Duration::from_secs(10 * 60);
+
+fn banned(strikes: &Strikes, ip: IpAddr) -> bool {
+    strikes.lock().unwrap().get(&ip).is_some_and(|&(n, at)| n >= STRIKES && at.elapsed() < BAN)
+}
+
+fn strike(strikes: &Strikes, ip: IpAddr) {
+    if net::local(ip) {
+        return;
+    }
+    let mut m = strikes.lock().unwrap();
+    // One sweep per strike is cheap: the map holds only what failed within `BAN`.
+    m.retain(|_, (_, at)| at.elapsed() < BAN);
+    let (n, at) = m.entry(ip).or_insert((0, Instant::now()));
+    *n += 1;
+    *at = Instant::now();
+    if *n == STRIKES {
+        eprintln!("{ip}: turned away for {} minutes after {STRIKES} failed connections", BAN.as_secs() / 60);
+    }
+}
+
+/// A host the relay does not know (never paired, or unpaired since). It is told so, and is no
+/// reason to turn its address away.
+#[derive(Debug)]
+struct UnknownHost(String);
+
+impl std::fmt::Display for UnknownHost {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "unknown host {}; pair it first", self.0)
+    }
+}
+
+impl std::error::Error for UnknownHost {}
 
 /// Counts a connection from `ip` in `unproven`, unless there are too many already.
 fn admit(unproven: &Unproven, ip: IpAddr) -> bool {
@@ -160,6 +204,7 @@ impl Relay {
             changed: Condvar::new(),
             pairing: Mutex::default(),
             unproven: Mutex::default(),
+            strikes: Mutex::default(),
             bluez_batteries: Mutex::default(),
         })
     }
@@ -169,7 +214,7 @@ impl Relay {
     }
 
     pub fn serve(self: Arc<Self>, port: u16) -> Result<()> {
-        let listener = TcpListener::bind(("0.0.0.0", port)).with_context(|| format!("listening on port {port}"))?;
+        let listener = net::listen(port).with_context(|| format!("listening on port {port}"))?;
         let port_now = (port != proto::DEFAULT_PORT).then_some(port);
         if self.state()?.port != port_now {
             state::update(&self.state_path, |st: &mut RelayState| {
@@ -216,15 +261,20 @@ impl Relay {
         for conn in listener.incoming() {
             let Ok(stream) = conn else { continue };
             let Ok(peer) = stream.peer_addr() else { continue };
+            // IPv4 hosts reach the dual-stack socket as ::ffff:a.b.c.d.
+            let peer = SocketAddr::new(peer.ip().to_canonical(), peer.port());
             // Anyone on the network can connect; until they pass the challenge, each connection
             // holds a thread for seconds.
-            if !admit(&self.unproven, peer.ip()) {
+            if banned(&self.strikes, peer.ip()) || !admit(&self.unproven, peer.ip()) {
                 continue;
             }
             let me = self.clone();
             let spawned = thread::Builder::new().spawn(move || {
                 let p = Pending { unproven: &me.unproven, ip: peer.ip(), done: AtomicBool::new(false) };
                 if let Err(e) = me.handle(stream, &p) {
+                    if !p.done.load(Ordering::SeqCst) && e.downcast_ref::<UnknownHost>().is_none() {
+                        strike(&me.strikes, peer.ip());
+                    }
                     eprintln!("{peer}: {e:#}");
                 }
             });
@@ -270,7 +320,7 @@ impl Relay {
         let id = hex::encode(id);
         let Some(host) = self.state()?.hosts.into_iter().find(|h| h.id == id) else {
             let _ = s.write_all(proto::UNPAIRED);
-            bail!("unknown host {id}; pair it first");
+            return Err(UnknownHost(id).into());
         };
         let nonce: [u8; 32] = auth::random();
         s.write_all(&nonce)?;
@@ -651,6 +701,7 @@ impl Relay {
     }
 
     fn pair(&self, s: TcpStream) -> Result<()> {
+        let from = s.peer_addr()?.ip();
         let mut w = s.try_clone()?;
         let refuse = |w: &mut TcpStream, reason: String| {
             let _ = proto::send(w, &PairReply::Refused { reason: reason.clone() });
@@ -666,7 +717,13 @@ impl Relay {
         let window: PairingWindow = state::load(&window_path)?;
         if !window.is_open() {
             let _ = fs::remove_file(&window_path);
-            return Err(refuse(&mut w, format!("pairing is closed; {CODE_HINT} on {} for a code", self.name)));
+            return Err(refuse(&mut w, format!("pairing is closed; {CODE_HINT} on the relay for a code")));
+        }
+        if !window.anywhere && !net::local(from) {
+            return Err(refuse(
+                &mut w,
+                "the relay pairs only with hosts on its own network or a VPN; for one elsewhere, get the code with `plugover code --anywhere`".into(),
+            ));
         }
         let host_id: auth::HostId =
             hex::decode(&hello.host_id).ok().and_then(|b| b.try_into().ok()).context("pairing request has a malformed id")?;
@@ -821,10 +878,11 @@ pub fn share(state_path: &Path, change: Option<(&str, bool)>) -> Result<RelaySta
     state::load(state_path)
 }
 
-/// Opens pairing for `PAIR_MINUTES` and returns the code to type on the host.
-pub fn open_pairing(state_path: &Path) -> Result<String> {
+/// Opens pairing for `PAIR_MINUTES` and returns the code to type on the host. Without `anywhere`,
+/// only hosts on a local network or a VPN may use it.
+pub fn open_pairing(state_path: &Path, anywhere: bool) -> Result<String> {
     state::update(&PairingWindow::path(state_path), |window: &mut PairingWindow| {
-        *window = PairingWindow { code: auth::new_code(), expires: state::now() + PAIR_MINUTES * 60, attempts: PAIR_ATTEMPTS };
+        *window = PairingWindow { code: auth::new_code(), expires: state::now() + PAIR_MINUTES * 60, attempts: PAIR_ATTEMPTS, anywhere };
         Ok(window.code.clone())
     })
 }
@@ -890,6 +948,7 @@ mod tests {
             id: "r1".into(),
             name: "relay".into(),
             address,
+            named: None,
             host_id: hex::encode([1u8; 8]),
             key: key.clone(),
         };
@@ -985,6 +1044,7 @@ mod tests {
             id: "r1".into(),
             name: "relay".into(),
             address: address.clone(),
+            named: None,
             host_id: h.id.clone(),
             key: h.key.clone(),
         };
@@ -1030,6 +1090,24 @@ mod tests {
             }
         });
         address
+    }
+
+    #[test]
+    fn internet_addresses_that_keep_failing_wait() {
+        let strikes = Strikes::default();
+        let (scanner, lan): (IpAddr, IpAddr) = ("203.0.113.9".parse().unwrap(), "192.168.1.30".parse().unwrap());
+        for _ in 0..STRIKES {
+            assert!(!banned(&strikes, scanner));
+            strike(&strikes, scanner);
+            strike(&strikes, lan);
+        }
+        assert!(banned(&strikes, scanner));
+        assert!(!banned(&strikes, lan), "a local host is never turned away");
+        // The wait ends. (An Instant cannot go back further than the machine has been up.)
+        if let Some(earlier) = Instant::now().checked_sub(BAN) {
+            strikes.lock().unwrap().get_mut(&scanner).unwrap().1 = earlier;
+            assert!(!banned(&strikes, scanner));
+        }
     }
 
     #[test]
@@ -1119,7 +1197,7 @@ mod tests {
         let err = host::pair(&address, "desktop", "123456").unwrap_err().to_string();
         assert!(err.contains("pairing is closed"), "{err}");
 
-        let code = open_pairing(&state_path).unwrap();
+        let code = open_pairing(&state_path, false).unwrap();
         let wrong = if code == "000000" { "000001" } else { "000000" };
         let err = host::pair(&address, "mallory", wrong).unwrap_err().to_string();
         assert!(err.contains("wrong code") && err.contains("4 tries left"), "{err}");
@@ -1131,6 +1209,13 @@ mod tests {
 
         let err = host::pair(&address, "mallory", &code).unwrap_err().to_string();
         assert!(err.contains("pairing is closed"), "a code pairs one host: {err}");
+
+        // A relay paired by name keeps the name, so it is found after its address changes.
+        let code = open_pairing(&state_path, false).unwrap();
+        let by_name = address.replace("127.0.0.1", "localhost");
+        let paired = host::pair(&by_name, "laptop", &code).unwrap();
+        assert_eq!((paired.address.as_str(), paired.named.as_deref()), (by_name.as_str(), Some(by_name.as_str())));
+        assert!(host::watch(&paired, |_| false, |_| {}).is_ok());
         fs::remove_dir_all(root).unwrap();
     }
 }

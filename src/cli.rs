@@ -288,7 +288,7 @@ pub fn ask(prompt: &str) -> Result<String> {
     Ok(line)
 }
 
-pub fn print_code(code: &str) {
+pub fn print_code(code: &str, anywhere: bool) {
     println!();
     println!("  {}", paint(DIM, format!("Pairing code for {}", state::hostname())));
     println!();
@@ -296,6 +296,9 @@ pub fn print_code(code: &str) {
     println!();
     println!("  Type it in the punktfunk console under {}, or run {} on the host.", paint(BOLD, "Plugover"), cmd("plugover pair"));
     println!("  {}", paint(DIM, format!("It works once, for {} minutes.", relay::PAIR_MINUTES)));
+    if anywhere {
+        println!("  {}", paint(DIM, "A host on the internet may use it too."));
+    }
 }
 
 /// `plugover status` on a relay: whether it runs, which hosts may use it, and what it lends.

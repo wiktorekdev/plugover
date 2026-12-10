@@ -7,7 +7,7 @@ mod linux;
 #[cfg(not(windows))]
 use linux as os;
 #[cfg(not(windows))]
-pub use linux::{console_lacks_plugin, input_readable};
+pub use linux::{console_lacks_plugin, firewall_networks, input_readable};
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
@@ -55,6 +55,11 @@ pub struct Args {
     /// separated by commas.
     #[arg(long, value_name = "CIDR")]
     pub lan: Option<String>,
+    /// Networks further away the relay's firewall lets hosts in from, such as a VPN
+    /// (100.64.0.0/10,fd7a:115c:a1e0::/48 for Tailscale) or 0.0.0.0/0,::/0 for any address.
+    /// Only Plugover's port is opened for them, not mDNS.
+    #[arg(long, value_name = "CIDR")]
+    pub remote: Option<String>,
     /// Do not ask for confirmation.
     #[arg(long, short)]
     pub yes: bool,
@@ -369,11 +374,36 @@ pub fn networks(input: &str) -> Result<Vec<String>> {
     let list: Vec<String> = input.split([',', ' ']).filter(|n| !n.is_empty()).map(str::to_string).collect();
     anyhow::ensure!(!list.is_empty(), "name at least one network, such as 192.168.1.0/24");
     for n in &list {
-        let (addr, bits) = n.split_once('/').unwrap_or((n, "32"));
-        let ok = addr.parse::<std::net::Ipv4Addr>().is_ok() && bits.parse::<u8>().is_ok_and(|b| b <= 32);
-        anyhow::ensure!(ok, "{n} is not an IPv4 network; they look like 192.168.1.0/24");
+        let (addr, bits) = n.split_once('/').map_or((n.as_str(), None), |(a, b)| (a, Some(b)));
+        let max = match addr.parse::<std::net::IpAddr>() {
+            Ok(std::net::IpAddr::V4(_)) => 32,
+            Ok(std::net::IpAddr::V6(_)) => 128,
+            Err(_) => 0,
+        };
+        let ok = max > 0 && bits.is_none_or(|b| b.parse::<u8>().is_ok_and(|b| b <= max));
+        anyhow::ensure!(ok, "{n} is not a network; they look like 192.168.1.0/24 or fd00::/8");
     }
     Ok(list)
+}
+
+/// The networks Tailscale gives out addresses from.
+pub const TAILSCALE: &str = "100.64.0.0/10,fd7a:115c:a1e0::/48";
+
+/// The networks hosts may come from besides the LAN: `--remote`, or Tailscale's when it runs here
+/// and the user agrees.
+pub fn remote_networks(ctx: &Ctx) -> Result<Vec<String>> {
+    if let Some(r) = &ctx.args.remote {
+        return networks(r);
+    }
+    if crate::net::tailscale() && (ctx.args.yes || (ctx.interactive && ctx.confirm("Tailscale runs here. Let hosts in over it too?", true)?)) {
+        return networks(TAILSCALE);
+    }
+    Ok(Vec::new())
+}
+
+/// Whether a host anywhere on the internet may connect.
+pub fn open_to_all(networks: &[String]) -> bool {
+    networks.iter().any(|n| matches!(n.as_str(), "0.0.0.0/0" | "::/0"))
 }
 
 // --- Terminal --------------------------------------------------------------------------------
@@ -704,6 +734,9 @@ mod tests {
         assert_eq!(networks("192.168.1.0/24, 10.0.0.0/8").unwrap(), ["192.168.1.0/24", "10.0.0.0/8"]);
         assert_eq!(networks("192.168.1.50").unwrap(), ["192.168.1.50"]);
         assert!(networks("192.168.1.0/33").is_err());
+        assert_eq!(networks(TAILSCALE).unwrap(), ["100.64.0.0/10", "fd7a:115c:a1e0::/48"]);
+        assert_eq!(networks("0.0.0.0/0,::/0").unwrap(), ["0.0.0.0/0", "::/0"]);
+        assert!(networks("fd00::/129").is_err());
         assert!(networks("lan; rm -rf /").is_err());
         assert!(networks(" ").is_err());
     }

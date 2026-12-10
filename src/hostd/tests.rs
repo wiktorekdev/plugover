@@ -107,7 +107,7 @@ fn device_names_follow_a_serial_or_stay_with_the_port() {
     let daemon = open();
     let model = "046d:c24f";
     let paired = |id: &str| PairedRelay {
-        id: id.into(), name: id.into(), address: "127.0.0.1:1".into(), host_id: "00".repeat(8),
+        id: id.into(), name: id.into(), address: "127.0.0.1:1".into(), named: None, host_id: "00".repeat(8),
         key: "00".repeat(32),
     };
     {
@@ -193,7 +193,7 @@ fn narrowing_auto_connect_releases_only_connections_that_lose_their_rule() {
     );
     {
         let mut cfg = d.cfg.lock().unwrap();
-        cfg.relay.push(PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), host_id: "00".repeat(8), key: "00".repeat(32) });
+        cfg.relay.push(PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), named: None, host_id: "00".repeat(8), key: "00".repeat(32) });
         cfg.auto.push(rule(id, state::Mode::Always));
     }
     for (port, busid) in [(1, "1-1"), (2, "1-2"), (3, "1-3")] {
@@ -287,7 +287,7 @@ fn a_slow_relay_does_not_hold_up_another() {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = l.local_addr().unwrap().to_string();
         held.push(l);
-        let relay = PairedRelay { id: id.into(), name: id.into(), address, host_id: "00".repeat(8), key: "00".repeat(32) };
+        let relay = PairedRelay { id: id.into(), name: id.into(), address, named: None, host_id: "00".repeat(8), key: "00".repeat(32) };
         d.cfg.lock().unwrap().relay.push(relay);
         d.cfg.lock().unwrap().auto.push(AutoRule { relay: id.into(), ..rule("046d:c24f", state::Mode::Always) });
         let snap = Snapshot { relay_id: id.into(), relay: id.into(), devices: vec![device("1-1", "046d:c24f")], version: proto::VERSION.into() };
@@ -306,7 +306,7 @@ fn a_rule_for_one_serial_number_follows_that_device_to_any_port() {
     let root = std::env::temp_dir().join(format!("plugover-hostd-serial-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let d = Daemon::open(root.join("sys"), root.join("host.toml")).unwrap();
-    let relay = PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), host_id: "00".repeat(8), key: "00".repeat(32) };
+    let relay = PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), named: None, host_id: "00".repeat(8), key: "00".repeat(32) };
     d.cfg.lock().unwrap().relay.push(relay);
     let pad = |busid: &str, serial: &str| proto::DeviceInfo { serial: Some(serial.into()), ..device(busid, "054c:0ce6") };
     let show = |devices| {
@@ -348,7 +348,7 @@ fn a_restarted_daemon_takes_back_what_it_left_plugged_in() {
                   hs  0001 006 002 00010005 000003 3-1\n\
                   hs  0002 006 002 00070002 000004 3-2\n";
     fs::write(vhci.join("status"), status).unwrap();
-    let relay = PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), host_id: "00".repeat(8), key: "00".repeat(32) };
+    let relay = PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), named: None, host_id: "00".repeat(8), key: "00".repeat(32) };
     let d = Daemon::open(root.join("sys"), root.join("host.toml")).unwrap();
     d.cfg.lock().unwrap().relay.push(relay.clone());
     d.save(&d.cfg.lock().unwrap()).unwrap();
@@ -423,7 +423,7 @@ fn keyboards_go_into_a_streams_own_screen_only_during_it() {
 
     let mut d = Daemon::open(sys, root.join("host.toml")).unwrap();
     Arc::get_mut(&mut d).unwrap().runtime = runtime;
-    let relay = PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), host_id: "00".repeat(8), key: "00".repeat(32) };
+    let relay = PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), named: None, host_id: "00".repeat(8), key: "00".repeat(32) };
     d.cfg.lock().unwrap().relay.push(relay);
     let mut kbd = device("1-2", "046d:c31c");
     kbd.identity.kind = catalog::Kind::Keyboard;
@@ -494,7 +494,7 @@ fn devices_that_will_not_unplug_stay_tracked_and_forget_unplugs() {
     let sys = root.join("sys");
     fs::create_dir_all(&sys).unwrap();
     let d = Daemon::open(sys.clone(), root.join("host.toml")).unwrap();
-    let relay = PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), host_id: "00".repeat(8), key: "00".repeat(32) };
+    let relay = PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), named: None, host_id: "00".repeat(8), key: "00".repeat(32) };
     d.cfg.lock().unwrap().relay.push(relay);
     let slot = ("r".to_string(), "1-2".to_string());
     d.attached.lock().unwrap().insert(slot.clone(), vhci::Attachment { port: 3, devid: 0, hid: None });

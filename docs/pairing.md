@@ -8,7 +8,11 @@ A host can use a relay's devices only after pairing with it once.
    opens, or with `plugover pair`.
 
 The host finds relays on the local network by itself. If it does not (a different subnet, a VPN),
-give the address: `plugover pair 192.168.1.20`.
+give the address or a name: `plugover pair 192.168.1.20`, `plugover pair rig.tail1234.ts.net`. A
+name is kept, so the host still finds the relay after its address changes.
+
+A code works only for hosts on the relay's own network or a VPN, unless you get it with
+`sudo plugover code --anywhere`; see [Playing away from home](remote.md).
 
 A code works once, for 15 minutes. After five wrong guesses the relay stops accepting it; get a new
 one. The code never crosses the network, so someone listening cannot use it.

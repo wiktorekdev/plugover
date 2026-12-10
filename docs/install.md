@@ -24,7 +24,8 @@ It shows its plan first and changes nothing until you agree.
 On the **relay** it loads the `usbip-host` kernel module (or installs usbipd-win on Windows), starts
 the relay service, and opens TCP port 7275 and mDNS in the firewall for your local network. It asks
 which networks to let hosts in from; give more than one with commas, such as
-`192.168.1.0/24,10.0.0.0/24`. At the end it shows a pairing code.
+`192.168.1.0/24,10.0.0.0/24`. If Tailscale runs there, it asks whether to let hosts in over it too
+([Playing away from home](remote.md)). At the end it shows a pairing code.
 
 On the **host** it loads `vhci-hcd` (or installs the usbip-win2 driver on Windows) and starts the
 host daemon as your user. Where needed it adds udev rules and a `plugover` group, so you may plug

@@ -11,7 +11,7 @@ the kernel modules, which come with the kernel.
 | Service | `/etc/systemd/system/plugover-relay.service` |
 | Pairings and share list | `/var/lib/plugover/relay.toml`, readable by root only |
 | Kernel modules at boot | `/etc/modules-load.d/plugover-usbip-host.conf` |
-| Firewall | Rules for TCP 7275 and mDNS in firewalld, ufw (comment `plugover`) or `/etc/nftables.conf` (the original kept as `nftables.conf.plugover-backup`); `/var/lib/plugover/firewall` records which, for uninstall |
+| Firewall | Rules for TCP 7275 and mDNS in firewalld, ufw (comment `plugover`) or `/etc/nftables.conf` (the original kept as `nftables.conf.plugover-backup`); networks given with `--remote` get TCP 7275 only. `/var/lib/plugover/firewall` records which, for uninstall |
 | Tab completion | `/usr/local/share/{bash-completion/completions,zsh/site-functions,fish/vendor_completions.d}/` |
 
 ## Linux host
@@ -45,7 +45,7 @@ go to the journal; `plugover logs` shows them.
 
 | Port | What |
 |---|---|
-| TCP 7275 | The relay. Setup opens it for the networks you name. |
-| UDP 5353 | mDNS, so hosts find relays by themselves. |
+| TCP 7275 | The relay, over IPv4 and IPv6. Setup opens it for the networks you name. |
+| UDP 5353 | mDNS, so hosts find relays by themselves. Only for the local network. |
 | TCP 7277 | The Plugover page, on the host, only from the host itself. |
 | TCP 3240 | usbipd-win on a Windows relay. Setup blocks it, because it has no authentication. |

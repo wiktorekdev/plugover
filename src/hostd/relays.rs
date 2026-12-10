@@ -76,28 +76,41 @@ impl Daemon {
         });
     }
 
-    /// The relay may have a new address; mDNS knows it by id. Anyone can announce that id, so a
-    /// new address is kept only once the relay there proves it has the pairing key (its first
-    /// snapshot decrypts).
+    /// The relay may be somewhere else now: back at the name it was paired by (the host left the
+    /// LAN where mDNS found it), or at a new address that mDNS knows by its id. Anyone can
+    /// announce that id, so an address is kept only once the relay there proves it has the
+    /// pairing key (its first snapshot decrypts).
     pub(super) fn rediscover(&self, id: &str) {
-        let Ok(found) = discovery::browse(Duration::from_secs(3)) else { return };
         let Some(relay) = self.relay(id) else { return };
+        if let Some(name) = relay.named.clone().filter(|n| *n != relay.address)
+            && self.moved(&relay, name)
+        {
+            return;
+        }
+        let Ok(found) = discovery::browse(Duration::from_secs(3)) else { return };
         let Some(f) = found.iter().find(|f| f.id == id) else { return };
         // Relays announce every interface address (docker bridges, VPNs); most never answer.
         let answering = f.addresses.iter().filter(|a| std::net::TcpStream::connect_timeout(a, Duration::from_millis(800)).is_ok());
         for addr in answering.map(|a| a.to_string()).filter(|a| *a != relay.address) {
-            let there = PairedRelay { address: addr.clone(), ..relay.clone() };
-            let mut proven = false;
-            let _ = host::watch(&there, |snap| { proven = snap.relay_id == id; false }, |_| {});
-            if proven {
-                let mut cfg = self.cfg.lock().unwrap();
-                if let Some(r) = cfg.relay.iter_mut().find(|r| r.id == id) {
-                    eprintln!("{} moved to {addr}", r.name);
-                    r.address = addr;
-                    let _ = self.save(&cfg);
-                }
+            if self.moved(&relay, addr) {
                 return;
             }
         }
+    }
+
+    /// Keeps `addr` for the relay if the relay there proves itself.
+    fn moved(&self, relay: &PairedRelay, addr: String) -> bool {
+        let there = PairedRelay { address: addr.clone(), ..relay.clone() };
+        let mut proven = false;
+        let _ = host::watch(&there, |snap| { proven = snap.relay_id == relay.id; false }, |_| {});
+        if proven {
+            let mut cfg = self.cfg.lock().unwrap();
+            if let Some(r) = cfg.relay.iter_mut().find(|r| r.id == relay.id) {
+                eprintln!("{} moved to {addr}", r.name);
+                r.address = addr;
+                let _ = self.save(&cfg);
+            }
+        }
+        proven
     }
 }
