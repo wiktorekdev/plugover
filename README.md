@@ -19,8 +19,8 @@ With Sunshine, Apollo or punktfunk, devices connect when a stream starts and ret
 > **[Documentation ↗](https://wiktorekdev.github.io/plugover/)**
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/comparison-dark.webp">
-  <img alt="Plugover, VirtualHere and plain USB/IP compared in that order. Price: free, paid for two or more devices, free. Open source: MIT, proprietary, yes. Encryption: always on, SSL with a licence, none built in. Stream integration: built in, not built in, not built in. Installation: same installer, separate downloads, manual setup." src="docs/img/comparison-light.webp" width="760">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/readme-comparison-dark.webp">
+  <img alt="Plugover, VirtualHere and plain USB/IP compared in that order. Price: free, paid for two or more devices, free. Open source: MIT, proprietary, yes. Encryption: always on, SSL with a licence, none built in. Stream integration: built in, not built in, not built in. Installation: same installer, separate downloads, manual setup." src="docs/img/readme-comparison-light.webp" width="760">
 </picture>
 
 ## Install

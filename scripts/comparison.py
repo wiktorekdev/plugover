@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draws docs/img/comparison-light.webp and comparison-dark.webp, the comparison at the top of the
+"""Draws docs/img/readme-comparison-light.webp and readme-comparison-dark.webp, the comparison at the top of the
 README: one per GitHub theme, on a transparent background at twice the display resolution.
 Icons are based on Lucide (ISC licence). Needs fontTools, rsvg-convert and ImageMagick:
 
@@ -136,4 +136,4 @@ with tempfile.TemporaryDirectory() as tmp:
     for theme in THEMES:
         Path(f"{tmp}/{theme}.svg").write_text(draw(theme))
         subprocess.run(["rsvg-convert", f"{tmp}/{theme}.svg", "-o", f"{tmp}/{theme}.png"], env=env, check=True)
-        subprocess.run(["magick", f"{tmp}/{theme}.png", "-quality", "92", ROOT / f"docs/img/comparison-{theme}.webp"], check=True)
+        subprocess.run(["magick", f"{tmp}/{theme}.png", "-quality", "92", ROOT / f"docs/img/readme-comparison-{theme}.webp"], check=True)
