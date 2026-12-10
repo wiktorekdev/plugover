@@ -18,12 +18,8 @@ Under the hood it is USB/IP, with pairing and encryption added.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/comparison-dark.webp">
-  <img alt="Plugover, VirtualHere and plain USB/IP compared by price, open source, encryption, stream handoff and setup. See the text comparison in the guide." src="docs/img/comparison-light.webp" width="760">
+  <img alt="Plugover, VirtualHere and plain USB/IP compared in that order. Price: free, one-device trial, free. Open source: MIT, proprietary, yes. Encryption: always on, SSL with a licence, none built in. Stream handoff: built in, via client API, via scripts. Setup: guided, graphical client, command line." src="docs/img/comparison-light.webp" width="760">
 </picture>
-
-VirtualHere also shares devices from [Android](https://www.virtualhere.com/android) and
-[macOS](https://www.virtualhere.com/osx_server_software). Plugover supports Linux and Windows.
-[Text comparison](docs/index.md#compared-with).
 
 ## Install
 
