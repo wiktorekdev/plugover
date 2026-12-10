@@ -222,12 +222,17 @@ enum Firewall {
     Nftables,
 }
 
+/// Ubuntu runs ufw's service even while ufw itself is turned off, and then its rules do nothing.
+fn ufw_on() -> bool {
+    Command::new("ufw").arg("status").env("LC_ALL", "C").output().is_ok_and(|o| String::from_utf8_lossy(&o.stdout).starts_with("Status: active"))
+}
+
 impl Firewall {
     fn detect() -> Self {
         let active = |unit: &str| Command::new("systemctl").args(["is-active", "-q", unit]).status().is_ok_and(|s| s.success());
         if active("firewalld") {
             Self::Firewalld
-        } else if active("ufw") {
+        } else if active("ufw") && ufw_on() {
             Self::Ufw
         } else if active("nftables") {
             Self::Nftables
@@ -546,16 +551,13 @@ fn close_firewall() -> Result<()> {
             root("firewall-cmd", &["-q", "--reload"])?;
         }
         Firewall::Ufw => {
-            let status = root("ufw", &["status", "numbered"])?;
-            // Highest first, so deleting one does not renumber the rest.
-            let mut numbers: Vec<u32> = status
-                .lines()
-                .filter(|l| l.trim_end().ends_with("# plugover"))
-                .filter_map(|l| l.trim_start_matches('[').split(']').next()?.trim().parse().ok())
-                .collect();
-            numbers.sort_unstable_by(|a, b| b.cmp(a));
-            for n in numbers {
-                root("ufw", &["--force", "delete", &n.to_string()])?;
+            // By the rule itself rather than its number: `ufw status` lists no numbers while ufw
+            // is turned off, and the rules would stay for when it is turned on. Removing one that
+            // is not there (mDNS for a remote network) only says so.
+            let port = PORT.to_string();
+            for network in words {
+                root("ufw", &["--force", "delete", "allow", "from", network, "to", "any", "port", &port, "proto", "tcp"])?;
+                root("ufw", &["--force", "delete", "allow", "from", network, "to", "any", "port", "5353", "proto", "udp"])?;
             }
         }
         Firewall::Nftables => {
