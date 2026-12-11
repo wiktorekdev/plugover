@@ -1,3 +1,4 @@
+import { hasTwin, missingKey, oneDevice, toggleScope } from "./device-rules";
 import { Badge } from "@unom/ui/badge";
 import { Button } from "@unom/ui/button";
 import Card from "@unom/ui/card";
@@ -489,7 +490,7 @@ function RelayView({
 	const devices = relay.devices.filter((d) => !d.blocked).sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) || a.title.localeCompare(b.title));
 	const excluded = relay.devices.filter((d) => d.blocked);
 	const missing = relay.missing ?? [];
-	const unpaired = relay.error?.includes("pair again") ?? false;
+	const unpaired = relay.pairing_required ?? relay.error?.includes("pair again") ?? false;
 	const mismatch = relay.online && relay.version && hostVersion && relay.version !== hostVersion;
 	const relayOlder = !!relay.version && hostVersion !== undefined && newer(hostVersion, relay.version);
 	const slow = relay.online && relay.latency && !steady(relay.latency);
@@ -497,7 +498,7 @@ function RelayView({
 	const [pairing, setPairing] = useState(false);
 	const [menu, setMenu] = useState(false);
 	// Keep port rules independent even while another device of this model is unplugged.
-	const twins = (d: Device) => devices.some((o) => o.busid !== d.busid && o.id === d.id) || missing.some((m) => m.id === d.id && m.port != null);
+	const twins = (d: Device) => hasTwin(d, devices, missing);
 
 	// Pairing again keeps this relay's auto-connect choices; forgetting it would not.
 	if (repairing) {
@@ -617,7 +618,7 @@ function RelayView({
 						/>
 					))}
 					{missing.map((m) => (
-						<MissingRow key={`${m.id}-${m.port ?? ""}`} relay={relay} device={m} refresh={refresh} />
+						<MissingRow key={missingKey(m)} relay={relay} device={m} refresh={refresh} />
 					))}
 					{devices.length + missing.length === 0 && (
 						<p className="p-5 text-muted-foreground">
@@ -719,7 +720,7 @@ function DeviceRow({
 	const narrowed = d.auto_port || d.auto_serial;
 	const modelRule = d.auto && !narrowed && twins;
 	/** A rule for just this device: by its serial number when it has its own, else by its port. */
-	const justThis = () => (d.auto_port || !serial ? { port: d.busid } : { serial });
+	const justThis = () => oneDevice(d, serial);
 	const owner = d.state === "elsewhere" && !d.reserved && d.lent_to !== "another USB/IP client" ? d.lent_to ?? undefined : undefined;
 	const confirmingTake = owner !== undefined && takeFrom === owner;
 	useEffect(() => setTakeFrom(undefined), [owner]);
@@ -732,7 +733,7 @@ function DeviceRow({
 		? `${d.reserved ? "Reserved for" : "In use by"} ${d.lent_to}`
 		: d.auto && !here && !session && !d.always ? "Connects when a stream starts" : undefined);
 	const toggleAuto = (on: boolean) => {
-		const scope = narrowed || (on && twins) ? justThis() : {};
+		const scope = toggleScope(d, serial, twins, on);
 		return run("auto", { device: d.id, on, ...scope }, undefined, "Saving…");
 	};
 

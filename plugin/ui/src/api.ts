@@ -32,14 +32,29 @@ export class ApiError extends Error {
 
 /** Relative path: the console serves this page under /plugin-ui/plugover/. */
 export async function call<T>(op: string, body?: object): Promise<T> {
-	const res = await fetch(`api/${op}`, {
-		method: body ? "POST" : "GET",
-		headers: body ? { "content-type": "application/json" } : undefined,
-		body: body ? JSON.stringify(body) : undefined,
-	});
-	const data = await res.json().catch(() => ({ ok: false, error: `The page could not reach the plugin (HTTP ${res.status}).` }));
-	if (!data.ok) throw new ApiError(data.error ?? "Something went wrong.", Boolean(data.offline));
-	return data as T;
+	const timeout =
+		op === "status" || op === "inputs"
+			? 8_000
+			: op === "discover" || op === "bt_scan"
+				? 25_000
+				: 80_000;
+	const signal = AbortSignal.timeout(timeout);
+	try {
+		const res = await fetch(`api/${op}`, {
+			method: body ? "POST" : "GET",
+			headers: body ? { "content-type": "application/json" } : undefined,
+			body: body ? JSON.stringify(body) : undefined,
+			signal,
+		});
+		const data = await res.json().catch(() => {
+			throw new ApiError(`The page could not reach Plugover (HTTP ${res.status}).`, false);
+		});
+		if (!data.ok) throw new ApiError(data.error ?? "Something went wrong.", Boolean(data.offline));
+		return data as T;
+	} catch (error) {
+		if (!signal.aborted) throw error;
+		throw new ApiError("Plugover took too long to respond. Check the current status before trying again.", false);
+	}
 }
 
 export const KIND_LABEL: Record<Kind, string> = {

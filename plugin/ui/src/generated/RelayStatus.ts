@@ -19,4 +19,4 @@ latency: Latency | null, devices: Array<DeviceStatus>,
 /**
  * Devices chosen for auto-connect that the relay does not have right now.
  */
-missing: Array<Missing>, };
+missing: Array<Missing>, pairing_required?: boolean, };

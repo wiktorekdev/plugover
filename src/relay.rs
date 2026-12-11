@@ -1017,6 +1017,7 @@ mod tests {
         // So does unpairing: the host is told, not just dropped.
         assert_eq!(unpair(&root.join("relay.toml"), "desktop").unwrap().name, "desktop");
         let err = host::watch(&paired, |_| false, |_| {}).unwrap_err();
+        assert!(err.downcast_ref::<std::io::Error>().and_then(|e| e.get_ref()).is_some_and(|e| e.is::<proto::Unpaired>()));
         assert!(format!("{err:#}").contains("pair again"), "{err:#}");
         assert!(unpair(&root.join("relay.toml"), "desktop").is_err());
         fs::remove_dir_all(root).unwrap();

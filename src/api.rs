@@ -56,6 +56,10 @@ pub struct RelayStatus {
     /// Devices chosen for auto-connect that the relay does not have right now.
     #[serde(default)]
     pub missing: Vec<Missing>,
+    // Older daemons only sent a human-readable error.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub pairing_required: Option<bool>,
 }
 
 /// What one input node of a game device plugged in here reads now, for the page's input test.

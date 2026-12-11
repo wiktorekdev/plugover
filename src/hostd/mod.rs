@@ -187,6 +187,11 @@ fn wanted(rules: &[AutoRule], relay: &str, d: &proto::DeviceInfo, track: Option<
     (session || always).then_some(always)
 }
 
+struct RelayError {
+    message: String,
+    pairing_required: bool,
+}
+
 /// What happened to one device while the daemon runs.
 #[derive(Default)]
 struct Track {
@@ -227,7 +232,7 @@ pub struct Daemon {
     /// Latest snapshot per relay id; present means online.
     live: Mutex<HashMap<String, Snapshot>>,
     /// Why each offline relay is offline.
-    errors: Mutex<HashMap<String, String>>,
+    errors: Mutex<HashMap<String, RelayError>>,
     /// Devices we plugged in, and the vhci port each one landed on.
     attached: Mutex<HashMap<Slot, vhci::Attachment>>,
     /// Detached by hand; not plugged back in until the next stream, or until you plug it in or
@@ -338,8 +343,11 @@ impl Daemon {
         self.serve(socket)
     }
 
-    fn save(&self, cfg: &HostConfig) -> Result<()> {
-        state::save(&self.config_path, cfg)
+    /// The caller holds the config lock from snapshot through commit.
+    fn commit(&self, current: &mut HostConfig, next: HostConfig) -> Result<()> {
+        state::save(&self.config_path, &next)?;
+        *current = next;
+        Ok(())
     }
 
     fn relay(&self, id: &str) -> Option<PairedRelay> {

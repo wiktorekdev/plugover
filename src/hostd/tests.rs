@@ -351,7 +351,7 @@ fn a_restarted_daemon_takes_back_what_it_left_plugged_in() {
     let relay = PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), named: None, host_id: "00".repeat(8), key: "00".repeat(32) };
     let d = Daemon::open(root.join("sys"), root.join("host.toml")).unwrap();
     d.cfg.lock().unwrap().relay.push(relay.clone());
-    d.save(&d.cfg.lock().unwrap()).unwrap();
+    state::save(&d.config_path, &*d.cfg.lock().unwrap()).unwrap();
     let slot = |b: &str| ("r".to_string(), b.to_string());
     d.attached.lock().unwrap().insert(slot("1-1"), vhci::Attachment { port: 1, devid: 0x0001_0005, hid: None });
     // Port 2 had ours, but punktfunk's pad took it after ours dropped out.
@@ -519,5 +519,53 @@ fn devices_that_will_not_unplug_stay_tracked_and_forget_unplugs() {
     d.handle(Request::Forget { relay: "rig".into() }).unwrap();
     assert!(d.attached.lock().unwrap().is_empty(), "forgetting a relay unplugs its devices");
     assert_eq!(fs::read_to_string(vhci.join("detach")).unwrap(), "3");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn failed_config_writes_leave_the_running_settings_intact() {
+    let root = std::env::temp_dir().join(format!("plugover-save-failure-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let path = root.join("host.toml");
+    let d = Daemon::open(root.join("sys"), path.clone()).unwrap();
+    d.cfg.lock().unwrap().relay.push(PairedRelay {
+        id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), named: None, host_id: "00".repeat(8), key: "00".repeat(32),
+    });
+    let config = || serde_json::to_value(&*d.cfg.lock().unwrap()).unwrap();
+    let before = config();
+    fs::create_dir_all(&path).unwrap(); // Cannot replace a directory with a file.
+    for req in [
+        Request::Forget { relay: "r".into() },
+        Request::Label { device: "054c:0ce6".into(), name: Some("Pad".into()), kind: None },
+        #[cfg(target_os = "linux")]
+        Request::Desktop { device: "054c:0ce6".into(), on: true },
+        Request::Session { source: "sunshine".into(), active: true, ttl: None, port: Some(47989) },
+    ] {
+        assert!(d.handle(req).is_err());
+        assert_eq!(config(), before);
+    }
+    assert!(d.sessions().is_empty());
+    fs::remove_dir(&path).unwrap();
+    d.handle(Request::Forget { relay: "r".into() }).unwrap();
+    assert!(d.relay("r").is_none());
+    assert!(state::load::<HostConfig>(&path).unwrap().relay.is_empty());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_new_lease_can_end_after_the_probe_threshold() {
+    let root = std::env::temp_dir().join(format!("plugover-probe-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let d = Daemon::open(root.join("sys"), root.join("host.toml")).unwrap();
+    let mut misses = 0;
+    for _ in 0..PROBE_MISSES {
+        d.missed_probe("sunshine", 47989, &mut misses);
+    }
+    d.handle(Request::Session { source: "sunshine".into(), active: true, ttl: None, port: Some(47989) }).unwrap();
+    d.missed_probe("sunshine", 47990, &mut misses);
+    assert_eq!(d.sessions(), ["sunshine"]);
+    d.missed_probe("sunshine", 47989, &mut misses);
+    assert!(d.sessions().is_empty());
+    assert!(!d.session.load(Ordering::SeqCst));
     fs::remove_dir_all(root).unwrap();
 }

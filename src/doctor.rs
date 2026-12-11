@@ -255,7 +255,7 @@ fn check_paired(r: &RelayStatus, ours: Option<&str>) -> bool {
     let name = format!("Relay {}", r.name);
     if !r.online {
         let why = r.error.as_deref().unwrap_or("no answer yet");
-        let hint = if why.contains("pair again") {
+        let hint = if r.pairing_required.unwrap_or_else(|| why.contains("pair again")) {
             format!("{} on the relay, then {} here", cmd(&sudo("plugover code")), cmd("plugover pair"))
         } else {
             let port = crate::host::split(&r.address).1;

@@ -30,22 +30,24 @@ impl Daemon {
             }
             Request::Pair { address, code } => {
                 let relay = host::pair(&address, &self.name, &code)?;
-                let mut cfg = self.cfg.lock().unwrap();
+                let mut current = self.cfg.lock().unwrap();
+                let mut cfg = current.clone();
                 cfg.relay.retain(|r| r.id != relay.id);
                 cfg.relay.push(relay.clone());
-                self.save(&cfg)?;
-                drop(cfg);
+                self.commit(&mut current, cfg)?;
+                drop(current);
                 self.watch(relay.id.clone());
                 json!({ "ok": true, "relay": { "id": relay.id, "name": relay.name } })
             }
             Request::Forget { relay } => {
                 let id = self.pick(Some(&relay))?.id;
-                let mut cfg = self.cfg.lock().unwrap();
+                let mut current = self.cfg.lock().unwrap();
+                let mut cfg = current.clone();
                 cfg.relay.retain(|r| r.id != id);
                 cfg.auto.retain(|a| a.relay != id);
                 cfg.device_name.retain(|n| n.relay != id);
-                self.save(&cfg)?;
-                drop(cfg);
+                self.commit(&mut current, cfg)?;
+                drop(current);
                 // Its devices go back too, even mid-stream.
                 let _pass = self.reconciling.lock().unwrap();
                 self.unplug(|(r, _)| *r == id);
@@ -61,7 +63,8 @@ impl Daemon {
                 let serial = serial.map(|s| crate::sysfs::real_serial(&s).context("that is not a serial number")).transpose()?;
                 anyhow::ensure!(port.is_none() || serial.is_none(), "a rule is for one port or one serial number, not both");
                 let pass = self.reconciling.lock().unwrap();
-                let mut cfg = self.cfg.lock().unwrap();
+                let mut current = self.cfg.lock().unwrap();
+                let mut cfg = current.clone();
                 anyhow::ensure!(cfg.relay.iter().any(|r| r.id == relay), "relay is no longer paired");
                 let live = self.live.lock().unwrap();
                 let devices = live.get(&relay).map_or(&[][..], |s| &s.devices[..]);
@@ -81,7 +84,6 @@ impl Daemon {
                             .map(|a| a.mode)
                     })
                     .unwrap_or_default();
-                let previous = cfg.auto.clone();
                 state::set_auto(&mut cfg.auto, AutoRule { title, mode, ..one }, on);
                 let released: Vec<Slot> = {
                     let (attached, tracks) = (self.attached.lock().unwrap(), self.tracks.lock().unwrap());
@@ -96,16 +98,13 @@ impl Daemon {
                         let id = track.map(|t| t.id.as_str()).or_else(|| live.map(|d| d.id.as_str()));
                         let sn = track.and_then(|t| t.serial.as_deref()).or_else(|| live.and_then(|d| d.serial.as_deref()));
                         id == Some(device.as_str())
-                            && previous.iter().any(|a| a.matches_one(r, &device, busid, sn))
+                            && current.auto.iter().any(|a| a.matches_one(r, &device, busid, sn))
                             && !cfg.auto.iter().any(|a| a.matches_one(r, &device, busid, sn))
                     }).cloned().collect()
                 };
                 drop(live);
-                if let Err(error) = self.save(&cfg) {
-                    cfg.auto = previous;
-                    return Err(error);
-                }
-                drop(cfg);
+                self.commit(&mut current, cfg)?;
+                drop(current);
                 if on {
                     // Turning it on again undoes unplugging it by hand.
                     self.held.lock().unwrap().retain(|(r, b)| !(*r == relay && busids.contains(b)));
@@ -120,15 +119,17 @@ impl Daemon {
                 json!({ "ok": true })
             }
             Request::Label { device, name, kind } => {
-                let mut cfg = self.cfg.lock().unwrap();
+                let mut current = self.cfg.lock().unwrap();
+                let mut cfg = current.clone();
                 state::set_label(&mut cfg.label, state::device_id(&device)?, name, kind)?;
-                self.save(&cfg)?;
+                self.commit(&mut current, cfg)?;
                 json!({ "ok": true })
             }
             Request::DeviceName { relay, device, busid, serial, name } => {
                 let device = state::device_id(&device)?;
                 let name = state::checked_name(name)?;
-                let mut cfg = self.cfg.lock().unwrap();
+                let mut current = self.cfg.lock().unwrap();
+                let mut cfg = current.clone();
                 anyhow::ensure!(cfg.relay.iter().any(|r| r.id == relay), "no such relay");
                 if name.is_some() {
                     let live = self.live.lock().unwrap();
@@ -145,11 +146,8 @@ impl Daemon {
                     names.push(state::DeviceName { relay, device, port: busid, serial, name });
                 }
                 if names != cfg.device_name {
-                    let previous = std::mem::replace(&mut cfg.device_name, names);
-                    if let Err(error) = self.save(&cfg) {
-                        cfg.device_name = previous;
-                        return Err(error);
-                    }
+                    cfg.device_name = names;
+                    self.commit(&mut current, cfg)?;
                 }
                 json!({ "ok": true })
             }
@@ -159,13 +157,14 @@ impl Daemon {
                     "only Linux hosts pass keyboards and mice into a stream's own screen; here they always reach the game"
                 );
                 let device = state::device_id(&device)?;
-                let mut cfg = self.cfg.lock().unwrap();
+                let mut current = self.cfg.lock().unwrap();
+                let mut cfg = current.clone();
                 cfg.desktop.retain(|d| *d != device);
                 if on {
                     cfg.desktop.push(device);
                 }
-                self.save(&cfg)?;
-                drop(cfg);
+                self.commit(&mut current, cfg)?;
+                drop(current);
                 self.reconcile();
                 json!({ "ok": true })
             }
@@ -223,9 +222,11 @@ impl Daemon {
                 anyhow::ensure!(!source.is_empty() && source.len() <= 64, "a session source needs a short name");
                 anyhow::ensure!(ttl.is_none_or(|t| (1..=86_400).contains(&t)), "a session lease lasts 1 second to 1 day");
                 if let Some(port) = port {
-                    let mut cfg = self.cfg.lock().unwrap();
-                    if cfg.watch.insert(source.clone(), port) != Some(port) {
-                        self.save(&cfg)?;
+                    let mut current = self.cfg.lock().unwrap();
+                    if current.watch.get(&source) != Some(&port) {
+                        let mut cfg = current.clone();
+                        cfg.watch.insert(source.clone(), port);
+                        self.commit(&mut current, cfg)?;
                     }
                 }
                 self.set_session(&source, active, ttl.map(Duration::from_secs));

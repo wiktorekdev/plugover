@@ -37,6 +37,17 @@ pub fn bound(relay: &[u8; 32], host: &[u8; 32], magic: &[u8; 4]) -> Vec<u8> {
     [&relay[..], host, magic].concat()
 }
 
+#[derive(Debug)]
+pub struct Unpaired;
+
+impl std::fmt::Display for Unpaired {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the relay does not know this host anymore; pair again")
+    }
+}
+
+impl std::error::Error for Unpaired {}
+
 /// Host side of the challenge: announce who we are, get the relay's nonce. Returns what keys and
 /// tags derive from: both nonces and the magic.
 pub fn challenge(s: &mut (impl Read + Write), magic: &[u8; 4], host: &auth::HostId) -> io::Result<Vec<u8>> {
@@ -45,7 +56,7 @@ pub fn challenge(s: &mut (impl Read + Write), magic: &[u8; 4], host: &auth::Host
     let mut nonce = [0u8; 32];
     s.read_exact(&mut nonce)?;
     if &nonce == UNPAIRED {
-        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "the relay does not know this host anymore; pair again"));
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, Unpaired));
     }
     Ok(bound(&nonce, &ours, magic))
 }

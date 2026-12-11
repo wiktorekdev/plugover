@@ -18,8 +18,9 @@ impl Daemon {
         {
             let mut cfg = self.cfg.lock().unwrap();
             if !cfg.remembered_sources().iter().any(|s| s == source) {
-                cfg.remembered_sources().push(source.to_string());
-                if let Err(e) = self.save(&cfg) {
+                let mut next = cfg.clone();
+                next.remembered_sources().push(source.to_string());
+                if let Err(e) = self.commit(&mut cfg, next) {
                     eprintln!("could not note {source} as a stream source: {e:#}");
                 }
             }
@@ -39,7 +40,7 @@ impl Daemon {
     /// follows the apps Plugover watches without a hook (Parsec, Steam Remote Play), and the clients
     /// of Sunshine and its forks, whose hook says nothing when the client goes away mid-game.
     pub(super) fn probe_hosts(&self) {
-        let mut misses: HashMap<String, u32> = HashMap::new();
+        let mut misses: HashMap<(String, u16), u32> = HashMap::new();
         let mut apps = crate::follow::find();
         loop {
             for app in &mut apps {
@@ -73,19 +74,28 @@ impl Daemon {
                 let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
                 if std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(500)).is_ok() {
                     self.heard.lock().unwrap().insert(source.clone(), Instant::now());
-                    misses.remove(&source);
+                    misses.remove(&(source, port));
                     continue;
                 }
-                let n = misses.entry(source.clone()).or_default();
-                *n += 1;
-                if *n == PROBE_MISSES && self.leases.lock().unwrap().contains_key(&source) {
-                    eprintln!("{source} stopped answering on port {port}; its stream is over");
-                    let _pass = self.reconciling.lock().unwrap();
-                    self.leases.lock().unwrap().remove(&source);
-                    self.apply_session();
-                }
+                self.missed_probe(&source, port, misses.entry((source.clone(), port)).or_default());
             }
             thread::sleep(PROBE);
+        }
+    }
+
+    pub(super) fn missed_probe(&self, source: &str, port: u16, misses: &mut u32) {
+        *misses = misses.saturating_add(1);
+        // The source can acquire a lease after we crossed the threshold.
+        if *misses < PROBE_MISSES || !self.leases.lock().unwrap().contains_key(source) {
+            return;
+        }
+        let _pass = self.reconciling.lock().unwrap();
+        if self.cfg.lock().unwrap().watch.get(source) != Some(&port) {
+            return;
+        }
+        if self.leases.lock().unwrap().remove(source).is_some() {
+            eprintln!("{source} stopped answering on port {port}; its stream is over");
+            self.apply_session();
         }
     }
 
