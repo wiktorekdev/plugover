@@ -8,6 +8,7 @@ license = "MIT"
 [dependencies]
 # Both already come with clap; listed to color our own output the same way.
 anstream = "1.0.0"
+trayicon = "0.4.1"
 anstyle = "1.0.14"
 anyhow = "1.0.104"
 clap = { version = "4.6.7", features = ["derive"] }
@@ -41,4 +42,4 @@ reis = { version = "0.7.1", default-features = false }
 [target.'cfg(windows)'.dependencies]
 # The punktfunk plugin's named pipe: its AppContainer may not reach loopback TCP. USB classes and
 # plug notifications on a Windows relay.
-windows-sys = { version = "0.61.2", features = ["Win32_Devices_DeviceAndDriverInstallation", "Win32_Devices_Usb", "Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Pipes"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Devices_DeviceAndDriverInstallation", "Win32_Devices_Usb", "Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_UI_WindowsAndMessaging"] }

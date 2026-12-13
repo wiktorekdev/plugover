@@ -1,5 +1,5 @@
 //! What the host daemon reports, shared by the CLI, `doctor` and the console page. `cargo test`
-//! writes the console's TypeScript types from these into plugin/ui/src/generated/.
+//! writes the console's TypeScript types from these into ui/src/generated/.
 
 use crate::{proto::DeviceInfo, state::Mode};
 use serde::{Deserialize, Serialize};

@@ -48,4 +48,5 @@ go to the journal; `plugover logs` shows them.
 | TCP 7275 | The relay, over IPv4 and IPv6. Setup opens it for the networks you name. |
 | UDP 5353 | mDNS, so hosts find relays by themselves. Only for the local network. |
 | TCP 7277 | The Plugover page, on the host, only from the host itself. |
+| Temporary loopback port | The local relay panel while `plugover ui --relay` runs. |
 | TCP 3240 | usbipd-win on a Windows relay. Setup blocks it, because it has no authentication. |

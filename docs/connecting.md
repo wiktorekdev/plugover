@@ -1,8 +1,8 @@
 # Connecting devices
 
-The quickest way is the Plugover page, in the punktfunk console or opened with `plugover ui`: every
-paired relay is listed with its devices. Turn a device on to connect it now, or set it to connect
-by itself (see [Auto-connect](auto-connect.md)).
+Open the [Plugover panel](panel.md) with `plugover ui` or from the punktfunk console.
+In **Overview**, choose **Connect** beside a device to use it now, or **Return** to give
+it back to the relay. In **Devices**, choose which devices [connect automatically](auto-connect.md).
 
 From a terminal:
 

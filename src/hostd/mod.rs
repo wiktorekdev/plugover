@@ -64,6 +64,7 @@ const AWAY: Duration = Duration::from_secs(60);
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Request {
     Status,
+    Activity,
     Discover,
     /// `code` is what `plugover code` printed on the relay.
     Pair { address: String, code: String },
@@ -251,6 +252,8 @@ pub struct Daemon {
     /// When each source last said anything about streams.
     heard: Mutex<HashMap<String, Instant>>,
     started: Instant,
+    refresh_apps: AtomicBool,
+    activity: Mutex<VecDeque<Value>>,
     /// A newer release, from the daily look at GitHub.
     update: Mutex<Option<String>>,
     /// Who may use the page `plugover ui` opens.
@@ -295,6 +298,8 @@ impl Daemon {
             leases: Mutex::default(),
             heard: Mutex::default(),
             started: Instant::now(),
+            refresh_apps: AtomicBool::new(false),
+            activity: Mutex::default(),
             update: Mutex::default(),
             ui: crate::ui::Gate::new(),
             session: AtomicBool::new(false),
@@ -348,6 +353,12 @@ impl Daemon {
         state::save(&self.config_path, &next)?;
         *current = next;
         Ok(())
+    }
+
+    fn record(&self, kind: &str, message: impl AsRef<str>, slot: Option<&Slot>) {
+        let mut events = self.activity.lock().unwrap();
+        events.push_front(json!({"at":state::now(),"kind":kind,"message":message.as_ref().chars().take(500).collect::<String>(),"slot":slot}));
+        events.truncate(200);
     }
 
     fn relay(&self, id: &str) -> Option<PairedRelay> {

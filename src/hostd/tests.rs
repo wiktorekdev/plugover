@@ -569,3 +569,44 @@ fn a_new_lease_can_end_after_the_probe_threshold() {
     assert!(!d.session.load(Ordering::SeqCst));
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn activity_is_bounded_and_newest_first() {
+    let dir = std::env::temp_dir().join(format!("plugover-events-{}",std::process::id()));
+    let d = Daemon::open(dir.join("sys"),dir.join("host.toml")).unwrap();
+    for i in 0..205 {
+        d.record("device",i.to_string(),None);
+    }
+    let log = d.handle_request(Request::Activity).unwrap();
+    let events = log["events"].as_array().unwrap();
+    assert_eq!(events.len(),200);
+    assert_eq!(events[0]["message"],"204");
+    assert_eq!(events[199]["message"],"5");
+}
+
+#[test]
+fn editing_a_hook_updates_stream_detection_and_rolls_back_on_failure() {
+    let dir = std::env::temp_dir().join(format!("plugover-edit-hook-{}",std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("host.toml");
+    let d = Daemon::open(dir.join("sys"),path.clone()).unwrap();
+    let host = crate::sunshine::Host { name:"sunshine".into(), config:dir.join("sunshine.conf"),flatpak:false };
+    let exe = dir.join("plugover");
+    fs::write(&host.config,"port = 47990\n").unwrap();
+    fs::create_dir(&path).unwrap();
+    assert!(d.configure_hook(&host,&exe,true).is_err());
+    assert_eq!(fs::read_to_string(&host.config).unwrap(),"port = 47990\n");
+    fs::remove_dir(&path).unwrap();
+    d.configure_hook(&host,&exe,true).unwrap();
+    assert!(d.watching());
+    assert_eq!(d.cfg.lock().unwrap().watch["sunshine"],47990);
+    d.set_session("sunshine",true,None);
+    assert!(d.configure_hook(&host,&exe,false).is_err());
+    d.set_session("sunshine",false,None);
+    d.configure_hook(&host,&exe,false).unwrap();
+    assert!(!d.watching());
+    assert!(d.cfg.lock().unwrap().watch.is_empty());
+    assert!(!crate::sunshine::hooked(&fs::read_to_string(&host.config).unwrap()));
+    fs::remove_dir_all(dir).unwrap();
+}

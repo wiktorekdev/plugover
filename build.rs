@@ -1,6 +1,6 @@
 //! Puts the punktfunk plugin package inside the binary when PLUGOVER_PLUGIN points at it (as
 //! scripts/build.sh does), so `plugover setup` installs everything from one file. PLUGOVER_UI
-//! points at the built console page (plugin/dist/ui), which the host daemon also serves itself
+//! points at the built console page (ui/dist), which the host daemon also serves itself
 //! for `plugover ui`.
 //!
 //! Also sets PLUGOVER_VERSION: the crate's version, with `+<commit>` added for a build that is not

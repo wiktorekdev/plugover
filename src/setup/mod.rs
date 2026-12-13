@@ -293,6 +293,8 @@ pub fn newer(a: &str, b: &str) -> bool {
     parse(a) > parse(b)
 }
 
+pub fn packaged_install() -> bool { os::is_packaged() }
+
 fn curl() -> &'static str {
     if cfg!(windows) { "curl.exe" } else { "curl" }
 }

@@ -19,6 +19,8 @@ test("both desktop and Bluetooth controls reach the daemon", async () => {
 });
 
 test("only console operations go through the plugin", async () => {
-	expect((await handle(new Request("http://localhost/api/session")))?.status).toBe(404);
+	for (const op of ["session", "local_relay", "sharing", "unpair_host", "code", "diagnose", "install", "integration"]) {
+		expect((await handle(new Request("http://localhost/api/" + op, { method: "POST" })))?.status).toBe(404);
+	}
 	expect(await handle(new Request("http://localhost/index.html"))).toBeUndefined();
 });

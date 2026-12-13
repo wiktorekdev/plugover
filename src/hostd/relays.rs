@@ -29,6 +29,7 @@ impl Daemon {
                     |snap| {
                         if !was_online {
                             eprintln!("{} is online at {}", relay.name, relay.address);
+                            me.record("relay",format!("{} online",relay.name),None);
                             was_online = true;
                         }
                         fails = 0;
@@ -58,6 +59,7 @@ impl Daemon {
                 let why = result.err().map_or("the relay stopped answering".to_string(), |e| format!("{e:#}"));
                 if was_online {
                     eprintln!("{} went offline: {why}", relay.name);
+                    me.record("error",format!("{} offline · {why}",relay.name),None);
                     was_online = false;
                 }
                 me.errors.lock().unwrap().insert(id.clone(), RelayError { message: why, pairing_required });

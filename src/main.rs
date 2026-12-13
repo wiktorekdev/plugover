@@ -7,6 +7,8 @@ mod bluetooth;
 mod catalog;
 mod cli;
 mod discovery;
+mod desktop;
+mod tray;
 mod doctor;
 mod follow;
 mod hid;
@@ -169,7 +171,13 @@ enum Cmd {
         state: String,
     },
     /// Open the Plugover page in a browser.
-    Ui,
+    Ui {
+        /// Manage USB sharing on this relay until this command exits.
+        #[arg(long)]
+        relay: bool,
+    },
+    /// Keep a Plugover menu in the desktop notification area.
+    Tray,
     /// Print tab completion for a shell. Setup installs it for bash, zsh and fish on Linux.
     ///
     /// For PowerShell: plugover completions powershell >> $PROFILE
@@ -358,6 +366,16 @@ fn endpoint() -> PathBuf {
     env::var_os("XDG_STATE_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".local/state")).join("plugover/host.sock")
 }
 
+fn open_page(url: &str) {
+    #[cfg(windows)]
+    let opened = std::process::Command::new("cmd").args(["/C", "start", "", url]).status();
+    #[cfg(not(windows))]
+    let opened = std::process::Command::new("xdg-open").arg(url).status();
+    if !opened.is_ok_and(|s| s.success()) {
+        println!("Open this address in a browser on this computer within a minute: {url}");
+    }
+}
+
 fn run(cli: Cli) -> Result<()> {
     let call = |req: Request| hostd::call(&cli.socket, &req);
     let status = || hostd::ask::<api::Status>(&cli.socket, &Request::Status);
@@ -474,17 +492,13 @@ fn run(cli: Cli) -> Result<()> {
             done(format!("Auto-connect is {setting} for {what}."));
         }
         Cmd::Completions { shell } => std::io::Write::write_all(&mut std::io::stdout(), &completion(shell))?,
-        Cmd::Ui => {
+        Cmd::Tray => tray::run()?,
+        Cmd::Ui { relay } => {
             anyhow::ensure!(!ui::UI.is_empty(), "this build of Plugover has no page inside; release builds from scripts/build.sh do");
+            if relay { return ui::relay_page(); }
             let code = call(Request::UiCode)?;
             let url = format!("http://127.0.0.1:{}/login?code={}", ui::PORT, code["code"].as_str().unwrap_or_default());
-            #[cfg(windows)]
-            let opened = std::process::Command::new("cmd").args(["/C", "start", "", &url]).status();
-            #[cfg(not(windows))]
-            let opened = std::process::Command::new("xdg-open").arg(&url).status();
-            if !opened.is_ok_and(|s| s.success()) {
-                println!("Open this address in a browser on this computer within a minute: {url}");
-            }
+            open_page(&url);
         }
         #[cfg(target_os = "linux")]
         Cmd::Bluetooth(b) => match b {
@@ -578,9 +592,9 @@ fn welcome() {
 }
 
 /// Commands by where they are used, in the order `plugover --help` lists them.
-const HOST_COMMANDS: [&str; 11] = ["status", "pair", "discover", "unpair", "attach", "detach", "auto", "label", "desktop", "session", "ui"];
+const HOST_COMMANDS: [&str; 11] = ["status", "pair", "discover", "unpair", "attach", "detach", "auto", "label", "desktop", "session", "tray"];
 const RELAY_COMMANDS: [&str; 6] = ["status", "code", "unpair", "share", "devices", "bluetooth"];
-const SHARED_COMMANDS: [&str; 4] = ["setup", "update", "doctor", "logs"];
+const SHARED_COMMANDS: [&str; 5] = ["ui", "setup", "update", "doctor", "logs"];
 
 /// The command line. Its help lists commands by role, and only for the roles set up here (all of
 /// them when none is); the others still work.

@@ -15,7 +15,7 @@ use std::{
 };
 
 #[derive(Serialize)]
-struct DeviceView {
+pub(crate) struct DeviceView {
     busid: String,
     id: String,
     driver: Option<String>,
@@ -31,7 +31,7 @@ fn local_devices() -> Result<Vec<sysfs::UsbDevice>> {
     Ok(sysfs::list(crate::SYS.as_ref())?)
 }
 
-fn local_views(labels: &[state::Label]) -> Result<Vec<DeviceView>> {
+pub(crate) fn local_views(labels: &[state::Label]) -> Result<Vec<DeviceView>> {
     let ids = catalog::UsbIds::load();
     Ok(local_devices()?
         .iter()

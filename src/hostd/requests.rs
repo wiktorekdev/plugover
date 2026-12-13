@@ -12,6 +12,7 @@ impl Daemon {
 
     pub(super) fn handle_request(self: &Arc<Self>, req: Request) -> Result<Value> {
         Ok(match req {
+            Request::Activity => json!({"ok":true,"events":&*self.activity.lock().unwrap()}),
             Request::Status => reply(self.status())?,
             Request::Discover => {
                 let paired: HashSet<String> = self.cfg.lock().unwrap().relay.iter().map(|r| r.id.clone()).collect();
@@ -36,11 +37,13 @@ impl Daemon {
                 cfg.relay.push(relay.clone());
                 self.commit(&mut current, cfg)?;
                 drop(current);
+                self.record("relay",format!("Paired {}",relay.name),None);
                 self.watch(relay.id.clone());
                 json!({ "ok": true, "relay": { "id": relay.id, "name": relay.name } })
             }
             Request::Forget { relay } => {
-                let id = self.pick(Some(&relay))?.id;
+                let forgotten = self.pick(Some(&relay))?;
+                let id = forgotten.id;
                 let mut current = self.cfg.lock().unwrap();
                 let mut cfg = current.clone();
                 cfg.relay.retain(|r| r.id != id);
@@ -48,6 +51,7 @@ impl Daemon {
                 cfg.device_name.retain(|n| n.relay != id);
                 self.commit(&mut current, cfg)?;
                 drop(current);
+                self.record("relay", format!("Removed {}", forgotten.name), None);
                 // Its devices go back too, even mid-stream.
                 let _pass = self.reconciling.lock().unwrap();
                 self.unplug(|(r, _)| *r == id);
@@ -181,7 +185,8 @@ impl Daemon {
                     anyhow::bail!("{owner} has {}; take it over with plugover attach --take {}, or from the Plugover page", slot.1, slot.1);
                 }
                 let (id, serial, kind) = dev.map(|d| (d.id, d.serial, Some(d.identity.kind))).unwrap_or_default();
-                let a = vhci::attach(&self.sys, &relay, &slot.1, vhci::vendor(&id))?;
+                let a = vhci::attach(&self.sys, &relay, &slot.1, vhci::vendor(&id))
+                    .inspect_err(|e| self.record("error", format!("Could not connect device: {e:#}"), Some(&slot)))?;
                 let port = a.port;
                 self.plugged(&slot, &id, serial, kind, false);
                 self.held.lock().unwrap().remove(&slot);
@@ -194,7 +199,8 @@ impl Daemon {
                 let _pass = self.reconciling.lock().unwrap();
                 let mut attached = self.attached.lock().unwrap();
                 let a = attached.get(&slot).context("that device is not plugged in here")?;
-                vhci::detach(&self.sys, a)?;
+                vhci::detach(&self.sys, a).inspect_err(|e| self.record("error", format!("Could not return device: {e:#}"), Some(&slot)))?;
+                self.record("device","Returned device",Some(&slot));
                 attached.remove(&slot);
                 drop(attached);
                 self.manual.lock().unwrap().remove(&slot);

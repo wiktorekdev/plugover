@@ -12,3 +12,4 @@ bt_scan
 bt_pair
 bt_forget
 inputs
+activity
