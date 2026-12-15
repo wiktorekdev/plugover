@@ -238,7 +238,7 @@ export function RelayView({
 					</details>
 				)}
 			</div>
-			{graphs && (relay.latency || samples.some((s) => s.latency)) && <Network samples={samples} />}
+			{graphs && (relay.online || samples.some((s) => s.latency)) && <Network samples={samples} />}
 		</section>
 	);
 }

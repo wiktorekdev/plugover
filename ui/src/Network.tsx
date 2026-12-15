@@ -35,6 +35,8 @@ function Plot({
 		end = samples.at(-1)!.time;
 	const id = useId();
 	const points = samples.flatMap((s) => (s.latency ? [s.latency[metric]] : []));
+	// Shown before the first reading too, so the page below does not move when it comes.
+	const stat = (of: (values: number[]) => number) => (points.length ? of(points).toFixed(1) : "-");
 	const peak = Math.max(1, ...points) * 1.15;
 	const x = (t: number) => (500 * (t - start)) / Math.max(1, end - start);
 	const y = (value: number) => 94 - (88 * value) / peak;
@@ -60,12 +62,10 @@ function Plot({
 				) : (
 					<small>{selected.offline ? "Offline" : "Measuring…"}</small>
 				)}
-				{points.length > 1 && (
-					<small>
-						P50 {percentile(points, 0.5).toFixed(1)} · P95 {percentile(points, 0.95).toFixed(1)} · Max{" "}
-						{Math.max(...points).toFixed(1)} ms
-					</small>
-				)}
+				<small>
+					P50 {stat((p) => percentile(p, 0.5))} · P95 {stat((p) => percentile(p, 0.95))} · Max{" "}
+					{stat((p) => Math.max(...p))} ms
+				</small>
 			</div>
 			<div className="plot-area">
 				<svg
@@ -154,7 +154,7 @@ function Plot({
 							transform: x(selected.time) > 250 ? "translateX(-100%)" : "none",
 						}}
 					>
-						{clock(selected.time)} · {current?.toFixed(2) ?? "—"} ms
+						{clock(selected.time)} · {current?.toFixed(2) ?? "-"} ms
 						{selected.lost.length > 0 && <small>{selected.lost.join(", ")}</small>}
 					</output>
 				)}
@@ -198,7 +198,7 @@ export function Network({ samples }: { samples: Sample[] }) {
 					))}
 				</div>
 			</div>
-			{view.length > 1 ? (
+			{view.length ? (
 				<div className="plots">
 					<Plot label="Round trip" metric="average" samples={view} focus={focus} hover={hover} />
 					<Plot label="Jitter" metric="jitter" samples={view} focus={focus} hover={hover} />
