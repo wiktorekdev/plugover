@@ -255,7 +255,7 @@ mod tests {
         assert!(String::from_utf8(status.body).unwrap().contains(r#""ok":true"#));
         assert_eq!(with(("origin", "https://evil.example")).status, "403 Forbidden", "another site's page");
         assert_eq!(with(("sec-fetch-site", "cross-site")).status, "403 Forbidden");
-        for op in ["desktop", "set_sharing", "bt_disconnect", "bt_scan", "bt_pair", "bt_forget", "device_name"] {
+        for op in ["desktop", "bt_disconnect", "bt_scan", "bt_pair", "bt_forget", "device_name"] {
             let mut request = req(&format!("/api/{op}"), &[host, ("cookie", cookie.as_str())]);
             request.method = "POST".into();
             request.body = b"[]".to_vec();

@@ -18,8 +18,8 @@ Only the latest release gets fixes.
   no device list and cannot connect devices. An internet address whose connections fail ten times
   is turned away for ten minutes, so it cannot keep the relay busy; local networks never are.
 - **Pair only hosts you trust.** Every paired host, including one paired before an
-  upgrade, can change the relay's sharing list for all hosts over the encrypted
-  connection. It can also manage Bluetooth input devices on Linux, including
+  upgrade, can use any device the relay shares. Only the relay itself can change that
+  list. Over the encrypted connection a host can manage Bluetooth input devices on Linux, including
   disconnecting, forgetting or enabling automatic reconnection. It can read service
   details, request the latest signed Plugover release or restore the previously
   installed signed release. No further approval on the relay is required.

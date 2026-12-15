@@ -1,4 +1,3 @@
-import { changeModel, WITHHELD } from "../src/sharing";
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Relay, Status } from "../src/api";
@@ -40,35 +39,15 @@ function renderRelay(options: Partial<Relay>, bluetooth = true) {
 	);
 }
 
-test("only eligible models on online, supporting relays have a Share button", () => {
-	const devices = [
-		{ id: "054c:0ce6", kind: "gamepad", title: "Pad", busid: "1-3", blocked: WITHHELD },
-		{ id: "2109:2817", title: "Hub", kind: "other", busid: "1-4", blocked: "USB hub" },
-	] as Relay["devices"];
-	const sharing = { only: [] };
-	const html = renderRelay({ devices, sharing });
-	expect(html).toContain('aria-label="Share Pad"');
-	expect(html).not.toContain('aria-label="Share Hub"');
-	expect(html).not.toContain(">Sharing<");
-	expect(renderRelay({ devices })).not.toContain("Share Pad");
-	expect(renderRelay({ devices, sharing, online: false })).not.toContain("Share Pad");
-});
-
-test("sharing a model keeps unplugged choices and unsharing never adds hubs or duplicate models", () => {
-	const devices = [
-		{ id: "054c:0ce6", blocked: WITHHELD },
-		{ id: "046d:c24f", blocked: null },
-		{ id: "046d:c24f", blocked: null },
-		{ id: "2109:2817", blocked: "USB hub" },
-	];
-	expect(changeModel("all", devices, "054c:0ce6", false)).toEqual({ only: ["046d:c24f"] });
-	expect(changeModel({ only: ["1111:2222"] }, devices, "054c:0ce6", true)).toEqual({
-		only: ["1111:2222", "054c:0ce6"],
-	});
-	expect(changeModel({ only: ["1111:2222", "046d:c24f"] }, devices, "046d:c24f", false)).toEqual({
-		only: ["1111:2222"],
-	});
-	expect(() => changeModel({ only: [] }, devices, "2109:2817", true)).toThrow();
+test("devices the relay keeps are listed with the reason, and one in use here can still be returned", () => {
+	const pad = { id: "054c:0ce6", kind: "gamepad", title: "Pad", busid: "1-3", blocked: "not shared by the relay" };
+	const kept = renderRelay({ devices: [{ ...pad, state: "free" }] as Relay["devices"] });
+	expect(kept).toContain("On relay only");
+	expect(kept).toContain("not shared by the relay");
+	expect(kept).not.toContain('aria-label="Connect Pad"');
+	const here = renderRelay({ devices: [{ ...pad, state: "here" }] as Relay["devices"] });
+	expect(here).toContain('aria-label="Return Pad"');
+	expect(here).not.toContain("On relay only");
 });
 
 test("older Linux relays keep Bluetooth controls and unsupported systems omit them", () => {

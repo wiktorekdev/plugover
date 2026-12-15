@@ -578,12 +578,6 @@ impl Relay {
                 })
             }
             proto::RelayRequest::Take { busid, expected_owner } => self.take(&busid, &host, expected_owner.as_deref()).map(|()| None),
-            proto::RelayRequest::SetSharing { previous, share } => {
-                set_sharing(&self.state_path, &host, previous, share).map(|()| {
-                    self.bump();
-                    None
-                })
-            }
             other => bluetooth(other, &host.name, &self.state_path),
         };
         let reply = match &result {
@@ -724,7 +718,7 @@ impl Relay {
         Ok(Snapshot {
             management: Some(true),
             relay_id: self.id.clone(), relay: self.name.clone(), devices, version: proto::VERSION.into(),
-            sharing: Some(st.share.clone().into()), bluetooth: Some(cfg!(target_os = "linux")),
+            bluetooth: Some(cfg!(target_os = "linux")),
         })
     }
 
@@ -908,22 +902,6 @@ pub fn unpair(state_path: &Path, who: &str) -> Result<PairedHost> {
     })
 }
 
-/// Hosts and `plugover share` change the same list. Recheck the pairing and the reviewed list under the file lock.
-pub fn set_sharing(path: &Path, host: &PairedHost, previous: proto::Sharing, share: proto::Sharing) -> Result<()> {
-    let next = match share {
-        proto::Sharing::All => None,
-        proto::Sharing::Only(ids) => {
-            Some(ids.iter().map(|id| state::device_id(id)).collect::<Result<Vec<_>>>()?)
-        }
-    };
-    state::update(path, |st: &mut RelayState| {
-        ensure!(st.hosts.iter().any(|entry| entry.id == host.id && entry.key == host.key), "Host no longer paired");
-        ensure!(proto::Sharing::from(st.share.clone()) == previous, "Sharing changed. Refresh the list and try again.");
-        st.share = next;
-        Ok(())
-    })
-}
-
 /// Adds or removes a device on the share list; `None` shares everything again.
 pub fn share(state_path: &Path, change: Option<(&str, bool)>) -> Result<RelayState> {
     state::update(state_path, |st: &mut RelayState| {
@@ -992,7 +970,7 @@ fn bluetooth(req: proto::RelayRequest, host: &str, path: &Path) -> Result<Option
                 bt::disconnect(&addr)?;
             }
             proto::RelayRequest::Manage { .. } |
-            proto::RelayRequest::Take { .. } | proto::RelayRequest::SetSharing { .. } => unreachable!(),
+            proto::RelayRequest::Take { .. } => unreachable!(),
         }
         // The operation succeeded even if BlueZ goes away before the follow-up read.
         bt::known().ok().map_or(Ok(None), annotate)
@@ -1128,27 +1106,12 @@ mod tests {
         let invalid = proto::RelayRequest::BtReconnect { address: "bad".into(), on: true };
         assert!(host::request(&paired, &invalid).is_err());
 
-        // Both views edit the same list. A stale page cannot replace a newer decision.
-        use proto::{RelayRequest::SetSharing, Sharing};
-        let previous = Sharing::Only(vec!["045e:028e".into()]);
-        let invalid = SetSharing { previous: previous.clone(), share: Sharing::Only(vec!["bad".into()]) };
-        assert!(host::request(&paired, &invalid).is_err());
-        let allow = SetSharing { previous, share: Sharing::Only(vec!["046D:C24F".into()]) };
-        host::request(&paired, &allow).unwrap();
-        assert_eq!(relay.state().unwrap().share.unwrap(), ["046d:c24f"]);
-        assert!(host::request(&paired, &allow).unwrap_err().to_string().contains("Sharing changed"));
-        let saved = relay.state().unwrap();
-        let all = SetSharing { previous: saved.share.clone().into(), share: Sharing::All };
-        host::request(&paired, &all).unwrap();
-        assert!(relay.state().unwrap().share.is_none());
-
         // So does unpairing: the host is told, not just dropped.
         assert_eq!(unpair(&root.join("relay.toml"), "desktop").unwrap().name, "desktop");
         let err = host::watch(&paired, |_| false, |_| {}).unwrap_err();
         assert!(err.downcast_ref::<std::io::Error>().and_then(|e| e.get_ref()).is_some_and(|e| e.is::<proto::Unpaired>()));
         assert!(format!("{err:#}").contains("pair again"), "{err:#}");
         assert!(unpair(&root.join("relay.toml"), "desktop").is_err());
-        assert!(set_sharing(&root.join("relay.toml"), &saved.hosts[0], Sharing::All, Sharing::Only(vec![])).is_err());
         fs::remove_dir_all(root).unwrap();
     }
 

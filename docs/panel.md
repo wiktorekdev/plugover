@@ -47,10 +47,9 @@ Close the test to stop reading inputs. Keyboards and mice are excluded.
   saved device's menu to have the relay retry every 30 seconds by default. Change
   the interval under **Manage relay → Bluetooth retry**. Disconnecting or
   forgetting the device cancels these retries. BlueZ may also connect on its own.
-- Expand **On relay only** and choose **Share** to make a model available.
-  Choose **Unshare** in device details to stop new connections. The choice
-  applies immediately to all paired hosts. See [device sharing](sharing.md)
-  for what happens to other models. Older relays may need an update.
+- **On relay only** lists what the relay does not lend, and why. Hubs, storage and
+  network adapters always stay there. The rest is decided on the relay: see
+  [Choosing what the relay shares](sharing.md).
 - Use the relay menu to rename it on this host, forget it or open **Manage relay**.
   The latter shows the system, uptime, listening port, paired host count and release.
 - The graphs show up to an hour of round-trip and jitter samples while the page

@@ -1,5 +1,3 @@
-import { ShareButton, type useSharing } from "./ShareButton";
-import { WITHHELD } from "./sharing";
 import { useEffect, useRef, useState } from "react";
 import * as Menu from "@radix-ui/react-dropdown-menu";
 import { Ellipsis, BluetoothSearching, RefreshCw, Trash2, Unplug } from "lucide-react";
@@ -11,12 +9,10 @@ import { call, type Kind, type Relay, type Nearby } from "./api";
 const icons: Record<string, Kind> = { "input-gaming": "gamepad", "input-keyboard": "keyboard", "input-mouse": "mouse" };
 
 export function BluetoothPairing({
-	access,
 	relay,
 	refresh,
 	onClose,
 }: {
-	access: ReturnType<typeof useSharing>;
 	relay: Relay;
 	refresh: () => Promise<void>;
 	onClose: () => void;
@@ -120,9 +116,7 @@ export function BluetoothPairing({
 							: inUse
 								? "In use by " + linked.lent_to
 								: d.connected
-									? linked?.blocked === WITHHELD && access.policy
-										? "On relay only"
-										: linked?.blocked || "Connected to " + relay.name
+									? linked?.blocked || "Connected to " + relay.name
 									: d.paired
 										? "Disconnected"
 										: d.address}
@@ -152,8 +146,6 @@ export function BluetoothPairing({
 						>
 							{d.paired ? "Reconnect" : "Pair"}
 						</Button>
-					) : linked?.blocked === WITHHELD && access.policy && !here ? (
-						<ShareButton access={access} device={linked} disabled={!!busy} />
 					) : (
 						linked &&
 						(!linked.blocked || here) &&

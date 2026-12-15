@@ -266,16 +266,6 @@ impl Daemon {
                     anyhow::bail!("the input test works on Linux hosts only, so far")
                 }
             }
-            Request::SetSharing { relay, previous, share } => {
-                let paired = self.relay(&relay).context("relay is no longer paired")?;
-                let message = match &share {
-                    proto::Sharing::All => "Sharing all eligible devices".to_string(),
-                    proto::Sharing::Only(ids) => format!("Sharing restricted to {} models", ids.len()),
-                };
-                host::request(&paired, &proto::RelayRequest::SetSharing { previous, share })?;
-                self.relay_event("relay", &paired.name, message);
-                json!({ "ok": true })
-            }
             Request::BtDisconnect { relay, address } => self.bluetooth(relay, proto::RelayRequest::BtDisconnect { address })?,
             Request::BtScan { relay, seconds } => self.bluetooth(relay, proto::RelayRequest::BtScan { seconds })?,
             Request::BtPair { relay, address } => self.bluetooth(relay, proto::RelayRequest::BtPair { address })?,

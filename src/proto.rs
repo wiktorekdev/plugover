@@ -124,10 +124,8 @@ pub enum RelayRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         expected_owner: Option<String>,
     },
-    /// Change the relay-wide list only if it still matches the one the host reviewed.
     Manage { action: crate::maintenance::Action },
     BtReconnect { address: String, on: bool },
-    SetSharing { previous: Sharing, share: Sharing },
     /// Look for Bluetooth input devices for `seconds`; the reply lists them.
     BtScan { seconds: u64 },
     /// Pair, trust and connect the Bluetooth device at `address`.
@@ -215,21 +213,6 @@ pub struct Battery {
     pub charging: bool,
 }
 
-/// Explicit "all" keeps an omitted selection from silently enabling all models.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
-pub enum Sharing {
-    All,
-    Only(Vec<String>),
-}
-
-impl From<Option<Vec<String>>> for Sharing {
-    fn from(value: Option<Vec<String>>) -> Self {
-        value.map_or(Self::All, Self::Only)
-    }
-}
-
 /// Sent by the relay on connect, on every change, and every few seconds as a heartbeat.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
@@ -238,9 +221,6 @@ pub struct Snapshot {
     pub relay_id: String,
     pub relay: String,
     pub devices: Vec<DeviceInfo>,
-    /// Absent on relays predating remote management.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sharing: Option<Sharing>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bluetooth: Option<bool>,
     /// Plugover version on the relay.
@@ -313,7 +293,7 @@ mod tests {
 
     #[test]
     fn pongs_and_snapshots_tell_apart() {
-        let snap = Snapshot { management: None, sharing: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(), devices: vec![], version: "0.5.1".into() };
+        let snap = Snapshot { management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(), devices: vec![], version: "0.5.1".into() };
         let mut buf = Vec::new();
         send(&mut buf, &Pong { pong: 7 }).unwrap();
         send(&mut buf, &snap).unwrap();

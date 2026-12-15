@@ -1221,13 +1221,6 @@
 	}
 }
 
-.access-control {
-	display: flex;
-	flex-direction: column;
-	align-items: start;
-	gap: 5px;
-}
-
 .scan-status {
 	min-height: 84px;
 	color: var(--dim);

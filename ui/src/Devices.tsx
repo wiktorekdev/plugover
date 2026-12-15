@@ -22,8 +22,6 @@ import {
 } from "./api";
 import { Equipment } from "./Equipment";
 import { Network, type Sample } from "./Network";
-import { ShareButton, useSharing } from "./ShareButton";
-import { WITHHELD } from "./sharing";
 import { BluetoothPairing } from "./Bluetooth";
 import { hasTwin, missingKey, oneDevice, toggleScope } from "./device-rules";
 import { RelayMenu } from "./RelayMenu";
@@ -54,6 +52,9 @@ async function act(op: string, body: object, done: string | undefined, refresh: 
 	return ok;
 }
 
+/** The relay took this model off its share list. One already in use here stays until it is returned. */
+const WITHHELD = "not shared by the relay";
+
 export function RelayView({
 	onActivity,
 	relay,
@@ -75,8 +76,6 @@ export function RelayView({
 }) {
 	const { version: hostVersion, session, watching, bluetooth, screens } = status;
 	// Game devices come first, in a fixed order, so rows do not jump around when turned on or off.
-	const access = useSharing(relay, refresh);
-
 	const devices = relay.devices
 		.filter((d) => !d.blocked || (d.blocked === WITHHELD && d.state === "here"))
 		.sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) || a.title.localeCompare(b.title));
@@ -89,7 +88,6 @@ export function RelayView({
 
 	const [panel, setPanel] = useState<"bluetooth">();
 	const canPair = relay.online && bluetooth && relay.bluetooth !== false;
-	const sharing = relay.online && relay.sharing;
 	const toggle = (name: typeof panel) => setPanel((current) => (current === name ? undefined : name));
 	useEffect(() => {
 		if (!relay.online) setPanel(undefined);
@@ -117,7 +115,7 @@ export function RelayView({
 							Bluetooth
 						</Button>
 					)}
-					<RelayMenu relay={relay} access={access} refresh={refresh} onForgot={onForgot} />
+					<RelayMenu relay={relay} refresh={refresh} onForgot={onForgot} />
 				</div>
 			</header>
 			{!relay.online && (
@@ -159,7 +157,7 @@ export function RelayView({
 			)}
 
 			{panel === "bluetooth" && canPair && (
-				<BluetoothPairing access={access} relay={relay} onClose={() => setPanel(undefined)} refresh={refresh} />
+				<BluetoothPairing relay={relay} onClose={() => setPanel(undefined)} refresh={refresh} />
 			)}
 
 			{slow && relay.latency && <SlowLink relay={relay.name} latency={relay.latency} />}
@@ -177,7 +175,6 @@ export function RelayView({
 					{devices.map((d) => (
 						<DeviceRow
 							onActivity={onActivity}
-							access={access}
 							key={JSON.stringify([d.busid, d.id, d.serial])}
 							relay={relay}
 							device={d}
@@ -226,13 +223,9 @@ export function RelayView({
 										{portLabel(d.busid)} · {d.id}
 									</small>
 								</div>
-								{d.blocked === WITHHELD && sharing ? (
-									<ShareButton access={access} device={d} />
-								) : (
-									<span className="tag">
-										{d.blocked?.toLowerCase() === d.title.toLowerCase() ? "Always local" : d.blocked}
-									</span>
-								)}
+								<span className="tag">
+									{d.blocked?.toLowerCase() === d.title.toLowerCase() ? "Always local" : d.blocked}
+								</span>
 							</div>
 						))}
 					</details>
@@ -290,7 +283,6 @@ function BatteryLevel({ battery: b }: { battery: Battery }) {
 }
 
 function DeviceRow({
-	access,
 	onActivity,
 	relay,
 	device: d,
@@ -302,7 +294,6 @@ function DeviceRow({
 	refresh,
 }: {
 	relay: Relay;
-	access: ReturnType<typeof useSharing>;
 	device: Device;
 	onActivity?: (device: Device) => void;
 	twins: boolean;
@@ -658,14 +649,6 @@ function DeviceRow({
 											</Button>
 										</div>
 									)}
-								</dd>
-							</>
-						)}
-						{relay.online && access.policy && (
-							<>
-								<dt className="text-muted-foreground">All paired hosts</dt>
-								<dd className="access-control">
-									<ShareButton access={access} device={d} disabled={!!busy} />
 								</dd>
 							</>
 						)}

@@ -119,7 +119,6 @@ pub enum Request {
     RenameRelay { relay: String, name: String },
     BtReconnect { relay: String, address: String, on: bool },
     Measure { relay: String, busid: String, node: usize },
-    SetSharing { relay: String, previous: proto::Sharing, share: proto::Sharing },
     BtDisconnect { relay: Option<String>, address: String },
     /// Bluetooth on the relay: look for input devices, pair one, or forget one. Each answers with
     /// the devices the relay knows.

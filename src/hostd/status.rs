@@ -102,7 +102,6 @@ impl Daemon {
                     address: r.address.clone(),
                     online: snap.is_some(),
                     version: snap.map(|s| s.version.clone()).filter(|v| !v.is_empty()),
-                    sharing: snap.and_then(|s| s.sharing.clone()),
                     bluetooth: snap.and_then(|s| s.bluetooth),
                     pairing_required: Some(snap.is_none() && errors.get(&r.id).is_some_and(|e| e.pairing_required)),
                     error: if snap.is_some() { None } else { errors.get(&r.id).map(|e| e.message.clone()) },

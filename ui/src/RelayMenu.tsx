@@ -1,21 +1,18 @@
 import * as Menu from "@radix-ui/react-dropdown-menu";
 import { useState } from "react";
-import { Ellipsis, Server, Trash2, Pencil, Share2 } from "lucide-react";
+import { Ellipsis, Server, Trash2, Pencil } from "lucide-react";
 import { toast } from "sonner";
 import { Button, InputText, Select, Sheet } from "./controls";
 import { call, type Relay } from "./api";
 import { useAction } from "./Management";
 import { useUpdates, UpdatePanel } from "./Updates";
-import type { useSharing } from "./ShareButton";
 
 export function RelayMenu({
 	relay: r,
-	access,
 	refresh,
 	onForgot,
 }: {
 	relay: Relay;
-	access: ReturnType<typeof useSharing>;
 	refresh: () => Promise<void>;
 	onForgot: () => void;
 }) {
@@ -28,7 +25,6 @@ export function RelayMenu({
 		typeof window !== "undefined" && (window.self !== window.top || location.pathname.includes("/plugin-ui/"));
 	const manage = !!r.management && !embedded;
 	const close = () => show("");
-	const restore = r.online && r.sharing && r.sharing !== "all";
 	const up = info?.uptime ?? 0;
 	return (
 		<>
@@ -110,21 +106,7 @@ export function RelayMenu({
 								</dd>
 							</>
 						)}
-						<dt>Device access</dt>
-						<dd>
-							{r.sharing === "all"
-								? "All eligible models"
-								: r.sharing
-									? r.sharing.only.length + " shared models"
-									: "Unavailable"}
-						</dd>
 					</dl>
-					{restore && (
-						<Button size="sm" variant="secondary" disabled={!!access.busy} onClick={() => show("all")}>
-							<Share2 />
-							Share all eligible devices
-						</Button>
-					)}
 					{manage || updates.running ? (
 						<div className="panel">
 							<UpdatePanel remote updates={updates} current={r.version ?? undefined} name={r.name} />
@@ -139,27 +121,6 @@ export function RelayMenu({
 									: "Reconnect to manage updates."}
 						</small>
 					)}
-				</Sheet>
-			)}
-			{mode === "all" && (
-				<Sheet
-					title="Share all eligible devices?"
-					subtitle="All paired hosts will have access to current and future models."
-					close={close}
-				>
-					<div className="actions">
-						<Button
-							onClick={() => {
-								void access.all();
-								close();
-							}}
-						>
-							Share all
-						</Button>
-						<Button variant="secondary" onClick={close}>
-							Cancel
-						</Button>
-					</div>
 				</Sheet>
 			)}
 			{mode === "rename" && (

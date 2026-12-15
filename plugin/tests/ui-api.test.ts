@@ -11,7 +11,7 @@ mock.module("../src/daemon", () => ({
 const { handle } = await import("../src/ui-api");
 
 test("both desktop and Bluetooth controls reach the daemon", async () => {
-	for (const op of ["desktop", "set_sharing", "bt_disconnect", "bt_scan", "bt_pair", "bt_forget", "device_name"]) {
+	for (const op of ["desktop", "bt_disconnect", "bt_scan", "bt_pair", "bt_forget", "device_name"]) {
 		const response = await handle(new Request("http://localhost/api/" + op, { method: "POST" }));
 		expect(await response?.json()).toEqual({ ok: true });
 		expect(forwarded.at(-1)).toBe(op);

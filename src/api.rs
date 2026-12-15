@@ -63,10 +63,6 @@ pub struct RelayStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub pairing_required: Option<bool>,
-    /// A relay that reports its list also supports editing it from the host.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(test, ts(optional))]
-    pub sharing: Option<crate::proto::Sharing>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub bluetooth: Option<bool>,
