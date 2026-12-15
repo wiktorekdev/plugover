@@ -412,7 +412,13 @@ fn run(cli: Cli) -> Result<()> {
             };
             print_share(&st);
         }
-        Cmd::Host { config } => hostd::Daemon::open(SYS.into(), config)?.run(&cli.socket)?,
+        Cmd::Host { config } => {
+            #[cfg(target_os = "linux")]
+            if let Some(bin) = setup::service_binary(false) {
+                maintenance::sweep(&bin);
+            }
+            hostd::Daemon::open(SYS.into(), config)?.run(&cli.socket)?
+        }
         Cmd::Doctor { report: true, state } => setup::report(&cli.socket, &config_dir().join("host.toml"), &state),
         Cmd::Doctor { report: false, state } => {
             if !doctor::run(&cli.socket, &config_dir().join("host.toml"), &state) {

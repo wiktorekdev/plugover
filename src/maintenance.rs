@@ -227,6 +227,8 @@ fn apply(bin: PathBuf, relay: bool, target: &str, reverting: bool) -> Result<()>
         #[cfg(target_os = "linux")]
         replace_binary(&bin, &file, &receipt, || {
             stage(relay, "restarting");
+            // Restarting the host ends this process, so nothing after it is sure to run.
+            let _ = fs::remove_dir_all(&dir);
             let mut c = Command::new("systemctl");
             if !relay {
                 c.arg("--user");
@@ -259,6 +261,19 @@ fn apply(bin: PathBuf, relay: bool, target: &str, reverting: bool) -> Result<()>
     })();
     let _ = fs::remove_dir_all(dir);
     result
+}
+
+/// The host's own update ends with a restart that can kill it before it deletes the old binary.
+#[cfg(target_os = "linux")]
+pub fn sweep(bin: &Path) {
+    let (Some(dir), Some(stem)) = (bin.parent(), bin.file_stem().and_then(|s| s.to_str())) else { return };
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let random = name.to_str().and_then(|n| n.strip_prefix(stem)?.strip_prefix('.')?.strip_suffix(".old"));
+        if random.is_some_and(|r| r.len() == 16 && r.bytes().all(|b| b.is_ascii_hexdigit())) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// Keep the current executable in place until the signed replacement has been
@@ -343,6 +358,12 @@ mod tests {
                 .previous,
             VERSION
         );
+        let left = dir.join("plugover.58629d00d169807c.old");
+        fs::write(&left, "interrupted").unwrap();
+        fs::write(dir.join("plugover.mine.old"), "someone's").unwrap();
+        sweep(&bin);
+        assert!(!left.exists() && bin.exists());
+        assert!(dir.join("plugover.mine.old").exists() && bin.with_extension("rollback.toml").exists());
         fs::remove_dir_all(dir).unwrap();
     }
     #[test]
