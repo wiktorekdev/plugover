@@ -18,6 +18,8 @@ The Xbox 360 wireless receiver works, but its controllers' battery is not shown 
 
 ## Testing the controls
 
-On a Linux host, open a connected pad, wheel or pedals on the page and press **Test controls**. It
+On a Linux host, choose **Test** beside a connected pad, wheel or pedals on the page. It
 shows the sticks, triggers, pedals and buttons as the host reads them, so you can check a device
 before a game does. Xbox, PlayStation and Nintendo pads show the labels printed on their buttons.
+There are also tests for stick drift, circularity, report rate and rumble; see
+[The Plugover panel](panel.md#devices).

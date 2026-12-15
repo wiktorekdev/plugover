@@ -101,8 +101,13 @@ Run `sudo plugover ui --relay` on Linux or `plugover ui --relay` in an administr
 terminal on Windows. On Linux, open the printed link on that computer within a minute.
 Keep the terminal open. Press Ctrl+C to stop the panel without stopping the relay.
 
-Choose **Generate pairing code** for a new host on the local network or VPN.
-Use **Share** or **Unshare** beside a model. Each change applies immediately
-to all devices with that USB ID. **Share all eligible devices** includes future models.
-Use **Refresh** to see newly paired hosts or changed devices. Unpairing a host
-takes back its devices.
+**Paired hosts** shows which computers are online and what they use. Select the
+device icons beside a host to list only those devices. Unpairing a host takes
+back its devices.
+
+Choose **Pair host**, then **Generate pairing code**, for a new host on the local
+network or VPN. The window closes the code when it expires or a host uses it.
+
+Use **Share** or **Unshare** beside a device. The change applies immediately to
+every device of that model. **New models** decides whether models you plug in
+later are shared or stay local. The page refreshes every few seconds.
