@@ -9,6 +9,7 @@
 
 # Using it
 
+- [The Plugover panel](panel.md)
 - [Connecting devices](connecting.md)
 - [Auto-connect](auto-connect.md)
 - [Names and identical devices](names.md)

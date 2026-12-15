@@ -35,6 +35,41 @@ impl Daemon {
         self.apply_session();
     }
 
+    /// Apply a local change without restarting the daemon or interrupting another app.
+    pub(crate) fn configure_hook(&self, host: &crate::sunshine::Host, exe: &Path, enable: bool) -> Result<()> {
+        let _pass = self.reconciling.lock().unwrap();
+        let source = &host.name;
+        anyhow::ensure!(!self.sessions().contains(source), "End this stream before changing its integration");
+        let before = fs::read_to_string(&host.config)?;
+        let mut current = self.cfg.lock().unwrap();
+        let mut next = current.clone();
+        if enable {
+            next.watch.insert(source.clone(), crate::sunshine::port(&before));
+            if !next.remembered_sources().contains(source) {
+                next.remembered_sources().push(source.clone());
+            }
+        } else {
+            next.watch.remove(source);
+            next.remembered_sources().retain(|s| s != source);
+        }
+        let changed = crate::sunshine::hook(host, exe, enable)?;
+        if let Err(e) = self.commit(&mut current, next) {
+            if changed {
+                fs::write(&host.config, before).context("could not restore the streaming app configuration")?;
+            }
+            return Err(e);
+        }
+        drop(current);
+        if enable {
+            self.heard.lock().unwrap().insert(source.clone(), Instant::now());
+        } else {
+            self.heard.lock().unwrap().remove(source);
+        }
+        self.refresh_apps.store(true, Ordering::SeqCst);
+        self.record("stream",format!("{} integration {}", host.title(), if enable { "enabled" } else { "disabled" }),None);
+        Ok(())
+    }
+
     /// Checks the host apps of hooked sources: one that answers keeps its source watching; one that
     /// stopped answering mid-stream (it crashed, so its hook never said stop) ends its stream. Also
     /// follows the apps Plugover watches without a hook (Parsec, Steam Remote Play), and the clients
@@ -43,6 +78,11 @@ impl Daemon {
         let mut misses: HashMap<(String, u16), u32> = HashMap::new();
         let mut apps = crate::follow::find();
         loop {
+            if self.refresh_apps.swap(false, Ordering::SeqCst) {
+                apps.retain(|a| !a.hooked());
+                apps.extend(crate::follow::find().into_iter().filter(|a| a.hooked()));
+                misses.clear();
+            }
             for app in &mut apps {
                 if app.hooked() {
                     let source = app.source().to_string();
@@ -115,6 +155,7 @@ impl Daemon {
         if self.session.swap(active, Ordering::SeqCst) == active {
             return;
         }
+        self.record("stream",if active { "Stream started" } else { "Stream ended" },None);
         self.failed.lock().unwrap().clear();
         if active {
             self.held.lock().unwrap().clear();

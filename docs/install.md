@@ -1,7 +1,7 @@
 # Install
 
-Install the relay first, then the host. The installer downloads the release, checks it, and asks
-which role this computer has.
+Run the installer on both computers. It downloads and checks the release, then asks which
+role this computer has.
 
 **Linux** (x86_64, aarch64 and armv7, so a Raspberry Pi works too):
 

@@ -2,8 +2,9 @@
 import type { DeviceStatus } from "./DeviceStatus";
 import type { Latency } from "./Latency";
 import type { Missing } from "./Missing";
+import type { Sharing } from "./Sharing";
 
-export type RelayStatus = { id: string, name: string, address: string, online: boolean, 
+export type RelayStatus = { management?: boolean, id: string, name: string, address: string, online: boolean, 
 /**
  * Plugover on the relay, once it answered.
  */
@@ -19,4 +20,8 @@ latency: Latency | null, devices: Array<DeviceStatus>,
 /**
  * Devices chosen for auto-connect that the relay does not have right now.
  */
-missing: Array<Missing>, pairing_required?: boolean, };
+missing: Array<Missing>, pairing_required?: boolean, 
+/**
+ * A relay that reports its list also supports editing it from the host.
+ */
+sharing?: Sharing, bluetooth?: boolean, };

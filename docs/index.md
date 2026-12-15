@@ -32,16 +32,17 @@ alternative to VirtualHere, built on USB/IP.
 
 | | Plugover | VirtualHere | Plain USB/IP |
 |---|---|---|---|
-| Price | Free | One-device trial | Free |
+| Price | Free | Paid for 2+ devices | Free |
 | Open source | MIT | Proprietary | Yes |
 | Encryption | Always on | SSL with a server licence | None built in |
-| Stream handoff | Built in | Via client API | Via scripts |
-| Setup | Guided setup | Graphical client | Command line |
+| Stream integration | Built in | Not built in | Not built in |
+| Installation | Same installer | Separate server and client downloads | Manual setup |
 
-Stream handoff means connecting devices when streaming starts and returning them to the relay
-afterward. Plugover integrates with [Sunshine, Apollo and punktfunk](auto-connect.md#which-streams-plugover-sees).
-VirtualHere's [client API](https://www.virtualhere.com/client_api) can attach and release devices from
-scripts. Its [server licence](https://www.virtualhere.com/purchase) unlocks multiple devices and
+Plugover connects and returns USB devices automatically with
+[Sunshine, Apollo and punktfunk](auto-connect.md#which-streams-plugover-sees). You can script device
+connections with [the VirtualHere client API](https://www.virtualhere.com/client_api) or plain USB/IP.
+VirtualHere offers a [free one-device trial](https://www.virtualhere.com/usb_server_software).
+A [server licence](https://www.virtualhere.com/purchase) unlocks multiple devices and
 [certificate-based SSL](https://www.virtualhere.com/ssl_setup). It also offers servers for
 [Android](https://www.virtualhere.com/android) and [macOS](https://www.virtualhere.com/osx_server_software).
 

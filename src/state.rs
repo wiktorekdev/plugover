@@ -9,6 +9,11 @@ use std::{fs, io::Write, path::Path};
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct RelayState {
+    /// Paired Bluetooth devices to reconnect without a host being online.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reconnect: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reconnect_seconds: Option<u64>,
     /// Random id announced over mDNS, so hosts find the relay again after an address change.
     pub id: String,
     /// vendor:product ids hosts may use. Unset shares every device except hubs and storage.

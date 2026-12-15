@@ -12,6 +12,7 @@ const RELAY_BIN: &str = "/usr/local/bin/plugover";
 const RELAY_BIN_STEAMOS: &str = "/var/lib/plugover/plugover";
 /// Where distribution packages (AUR, .deb) put the binary; setup then uses it in place.
 const PACKAGED: &str = "/usr/bin/plugover";
+const UPDATE_UNIT: &str = "/etc/systemd/system/plugover-relay-update.service";
 const RELAY_UNIT: &str = "/etc/systemd/system/plugover-relay.service";
 const RELAY_STATE: &str = "/var/lib/plugover";
 /// What setup opened in the firewall, so uninstall removes exactly that.
@@ -84,6 +85,12 @@ pub fn logs(role: Role, follow: bool, lines: usize) -> Result<()> {
 /// Which roles are installed here.
 pub fn installed() -> (bool, bool) {
     (Path::new(RELAY_UNIT).exists(), host_unit().exists())
+}
+
+pub fn service_binary(relay: bool) -> Option<PathBuf> {
+    if relay && !Path::new(UPDATE_UNIT).is_file() { return None; }
+    let (unit, bin) = if relay { (PathBuf::from(RELAY_UNIT), PathBuf::from(own_relay_bin())) } else { (host_unit(), host_bin()) };
+    (unit_bin(&unit).as_ref() == Some(&bin) && is_me(&bin)).then_some(bin)
 }
 
 pub fn is_packaged() -> bool {
@@ -367,6 +374,23 @@ RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 WantedBy=multi-user.target
 ";
 
+// The network-facing service never needs write access to /usr/local/bin.
+const UPDATE_SERVICE: &str = "[Unit]
+Description=Install a signed Plugover relay release
+
+[Service]
+Type=oneshot
+ExecStart=@BIN@ update --relay-job
+TimeoutStartSec=12min
+StateDirectory=plugover
+ProtectSystem=strict
+ReadWritePaths=@DIR@
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+";
+
 fn plan_relay(found: &Found, ctx: &Ctx) -> Result<Plan> {
     if !has_module("usbip-host") {
         bail!("this kernel has no usbip-host module, which the relay needs (some distros ship it in a separate linux-*-extra or usbip package)");
@@ -429,6 +453,12 @@ fn plan_relay(found: &Found, ctx: &Ctx) -> Result<Plan> {
 fn start_relay() -> Result<()> {
     // A relay started by hand would hold the port. The pattern cannot match sudo's own command line.
     let _ = root("pkill", &["-f", "^[^ ]*plugover relay"]);
+    if !packaged() {
+        let dir = Path::new(relay_bin()).parent().unwrap().to_string_lossy();
+        root_write(UPDATE_UNIT, &UPDATE_SERVICE.replace("@BIN@", relay_bin()).replace("@DIR@", &dir))?;
+    } else {
+        root("rm", &["-f", UPDATE_UNIT])?;
+    }
     root_write(RELAY_UNIT, &RELAY_SERVICE.replace("@BIN@", relay_bin()))?;
     root("systemctl", &["daemon-reload"])?;
     root("systemctl", &["enable", "plugover-relay"])?;
@@ -796,9 +826,9 @@ fn remove_relay(purge: bool) -> Result<()> {
     if let Err(e) = close_firewall() {
         warn("Could not remove the firewall rules", format!("{e:#}"), Some(&format!("remove the ones for TCP {PORT} by hand")));
     }
-    root("rm", &["-f", RELAY_UNIT, &modules_file("usbip-host"), &format!("{NFT_CONF}.plugover-backup")])?;
+    root("rm", &["-f", RELAY_UNIT, UPDATE_UNIT, "/var/lib/plugover/relay.live.lock", "/var/lib/plugover/relay.live.toml", "/var/lib/plugover/relay-update.toml", "/var/lib/plugover/relay-update.lock", &modules_file("usbip-host"), &format!("{NFT_CONF}.plugover-backup")])?;
     if let Some(bin) = ours {
-        root("rm", &["-f", &bin.to_string_lossy()])?;
+        root("rm", &["-f", &bin.to_string_lossy(), &bin.with_extension("rollback.toml").to_string_lossy()])?;
     }
     remove_completion(true)?;
     root("systemctl", &["daemon-reload"])?;
@@ -826,6 +856,7 @@ fn remove_host(purge: bool) -> Result<()> {
     let _ = exec(Command::new("systemctl").args(["--user", "disable", "--now", "plugover-host"]));
     let _ = fs::remove_file(host_unit());
     if let Some(b) = bin.filter(|b| b != Path::new(PACKAGED)) {
+        let _ = fs::remove_file(b.with_extension("rollback.toml"));
         let _ = fs::remove_file(b);
     }
     exec(Command::new("systemctl").args(["--user", "daemon-reload"]))?;

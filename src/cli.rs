@@ -15,7 +15,7 @@ use std::{
 };
 
 #[derive(Serialize)]
-struct DeviceView {
+pub(crate) struct DeviceView {
     busid: String,
     id: String,
     driver: Option<String>,
@@ -31,7 +31,7 @@ fn local_devices() -> Result<Vec<sysfs::UsbDevice>> {
     Ok(sysfs::list(crate::SYS.as_ref())?)
 }
 
-fn local_views(labels: &[state::Label]) -> Result<Vec<DeviceView>> {
+pub(crate) fn local_views(labels: &[state::Label]) -> Result<Vec<DeviceView>> {
     let ids = catalog::UsbIds::load();
     Ok(local_devices()?
         .iter()
@@ -42,6 +42,23 @@ fn local_views(labels: &[state::Label]) -> Result<Vec<DeviceView>> {
             DeviceView { busid: d.busid.clone(), id, driver: d.driver.clone(), identity }
         })
         .collect())
+}
+
+/// Include connected Bluetooth input devices in the local panel, just as on the host.
+pub(crate) fn panel_devices() -> Result<Vec<DeviceView>> {
+    let mut views = local_views(&[])?;
+    for pad in crate::hid::list(crate::SYS.as_ref()) {
+        let id = format!("{:04x}:{:04x}", pad.info.vid, pad.info.pid);
+        let kind = catalog::hid_kind(&pad.descriptor()).unwrap_or(catalog::Kind::Other);
+        let name = catalog::catalog_title(&id).unwrap_or(pad.info.name);
+        views.push(DeviceView {
+            busid: pad.busid, id, driver: None,
+            identity: catalog::Identity {
+                title: name.clone(), name, maker: String::new(), kind, source: catalog::Source::Device, blocked: None,
+            },
+        });
+    }
+    Ok(views)
 }
 
 pub fn devices(json: bool, labels: &[state::Label]) -> Result<()> {

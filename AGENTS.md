@@ -2,8 +2,8 @@
 
 Plugover forwards USB devices from a **relay** (where they are plugged in) to a **host** (the
 gaming PC) over USB/IP, pairs and encrypts the connection, and connects devices while a stream
-runs. One Rust binary does both roles and the CLI; `plugin/` is the punktfunk plugin and the web
-page the host daemon serves. Users and contributors read [docs/](docs/) and
+runs. One Rust binary does both roles and the CLI; `plugin/` is the optional punktfunk plugin and
+`ui/` is the web page the host daemon serves. Users and contributors read [docs/](docs/) and
 [CONTRIBUTING.md](CONTRIBUTING.md); this file has what those leave out.
 
 ## Checks
@@ -15,11 +15,12 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 cargo clippy --all-targets --target x86_64-pc-windows-gnu -- -D warnings
 cargo clippy --all-targets --target x86_64-unknown-linux-musl -- -D warnings
+(cd ui && bun install && bun test && bun run typecheck && bun run build)
 cd plugin && bun test && bun run typecheck && bun run build
 ```
 
 - `cargo test` writes the page's TypeScript types from `src/api.rs` into
-  `plugin/ui/src/generated/`. Commit them; CI fails when they differ.
+  `ui/src/generated/`. Commit them; CI fails when they differ.
 - Windows-only code is only compiled by clippy on Linux. Test paths with `:` in them fail on
   Windows, so gate such tests with `#[cfg(unix)]`.
 - Tests never need root or hardware: they use a fake sysfs under a temp dir (`SYS` is a parameter

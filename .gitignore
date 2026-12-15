@@ -3,3 +3,6 @@
 /plugin/node_modules
 /plugin/dist
 /plugin/*.tgz
+
+/ui/node_modules
+/ui/dist

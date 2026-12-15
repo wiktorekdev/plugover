@@ -14,13 +14,14 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 cargo clippy --all-targets --target x86_64-pc-windows-gnu -- -D warnings   # the Windows code
 
+(cd ui && bun install && bun test && bun run typecheck && bun run build)
 cd plugin
 bun install
 bun test
 bun run typecheck
 ```
 
-- `cargo test` regenerates the page's TypeScript types in `plugin/ui/src/generated/`; commit them
+- `cargo test` regenerates the page's TypeScript types in `ui/src/generated/`; commit them
   with the Rust change that caused them.
 - The version in `Cargo.toml` and `plugin/package.json` stays the same.
 

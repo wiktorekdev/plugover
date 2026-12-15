@@ -49,9 +49,45 @@ impl Gate {
         found.map(|i| codes.remove(i)).is_some()
     }
 
-    fn admits(&self, req: &Req) -> bool {
-        req.header("cookie").is_some_and(|c| c.split(';').any(|kv| kv.trim() == format!("plugover={}", self.secret)))
+    fn admits(&self, req: &Req, cookie: &str) -> bool {
+        req.header("cookie").is_some_and(|c| c.split(';').any(|kv| kv.trim() == format!("{cookie}={}", self.secret)))
     }
+}
+
+trait Page: Send + Sync {
+    fn gate(&self) -> &Gate;
+    fn host(&self) -> Option<&Arc<Daemon>> { None }
+    fn port(&self) -> u16;
+}
+impl Page for Arc<Daemon> {
+    fn gate(&self) -> &Gate { &self.ui }
+    fn host(&self) -> Option<&Arc<Daemon>> { Some(self) }
+    fn port(&self) -> u16 { PORT }
+}
+
+struct RelayPage { gate: Gate, port: u16 }
+impl Page for RelayPage {
+    fn gate(&self) -> &Gate { &self.gate }
+    fn port(&self) -> u16 { self.port }
+}
+
+pub fn relay_page() -> anyhow::Result<()> {
+    let _: crate::state::RelayState = crate::state::load(&crate::relay_state())?;
+    anyhow::ensure!(crate::relay_state().is_file(), "Run Plugover setup for the relay first");
+    let listener = TcpListener::bind(("127.0.0.1",0))?;
+    let page = RelayPage { gate: Gate::new(), port:listener.local_addr()?.port() };
+    let url = format!("http://127.0.0.1:{}/login?code={}",page.port,page.gate.code());
+    println!("Keep this window open while managing this relay. Press Ctrl+C to close it.");
+    #[cfg(unix)]
+    if unsafe { libc::geteuid() } == 0 {
+        println!("Open this local address within a minute: {url}");
+    } else {
+        crate::open_page(&url);
+    }
+    #[cfg(windows)]
+    crate::open_page(&url);
+    listen(listener, Arc::new(page));
+    Ok(())
 }
 
 pub fn serve(d: Arc<Daemon>) {
@@ -62,10 +98,14 @@ pub fn serve(d: Arc<Daemon>) {
             return;
         }
     };
+    listen(listener, Arc::new(d));
+}
+
+fn listen(listener: TcpListener, d: Arc<dyn Page>) {
     for conn in listener.incoming().flatten() {
         let d = d.clone();
         thread::spawn(move || {
-            let _ = answer(&d, conn);
+            let _ = answer(d.as_ref(), conn);
         });
     }
 }
@@ -129,7 +169,7 @@ fn text(status: &'static str, body: &str) -> Reply {
     Reply { status, kind: "text/plain; charset=utf-8", extra: String::new(), body: body.as_bytes().to_vec() }
 }
 
-fn answer(d: &Arc<Daemon>, mut s: TcpStream) -> io::Result<()> {
+fn answer(d: &dyn Page, mut s: TcpStream) -> io::Result<()> {
     s.set_read_timeout(Some(Duration::from_secs(10)))?;
     let reply = match read(&s) {
         Ok(req) => route(d, &req),
@@ -147,27 +187,29 @@ fn answer(d: &Arc<Daemon>, mut s: TcpStream) -> io::Result<()> {
     s.write_all(&reply.body)
 }
 
-fn ours(value: &str, scheme: &str) -> bool {
-    [format!("{scheme}127.0.0.1:{PORT}"), format!("{scheme}localhost:{PORT}")].iter().any(|o| o == value)
+fn ours(port: u16, value: &str, scheme: &str) -> bool {
+    [format!("{scheme}127.0.0.1:{port}"), format!("{scheme}localhost:{port}")].iter().any(|o| o == value)
 }
 
-fn route(d: &Arc<Daemon>, req: &Req) -> Reply {
+fn route(d: &dyn Page, req: &Req) -> Reply {
     // Another name for this address (DNS rebinding), or a request another site's page started.
-    if !req.header("host").is_some_and(|h| ours(h, ""))
-        || req.header("origin").is_some_and(|o| !ours(o, "http://"))
+    if !req.header("host").is_some_and(|h| ours(d.port(), h, ""))
+        || req.header("origin").is_some_and(|o| !ours(d.port(), o, "http://"))
         || req.header("sec-fetch-site").is_some_and(|f| f == "cross-site")
     {
         return text("403 Forbidden", "not from here");
     }
+    let cookie = if d.host().is_some() { "plugover" } else { "plugover-relay" };
     if req.path == "/login" {
         let code = req.query.split('&').find_map(|kv| kv.strip_prefix("code=")).unwrap_or_default();
-        if !d.ui.redeem(code) {
+        if !d.gate().redeem(code) {
             return text("403 Forbidden", "This link is used up or too old. Run `plugover ui` again.");
         }
-        let cookie = format!("set-cookie: plugover={}; HttpOnly; SameSite=Strict; Path=/\r\nlocation: /\r\n", d.ui.secret);
+        let suffix = if d.host().is_none() { "?relay" } else { "" };
+        let cookie = format!("set-cookie: {cookie}={}; HttpOnly; SameSite=Strict; Path=/\r\nlocation: /{suffix}\r\n", d.gate().secret);
         return Reply { status: "303 See Other", kind: "text/plain", extra: cookie, body: Vec::new() };
     }
-    if !d.ui.admits(req) {
+    if !d.gate().admits(req, cookie) {
         return text("403 Forbidden", "Open this page with `plugover ui`.");
     }
     if let Some(op) = req.path.strip_prefix("/api/") {
@@ -187,21 +229,21 @@ fn route(d: &Arc<Daemon>, req: &Req) -> Reply {
     }
 }
 
-fn api(d: &Arc<Daemon>, op: &str, req: &Req) -> Reply {
-    let value = if !OPS.split_ascii_whitespace().any(|allowed| allowed == op) {
-        json!({ "ok": false, "error": "unknown action" })
-    } else {
-        let mut body: Value = if req.body.is_empty() { json!({}) } else { serde_json::from_slice(&req.body).unwrap_or(Value::Null) };
-        match body.as_object_mut() {
-            Some(fields) => {
-                fields.insert("op".into(), json!(op));
-                match serde_json::from_value::<Request>(body) {
-                    Ok(r) => d.handle(r).unwrap_or_else(|e| json!({ "ok": false, "error": format!("{e:#}") })),
-                    Err(e) => json!({ "ok": false, "error": format!("bad request: {e}") }),
-                }
+fn api(d: &dyn Page, op: &str, req: &Req) -> Reply {
+    if req.method != "POST" && !(req.method == "GET" && op == "status") {
+        return text("405 Method Not Allowed", "POST required");
+    }
+    let mut body: Value = if req.body.is_empty() { json!({}) } else { serde_json::from_slice(&req.body).unwrap_or(Value::Null) };
+    let value = match (d.host(), body.as_object_mut()) {
+        (_, None) => json!({ "ok": false, "error": "bad request" }),
+        (Some(host), Some(fields)) if OPS.split_ascii_whitespace().any(|allowed| allowed == op) => {
+            fields.insert("op".into(), json!(op));
+            match serde_json::from_value::<Request>(body) {
+                Ok(r) => host.handle(r).unwrap_or_else(|e| json!({ "ok": false, "error": format!("{e:#}") })),
+                Err(e) => json!({ "ok": false, "error": format!("bad request: {e}") }),
             }
-            None => json!({ "ok": false, "error": "bad request" }),
         }
+        (host, _) => crate::desktop::local(op, &body, host).unwrap_or_else(|e| json!({ "ok": false, "error": format!("{e:#}") })),
     };
     Reply { status: "200 OK", kind: "application/json", extra: String::new(), body: value.to_string().into_bytes() }
 }
@@ -235,6 +277,24 @@ mod tests {
     }
 
     #[test]
+    fn relay_and_host_sessions_are_separate() {
+        let relay = RelayPage { gate: Gate::new(), port: 34567 };
+        let host = ("host", "127.0.0.1:34567");
+        let login = format!("/login?code={}", relay.gate.code());
+        assert_eq!(route(&relay, &req(&login, &[("host", "127.0.0.1:7277")])).status, "403 Forbidden");
+        let ok = route(&relay, &req(&login, &[host]));
+        assert!(ok.extra.contains("location: /?relay"));
+        let wrong = format!("plugover={}", relay.gate.secret);
+        assert_eq!(route(&relay, &req("/", &[host, ("cookie", &wrong)])).status, "403 Forbidden");
+        let right = format!("plugover-relay={}", relay.gate.secret);
+        let mut request = req("/api/sharing", &[host, ("cookie", &right)]);
+        assert_eq!(route(&relay, &request).status, "405 Method Not Allowed");
+        request.method = "POST".into();
+        request.headers.push(("origin".into(), "http://127.0.0.1:7277".into()));
+        assert_eq!(route(&relay, &request).status, "403 Forbidden");
+    }
+
+    #[test]
     fn only_a_redeemed_code_from_this_address_gets_in() {
         let root = std::env::temp_dir().join(format!("plugover-ui-{}", std::process::id()));
         let d = Daemon::open(root.join("sys"), root.join("host.toml")).unwrap();
@@ -255,7 +315,7 @@ mod tests {
         assert!(String::from_utf8(status.body).unwrap().contains(r#""ok":true"#));
         assert_eq!(with(("origin", "https://evil.example")).status, "403 Forbidden", "another site's page");
         assert_eq!(with(("sec-fetch-site", "cross-site")).status, "403 Forbidden");
-        for op in ["desktop", "bt_scan", "bt_pair", "bt_forget", "device_name"] {
+        for op in ["desktop", "set_sharing", "bt_disconnect", "bt_scan", "bt_pair", "bt_forget", "device_name"] {
             let mut request = req(&format!("/api/{op}"), &[host, ("cookie", cookie.as_str())]);
             request.method = "POST".into();
             request.body = b"[]".to_vec();
@@ -272,7 +332,17 @@ mod tests {
             let body: Value = serde_json::from_slice(&reply.body).unwrap();
             assert_eq!(body["ok"], true);
         }
-        let wrong = route(&d, &req("/api/session", &[host, ("cookie", cookie.as_str())]));
+        if !UI.is_empty() {
+            for (file, bytes) in UI {
+                let response = route(&d, &req(&format!("/{file}"), &[host, ("cookie", &cookie)]));
+                assert_eq!(response.status, "200 OK");
+                assert_eq!(&response.body, bytes);
+            }
+        }
+        let mut bad = req("/api/session", &[host, ("cookie", cookie.as_str())]);
+        assert_eq!(route(&d,&bad).status,"405 Method Not Allowed");
+        bad.method = "POST".into();
+        let wrong = route(&d, &bad);
         assert!(String::from_utf8(wrong.body).unwrap().contains("unknown action"), "the page cannot fake streams");
         let _ = std::fs::remove_dir_all(root);
     }

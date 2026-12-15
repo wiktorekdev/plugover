@@ -4,7 +4,7 @@ import type { Axis } from "./Axis";
 /**
  * What one input node of a game device plugged in here reads now, for the page's input test.
  */
-export type InputNode = { name: string, axes: Array<Axis>, 
+export type InputNode = { feedback?: string, name: string, axes: Array<Axis>, 
 /**
  * Every button it has, by Linux key code (BTN_MISC, 0x100, and up).
  */

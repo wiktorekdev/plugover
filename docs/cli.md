@@ -15,6 +15,7 @@ the roles installed on that computer; the others still work.
 | `desktop` | Keep a keyboard or mouse on the desktop during gamescope streams |
 | `session` | Tell Plugover a stream started or stopped |
 | `ui` | Open the Plugover page in a browser |
+| `tray` | Keep a menu in the system tray |
 
 **On the relay**
 
@@ -22,6 +23,7 @@ the roles installed on that computer; the others still work.
 |---|---|
 | `status` | Whether the relay runs, paired hosts, and which devices it lends |
 | `code` | Show a pairing code |
+| `ui --relay` | Manage local sharing, codes and paired hosts |
 | `unpair` | Remove a paired host |
 | `share` | Choose which devices it lends |
 | `devices` | List the USB devices plugged in |

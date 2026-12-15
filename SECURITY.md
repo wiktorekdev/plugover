@@ -17,6 +17,16 @@ Only the latest release gets fixes.
 - **Every connection** to the relay must prove it holds the key from pairing. Unpaired machines get
   no device list and cannot connect devices. An internet address whose connections fail ten times
   is turned away for ten minutes, so it cannot keep the relay busy; local networks never are.
+- **Pair only hosts you trust.** Every paired host, including one paired before an
+  upgrade, can change the relay's sharing list for all hosts over the encrypted
+  connection. It can also manage Bluetooth input devices on Linux, including
+  disconnecting, forgetting or enabling automatic reconnection. It can read service
+  details, request the latest signed Plugover release or restore the previously
+  installed signed release. No further approval on the relay is required.
+  The relay chooses the download location and verifies the signature and checksum.
+  The host cannot supply a binary, a URL or an arbitrary older version.
+  Hubs, storage and network adapters stay local. Unpair a host on the relay to
+  revoke its access.
 - **On Windows**, setup blocks usbipd-win's own port (TCP 3240), which has no authentication, so
   Plugover's pairing is the only way in.
 - **The device list and USB traffic are encrypted** with AES-128-GCM in TLS 1.3 records. There is
@@ -32,3 +42,9 @@ Only the latest release gets fixes.
 - **Not hidden:** that two machines run Plugover, which relay port a host asks for, and how much
   traffic flows when. Someone on the network can also cut a connection; they cannot read or change
   it.
+
+
+The standalone host page can request a short feedback test on an attached game
+device. The host limits this to 180 ms at up to 15% strength. The plugin cannot
+send feedback or request software installation. Report-rate measurements return
+aggregate timing statistics only.

@@ -3,7 +3,18 @@
 By default a relay lends every device except those that must never leave it: USB hubs, storage
 and network adapters.
 
-To lend only some devices, run on the relay:
+On the host, expand **On relay only** and choose **Share** beside a device.
+To stop sharing a model, open the device details and choose **Unshare**.
+A device already in use stays connected until returned. Changes save immediately
+and apply to every device of the same model on all paired hosts.
+
+The first time you turn off a model while sharing everything, the other eligible
+models currently connected to the relay become the list to share. New models
+stay local. To restore the default, open **Manage relay** and choose **Share all
+eligible devices**. Any paired host can change these choices.
+To revoke a host's access, unpair it on the relay.
+
+You can also change the list on the relay:
 
 ```sh
 sudo plugover status             # what is plugged in, and what is shared

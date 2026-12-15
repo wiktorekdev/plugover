@@ -118,8 +118,8 @@ fn device_names_follow_a_serial_or_stay_with_the_port() {
     daemon.handle(Request::Label { device: model.into(), name: Some("Wheel model".into()), kind: Some(catalog::Kind::Other) }).unwrap();
 
     let serial_pad = |busid: &str| proto::DeviceInfo { serial: Some("ABCD".into()), ..device(busid, model) };
-    let snapshot = |relay: &str, devices: Vec<_>| Snapshot {
-        relay_id: relay.into(), relay: relay.into(), devices, version: proto::VERSION.into(),
+    let snapshot = |relay: &str, devices: Vec<_>| Snapshot { management: None,
+        sharing: None, bluetooth: None, relay_id: relay.into(), relay: relay.into(), devices, version: proto::VERSION.into(),
     };
     let show = |relay, devices| daemon.live.lock().unwrap().insert(relay, devices);
     show("r".into(), snapshot("r", vec![serial_pad("1-1"), device("1-2", model)]));
@@ -189,7 +189,7 @@ fn narrowing_auto_connect_releases_only_connections_that_lose_their_rule() {
     let devices = (1..=3).map(|p| device(&format!("1-{p}"), id)).collect();
     d.live.lock().unwrap().insert(
         "r".into(),
-        Snapshot { relay_id: "r".into(), relay: "rig".into(), devices, version: proto::VERSION.into() },
+        Snapshot { management: None, sharing: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(), devices, version: proto::VERSION.into() },
     );
     {
         let mut cfg = d.cfg.lock().unwrap();
@@ -290,7 +290,7 @@ fn a_slow_relay_does_not_hold_up_another() {
         let relay = PairedRelay { id: id.into(), name: id.into(), address, named: None, host_id: "00".repeat(8), key: "00".repeat(32) };
         d.cfg.lock().unwrap().relay.push(relay);
         d.cfg.lock().unwrap().auto.push(AutoRule { relay: id.into(), ..rule("046d:c24f", state::Mode::Always) });
-        let snap = Snapshot { relay_id: id.into(), relay: id.into(), devices: vec![device("1-1", "046d:c24f")], version: proto::VERSION.into() };
+        let snap = Snapshot { management: None, sharing: None, bluetooth: None, relay_id: id.into(), relay: id.into(), devices: vec![device("1-1", "046d:c24f")], version: proto::VERSION.into() };
         d.live.lock().unwrap().insert(id.into(), snap);
     }
     let started = Instant::now();
@@ -310,7 +310,7 @@ fn a_rule_for_one_serial_number_follows_that_device_to_any_port() {
     d.cfg.lock().unwrap().relay.push(relay);
     let pad = |busid: &str, serial: &str| proto::DeviceInfo { serial: Some(serial.into()), ..device(busid, "054c:0ce6") };
     let show = |devices| {
-        let snap = Snapshot { relay_id: "r".into(), relay: "rig".into(), devices, version: proto::VERSION.into() };
+        let snap = Snapshot { management: None, sharing: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(), devices, version: proto::VERSION.into() };
         d.live.lock().unwrap().insert("r".into(), snap);
     };
     show(vec![pad("1-1", "AAA"), pad("1-2", "BBB")]);
@@ -385,7 +385,7 @@ fn a_stream_ending_keeps_only_what_stays_connected() {
     let devices = vec![device("1-1", "046d:c24f"), device("1-2", "046d:c266"), device("1-3", "0eb7:0e04")];
     d.live.lock().unwrap().insert(
         "r".into(),
-        Snapshot { relay_id: "r".into(), relay: "rig".into(), devices, version: proto::VERSION.into() },
+        Snapshot { management: None, sharing: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(), devices, version: proto::VERSION.into() },
     );
     d.cfg.lock().unwrap().auto = vec![rule("046d:c24f", state::Mode::Always), rule("046d:c266", state::Mode::Auto)];
     for (port, busid) in [(1, "1-1"), (2, "1-2"), (3, "1-3")] {
@@ -427,7 +427,7 @@ fn keyboards_go_into_a_streams_own_screen_only_during_it() {
     d.cfg.lock().unwrap().relay.push(relay);
     let mut kbd = device("1-2", "046d:c31c");
     kbd.identity.kind = catalog::Kind::Keyboard;
-    d.live.lock().unwrap().insert("r".into(), Snapshot { relay_id: "r".into(), relay: "rig".into(), devices: vec![kbd], version: proto::VERSION.into() });
+    d.live.lock().unwrap().insert("r".into(), Snapshot { management: None, sharing: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(), devices: vec![kbd], version: proto::VERSION.into() });
     d.attached.lock().unwrap().insert(("r".into(), "1-2".into()), vhci::Attachment { port: 3, devid: 0x0003_0002, hid: None });
     let status = || d.status().relays[0].devices[0].clone();
 
@@ -568,4 +568,183 @@ fn a_new_lease_can_end_after_the_probe_threshold() {
     assert!(d.sessions().is_empty());
     assert!(!d.session.load(Ordering::SeqCst));
     fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn activity_is_bounded_and_newest_first() {
+    let dir = std::env::temp_dir().join(format!("plugover-events-{}",std::process::id()));
+    let d = Daemon::open(dir.join("sys"),dir.join("host.toml")).unwrap();
+    for i in 0..205 {
+        d.record("device",i.to_string(),None);
+    }
+    let log = d.handle_request(Request::Activity).unwrap();
+    let events = log["events"].as_array().unwrap();
+    assert_eq!(events.len(),200);
+    assert_eq!(events[0]["message"],"204");
+    assert_eq!(events[199]["message"],"5");
+}
+
+#[test]
+fn editing_a_hook_updates_stream_detection_and_rolls_back_on_failure() {
+    let dir = std::env::temp_dir().join(format!("plugover-edit-hook-{}",std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("host.toml");
+    let d = Daemon::open(dir.join("sys"),path.clone()).unwrap();
+    let host = crate::sunshine::Host { name:"sunshine".into(), config:dir.join("sunshine.conf"),flatpak:false };
+    let exe = dir.join("plugover");
+    fs::write(&host.config,"port = 47990\n").unwrap();
+    fs::create_dir(&path).unwrap();
+    assert!(d.configure_hook(&host,&exe,true).is_err());
+    assert_eq!(fs::read_to_string(&host.config).unwrap(),"port = 47990\n");
+    fs::remove_dir(&path).unwrap();
+    d.configure_hook(&host,&exe,true).unwrap();
+    assert!(d.watching());
+    assert_eq!(d.cfg.lock().unwrap().watch["sunshine"],47990);
+    d.set_session("sunshine",true,None);
+    assert!(d.configure_hook(&host,&exe,false).is_err());
+    d.set_session("sunshine",false,None);
+    d.configure_hook(&host,&exe,false).unwrap();
+    assert!(!d.watching());
+    assert!(d.cfg.lock().unwrap().watch.is_empty());
+    assert!(!crate::sunshine::hooked(&fs::read_to_string(&host.config).unwrap()));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn activity_keeps_the_device_name_after_unplugging() {
+    let dir = std::env::temp_dir().join(format!("plugover-history-{}", std::process::id()));
+    let d = Daemon::open(dir.join("sys"), dir.join("host.toml")).unwrap();
+    d.live.lock().unwrap().insert("r".into(), Snapshot { management: None,
+        sharing: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(),
+        devices: vec![device("1-2", "0001:0002")], version: proto::VERSION.into(),
+    });
+    d.rtt.lock().unwrap().insert("r".into(), [1, 2, 3].map(Duration::from_millis).into());
+    d.leases.lock().unwrap().insert("punktfunk".into(), None);
+    d.record("device", "Connected device", Some(&("r".into(), "1-2".into())));
+    d.live.lock().unwrap().clear();
+    d.rtt.lock().unwrap().clear();
+    d.leases.lock().unwrap().clear();
+    let log = d.handle_request(Request::Activity).unwrap();
+    let event = &log["events"][0];
+    assert_eq!(event["device"], "wheel");
+    assert_eq!(event["category"], "wheel");
+    assert_eq!(event["model"], "0001:0002");
+    assert_eq!(event["sources"][0], "punktfunk");
+    assert_eq!(event["latency"]["average"], 2.0);
+    assert_eq!(event["latency"]["jitter"], 2.0);
+}
+
+#[test]
+fn a_new_release_check_replaces_the_previous_update_hint() {
+    let dir = std::env::temp_dir().join(format!("plugover-release-{}", std::process::id()));
+    let d = Daemon::open(dir.join("sys"), dir.join("host.toml")).unwrap();
+    d.note_release("999.0.0");
+    assert_eq!(d.status().update.as_deref(), Some("999.0.0"));
+    d.note_release(proto::VERSION);
+    assert!(d.status().update.is_none());
+}
+
+#[test]
+fn renaming_a_relay_only_changes_the_host_label() {
+    let dir = std::env::temp_dir().join(hex::encode(crate::auth::random::<10>()));
+    let path = dir.join("host.toml");
+    let daemon = Daemon::open(dir.join("sys"), path.clone()).unwrap();
+    daemon.cfg.lock().unwrap().relay = ["rig","office"].map(|id| PairedRelay {
+        id:id.into(), name:id.into(), address:"127.0.0.1:1".into(), named:None,
+        host_id:"00".repeat(8), key:"01".repeat(32),
+    }).to_vec();
+    let rename = |s: &str| daemon.handle(Request::RenameRelay { relay:"rig".into(), name:s.into() });
+    assert!(rename("  ").is_err());
+    assert!(rename("Office").is_err());
+    rename("  Sim Rig  ").unwrap();
+    let saved = state::load::<HostConfig>(&path).unwrap();
+    assert_eq!(saved.relay[0].name,"Sim Rig");
+    assert_eq!(saved.relay[0].id,"rig");
+    assert_eq!(saved.relay[0].key,"01".repeat(32));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn enabling_auto_during_a_stream_retries_the_selected_device_before_replying() {
+    let dir = std::env::temp_dir().join(format!("plugover-auto-stream-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let daemon = Daemon::open(dir.join("sys"), dir.join("host.toml")).unwrap();
+    let model = "054c:0ce6";
+    // A closed local port gives us a real attach error without needing hardware.
+    daemon.cfg.lock().unwrap().relay.push(PairedRelay {
+        id: "r".into(), name: "rig".into(), address: "127.0.0.1:0".into(), named: None, host_id: "00".repeat(8), key: "00".repeat(32),
+    });
+    daemon.live.lock().unwrap().insert("r".into(), Snapshot {
+        relay_id: "r".into(), relay: "rig".into(), version: proto::VERSION.into(), management: None, sharing: None,
+        bluetooth: None, devices: vec![device("1-1", model), device("1-2", model)],
+    });
+    daemon.set_session("punktfunk", true, None);
+    let slot = ("r".to_owned(), "1-1".to_owned());
+    let other = ("r".to_owned(), "1-2".to_owned());
+    for key in [&slot, &other] {
+        daemon.held.lock().unwrap().insert(key.clone());
+        daemon.failed.lock().unwrap().insert(key.clone(), ("old failure".into(), Instant::now()));
+    }
+    let toggle = |on| daemon.handle(Request::Auto {
+        relay: Some("r".into()), device: model.into(), on, port: Some("1-1".into()), serial: None, mode: None,
+    }).unwrap();
+    toggle(true);
+    let rows = &daemon.status().relays[0].devices;
+    assert!(rows[0].auto && !rows[1].auto);
+    assert!(rows[0].error.as_ref().is_some_and(|e| e != "old failure"));
+    assert!(!daemon.held.lock().unwrap().contains(&slot));
+    assert!(daemon.held.lock().unwrap().contains(&other));
+    assert_eq!(daemon.failed.lock().unwrap()[&other].0, "old failure");
+    toggle(false);
+    daemon.set_session("punktfunk", false, None);
+    toggle(true);
+    assert!(!daemon.failed.lock().unwrap().contains_key(&slot), "wait for the next stream");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn auto_during_a_stream_attaches_before_the_next_poll() {
+    let dir = std::env::temp_dir().join(format!("plugover-auto-now-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let sys = dir.join("sys");
+    let device_dir = sys.join("bus/usb/devices/1-2");
+    let vhci = sys.join("devices/platform/vhci_hcd.0");
+    fs::create_dir_all(&device_dir).unwrap();
+    fs::create_dir_all(sys.join("bus/usb/drivers/usbip-host")).unwrap();
+    fs::create_dir_all(&vhci).unwrap();
+    fs::write(vhci.join("status"), "hub port sta\nhs 1 4\n").unwrap();
+    for (name, value) in [("busnum","1"), ("devnum","5"), ("speed","12"), ("idVendor","046d"), ("idProduct","c24f")] {
+        fs::write(device_dir.join(name),value).unwrap();
+    }
+    let pc = state::PairedHost {id: "01".repeat(8), key: "09".repeat(32), name: "PC".into()};
+    let path = dir.join("relay.toml");
+    state::save(&path, &state::RelayState { id: "r".into(), hosts: vec![pc.clone()], ..Default::default() }).unwrap();
+    let relay = crate::relay::Relay::open(sys.clone(), path).unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let server = thread::spawn(move || relay.accept_one(listener));
+    let host = Daemon::open(sys, dir.join("host.toml")).unwrap();
+    host.cfg.lock().unwrap().relay.push(PairedRelay {
+        id:"r".into(), name:"Rig".into(), address, named:None, host_id:pc.id, key:pc.key,
+    });
+    host.live.lock().unwrap().insert("r".into(),Snapshot {
+        relay_id:"r".into(), relay:"Rig".into(), version:proto::VERSION.into(), management:None, sharing:None,
+        bluetooth:None, devices:vec![device("1-2","046d:c24f")],
+    });
+    host.set_session("punktfunk",true,None);
+    let auto = |on| host.handle(Request::Auto {
+        relay: Some("r".into()), device:"046d:c24f".into(), on, port:None, serial:None, mode:None,
+    }).unwrap();
+    auto(true);
+    let row = || host.status().relays.remove(0).devices.remove(0);
+    assert!(matches!(row().state, api::DeviceState::Here), "{:?}",row().error);
+    server.join().unwrap().unwrap();
+    assert!(fs::read_to_string(vhci.join("attach")).unwrap().starts_with("1 "));
+    fs::write(vhci.join("status"), "hub port sta\nhs 1 6\n").unwrap();
+    auto(false);
+    assert!(matches!(row().state, api::DeviceState::Free));
+    assert_eq!(fs::read_to_string(vhci.join("detach")).unwrap(),"1");
+    fs::remove_dir_all(dir).unwrap();
 }

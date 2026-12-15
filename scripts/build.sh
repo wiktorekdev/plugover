@@ -14,9 +14,10 @@ version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
 plugin_version=$(grep -m1 '"version"' plugin/package.json | cut -d'"' -f4)
 [ "$version" = "$plugin_version" ] || { echo "Cargo.toml is $version but plugin/package.json is $plugin_version"; exit 1; }
 
+(cd ui && bun install --frozen-lockfile && bun run build)
 (cd plugin && bun install --frozen-lockfile && bun run build && rm -f ./*.tgz && bun pm pack)
 export PLUGOVER_PLUGIN=$PWD/plugin/punktfunk-plugin-plugover-$version.tgz
-export PLUGOVER_UI=$PWD/plugin/dist/ui
+export PLUGOVER_UI=$PWD/ui/dist
 # Release files say the plain version, wherever they are built from.
 export PLUGOVER_RELEASE=1
 # Build paths would otherwise end up in panic messages.

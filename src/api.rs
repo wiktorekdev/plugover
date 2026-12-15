@@ -1,5 +1,5 @@
 //! What the host daemon reports, shared by the CLI, `doctor` and the console page. `cargo test`
-//! writes the console's TypeScript types from these into plugin/ui/src/generated/.
+//! writes the console's TypeScript types from these into ui/src/generated/.
 
 use crate::{proto::DeviceInfo, state::Mode};
 use serde::{Deserialize, Serialize};
@@ -39,6 +39,9 @@ pub struct Status {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct RelayStatus {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub management: Option<bool>,
     pub id: String,
     pub name: String,
     pub address: String,
@@ -60,12 +63,22 @@ pub struct RelayStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub pairing_required: Option<bool>,
+    /// A relay that reports its list also supports editing it from the host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub sharing: Option<crate::proto::Sharing>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub bluetooth: Option<bool>,
 }
 
 /// What one input node of a game device plugged in here reads now, for the page's input test.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct InputNode {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub feedback: Option<String>,
     pub name: String,
     pub axes: Vec<Axis>,
     /// Every button it has, by Linux key code (BTN_MISC, 0x100, and up).

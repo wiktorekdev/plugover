@@ -8,7 +8,13 @@ device_name
 attach
 detach
 desktop
+set_sharing
+bt_disconnect
+rename_relay
+bt_reconnect
+measure
 bt_scan
 bt_pair
 bt_forget
 inputs
+activity

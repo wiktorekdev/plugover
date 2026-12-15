@@ -3,7 +3,7 @@
 /**
  * A Bluetooth input device the relay can see or knows.
  */
-export type Nearby = { 
+export type Nearby = { rssi?: number, reconnect?: boolean, 
 /**
  * Like 8C:41:F2:97:4F:28.
  */

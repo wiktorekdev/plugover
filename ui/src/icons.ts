@@ -1,4 +1,15 @@
-import { Bluetooth, Gamepad2, Headphones, Joystick, Keyboard, type LucideIcon, Mouse, Usb, Webcam, createLucideIcon } from "lucide-react";
+import {
+	Bluetooth,
+	Gamepad2,
+	Headphones,
+	Joystick,
+	Keyboard,
+	type LucideIcon,
+	Mouse,
+	Usb,
+	Webcam,
+	createLucideIcon,
+} from "lucide-react";
 import type { Kind } from "./api";
 
 // Lucide has no steering wheel, shifter or pedals. The wheel and the shifter are steeringWheel

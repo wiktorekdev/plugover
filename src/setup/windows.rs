@@ -131,6 +131,10 @@ pub fn installed() -> (bool, bool) {
     (task_exists(RELAY_TASK), task_exists(HOST_TASK))
 }
 
+pub fn service_binary(relay: bool) -> Option<PathBuf> {
+    (is_me(&installed_exe()) && task_exists(if relay { RELAY_TASK } else { HOST_TASK })).then(installed_exe)
+}
+
 pub fn is_packaged() -> bool {
     false
 }
@@ -535,6 +539,9 @@ fn remove(relay: bool, host: bool, everything: bool, purge: bool) -> Result<()> 
         script += &format!("Get-Process plugover -ErrorAction SilentlyContinue | Where-Object Id -ne {} | Stop-Process -Force\n", std::process::id());
     }
     if relay {
+        for ext in ["live.lock", "live.toml"] {
+            script += &format!("Remove-Item -Force {} -ErrorAction SilentlyContinue\n", q(crate::relay_state().with_extension(ext)));
+        }
         // Setup turned usbipd's own rule off; leave usbipd-win as it was before Plugover.
         script += "foreach ($n in 'Plugover (block usbipd)', 'Plugover (mDNS)', 'Plugover relay') {
              Remove-NetFirewallRule -DisplayName $n -ErrorAction SilentlyContinue

@@ -3,7 +3,17 @@
 use super::*;
 
 impl Daemon {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn pulse(&self, relay: &str, busid: &str, node: usize, level: u8) -> Result<()> {
+        let (port, devid) = self.attached.lock().unwrap().get(&(relay.to_owned(), busid.to_owned())).map(|a| (a.port, a.devid)).context("Connect the device first")?;
+        crate::inputs::pulse(&self.sys, busid, port, devid, node, level)
+    }
+
     pub fn handle(self: &Arc<Self>, req: Request) -> Result<Value> {
+        // Sampling a controller several times a second never changes the attachment list.
+        if matches!(req, Request::Inputs { .. } | Request::Measure { .. }) {
+            return self.handle_request(req);
+        }
         let reply = self.handle_request(req);
         #[cfg(target_os = "linux")]
         self.remember();
@@ -12,6 +22,7 @@ impl Daemon {
 
     pub(super) fn handle_request(self: &Arc<Self>, req: Request) -> Result<Value> {
         Ok(match req {
+            Request::Activity => json!({"ok":true,"events":&*self.activity.lock().unwrap()}),
             Request::Status => reply(self.status())?,
             Request::Discover => {
                 let paired: HashSet<String> = self.cfg.lock().unwrap().relay.iter().map(|r| r.id.clone()).collect();
@@ -36,11 +47,26 @@ impl Daemon {
                 cfg.relay.push(relay.clone());
                 self.commit(&mut current, cfg)?;
                 drop(current);
+                self.relay_event("relay", &relay.name, "Paired relay");
                 self.watch(relay.id.clone());
                 json!({ "ok": true, "relay": { "id": relay.id, "name": relay.name } })
             }
+            Request::RenameRelay { relay, name } => {
+                let name = name.trim();
+                anyhow::ensure!(!name.is_empty() && name.chars().count() <= 64 && !name.chars().any(char::is_control), "Choose a name of up to 64 characters");
+                let mut current = self.cfg.lock().unwrap();
+                let mut cfg = current.clone();
+                anyhow::ensure!(!cfg.relay.iter().any(|r| r.id != relay && (r.name.eq_ignore_ascii_case(name) || r.id == name)), "Another relay already uses that name");
+                let item = cfg.relay.iter_mut().find(|r| r.id == relay).context("Relay no longer paired")?;
+                let previous = std::mem::replace(&mut item.name, name.to_owned());
+                self.commit(&mut current, cfg)?;
+                drop(current);
+                self.relay_event("relay", name, format!("Renamed from {previous}"));
+                json!({"ok":true})
+            }
             Request::Forget { relay } => {
-                let id = self.pick(Some(&relay))?.id;
+                let forgotten = self.pick(Some(&relay))?;
+                let id = forgotten.id;
                 let mut current = self.cfg.lock().unwrap();
                 let mut cfg = current.clone();
                 cfg.relay.retain(|r| r.id != id);
@@ -48,6 +74,7 @@ impl Daemon {
                 cfg.device_name.retain(|n| n.relay != id);
                 self.commit(&mut current, cfg)?;
                 drop(current);
+                self.relay_event("relay", &forgotten.name, "Removed relay");
                 // Its devices go back too, even mid-stream.
                 let _pass = self.reconciling.lock().unwrap();
                 self.unplug(|(r, _)| *r == id);
@@ -84,6 +111,12 @@ impl Daemon {
                             .map(|a| a.mode)
                     })
                     .unwrap_or_default();
+                let event = json!({
+                    "relay":cfg.relay.iter().find(|r| r.id == relay).map(|r| &r.name),
+                    "slot": port.as_ref().map(|p| (&relay, p)), "model":device,"device":title,
+                    "scope":if serial.is_some() { "This device" } else if port.is_some() { "This port" } else { "All of this model" },
+                    "mode": if on { Some(mode) } else { None },
+                });
                 state::set_auto(&mut cfg.auto, AutoRule { title, mode, ..one }, on);
                 let released: Vec<Slot> = {
                     let (attached, tracks) = (self.attached.lock().unwrap(), self.tracks.lock().unwrap());
@@ -105,17 +138,23 @@ impl Daemon {
                 drop(live);
                 self.commit(&mut current, cfg)?;
                 drop(current);
+                self.push_event("device", if on { "Auto-connect configured" } else { "Auto-connect disabled" }, event);
                 if on {
-                    // Turning it on again undoes unplugging it by hand.
-                    self.held.lock().unwrap().retain(|(r, b)| !(*r == relay && busids.contains(b)));
+                    // An explicit enable retries these devices now, even after Return or a recent failure.
+                    let mut held = self.held.lock().unwrap();
+                    let mut failed = self.failed.lock().unwrap();
+                    for busid in busids {
+                        let slot = (relay.clone(), busid);
+                        held.remove(&slot);
+                        failed.remove(&slot);
+                    }
                 }
                 // A narrower rule gives back automatic connections outside its scope.
                 if !released.is_empty() {
                     let manual = self.manual.lock().unwrap().clone();
                     self.unplug(|slot| released.contains(slot) && (!on || !manual.contains(slot)));
                 }
-                drop(pass);
-                self.reconcile();
+                self.reconcile_locked(pass);
                 json!({ "ok": true })
             }
             Request::Label { device, name, kind } => {
@@ -181,9 +220,11 @@ impl Daemon {
                     anyhow::bail!("{owner} has {}; take it over with plugover attach --take {}, or from the Plugover page", slot.1, slot.1);
                 }
                 let (id, serial, kind) = dev.map(|d| (d.id, d.serial, Some(d.identity.kind))).unwrap_or_default();
-                let a = vhci::attach(&self.sys, &relay, &slot.1, vhci::vendor(&id))?;
+                let a = vhci::attach(&self.sys, &relay, &slot.1, vhci::vendor(&id))
+                    .inspect_err(|e| self.record("error", format!("Could not connect device: {e:#}"), Some(&slot)))?;
                 let port = a.port;
                 self.plugged(&slot, &id, serial, kind, false);
+                self.record("device", "Connected manually", Some(&slot));
                 self.held.lock().unwrap().remove(&slot);
                 self.attached.lock().unwrap().insert(slot.clone(), a);
                 self.manual.lock().unwrap().insert(slot);
@@ -194,12 +235,23 @@ impl Daemon {
                 let _pass = self.reconciling.lock().unwrap();
                 let mut attached = self.attached.lock().unwrap();
                 let a = attached.get(&slot).context("that device is not plugged in here")?;
-                vhci::detach(&self.sys, a)?;
+                vhci::detach(&self.sys, a).inspect_err(|e| self.record("error", format!("Could not return device: {e:#}"), Some(&slot)))?;
+                self.record("device", "Returned manually", Some(&slot));
                 attached.remove(&slot);
                 drop(attached);
                 self.manual.lock().unwrap().remove(&slot);
                 self.held.lock().unwrap().insert(slot);
                 json!({ "ok": true })
+            }
+            Request::BtReconnect { relay, address, on } => self.bluetooth(Some(relay), proto::RelayRequest::BtReconnect { address, on })?,
+            Request::Measure { relay, busid, node } => {
+                #[cfg(target_os = "linux")]
+                {
+                    let (port, devid) = self.attached.lock().unwrap().get(&(relay, busid.clone())).map(|a| (a.port, a.devid)).context("Connect the device first")?;
+                    crate::inputs::measure(&self.sys, &busid, port, devid, node)?
+                }
+                #[cfg(not(target_os = "linux"))]
+                { let _ = (relay,busid,node); anyhow::bail!("Input tests require a Linux host") }
             }
             Request::Inputs { relay, busid } => {
                 let slot = (self.pick(relay.as_deref())?.id, busid);
@@ -214,6 +266,17 @@ impl Daemon {
                     anyhow::bail!("the input test works on Linux hosts only, so far")
                 }
             }
+            Request::SetSharing { relay, previous, share } => {
+                let paired = self.relay(&relay).context("relay is no longer paired")?;
+                let message = match &share {
+                    proto::Sharing::All => "Sharing all eligible devices".to_string(),
+                    proto::Sharing::Only(ids) => format!("Sharing restricted to {} models", ids.len()),
+                };
+                host::request(&paired, &proto::RelayRequest::SetSharing { previous, share })?;
+                self.relay_event("relay", &paired.name, message);
+                json!({ "ok": true })
+            }
+            Request::BtDisconnect { relay, address } => self.bluetooth(relay, proto::RelayRequest::BtDisconnect { address })?,
             Request::BtScan { relay, seconds } => self.bluetooth(relay, proto::RelayRequest::BtScan { seconds })?,
             Request::BtPair { relay, address } => self.bluetooth(relay, proto::RelayRequest::BtPair { address })?,
             Request::BtForget { relay, address } => self.bluetooth(relay, proto::RelayRequest::BtForget { address })?,
