@@ -507,7 +507,10 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Tray => tray::run()?,
         Cmd::Ui { relay } => {
             anyhow::ensure!(!ui::UI.is_empty(), "this build of Plugover has no page inside; release builds from scripts/build.sh do");
-            if relay { return ui::relay_page(); }
+            // A computer that is only a relay has no host page to open.
+            if relay || roles() == (false, true) {
+                return ui::relay_page();
+            }
             let code = call(Request::UiCode)?;
             let url = format!("http://127.0.0.1:{}/login?code={}", ui::PORT, code["code"].as_str().unwrap_or_default());
             open_page(&url);

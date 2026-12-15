@@ -80,7 +80,10 @@ pub fn relay_page() -> anyhow::Result<()> {
     println!("Keep this window open while managing this relay. Press Ctrl+C to close it.");
     #[cfg(unix)]
     if unsafe { libc::geteuid() } == 0 {
-        println!("Open this local address within a minute: {url}");
+        let user = std::env::var("SUDO_USER").unwrap_or_else(|_| "root".into());
+        println!("Open this address on this computer within a minute: {url}");
+        println!("On another computer, run this there first and keep it open, then open the same address:");
+        println!("  ssh -N -L {0}:127.0.0.1:{0} {user}@{1}", page.port, crate::state::hostname());
     } else {
         crate::open_page(&url);
     }

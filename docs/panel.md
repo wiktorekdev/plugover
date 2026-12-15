@@ -101,6 +101,9 @@ Run `sudo plugover ui --relay` on Linux or `plugover ui --relay` in an administr
 terminal on Windows. On Linux, open the printed link on that computer within a minute.
 Keep the terminal open. Press Ctrl+C to stop the panel without stopping the relay.
 
+If you manage the relay over SSH, the command also prints an `ssh -N -L` line. Run it
+on the computer you are sitting at, keep it open, then open the printed link there.
+
 **Paired hosts** shows which computers are online and what they use. Select the
 device icons beside a host to list only those devices. Unpairing a host takes
 back its devices.
