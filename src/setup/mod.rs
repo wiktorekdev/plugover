@@ -621,16 +621,17 @@ pub fn version_of(bin: &Path) -> Option<String> {
     probe(bin, &["--version"])?.split_whitespace().nth(1).map(str::to_string)
 }
 
-/// Waits up to five seconds for `ready`.
+/// Waits for `ready`. On Windows the virus scanner reads a new program before its first start,
+/// which can take 20 seconds.
 pub fn wait_for(what: &str, mut ready: impl FnMut() -> bool) -> Result<()> {
     let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(5) {
+    while start.elapsed() < Duration::from_secs(60) {
         if ready() {
             return Ok(());
         }
         thread::sleep(Duration::from_millis(100));
     }
-    bail!("{what} did not answer within five seconds")
+    bail!("{what} did not answer within a minute")
 }
 
 pub fn relay_answers() -> bool {

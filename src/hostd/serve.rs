@@ -186,6 +186,10 @@ pub fn call(endpoint: &Path, req: &Request) -> Result<Value> {
         msg["token"] = json!(token.trim());
         std::net::TcpStream::connect(("127.0.0.1", API_PORT)).context("the host daemon is not running")?
     };
+    // The window asks for this all the time and has to notice a daemon that hangs.
+    if matches!(req, Request::Status) {
+        s.set_read_timeout(Some(Duration::from_secs(10)))?;
+    }
     let mut w = s.try_clone()?;
     proto::send(&mut w, &msg)?;
     let reply: Value = proto::recv(&mut BufReader::new(s))?;

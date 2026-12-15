@@ -31,6 +31,41 @@ fn main() {
         None => Vec::new(),
     };
     fs::write(out_dir.join("window.z"), packed).expect("writing to OUT_DIR");
+
+    if env::var("CARGO_CFG_WINDOWS").is_ok() {
+        println!("cargo:rerun-if-changed=data/app.ico");
+        let res = out_dir.join("plugover.res");
+        fs::write(&res, icon_resource(&fs::read("data/app.ico").expect("the icon is in data"))).expect("writing to OUT_DIR");
+        println!("cargo:rustc-link-arg-bins={}", res.display());
+    }
+}
+
+/// The icon as a compiled resource (.res), which linkers for Windows take as it is. Written here
+/// because resource compilers are not at hand when building on Linux.
+fn icon_resource(ico: &[u8]) -> Vec<u8> {
+    const ICON: u16 = 3;
+    const GROUP: u16 = 14;
+    let mut out = Vec::new();
+    let mut add = |kind: u16, id: u16, flags: u16, data: &[u8]| {
+        out.extend((data.len() as u32).to_le_bytes());
+        out.extend(32u32.to_le_bytes());
+        for word in [0xffff, kind, 0xffff, id, 0, 0, flags, if kind == 0 { 0 } else { 0x409 }, 0, 0, 0, 0] {
+            out.extend(u16::to_le_bytes(word));
+        }
+        out.extend(data);
+        out.resize(out.len().next_multiple_of(4), 0);
+    };
+    add(0, 0, 0, &[]);
+    let mut group = ico[..6].to_vec();
+    let count = u16::from_le_bytes([ico[4], ico[5]]);
+    for (id, entry) in (1..=count).zip(ico[6..].chunks(16)) {
+        let at = |i: usize| u32::from_le_bytes(entry[i..i + 4].try_into().unwrap()) as usize;
+        add(ICON, id, 0x1010, &ico[at(12)..at(12) + at(8)]);
+        group.extend(&entry[..12]);
+        group.extend(id.to_le_bytes());
+    }
+    add(GROUP, 1, 0x1030, &group);
+    out
 }
 
 fn version() -> String {

@@ -13,6 +13,10 @@ const POLL: Duration = Duration::from_millis(1150);
 /// Longer than an update may take, so silence after this means it went wrong.
 const PATIENCE: Duration = Duration::from_secs(760);
 
+fn late((_, since): &(String, Instant)) -> bool {
+    since.elapsed() >= PATIENCE
+}
+
 /// What an installed Plugover says about itself; a relay also says the rest.
 #[derive(Clone, Default, Deserialize)]
 #[serde(default)]
@@ -53,6 +57,14 @@ impl State {
     fn stage(&self) -> Option<usize> {
         let now = &self.info.as_ref()?.stage;
         STAGES.iter().position(|(s, _)| s == now)
+    }
+
+    fn give_up(&mut self) {
+        self.target = None;
+        if let Some(i) = &mut self.info {
+            i.stage.clear();
+        }
+        self.error = Some("Could not verify the installed version.".into());
     }
 
     fn done(&mut self, version: &str) {
@@ -114,13 +126,14 @@ impl App {
                     new.reconnect_seconds = new.reconnect_seconds.or(old.reconnect_seconds);
                 }
                 u.info = Some(new);
+                if u.stage().is_none() && u.target.as_ref().is_some_and(late) {
+                    u.give_up();
+                }
             }
             // Nobody answers while the service restarts.
-            Err(_) if u.target.as_ref().is_some_and(|(_, since)| since.elapsed() < PATIENCE) => {}
-            Err(e) => {
-                let lost = u.target.take().is_some();
-                u.error = Some(if lost { "Could not verify the installed version.".into() } else { e });
-            }
+            Err(_) if u.target.as_ref().is_some_and(|t| !late(t)) => {}
+            Err(_) if u.target.is_some() => u.give_up(),
+            Err(e) => u.error = Some(e),
         }
         if u.running() {
             self.later(POLL, move |s, _| s.look_up(relay));
@@ -256,5 +269,15 @@ mod tests {
         s.managed(None, "info", None, Ok(failed));
         let u = &s.updates[&None];
         assert!(!u.running() && u.error.as_deref() == Some("bad signature"));
+
+        // The old version answering, or nobody, for too long. (No such moment just after boot.)
+        let Some(long_ago) = Instant::now().checked_sub(PATIENCE) else { return };
+        for answer in [Ok(info("2.0.0", "idle")), Err("connection refused".into())] {
+            s.managed(None, "install", Some("3.0.0".into()), Ok(info("2.0.0", "checking")));
+            s.updates.get_mut(&None).unwrap().target.as_mut().unwrap().1 = long_ago;
+            s.managed(None, "info", None, answer);
+            let u = &s.updates[&None];
+            assert!(!u.running() && u.error.as_deref() == Some("Could not verify the installed version."));
+        }
     }
 }

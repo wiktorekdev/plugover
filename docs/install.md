@@ -9,7 +9,11 @@ role this computer has.
 curl -fsSL https://github.com/wiktorekdev/plugover/releases/latest/download/installer.sh | sh
 ```
 
-**Windows** (PowerShell):
+**Windows** (x86_64):
+
+Download the `.exe` from the [latest release](https://github.com/wiktorekdev/plugover/releases/latest)
+and open it. It is not signed with a Windows certificate, so SmartScreen may stop it: choose
+**More info**, then **Run anyway**. Or, in PowerShell:
 
 ```powershell
 irm https://github.com/wiktorekdev/plugover/releases/latest/download/installer.ps1 | iex

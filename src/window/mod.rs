@@ -494,6 +494,9 @@ pub fn run(socket: PathBuf, _args: Args) {
         return rune::run(spec());
     }
     rune::set_app_id(APP_ID);
+    // The icon build.rs puts into the program.
+    #[cfg(windows)]
+    rune::set_app_icon_resource(1);
     // A second start brings the open window to the front; a build being worked on is its own app.
     if !rune::single_instance(if cfg!(debug_assertions) { "plugover-debug" } else { APP_ID }) {
         return;
@@ -502,12 +505,18 @@ pub fn run(socket: PathBuf, _args: Args) {
     let handle = app.handle();
     let polling = (socket.clone(), handle.clone());
     let mut started = false;
-    app.init(move || App::new(Some((socket, handle))))
+    app.centered()
+        .init(move || App::new(Some((socket, handle))))
         .on_ready(move |_| {
             if std::mem::replace(&mut started, true) {
                 return;
             }
             let (socket, handle) = polling.clone();
+            // A laptop's screen can be lower than the window, title bar and taskbar together.
+            let low = |d: &rune::Display| d.primary && f64::from(d.size.1) / d.scale < f64::from(SIZE.1) + 90.0;
+            if rune::displays().iter().any(low) {
+                handle.update(|_, tx| tx.toggle_maximized());
+            }
             thread::spawn(move || {
                 loop {
                     let answer = hostd::ask::<Status>(&socket, &Request::Status).map_err(|e| format!("{e:#}"));

@@ -371,16 +371,21 @@ fn register_host() -> Result<()> {
         warn("Plugover runs without its icon", "nobody with administrator rights is logged in", Some("log in as an administrator and run setup again to get it"));
         return register_task(HOST_TASK, "host", "host.log");
     }
-    // Someone who turned "Start at login" off keeps it off.
+    // Someone who turned "Start at login" off keeps it off. conhost fails while Windows still loads
+    // the desktop, however long that takes, so it gets a few tries. A running host ignores the rest.
     ps(&format!(
         "$old = Get-ScheduledTask -TaskName {host} -ErrorAction SilentlyContinue
          $enabled = -not $old -or $old.Triggers[0].Enabled
          $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
          $principal = New-ScheduledTaskPrincipal -UserId {user} -LogonType Interactive -RunLevel Highest
-         $trigger = New-ScheduledTaskTrigger -AtLogOn -User {user}
-         $trigger.Enabled = $enabled
+         $triggers = foreach ($delay in 'PT10S', 'PT25S', 'PT40S', 'PT1M') {{
+             $trigger = New-ScheduledTaskTrigger -AtLogOn -User {user}
+             $trigger.Delay = $delay
+             $trigger.Enabled = $enabled
+             $trigger
+         }}
          $action = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument ('--headless \"' + {exe} + '\" host --supervise')
-         Register-ScheduledTask -TaskName {host} -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
+         Register-ScheduledTask -TaskName {host} -Action $action -Trigger $triggers -Settings $settings -Principal $principal -Force | Out-Null
          $action = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument ('--headless \"' + {exe} + '\" window')
          Register-ScheduledTask -TaskName {window} -Action $action -Settings $settings -Principal $principal -Force | Out-Null
          $link = (New-Object -ComObject WScript.Shell).CreateShortcut({shortcut})
@@ -438,7 +443,7 @@ pub fn autostart() -> Option<bool> {
 pub fn set_autostart(on: bool) -> Result<()> {
     ps(&format!(
         "$task = Get-ScheduledTask -TaskName {}
-         $task.Triggers[0].Enabled = ${on}
+         foreach ($trigger in $task.Triggers) {{ $trigger.Enabled = ${on} }}
          Set-ScheduledTask -InputObject $task | Out-Null",
         q(HOST_TASK)
     ))?;
@@ -661,6 +666,8 @@ fn remove(relay: bool, host: bool, everything: bool, purge: bool) -> Result<()> 
     }
     if everything {
         script += &path_script(false);
+        // Either role adds it.
+        script += "Remove-NetFirewallRule -DisplayName 'Plugover (mDNS)' -ErrorAction SilentlyContinue\n";
         script += &format!("Get-Process plugover -ErrorAction SilentlyContinue | Where-Object Id -ne {} | Stop-Process -Force\n", std::process::id());
     }
     if relay {
