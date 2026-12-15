@@ -2,8 +2,6 @@
 //! them what is plugged in, and takes devices back when a host lets go or disappears. On Linux
 //! the kernel's usbip-host serves the devices, on Windows usbipd-win.
 
-pub(crate) mod panel;
-
 use crate::{
     auth,
     catalog::{self, Identity, UsbIds},
@@ -73,8 +71,6 @@ pub struct Relay {
     ids: Option<UsbIds>,
     /// HID descriptors vanish while a device is lent out, so remember what each one was.
     known: Mutex<HashMap<(String, u16, u16), Identity>>,
-    /// Authenticated control connections. A reconnect can overlap the old connection.
-    watchers: Mutex<HashMap<String, usize>>,
     /// busid -> who has it.
     lent: Mutex<HashMap<String, Lend>>,
     /// busid -> the host that took it over (id, name), and when; others may not have it meanwhile.
@@ -203,7 +199,6 @@ impl Relay {
             state_path,
             ids: UsbIds::load(),
             known: Mutex::default(),
-            watchers: Mutex::default(),
             lent: Mutex::default(),
             promised: Mutex::default(),
             scanned: Mutex::default(),
@@ -273,16 +268,9 @@ impl Relay {
             }
         }
         let me = self.clone();
-        thread::spawn(move || {
-            let mut publisher = panel::Publisher::start(&me.state_path)
-                .inspect_err(|e| eprintln!("Local relay status unavailable: {e}")).ok();
-            loop {
-                thread::sleep(Duration::from_secs(1));
-                me.tend();
-                if let Some(p) = &mut publisher {
-                    p.refresh(&me);
-                }
-            }
+        thread::spawn(move || loop {
+            thread::sleep(Duration::from_secs(1));
+            me.tend();
         });
         for conn in listener.incoming() {
             let Ok(stream) = conn else { continue };
@@ -591,7 +579,7 @@ impl Relay {
             }
             proto::RelayRequest::Take { busid, expected_owner } => self.take(&busid, &host, expected_owner.as_deref()).map(|()| None),
             proto::RelayRequest::SetSharing { previous, share } => {
-                set_sharing(&self.state_path, Some(&host), previous, share).map(|()| {
+                set_sharing(&self.state_path, &host, previous, share).map(|()| {
                     self.bump();
                     None
                 })
@@ -649,7 +637,6 @@ impl Relay {
                 }
             }
         });
-        *self.watchers.lock().unwrap().entry(host.id.clone()).or_default() += 1;
         let result = (|| {
             let (mut last, mut sent_at) = (None, Instant::now());
             let mut seen = *self.changes.lock().unwrap();
@@ -664,13 +651,6 @@ impl Relay {
                 self.wait(&mut seen);
             }
         })();
-        {
-            let mut watchers = self.watchers.lock().unwrap();
-            if let Some(count) = watchers.get_mut(&host.id) {
-                *count -= 1;
-                if *count == 0 { watchers.remove(&host.id); }
-            }
-        }
         // Ends the ping reader too.
         let _ = s.shutdown(std::net::Shutdown::Both);
         result
@@ -928,8 +908,8 @@ pub fn unpair(state_path: &Path, who: &str) -> Result<PairedHost> {
     })
 }
 
-/// Both panels change the same list. Recheck the pairing and the reviewed list under the file lock.
-pub fn set_sharing(path: &Path, host: Option<&PairedHost>, previous: proto::Sharing, share: proto::Sharing) -> Result<()> {
+/// Hosts and `plugover share` change the same list. Recheck the pairing and the reviewed list under the file lock.
+pub fn set_sharing(path: &Path, host: &PairedHost, previous: proto::Sharing, share: proto::Sharing) -> Result<()> {
     let next = match share {
         proto::Sharing::All => None,
         proto::Sharing::Only(ids) => {
@@ -937,9 +917,7 @@ pub fn set_sharing(path: &Path, host: Option<&PairedHost>, previous: proto::Shar
         }
     };
     state::update(path, |st: &mut RelayState| {
-        if let Some(h) = host {
-            ensure!(st.hosts.iter().any(|entry| entry.id == h.id && entry.key == h.key), "Host no longer paired");
-        }
+        ensure!(st.hosts.iter().any(|entry| entry.id == host.id && entry.key == host.key), "Host no longer paired");
         ensure!(proto::Sharing::from(st.share.clone()) == previous, "Sharing changed. Refresh the list and try again.");
         st.share = next;
         Ok(())
@@ -1170,7 +1148,7 @@ mod tests {
         assert!(err.downcast_ref::<std::io::Error>().and_then(|e| e.get_ref()).is_some_and(|e| e.is::<proto::Unpaired>()));
         assert!(format!("{err:#}").contains("pair again"), "{err:#}");
         assert!(unpair(&root.join("relay.toml"), "desktop").is_err());
-        assert!(set_sharing(&root.join("relay.toml"), Some(&saved.hosts[0]), Sharing::All, Sharing::Only(vec![])).is_err());
+        assert!(set_sharing(&root.join("relay.toml"), &saved.hosts[0], Sharing::All, Sharing::Only(vec![])).is_err());
         fs::remove_dir_all(root).unwrap();
     }
 

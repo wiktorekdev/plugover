@@ -23,7 +23,6 @@ the roles installed on that computer; the others still work.
 |---|---|
 | `status` | Whether the relay runs, paired hosts, and which devices it lends |
 | `code` | Show a pairing code |
-| `ui --relay` | Manage local sharing, codes and paired hosts. On a computer that is only a relay, `ui` does the same |
 | `unpair` | Remove a paired host |
 | `share` | Choose which devices it lends |
 | `devices` | List the USB devices plugged in |

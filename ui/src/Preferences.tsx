@@ -68,13 +68,7 @@ export function usePreferences(status?: Status) {
 	return { options, light, change: (patch: Partial<Options>) => set((prev) => ({ ...prev, ...patch })) };
 }
 
-export function Preferences({
-	preferences: { options, change },
-	host,
-}: {
-	preferences: ReturnType<typeof usePreferences>;
-	host: boolean;
-}) {
+export function Preferences({ preferences: { options, change } }: { preferences: ReturnType<typeof usePreferences> }) {
 	const indicator = useSegment<HTMLDivElement>(options.theme);
 	return (
 		<>
@@ -114,74 +108,70 @@ export function Preferences({
 							onCheckedChange={(compact) => change({ compact })}
 						/>
 					</div>
-					{host && (
-						<div className="row">
-							<ChartNoAxesCombined />
-							<div className="grow">
-								<strong>Network graphs</strong>
-								<small>Show round trip and jitter under each relay.</small>
-							</div>
-							<Switch
-								aria-label="Network graphs"
-								checked={options.graphs}
-								onCheckedChange={(graphs) => change({ graphs })}
-							/>
+					<div className="row">
+						<ChartNoAxesCombined />
+						<div className="grow">
+							<strong>Network graphs</strong>
+							<small>Show round trip and jitter under each relay.</small>
 						</div>
-					)}
+						<Switch
+							aria-label="Network graphs"
+							checked={options.graphs}
+							onCheckedChange={(graphs) => change({ graphs })}
+						/>
+					</div>
 				</div>
 			</section>
-			{host && (
-				<section className="settings-section">
-					<div className="spread">
-						<h2>Activity & alerts</h2>
+			<section className="settings-section">
+				<div className="spread">
+					<h2>Activity & alerts</h2>
+				</div>
+				<div className="panel">
+					<div className="row">
+						<Clock />
+						<div className="grow">
+							<strong>Refresh activity</strong>
+							<small>While the log is open</small>
+						</div>
+						<Select
+							aria-label="Refresh interval"
+							value={String(options.interval)}
+							onValueChange={(n) => change({ interval: Number(n) })}
+						>
+							{[2, 5, 15, 30].map((n) => (
+								<option key={n} value={String(n * 1000)}>
+									Every {n} seconds
+								</option>
+							))}
+						</Select>
 					</div>
-					<div className="panel">
-						<div className="row">
-							<Clock />
-							<div className="grow">
-								<strong>Refresh activity</strong>
-								<small>While the log is open</small>
-							</div>
+					<div className="row">
+						<BatteryLow />
+						<div className="grow">
+							<strong>Low battery alerts</strong>
+							<small>While this page is open</small>
+						</div>
+						{options.alerts && (
 							<Select
-								aria-label="Refresh interval"
-								value={String(options.interval)}
-								onValueChange={(n) => change({ interval: Number(n) })}
+								aria-label="Battery warning threshold"
+								value={String(options.threshold)}
+								onValueChange={(v) => change({ threshold: Number(v) })}
 							>
-								{[2, 5, 15, 30].map((n) => (
-									<option key={n} value={String(n * 1000)}>
-										Every {n} seconds
+								{[5, 10, 15, 20, 25, 30].map((n) => (
+									<option key={n} value={String(n)}>
+										{n}%
 									</option>
 								))}
 							</Select>
-						</div>
-						<div className="row">
-							<BatteryLow />
-							<div className="grow">
-								<strong>Low battery alerts</strong>
-								<small>While this page is open</small>
-							</div>
-							{options.alerts && (
-								<Select
-									aria-label="Battery warning threshold"
-									value={String(options.threshold)}
-									onValueChange={(v) => change({ threshold: Number(v) })}
-								>
-									{[5, 10, 15, 20, 25, 30].map((n) => (
-										<option key={n} value={String(n)}>
-											{n}%
-										</option>
-									))}
-								</Select>
-							)}
-							<Switch
-								aria-label="Low battery alerts"
-								checked={options.alerts}
-								onCheckedChange={(alerts) => change({ alerts })}
-							/>
-						</div>
+						)}
+						<Switch
+							aria-label="Low battery alerts"
+							checked={options.alerts}
+							onCheckedChange={(alerts) => change({ alerts })}
+						/>
 					</div>
-				</section>
-			)}
+				</div>
+			</section>
 		</>
 	);
 }

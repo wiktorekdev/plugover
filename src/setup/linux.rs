@@ -826,7 +826,7 @@ fn remove_relay(purge: bool) -> Result<()> {
     if let Err(e) = close_firewall() {
         warn("Could not remove the firewall rules", format!("{e:#}"), Some(&format!("remove the ones for TCP {PORT} by hand")));
     }
-    root("rm", &["-f", RELAY_UNIT, UPDATE_UNIT, "/var/lib/plugover/relay.live.lock", "/var/lib/plugover/relay.live.toml", "/var/lib/plugover/relay-update.toml", "/var/lib/plugover/relay-update.lock", &modules_file("usbip-host"), &format!("{NFT_CONF}.plugover-backup")])?;
+    root("rm", &["-f", RELAY_UNIT, UPDATE_UNIT, "/var/lib/plugover/relay-update.toml", "/var/lib/plugover/relay-update.lock", &modules_file("usbip-host"), &format!("{NFT_CONF}.plugover-backup")])?;
     if let Some(bin) = ours {
         root("rm", &["-f", &bin.to_string_lossy(), &bin.with_extension("rollback.toml").to_string_lossy()])?;
     }

@@ -15,7 +15,6 @@ signed release. No download URL or executable is stored there.
 | Service | `/etc/systemd/system/plugover-relay.service` |
 | Signed updater for standalone installs | `/etc/systemd/system/plugover-relay-update.service`, started on demand |
 | Update request and progress | `/var/lib/plugover/relay-update.toml` and `relay-update.lock` |
-| Connected hosts and ports for the local panel | `/var/lib/plugover/relay.live.toml` and `relay.live.lock` |
 | Pairings, share list and Bluetooth reconnect choices | `/var/lib/plugover/relay.toml`, readable by root only |
 | Kernel modules at boot | `/etc/modules-load.d/plugover-usbip-host.conf` |
 | Firewall | Rules for TCP 7275 and mDNS in firewalld, ufw (comment `plugover`) or `/etc/nftables.conf` (the original kept as `nftables.conf.plugover-backup`); networks given with `--remote` get TCP 7275 only. `/var/lib/plugover/firewall` records which, for uninstall |
@@ -44,7 +43,7 @@ go to the journal; `plugover logs` shows them.
 |---|---|
 | Binary | `C:\Program Files\Plugover\`, added to `PATH` |
 | Relay and host daemon | Scheduled tasks **Plugover relay** and **Plugover host**, run as SYSTEM at startup |
-| Settings, pairings, logs and local panel status (`relay.live.toml`, `relay.live.lock`) | `C:\ProgramData\Plugover\` |
+| Settings, pairings and logs | `C:\ProgramData\Plugover\` |
 | USB/IP | usbipd-win on a relay, the usbip-win2 driver on a host |
 | Firewall, on a relay | Rules **Plugover relay** (TCP 7275), **Plugover (mDNS)** and **Plugover (block usbipd)** |
 
@@ -55,5 +54,4 @@ go to the journal; `plugover logs` shows them.
 | TCP 7275 | The relay, over IPv4 and IPv6. Setup opens it for the networks you name. |
 | UDP 5353 | mDNS, so hosts find relays by themselves. Only for the local network. |
 | TCP 7277 | The Plugover page, on the host, only from the host itself. |
-| Temporary loopback port | The local relay panel while `plugover ui --relay` runs. |
 | TCP 3240 | usbipd-win on a Windows relay. Setup blocks it, because it has no authentication. |

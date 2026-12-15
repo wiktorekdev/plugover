@@ -2,13 +2,12 @@ import { useUpdates } from "./Updates";
 import { useSegment } from "./useSegment";
 import { usePreferences } from "./Preferences";
 import { lazy, Suspense, useState, useEffect } from "react";
-import { CircleHelp, Monitor, Server, Plus, SlidersHorizontal, History, Cable } from "lucide-react";
+import { CircleHelp, Monitor, Plus, SlidersHorizontal, History, Cable } from "lucide-react";
 import { Toaster } from "sonner";
 import { Button, LoadingRows } from "./controls";
 import { Brand } from "./Brand";
 import { useHost } from "./useHost";
 import { Setup } from "./Pairing";
-import { LocalRelay } from "./LocalRelay";
 import { quote } from "./activity-filter";
 import { ActivityLog, useActivity } from "./Activity";
 import { Settings, useSettings } from "./Settings";
@@ -17,15 +16,14 @@ import { append, type Sample } from "./Network";
 import mark from "./mark.svg";
 
 const RelayView = lazy(() => import("./Devices").then((m) => ({ default: m.RelayView })));
-const local = new URLSearchParams(location.search).has("relay");
 const embedded = window.self !== window.top || location.pathname.includes("/plugin-ui/");
-const pages = local ? (["Devices", "Settings"] as const) : (["Devices", "Activity", "Settings"] as const);
+const pages = ["Devices", "Activity", "Settings"] as const;
 type Page = (typeof pages)[number];
 
 export function App() {
 	const release = useUpdates();
 	const [page, setPage] = useState<Page>("Devices");
-	const { status, at, error, refresh, adding, setAdding, waitingFor, paired, forgot } = useHost(!local);
+	const { status, at, error, refresh, adding, setAdding, waitingFor, paired, forgot } = useHost();
 	const settings = useSettings(!!status && !embedded);
 	const nav = useSegment<HTMLElement>(page);
 	const preferences = usePreferences(status);
@@ -43,8 +41,8 @@ export function App() {
 		setPage(p);
 		window.scrollTo(0, 0);
 	};
-	const setup = !local && page === "Devices" && !status?.relays.length && !waitingFor.length;
-	const host = local ? "Local relay" : error ? "Host unavailable" : (status?.host ?? "Connecting…");
+	const setup = page === "Devices" && !status?.relays.length && !waitingFor.length;
+	const host = error ? "Host unavailable" : (status?.host ?? "Connecting…");
 	return (
 		<div className="shell" data-compact={options.compact}>
 			<header className="topbar">
@@ -62,7 +60,7 @@ export function App() {
 					))}
 				</nav>
 				<div className="host" title={host}>
-					{local ? <Server aria-hidden /> : <Monitor aria-hidden />}
+					<Monitor aria-hidden />
 					<strong>{host}</strong>
 					{status && (
 						<span className={status.session ? "stream active" : "stream"}>
@@ -106,7 +104,7 @@ export function App() {
 						Waiting for {r.name}…
 					</p>
 				))}
-				{!local && !status ? (
+				{!status ? (
 					error ? (
 						<Button onClick={refresh}>Retry</Button>
 					) : (
@@ -116,34 +114,29 @@ export function App() {
 					<Setup onPaired={paired} />
 				) : (
 					<>
-						<h1 className={page === "Devices" ? "sr-only" : undefined}>
-							{local && page === "Devices" ? "Local relay" : page}
-						</h1>
-						{page === "Devices" &&
-							(local ? (
-								<LocalRelay />
-							) : (
-								<Suspense fallback={<LoadingRows label="Loading devices" count={3} />}>
-									{status?.relays.map((r) => (
-										<RelayView
-											key={r.id}
-											relay={r}
-											status={status}
-											graphs={options.graphs}
-											onActivity={(d) => {
-												log.search("relay:" + quote(r.name) + " port:" + quote(d.busid) + " model:" + quote(d.id));
-												log.pause(false);
-												go("Activity");
-											}}
-											samples={history.get(r.id) ?? []}
-											refresh={refresh}
+						<h1 className={page === "Devices" ? "sr-only" : undefined}>{page}</h1>
+						{page === "Devices" && (
+							<Suspense fallback={<LoadingRows label="Loading devices" count={3} />}>
+								{status.relays.map((r) => (
+									<RelayView
+										key={r.id}
+										relay={r}
+										status={status}
+										graphs={options.graphs}
+										onActivity={(d) => {
+											log.search("relay:" + quote(r.name) + " port:" + quote(d.busid) + " model:" + quote(d.id));
+											log.pause(false);
+											go("Activity");
+										}}
+										samples={history.get(r.id) ?? []}
+										refresh={refresh}
 
-											onForgot={() => forgot(r.id)}
-										/>
-									))}
-								</Suspense>
-							))}
-						{page === "Activity" && status && <ActivityLog log={log} status={status} />}
+										onForgot={() => forgot(r.id)}
+									/>
+								))}
+							</Suspense>
+						)}
+						{page === "Activity" && <ActivityLog log={log} status={status} />}
 						{adding && (
 							<Setup
 								onPaired={(...args) => {

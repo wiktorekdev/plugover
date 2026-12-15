@@ -539,9 +539,6 @@ fn remove(relay: bool, host: bool, everything: bool, purge: bool) -> Result<()> 
         script += &format!("Get-Process plugover -ErrorAction SilentlyContinue | Where-Object Id -ne {} | Stop-Process -Force\n", std::process::id());
     }
     if relay {
-        for ext in ["live.lock", "live.toml"] {
-            script += &format!("Remove-Item -Force {} -ErrorAction SilentlyContinue\n", q(crate::relay_state().with_extension(ext)));
-        }
         // Setup turned usbipd's own rule off; leave usbipd-win as it was before Plugover.
         script += "foreach ($n in 'Plugover (block usbipd)', 'Plugover (mDNS)', 'Plugover relay') {
              Remove-NetFirewallRule -DisplayName $n -ErrorAction SilentlyContinue

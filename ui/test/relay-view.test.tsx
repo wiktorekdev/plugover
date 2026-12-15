@@ -3,7 +3,6 @@ import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Relay, Status } from "../src/api";
 import { RelayView } from "../src/Devices";
-import { SharingEditor } from "../src/LocalRelay";
 
 function renderRelay(options: Partial<Relay>, bluetooth = true) {
 	const relay: Relay = {
@@ -77,21 +76,4 @@ test("older Linux relays keep Bluetooth controls and unsupported systems omit th
 	expect(renderRelay({ bluetooth: false })).not.toContain(">Bluetooth<");
 	expect(renderRelay({ bluetooth: true }, false)).not.toContain(">Bluetooth<");
 	expect(renderRelay({ online: false })).not.toContain(">Bluetooth<");
-});
-
-test("sharing groups duplicate models, retains unplugged choices and excludes hubs", () => {
-	const html = renderToStaticMarkup(
-		<SharingEditor
-			share={["054c:0ce6"]}
-			save={async () => {}}
-			devices={[
-				{ id: "046d:c24f", title: "Wheel", busid: "1-1" },
-				{ id: "046d:c24f", title: "Wheel", busid: "1-2" },
-				{ id: "2109:2817", title: "Hub", busid: "1-3", blocked: "USB hub" },
-			]}
-		/>,
-	);
-	expect(html.match(/Share 046d:c24f/g)).toHaveLength(1);
-	expect(html).toContain("Unshare 054c:0ce6");
-	expect(html).not.toContain("Share 2109:2817");
 });

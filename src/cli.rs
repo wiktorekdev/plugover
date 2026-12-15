@@ -44,23 +44,6 @@ pub(crate) fn local_views(labels: &[state::Label]) -> Result<Vec<DeviceView>> {
         .collect())
 }
 
-/// Include connected Bluetooth input devices in the local panel, just as on the host.
-pub(crate) fn panel_devices() -> Result<Vec<DeviceView>> {
-    let mut views = local_views(&[])?;
-    for pad in crate::hid::list(crate::SYS.as_ref()) {
-        let id = format!("{:04x}:{:04x}", pad.info.vid, pad.info.pid);
-        let kind = catalog::hid_kind(&pad.descriptor()).unwrap_or(catalog::Kind::Other);
-        let name = catalog::catalog_title(&id).unwrap_or(pad.info.name);
-        views.push(DeviceView {
-            busid: pad.busid, id, driver: None,
-            identity: catalog::Identity {
-                title: name.clone(), name, maker: String::new(), kind, source: catalog::Source::Device, blocked: None,
-            },
-        });
-    }
-    Ok(views)
-}
-
 pub fn devices(json: bool, labels: &[state::Label]) -> Result<()> {
     let views = local_views(labels)?;
     if json {

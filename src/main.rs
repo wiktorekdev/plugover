@@ -172,11 +172,7 @@ enum Cmd {
         state: String,
     },
     /// Open the Plugover page in a browser.
-    Ui {
-        /// Manage USB sharing on this relay until this command exits.
-        #[arg(long)]
-        relay: bool,
-    },
+    Ui,
     /// Keep a Plugover menu in the desktop notification area.
     Tray,
     /// Print tab completion for a shell. Setup installs it for bash, zsh and fish on Linux.
@@ -505,12 +501,9 @@ fn run(cli: Cli) -> Result<()> {
         }
         Cmd::Completions { shell } => std::io::Write::write_all(&mut std::io::stdout(), &completion(shell))?,
         Cmd::Tray => tray::run()?,
-        Cmd::Ui { relay } => {
+        Cmd::Ui => {
             anyhow::ensure!(!ui::UI.is_empty(), "this build of Plugover has no page inside; release builds from scripts/build.sh do");
-            // A computer that is only a relay has no host page to open.
-            if relay || roles() == (false, true) {
-                return ui::relay_page();
-            }
+            anyhow::ensure!(roles() != (false, true), "this computer is a relay; its devices are on the Plugover page of the host: run `plugover ui` there");
             let code = call(Request::UiCode)?;
             let url = format!("http://127.0.0.1:{}/login?code={}", ui::PORT, code["code"].as_str().unwrap_or_default());
             open_page(&url);
@@ -607,9 +600,9 @@ fn welcome() {
 }
 
 /// Commands by where they are used, in the order `plugover --help` lists them.
-const HOST_COMMANDS: [&str; 11] = ["status", "pair", "discover", "unpair", "attach", "detach", "auto", "label", "desktop", "session", "tray"];
+const HOST_COMMANDS: [&str; 12] = ["ui", "status", "pair", "discover", "unpair", "attach", "detach", "auto", "label", "desktop", "session", "tray"];
 const RELAY_COMMANDS: [&str; 6] = ["status", "code", "unpair", "share", "devices", "bluetooth"];
-const SHARED_COMMANDS: [&str; 5] = ["ui", "setup", "update", "doctor", "logs"];
+const SHARED_COMMANDS: [&str; 4] = ["setup", "update", "doctor", "logs"];
 
 /// The command line. Its help lists commands by role, and only for the roles set up here (all of
 /// them when none is); the others still work.

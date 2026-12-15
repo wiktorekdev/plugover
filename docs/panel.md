@@ -85,8 +85,7 @@ copy of its configuration next to the original.
 
 Use **Check for updates** and **Install update** in Settings for this machine
 or in **Manage relay** for the selected relay. End active streams first.
-Reopen the local panel with `plugover ui` or `sudo plugover ui --relay` after
-the service restarts. On supported versions, **Roll back** downloads the
+Reopen the page with `plugover ui` after the service restarts. On supported versions, **Roll back** downloads the
 previous signed release recorded by the page. That release must still be
 available online. Older relays need a local setup upgrade before remote updates
 are available. Package installations use their package manager.
@@ -95,22 +94,8 @@ Run `plugover tray` in your desktop session to open the panel or return connecte
 devices from the system tray. On Linux the desktop needs StatusNotifierItem support.
 Quitting the tray leaves Plugover running.
 
-## On the computer with the USB devices
+## On the relay
 
-Run `sudo plugover ui --relay` on Linux or `plugover ui --relay` in an administrator
-terminal on Windows. On Linux, open the printed link on that computer within a minute.
-Keep the terminal open. Press Ctrl+C to stop the panel without stopping the relay.
-
-If you manage the relay over SSH, the command also prints an `ssh -N -L` line. Run it
-on the computer you are sitting at, keep it open, then open the printed link there.
-
-**Paired hosts** shows which computers are online and what they use. Select the
-device icons beside a host to list only those devices. Unpairing a host takes
-back its devices.
-
-Choose **Pair host**, then **Generate pairing code**, for a new host on the local
-network or VPN. The window closes the code when it expires or a host uses it.
-
-Use **Share** or **Unshare** beside a device. The change applies immediately to
-every device of that model. **New models** decides whether models you plug in
-later are shared or stay local. The page refreshes every few seconds.
+A relay has no page of its own; manage it from the host. Two things are done on the
+relay itself: `sudo plugover code` shows a pairing code, and `sudo plugover unpair`
+removes a host. On Windows, use an administrator terminal and leave out `sudo`.

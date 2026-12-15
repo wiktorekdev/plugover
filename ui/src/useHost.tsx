@@ -5,7 +5,7 @@ import { latestRefresh } from "./latest-refresh";
 
 const POLL_MS = 2000;
 type PairedRelay = Pick<Relay, "id" | "name">;
-export function useHost(enabled = true) {
+export function useHost() {
 	const [lastStatus, setLastStatus] = useState<{ status: Status; at: Date }>();
 	const [error, setError] = useState<ApiError>();
 	const [adding, setAdding] = useState(false);
@@ -57,7 +57,6 @@ export function useHost(enabled = true) {
 
 	// The next poll waits for the last answer, so a slow daemon is not sent a pile of requests.
 	useEffect(() => {
-		if (!enabled) return;
 		let stopped = false;
 		let timer: ReturnType<typeof setTimeout>;
 		const poll = async () => {
@@ -70,7 +69,17 @@ export function useHost(enabled = true) {
 			clearTimeout(timer);
 			invalidate();
 		};
-	}, [enabled, invalidate, refresh]);
+	}, [invalidate, refresh]);
 
-	return { status: lastStatus?.status, at: lastStatus?.at, error, refresh, adding, setAdding, waitingFor, paired, forgot };
+	return {
+		status: lastStatus?.status,
+		at: lastStatus?.at,
+		error,
+		refresh,
+		adding,
+		setAdding,
+		waitingFor,
+		paired,
+		forgot,
+	};
 }

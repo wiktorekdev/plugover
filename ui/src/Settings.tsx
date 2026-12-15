@@ -154,11 +154,10 @@ export function Settings({
 }: {
 	settings: SettingsState;
 	preferences: ReturnType<typeof usePreferences>;
-	status?: Status;
+	status: Status;
 	embedded: boolean;
 	release: ReturnType<typeof useUpdates>;
 }) {
-	const local = useRequest<{ version: string; name: string }>("local_relay", !status && !embedded);
 	const [report, setReport] = useState(false);
 	const { diagnostics } = settings;
 	const checks =
@@ -168,16 +167,15 @@ export function Settings({
 			.filter((s) => /^[✓!✗] /.test(s)) ?? [];
 	const issues = checks.filter((s) => !s.startsWith("✓")).length;
 	const summary = issues ? issues + " flagged" : diagnostics.data?.healthy ? "Passed" : "Action needed";
-	const current = status?.version ?? local.data?.version;
-	const host = status?.host ?? local.data?.name ?? "this computer";
+	const { host } = status;
 	if (embedded)
 		return (
 			<>
-				<Preferences preferences={preferences} host={!!status} />
+				<Preferences preferences={preferences} />
 				<section className="panel row">
 					<Brand name="punktfunk" />
 					<div>
-						<h2>Plugover {current}</h2>
+						<h2>Plugover {status.version}</h2>
 						<small>Open the standalone page on {host} to manage streaming apps, updates and diagnostics.</small>
 					</div>
 				</section>
@@ -185,15 +183,14 @@ export function Settings({
 		);
 	return (
 		<div className="settings-grid">
-			{status && <Streams settings={settings} status={status} />}
+			<Streams settings={settings} status={status} />
 			<section className="settings-section">
 				<div className="spread">
 					<h2>{host}</h2>
-					<small>{status ? "Host" : "Relay"}</small>
+					<small>Host</small>
 				</div>
-				{local.error && <p className="notice">{local.error}</p>}
 				<div className="panel">
-					<UpdatePanel updates={release} name={host} current={current} hint={status?.update ?? undefined} />
+					<UpdatePanel updates={release} name={host} current={status.version} hint={status.update ?? undefined} />
 					<div className="row">
 						<Stethoscope />
 						<div className="grow">
@@ -217,7 +214,7 @@ export function Settings({
 					</div>
 				</div>
 			</section>
-			<Preferences preferences={preferences} host={!!status} />
+			<Preferences preferences={preferences} />
 			{report && (
 				<Sheet
 					title="Diagnostics"

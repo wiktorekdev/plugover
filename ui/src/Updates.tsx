@@ -60,11 +60,7 @@ export function useUpdates(relay?: string, observed?: string | null) {
 			if (serial.current !== id) return;
 			if (action === "check") stamp(new Date());
 			if (version) expect(version);
-			if (result.stage === "reopen" && !relay) {
-				finish("Restart requested · Reopen with plugover ui --relay");
-				expect("");
-				fail("");
-			} else if (result.stage === "failed" && action !== "check") {
+			if (result.stage === "failed" && action !== "check") {
 				fail(result.failure || "Update failed");
 				expect("");
 			} else if (target && result.stage === "idle" && target === result.current) {
