@@ -3,17 +3,32 @@
 
 use super::*;
 
+/// Whether a host app listens on its port here, so it is running.
+fn answers(port: u16) -> bool {
+    std::net::TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_millis(500)).is_ok()
+}
+
 impl Daemon {
     /// Something here reports streams: a source holds a lease or spoke recently, or, for a while
-    /// after a restart, one did before.
+    /// after a restart, one did before. One that streamed here and was turned off counts too:
+    /// devices that follow streams would otherwise stay, or come back, for good.
     pub(super) fn watching(&self) -> bool {
-        !self.sessions().is_empty()
+        let turned_off = {
+            let mut cfg = self.cfg.lock().unwrap();
+            let ignored = cfg.ignored.clone();
+            cfg.remembered_sources().iter().any(|s| ignored.contains(s))
+        };
+        turned_off
+            || !self.sessions().is_empty()
             || self.heard.lock().unwrap().values().any(|at| at.elapsed() < WATCH)
             || (self.started.elapsed() < WATCH && !self.cfg.lock().unwrap().remembered_sources().is_empty())
     }
 
     pub(super) fn set_session(&self, source: &str, active: bool, ttl: Option<Duration>) {
         let _pass = self.reconciling.lock().unwrap();
+        if self.ignores(source) {
+            return;
+        }
         self.heard.lock().unwrap().insert(source.to_string(), Instant::now());
         {
             let mut cfg = self.cfg.lock().unwrap();
@@ -35,6 +50,59 @@ impl Daemon {
         self.apply_session();
     }
 
+    pub(crate) fn ignores(&self, source: &str) -> bool {
+        self.cfg.lock().unwrap().ignored.iter().any(|s| s == source)
+    }
+
+    /// Stops listening to a source, which also ends its stream here, or listens to it again.
+    pub(crate) fn set_ignored(&self, source: &str, ignore: bool) -> Result<()> {
+        let _pass = self.reconciling.lock().unwrap();
+        let mut current = self.cfg.lock().unwrap();
+        let mut next = current.clone();
+        next.ignored.retain(|s| s != source);
+        if ignore {
+            next.ignored.push(source.to_string());
+        }
+        self.commit(&mut current, next)?;
+        drop(current);
+        self.record("stream", format!("{source} detection {}", if ignore { "disabled" } else { "enabled" }), None);
+        if ignore {
+            self.heard.lock().unwrap().remove(source);
+            self.leases.lock().unwrap().remove(source);
+            self.apply_session();
+        }
+        Ok(())
+    }
+
+    /// Follows a host app through its commands, adding them if they are missing. True if the app is
+    /// running without them, so it has to restart first. Turning it off only ignores it, which
+    /// leaves the commands in place and needs no restart either way.
+    pub(crate) fn follow_hook(&self, host: &crate::sunshine::Host, exe: &Path) -> Result<bool> {
+        let _pass = self.reconciling.lock().unwrap();
+        let source = &host.name;
+        let before = fs::read_to_string(&host.config)?;
+        let mut current = self.cfg.lock().unwrap();
+        let mut next = current.clone();
+        next.ignored.retain(|s| s != source);
+        let port = crate::sunshine::port(&before);
+        next.watch.insert(source.clone(), port);
+        if !next.remembered_sources().contains(source) {
+            next.remembered_sources().push(source.clone());
+        }
+        let changed = crate::sunshine::hook(host, exe, true)?;
+        if let Err(e) = self.commit(&mut current, next) {
+            if changed {
+                fs::write(&host.config, before).context("could not restore the streaming app configuration")?;
+            }
+            return Err(e);
+        }
+        drop(current);
+        self.heard.lock().unwrap().insert(source.clone(), Instant::now());
+        self.refresh_apps.store(true, Ordering::SeqCst);
+        self.record("stream",format!("{source} detection enabled"),None);
+        Ok(changed && answers(port))
+    }
+
     /// Checks the host apps of hooked sources: one that answers keeps its source watching; one that
     /// stopped answering mid-stream (it crashed, so its hook never said stop) ends its stream. Also
     /// follows the apps Plugover watches without a hook (Parsec, Steam Remote Play), and the clients
@@ -43,6 +111,11 @@ impl Daemon {
         let mut misses: HashMap<(String, u16), u32> = HashMap::new();
         let mut apps = crate::follow::find();
         loop {
+            if self.refresh_apps.swap(false, Ordering::SeqCst) {
+                apps.retain(|a| !a.hooked());
+                apps.extend(crate::follow::find().into_iter().filter(|a| a.hooked()));
+                misses.clear();
+            }
             for app in &mut apps {
                 if app.hooked() {
                     let source = app.source().to_string();
@@ -59,6 +132,9 @@ impl Daemon {
                 }
                 let Some(streaming) = app.poll() else { continue };
                 let source = app.source();
+                if self.ignores(source) {
+                    continue;
+                }
                 let held = self.leases.lock().unwrap().contains_key(source);
                 if streaming != held {
                     eprintln!("{} {}", app.title(), if streaming { "started a stream" } else { "stopped streaming" });
@@ -71,8 +147,7 @@ impl Daemon {
             }
             let watch = self.cfg.lock().unwrap().watch.clone();
             for (source, port) in watch {
-                let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-                if std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(500)).is_ok() {
+                if answers(port) {
                     self.heard.lock().unwrap().insert(source.clone(), Instant::now());
                     misses.remove(&(source, port));
                     continue;
@@ -115,6 +190,7 @@ impl Daemon {
         if self.session.swap(active, Ordering::SeqCst) == active {
             return;
         }
+        self.record("stream",if active { "Stream started" } else { "Stream ended" },None);
         self.failed.lock().unwrap().clear();
         if active {
             self.held.lock().unwrap().clear();

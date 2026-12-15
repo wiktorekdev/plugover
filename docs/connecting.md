@@ -1,8 +1,7 @@
 # Connecting devices
 
-The quickest way is the Plugover page, in the punktfunk console or opened with `plugover ui`: every
-paired relay is listed with its devices. Turn a device on to connect it now, or set it to connect
-by itself (see [Auto-connect](auto-connect.md)).
+The quickest way is [the Plugover app](panel.md): every paired relay is listed with its devices.
+Choose **Connect** to use one now, or turn on **Auto** to have it connect by itself (see [Auto-connect](auto-connect.md)).
 
 From a terminal:
 
@@ -25,5 +24,5 @@ If another host has the device, Plugover says which one. To take it anyway:
 plugover attach g29 --take
 ```
 
-The page asks first. When you let go of it, the device goes back to the other host if that host
+The Plugover window asks first. When you let go of it, the device goes back to the other host if that host
 still wants it.

@@ -10,7 +10,7 @@ Plain USB/IP has no pairing, no encryption and no idea when you stream. Plugover
 - **The relay service** lists its devices, lends them only to paired hosts, and takes them back
   when a host lets go or disappears.
 - **The host daemon** keeps a connection to every paired relay, follows streams, and plugs devices
-  in and out by your rules. It serves the Plugover page on `127.0.0.1:7277`.
+  in and out by your rules. It also shows the tray icon. The Plugover window is a separate process that talks to it, so closing the window, or a crash in it, never drops a device.
 - **Every connection** proves it holds the key from pairing and is encrypted. See
   [Security](security.md).
 

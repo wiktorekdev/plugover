@@ -64,6 +64,7 @@ const AWAY: Duration = Duration::from_secs(60);
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Request {
     Status,
+    Activity,
     Discover,
     /// `code` is what `plugover code` printed on the relay.
     Pair { address: String, code: String },
@@ -115,13 +116,19 @@ pub enum Request {
     Detach { relay: Option<String>, busid: String },
     /// What the controls of a device plugged in here read now (`inputs`).
     Inputs { relay: Option<String>, busid: String },
+    RenameRelay { relay: String, name: String },
+    BtReconnect { relay: String, address: String, on: bool },
+    Measure { relay: String, busid: String, node: usize },
+    BtDisconnect { relay: Option<String>, address: String },
     /// Bluetooth on the relay: look for input devices, pair one, or forget one. Each answers with
     /// the devices the relay knows.
     BtScan { relay: Option<String>, seconds: u64 },
     BtPair { relay: Option<String>, address: String },
     BtForget { relay: Option<String>, address: String },
-    /// A one-time code for `plugover ui`. Not for the page itself, which cannot ask for one.
-    UiCode,
+    /// What the window asks beyond the devices: updates, diagnostics, streaming apps (`desktop`).
+    App { action: String, #[serde(default)] body: Value },
+    /// Return every device and stop until Plugover is started again.
+    Quit,
     /// A stream started or stopped. Each `source` (the punktfunk plugin, a host app's hook, the
     /// CLI) holds its own lease; a stream runs while any lease does. With `ttl` (seconds) a lease
     /// ends by itself unless renewed, for sources that may die without saying stop. With `port`,
@@ -252,9 +259,11 @@ pub struct Daemon {
     heard: Mutex<HashMap<String, Instant>>,
     started: Instant,
     /// A newer release, from the daily look at GitHub.
+    refresh_apps: AtomicBool,
+    activity: Mutex<VecDeque<Value>>,
     update: Mutex<Option<String>>,
-    /// Who may use the page `plugover ui` opens.
-    pub ui: crate::ui::Gate,
+    /// Set once, when Plugover quits: from then on nothing is plugged in.
+    quitting: AtomicBool,
     /// Some lease holds, as last applied.
     session: AtomicBool,
     /// Keyboard and mouse nodes passed into a stream's own screen, by node.
@@ -295,8 +304,10 @@ impl Daemon {
             leases: Mutex::default(),
             heard: Mutex::default(),
             started: Instant::now(),
+            refresh_apps: AtomicBool::new(false),
+            activity: Mutex::default(),
             update: Mutex::default(),
-            ui: crate::ui::Gate::new(),
+            quitting: AtomicBool::new(false),
             session: AtomicBool::new(false),
             #[cfg(target_os = "linux")]
             routes: Mutex::default(),
@@ -317,8 +328,7 @@ impl Daemon {
         for id in ids {
             self.watch(id);
         }
-        let page = self.clone();
-        thread::spawn(move || crate::ui::serve(page));
+        crate::tray::start(self.clone());
         let probe = self.clone();
         thread::spawn(move || probe.probe_hosts());
         let releases = self.clone();
@@ -326,10 +336,8 @@ impl Daemon {
             // A while after starting, then twice a day; a failed look just waits for the next.
             thread::sleep(Duration::from_secs(60));
             loop {
-                if let Ok(v) = crate::setup::latest_release()
-                    && crate::setup::newer(&v, proto::VERSION)
-                {
-                    *releases.update.lock().unwrap() = Some(v);
+                if let Ok(v) = crate::setup::latest_release() {
+                    releases.note_release(&v);
                 }
                 thread::sleep(Duration::from_secs(12 * 3600));
             }
@@ -343,6 +351,45 @@ impl Daemon {
         self.serve(socket)
     }
 
+    /// How many devices are connected here, and whether a stream runs.
+    pub(crate) fn summary(&self) -> (usize, bool) {
+        (self.attached.lock().unwrap().len(), self.session.load(Ordering::SeqCst))
+    }
+
+    /// Returns every device, as if each was returned by hand: they stay with the relay until the
+    /// next stream or until they are connected again.
+    pub(crate) fn return_all(&self) -> Result<()> {
+        let _pass = self.reconciling.lock().unwrap();
+        let all: Vec<Slot> = self.attached.lock().unwrap().keys().cloned().collect();
+        self.held.lock().unwrap().extend(all);
+        self.unplug(|_| true);
+        #[cfg(target_os = "linux")]
+        self.remember();
+        let left = self.attached.lock().unwrap().len();
+        anyhow::ensure!(left == 0, "{left} could not be returned");
+        Ok(())
+    }
+
+    /// Returns every device and ends the process. Exiting cleanly tells the service manager not
+    /// to start it again.
+    pub(crate) fn quit(&self) -> Result<()> {
+        self.quitting.store(true, Ordering::SeqCst);
+        let began = Instant::now();
+        let returned = {
+            let _pass = self.reconciling.lock().unwrap();
+            self.unplug(|_| true);
+            #[cfg(target_os = "linux")]
+            self.remember();
+            self.attached.lock().unwrap().is_empty()
+        };
+        if !returned {
+            eprintln!("quitting with devices that could not be returned");
+        }
+        // The window asks for the status every second; let it see this and close.
+        thread::sleep(Duration::from_millis(1500).saturating_sub(began.elapsed()));
+        std::process::exit(0)
+    }
+
     /// The caller holds the config lock from snapshot through commit.
     fn commit(&self, current: &mut HostConfig, next: HostConfig) -> Result<()> {
         state::save(&self.config_path, &next)?;
@@ -350,14 +397,89 @@ impl Daemon {
         Ok(())
     }
 
-    fn relay(&self, id: &str) -> Option<PairedRelay> {
+    pub(crate) fn note_release(&self, version: &str) {
+        *self.update.lock().unwrap() = crate::setup::newer(version, proto::VERSION).then(|| version.to_owned());
+    }
+
+    pub(crate) fn heard_recently(&self, source: &str) -> bool {
+        self.heard.lock().unwrap().get(source).is_some_and(|at| at.elapsed() < WATCH)
+    }
+
+    fn record(&self, kind: &str, message: impl AsRef<str>, slot: Option<&Slot>) {
+        // Save names at event time. Another device may use this port by the time the log opens.
+        // Some callers hold the attachment or track lock. Never wait for earlier locks here.
+        let mut event = json!({"slot": slot});
+        if let Ok(leases) = self.leases.try_lock() {
+            let sources: Vec<_> = leases.iter().filter(|(_, until)| until.is_none_or(|t| t > Instant::now())).map(|(name, _)| name).collect();
+            if !sources.is_empty() {
+                event["sources"] = json!(sources);
+            }
+        }
+        if let Some((id, port)) = slot {
+            if let Ok(samples) = self.rtt.try_lock()
+                && let Some(times) = samples.get(id)
+                && let Some(latency) = api::Latency::of(&times.iter().copied().collect::<Vec<_>>())
+            {
+                event["latency"] = json!(latency);
+            }
+            let config = self.cfg.try_lock().ok();
+            if let Some(relay) = config.as_ref().and_then(|cfg| cfg.relay.iter().find(|r| r.id == *id)) {
+                event["relay"] = json!(relay.name);
+                event["address"] = json!(relay.address);
+            }
+            if let Ok(live) = self.live.try_lock()
+                && let Some(snap) = live.get(id)
+                && let Some(d) = snap.devices.iter().find(|d| d.busid == *port)
+            {
+                let name = config.as_ref().and_then(|cfg| {
+                    device_name(&cfg.device_name, id, d, &snap.devices).1.map(|n| &n.name)
+                        .or_else(|| cfg.model_label(&d.id)?.name.as_ref())
+                });
+                event["device"] = json!(name.unwrap_or(&d.identity.title));
+                event["model"] = json!(d.id);
+                event["version"] = json!(snap.version);
+                event["category"] = json!(d.identity.kind);
+            }
+        }
+        self.push_event(kind, message, event);
+    }
+
+    fn relay_event(&self, kind: &str, name: &str, message: impl AsRef<str>) {
+        self.push_event(kind, message, json!({"slot":null,"relay":name}));
+    }
+
+    fn push_event(&self, kind: &str, message: impl AsRef<str>, mut event: Value) {
+        event["at"] = json!(state::now());
+        event["kind"] = json!(kind);
+        event["message"] = json!(message.as_ref().chars().take(500).collect::<String>());
+        let mut events = self.activity.lock().unwrap();
+        events.push_front(event);
+        events.truncate(200);
+    }
+
+    pub(crate) fn relay(&self, id: &str) -> Option<PairedRelay> {
         self.cfg.lock().unwrap().relay.iter().find(|r| r.id == id).cloned()
     }
 
     /// One relay by id or name; with a single paired relay the argument may be left out.
     /// Asks the relay to scan, pair or forget, and answers with the devices it then knows.
     fn bluetooth(&self, relay: Option<String>, req: proto::RelayRequest) -> Result<Value> {
-        let reply = host::request(&self.pick(relay.as_deref())?, &req)?;
+        let paired = self.pick(relay.as_deref())?;
+        let action = match &req {
+            proto::RelayRequest::BtReconnect { address, on } => Some((if *on { "Enabled Bluetooth reconnect" } else { "Disabled Bluetooth reconnect" }, address)),
+            proto::RelayRequest::BtDisconnect { address } => Some(("Disconnected Bluetooth device", address)),
+            proto::RelayRequest::BtForget { address } => Some(("Forgot Bluetooth device", address)),
+            proto::RelayRequest::BtPair { address } => Some(("Connected Bluetooth device", address)),
+            _ => None,
+        };
+        let reply = host::request(&paired, &req).inspect_err(|error| {
+            self.relay_event("error", &paired.name, format!("Bluetooth: {error:#}"));
+        })?;
+        if let Some((action, address)) = action {
+            let name = reply.nearby.iter().flatten().find(|d| d.address.eq_ignore_ascii_case(address)).map(|d| &d.name);
+            let busid = format!("bt-{}", address.replace(':', "").to_lowercase());
+            self.push_event("device", action, json!({"slot":[paired.id,busid],"relay":paired.name,"device":name}));
+        }
         Ok(json!({ "ok": true, "nearby": reply.nearby.unwrap_or_default() }))
     }
 

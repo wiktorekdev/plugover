@@ -62,6 +62,7 @@ struct Lend {
 const PROMISE: Duration = Duration::from_secs(15);
 
 pub struct Relay {
+    started: Instant,
     sys: PathBuf,
     name: String,
     id: String,
@@ -192,6 +193,7 @@ impl Relay {
         })?;
         Ok(Self {
             sys,
+            started: Instant::now(),
             name: state::hostname(),
             id,
             state_path,
@@ -226,6 +228,18 @@ impl Relay {
             .map_err(|e| eprintln!("not announcing over mDNS: {e:#}"))
             .ok();
         eprintln!("relay {} ({}) {} listening on port {port}", self.name, self.id, proto::VERSION);
+        #[cfg(target_os = "linux")]
+        {
+            let path = self.state_path.clone();
+            thread::spawn(move || loop {
+                let mut wait = 30;
+                if let Ok(st) = state::load::<RelayState>(&path) && !st.reconnect.is_empty() {
+                    crate::bluetooth::reconnect(&path, &st.reconnect);
+                    wait = st.reconnect_seconds.unwrap_or(30).clamp(15, 120);
+                }
+                thread::sleep(Duration::from_secs(wait));
+            });
+        }
         self.accept(listener)
     }
 
@@ -536,12 +550,38 @@ impl Relay {
         p.proven();
         let (r, mut w) = tls::wrap(s.try_clone()?, s.try_clone()?, &key, &nonce, true);
         let req: proto::RelayRequest = proto::recv(&mut BufReader::new(r))?;
+        let mut details = None;
         let result = match req {
+            proto::RelayRequest::Manage { action } => {
+                self.state().and_then(|st| {
+                    ensure!(st.hosts.iter().any(|h| h.id == host.id && h.key == host.key), "Host no longer paired");
+                    use crate::maintenance::Action;
+                    let mut interval = st.reconnect_seconds.unwrap_or(30);
+                    let action = if let Action::ReconnectInterval { seconds } = action {
+                        ensure!(cfg!(target_os = "linux") && matches!(seconds, 15 | 30 | 60 | 120), "Unsupported Bluetooth retry interval");
+                        state::update(&self.state_path, |current: &mut RelayState| {
+                            ensure!(current.hosts.iter().any(|h| h.id == host.id && h.key == host.key), "Host no longer paired");
+                            current.reconnect_seconds = Some(seconds);
+                            Ok(())
+                        })?;
+                        interval = seconds;
+                        Action::Info
+                    } else { action };
+                    let mut info = crate::maintenance::run(action, true)?;
+                    if cfg!(target_os = "linux") { info["reconnect_seconds"] = interval.into(); }
+                    info["uptime"] = self.started.elapsed().as_secs().into();
+                    info["hosts"] = st.hosts.len().into();
+                    info["port"] = st.port.unwrap_or(proto::DEFAULT_PORT).into();
+                    info["hostname"] = self.name.clone().into();
+                    details = Some(info);
+                    Ok(None)
+                })
+            }
             proto::RelayRequest::Take { busid, expected_owner } => self.take(&busid, &host, expected_owner.as_deref()).map(|()| None),
-            other => bluetooth(other, &host.name),
+            other => bluetooth(other, &host.name, &self.state_path),
         };
         let reply = match &result {
-            Ok(nearby) => proto::RelayReply { ok: true, nearby: nearby.clone(), ..Default::default() },
+            Ok(nearby) => proto::RelayReply { ok: true, details, nearby: nearby.clone(), ..Default::default() },
             Err(e) => proto::RelayReply { error: Some(format!("{e:#}")), ..Default::default() },
         };
         proto::send(&mut w, &reply)?;
@@ -675,7 +715,11 @@ impl Relay {
                 });
             }
         }
-        Ok(Snapshot { relay_id: self.id.clone(), relay: self.name.clone(), devices, version: proto::VERSION.into() })
+        Ok(Snapshot {
+            management: Some(true),
+            relay_id: self.id.clone(), relay: self.name.clone(), devices, version: proto::VERSION.into(),
+            bluetooth: Some(cfg!(target_os = "linux")),
+        })
     }
 
     /// A Bluetooth device's battery: from its kernel driver, or else from BlueZ (asked at most
@@ -888,27 +932,52 @@ pub fn open_pairing(state_path: &Path, anywhere: bool) -> Result<String> {
 }
 
 /// Pairing on a host's behalf; the reply lists what BlueZ knows afterwards.
-fn bluetooth(req: proto::RelayRequest, host: &str) -> Result<Option<Vec<crate::bluetooth::Nearby>>> {
+fn bluetooth(req: proto::RelayRequest, host: &str, path: &Path) -> Result<Option<Vec<crate::bluetooth::Nearby>>> {
     #[cfg(target_os = "linux")]
     {
         use crate::bluetooth as bt;
+        let annotate = |mut devices: Vec<bt::Nearby>| -> Result<_> {
+            let saved = state::load::<RelayState>(path)?.reconnect;
+            for d in &mut devices { d.reconnect = Some(saved.contains(&d.address)); }
+            Ok(Some(devices))
+        };
+        let preference = |addr: &str, enabled: bool| state::update(path, |st: &mut RelayState| {
+            st.reconnect.retain(|a| a != addr);
+            if enabled { st.reconnect.push(addr.to_string()); }
+            Ok(())
+        });
         match req {
-            proto::RelayRequest::BtScan { seconds } => return Ok(Some(bt::scan(seconds.clamp(1, 30))?)),
+            proto::RelayRequest::BtScan { seconds: 0 } => return annotate(bt::known()?),
+            proto::RelayRequest::BtScan { seconds } => return annotate(bt::scan(seconds.clamp(1, 30))?),
+            proto::RelayRequest::BtReconnect { address, on } => {
+                let addr = bt::address(&address)?;
+                ensure!(!on || bt::known()?.iter().any(|d| d.paired && d.address == addr), "Pair this device first");
+                preference(&addr, on)?;
+            }
             proto::RelayRequest::BtPair { address } => {
                 eprintln!("{host} pairs Bluetooth device {address}");
                 bt::pair(&bt::address(&address)?)?;
             }
             proto::RelayRequest::BtForget { address } => {
                 eprintln!("{host} forgets Bluetooth device {address}");
-                bt::forget(&bt::address(&address)?)?;
+                let addr = bt::address(&address)?;
+                preference(&addr, false)?;
+                bt::forget(&addr)?;
             }
+            proto::RelayRequest::BtDisconnect { address } => {
+                let addr = bt::address(&address)?;
+                preference(&addr, false)?;
+                bt::disconnect(&addr)?;
+            }
+            proto::RelayRequest::Manage { .. } |
             proto::RelayRequest::Take { .. } => unreachable!(),
         }
-        Ok(Some(bt::scan(1)?))
+        // The operation succeeded even if BlueZ goes away before the follow-up read.
+        bt::known().ok().map_or(Ok(None), annotate)
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (req, host);
+        let _ = (req, host, path);
         bail!("this relay cannot pair Bluetooth devices; only Linux relays can, so far")
     }
 }
@@ -919,6 +988,15 @@ mod tests {
     use super::*;
     use crate::{host, state::PairedRelay};
     use std::fs;
+
+    impl Relay {
+        pub(crate) fn accept_one(&self, listener: TcpListener) -> Result<()> {
+            let (s, peer) = listener.accept()?;
+            let ip = peer.ip();
+            assert!(admit(&self.unproven, ip));
+            self.handle(s, &Pending { unproven: &self.unproven, ip, done: AtomicBool::new(false) })
+        }
+    }
 
     #[test]
     fn paired_host_watches_devices_and_strangers_are_refused() {
@@ -931,6 +1009,7 @@ mod tests {
         }
         let key = hex::encode([9u8; 32]);
         let st = RelayState {
+            reconnect_seconds: None, reconnect: vec![],
             id: "r1".into(),
             share: None,
             port: None,
@@ -1014,6 +1093,19 @@ mod tests {
         .unwrap();
         assert_eq!(seen.unwrap().devices[0].identity.blocked.as_deref(), Some("not shared by the relay"));
 
+        let request = proto::RelayRequest::Manage { action: crate::maintenance::Action::Info };
+        let details = host::request(&paired, &request).unwrap().details.unwrap();
+        assert_eq!(details["current"], proto::VERSION);
+        assert_eq!(details["hosts"], 1);
+        assert_eq!(details["port"], proto::DEFAULT_PORT);
+        assert!(details.get("key").is_none());
+        let interval = |seconds| proto::RelayRequest::Manage { action: crate::maintenance::Action::ReconnectInterval { seconds } };
+        assert!(host::request(&paired, &interval(1)).is_err());
+        host::request(&paired, &interval(60)).unwrap();
+        assert_eq!(relay.state().unwrap().reconnect_seconds, Some(60));
+        let invalid = proto::RelayRequest::BtReconnect { address: "bad".into(), on: true };
+        assert!(host::request(&paired, &invalid).is_err());
+
         // So does unpairing: the host is told, not just dropped.
         assert_eq!(unpair(&root.join("relay.toml"), "desktop").unwrap().name, "desktop");
         let err = host::watch(&paired, |_| false, |_| {}).unwrap_err();
@@ -1034,7 +1126,7 @@ mod tests {
         }
         let host = |n: u8, name: &str| PairedHost { id: hex::encode([n; 8]), name: name.into(), key: hex::encode([n; 32]) };
         let (desktop, laptop) = (host(1, "desktop"), host(2, "laptop"));
-        let st = RelayState { id: "r1".into(), share: None, port: None, hosts: vec![desktop.clone(), laptop.clone()] };
+        let st = RelayState { reconnect_seconds: None, reconnect: vec![], id: "r1".into(), share: None, port: None, hosts: vec![desktop.clone(), laptop.clone()] };
         state::save(&root.join("relay.toml"), &st).unwrap();
         let relay = Arc::new(Relay::open(root.join("sys"), root.join("relay.toml")).unwrap());
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();

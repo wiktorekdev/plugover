@@ -14,6 +14,6 @@ The kind sets the icon and decides a few things, such as the force feedback chec
 
 ## Two of the same
 
-Two identical pads are two separate devices. On the page, give each its own name (Player 1,
+Two identical pads are two separate devices. In the Plugover window, give each its own name (Player 1,
 Player 2) and its own auto-connect rule. If they have their own serial numbers, **Only this one**
 follows each pad to any port; if not, the rule follows the port.

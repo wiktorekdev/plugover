@@ -83,6 +83,7 @@ impl Daemon {
             eprintln!("{} is still plugged in (port {}) from before a restart", k.busid, k.port);
             let slot = (k.relay, k.busid);
             self.plugged(&slot, &k.id, k.serial, None, k.always);
+            self.record("device", "Restored after host restart", Some(&slot));
             if k.manual {
                 self.manual.lock().unwrap().insert(slot.clone());
             }

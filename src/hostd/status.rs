@@ -1,4 +1,4 @@
-//! The status the page, the CLI and `plugover doctor` show.
+//! The status the window, the CLI and `plugover doctor` show.
 
 use super::*;
 
@@ -96,11 +96,13 @@ impl Daemon {
                     })
                     .collect();
                 api::RelayStatus {
+                    management: snap.and_then(|s| s.management),
                     id: r.id.clone(),
                     name: r.name.clone(),
                     address: r.address.clone(),
                     online: snap.is_some(),
                     version: snap.map(|s| s.version.clone()).filter(|v| !v.is_empty()),
+                    bluetooth: snap.and_then(|s| s.bluetooth),
                     pairing_required: Some(snap.is_none() && errors.get(&r.id).is_some_and(|e| e.pairing_required)),
                     error: if snap.is_some() { None } else { errors.get(&r.id).map(|e| e.message.clone()) },
                     latency: snap.and(rtt.get(&r.id)).and_then(|s| api::Latency::of(&s.iter().copied().collect::<Vec<_>>())),
@@ -109,6 +111,6 @@ impl Daemon {
                 }
             })
             .collect();
-        api::Status { host: self.name.clone(), version: proto::VERSION.into(), session: self.session.load(Ordering::SeqCst), sessions, watching, bluetooth: cfg!(target_os = "linux"), screens: cfg!(target_os = "linux"), update: self.update.lock().unwrap().clone(), relays, ports }
+        api::Status { host: self.name.clone(), version: proto::VERSION.into(), session: self.session.load(Ordering::SeqCst), sessions, watching, bluetooth: cfg!(target_os = "linux"), screens: cfg!(target_os = "linux"), update: self.update.lock().unwrap().clone(), relays, ports, quitting: self.quitting.load(Ordering::SeqCst) }
     }
 }

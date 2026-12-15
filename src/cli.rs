@@ -15,7 +15,7 @@ use std::{
 };
 
 #[derive(Serialize)]
-struct DeviceView {
+pub(crate) struct DeviceView {
     busid: String,
     id: String,
     driver: Option<String>,
@@ -31,7 +31,7 @@ fn local_devices() -> Result<Vec<sysfs::UsbDevice>> {
     Ok(sysfs::list(crate::SYS.as_ref())?)
 }
 
-fn local_views(labels: &[state::Label]) -> Result<Vec<DeviceView>> {
+pub(crate) fn local_views(labels: &[state::Label]) -> Result<Vec<DeviceView>> {
     let ids = catalog::UsbIds::load();
     Ok(local_devices()?
         .iter()
@@ -100,7 +100,7 @@ fn short(title: &str) -> String {
     if title.chars().count() <= MAX { title.into() } else { format!("{}…", title.chars().take(MAX - 1).collect::<String>().trim_end()) }
 }
 
-/// From here on a battery shows as low (the same in the page).
+/// From here on a battery shows as low (the same in the window).
 const LOW_BATTERY: u8 = 15;
 
 pub fn print_status(st: &Status) {
@@ -119,7 +119,7 @@ pub fn print_status(st: &Status) {
         println!("{} {}", paint(ACCENT.bold(), format!("Plugover {v} is out.")), paint(DIM, format!("Update with {} here and on the relay.", cmd("plugover update"))));
     }
     if st.relays.is_empty() {
-        println!("\nNo relay paired yet. Run {} here, or open Plugover in the punktfunk console.", cmd("plugover pair"));
+        println!("\nNo relay paired yet. Run {} here, or open Plugover from the app menu.", cmd("plugover pair"));
     }
     for r in &st.relays {
         print_relay(r, &st.version);
@@ -294,7 +294,7 @@ pub fn print_code(code: &str, anywhere: bool) {
     println!();
     println!("      {}", paint(ACCENT.bold(), format!("{} {}", &code[..3], &code[3..])));
     println!();
-    println!("  Type it in the punktfunk console under {}, or run {} on the host.", paint(BOLD, "Plugover"), cmd("plugover pair"));
+    println!("  Type it in {} on the host, or run {} there.", paint(BOLD, "Plugover"), cmd("plugover pair"));
     println!("  {}", paint(DIM, format!("It works once, for {} minutes.", relay::PAIR_MINUTES)));
     if anywhere {
         println!("  {}", paint(DIM, "A host on the internet may use it too."));

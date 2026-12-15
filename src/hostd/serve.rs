@@ -4,10 +4,19 @@
 use super::*;
 
 impl Daemon {
-    pub(super) fn answer<S: Read + Write>(me: &Arc<Self>, read: S, mut write: S, token: Option<&str>) {
+    pub(super) fn answer<S: Read + Write>(me: &Arc<Self>, read: S, write: S, token: Option<&str>) {
+        Self::answer_some(me, read, write, token, |_| true);
+    }
+
+    /// Like `answer`, for a caller that may only ask what `allowed` says.
+    pub(super) fn answer_some<S: Read + Write>(me: &Arc<Self>, read: S, mut write: S, token: Option<&str>, allowed: fn(&Request) -> bool) {
         let mut read = BufReader::new(read);
         while let Ok(Some(line)) = proto::read_line(&mut read) {
-            let reply = match parse(&line, token) {
+            let parsed = parse(&line, token).and_then(|req| {
+                anyhow::ensure!(allowed(&req), "not from here");
+                Ok(req)
+            });
+            let reply = match parsed {
                 Ok(req) => me.handle(req).unwrap_or_else(|e| json!({ "ok": false, "error": format!("{e:#}") })),
                 Err(e) => json!({ "ok": false, "error": format!("{e:#}") }),
             };
@@ -51,7 +60,8 @@ impl Daemon {
         let me = self.clone();
         thread::spawn(move || {
             pipe::serve(PIPE, move |conn| {
-                Self::answer(&me, conn.try_clone()?, conn, None);
+                // The plugin only reports streams.
+                Self::answer_some(&me, conn.try_clone()?, conn, None, |req| matches!(req, Request::Session { .. }));
                 Ok(())
             })
         });
@@ -176,6 +186,10 @@ pub fn call(endpoint: &Path, req: &Request) -> Result<Value> {
         msg["token"] = json!(token.trim());
         std::net::TcpStream::connect(("127.0.0.1", API_PORT)).context("the host daemon is not running")?
     };
+    // The window asks for this all the time and has to notice a daemon that hangs.
+    if matches!(req, Request::Status) {
+        s.set_read_timeout(Some(Duration::from_secs(10)))?;
+    }
     let mut w = s.try_clone()?;
     proto::send(&mut w, &msg)?;
     let reply: Value = proto::recv(&mut BufReader::new(s))?;

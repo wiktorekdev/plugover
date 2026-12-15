@@ -29,6 +29,11 @@ impl Daemon {
                     |snap| {
                         if !was_online {
                             eprintln!("{} is online at {}", relay.name, relay.address);
+                            me.push_event("relay", "Relay online", json!({
+                                "slot": null, "relay": relay.name, "address": relay.address, "version": snap.version,
+                                "available": snap.devices.iter().filter(|d| d.identity.blocked.is_none()).count(),
+                                "total": snap.devices.len(),
+                            }));
                             was_online = true;
                         }
                         fails = 0;
@@ -58,6 +63,9 @@ impl Daemon {
                 let why = result.err().map_or("the relay stopped answering".to_string(), |e| format!("{e:#}"));
                 if was_online {
                     eprintln!("{} went offline: {why}", relay.name);
+                    me.push_event("error", format!("Relay offline · {why}"), json!({
+                        "slot": null, "relay": relay.name, "address": relay.address,
+                    }));
                     was_online = false;
                 }
                 me.errors.lock().unwrap().insert(id.clone(), RelayError { message: why, pairing_required });

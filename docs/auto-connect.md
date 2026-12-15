@@ -1,6 +1,6 @@
 # Auto-connect
 
-An auto-connect rule plugs a device in by itself. On the page, turn **Auto-connect** on for the
+An auto-connect rule plugs a device in by itself. In the Plugover window, turn **Auto** on for the
 device. From a terminal:
 
 ```sh
@@ -45,5 +45,5 @@ A rule is for the model by default, so any G29 on that relay connects. If you ha
 same model:
 
 - `--port 1-11` follows the one on that USB port.
-- `--serial <serial>` follows one device to whichever port it is in. On the page this is
+- `--serial <serial>` follows one device to whichever port it is in. In the window this is
   **Only this one**. It needs a device with its own serial number.

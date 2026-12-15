@@ -1,7 +1,7 @@
 # Install
 
-Install the relay first, then the host. The installer downloads the release, checks it, and asks
-which role this computer has.
+Run the installer on both computers. It downloads and checks the release, then asks which
+role this computer has.
 
 **Linux** (x86_64, aarch64 and armv7, so a Raspberry Pi works too):
 
@@ -9,7 +9,11 @@ which role this computer has.
 curl -fsSL https://github.com/wiktorekdev/plugover/releases/latest/download/installer.sh | sh
 ```
 
-**Windows** (PowerShell):
+**Windows** (x86_64):
+
+Download the `.exe` from the [latest release](https://github.com/wiktorekdev/plugover/releases/latest)
+and open it. It is not signed with a Windows certificate, so SmartScreen may stop it: choose
+**More info**, then **Run anyway**. Or, in PowerShell:
 
 ```powershell
 irm https://github.com/wiktorekdev/plugover/releases/latest/download/installer.ps1 | iex
@@ -28,9 +32,9 @@ which networks to let hosts in from; give more than one with commas, such as
 ([Playing away from home](remote.md)). At the end it shows a pairing code.
 
 On the **host** it loads `vhci-hcd` (or installs the usbip-win2 driver on Windows) and starts the
-host daemon as your user. Where needed it adds udev rules and a `plugover` group, so you may plug
+host daemon as your user, with an icon in the system tray ([The Plugover app](panel.md)). Where needed it adds udev rules and a `plugover` group, so you may plug
 devices in and use Bluetooth devices and keyboards from a relay; after joining the group, log out
-and back in. It adds the Plugover page to the punktfunk console and a prep command to Sunshine and
+and back in. It adds Plugover to the app menu, a plugin to punktfunk that tells it when a stream runs, and a prep command to Sunshine and
 its forks, if it finds them.
 
 On Linux it also installs tab completion for bash, zsh and fish. [Files and services](files.md)

@@ -15,3 +15,18 @@ mdbook serve        # http://localhost:3000, rebuilds on save
 
 To update the controllers and wheels taken from SDL and SDL_GameControllerDB, see
 `scripts/sdl-devices.py`.
+
+## The window
+
+The window is drawn with [Rune](https://github.com/anomalyco/rune) and compiled only with the
+`window` feature:
+
+```sh
+cargo run --features window -- open
+cargo run --features window,rune/devtools -- window --snap devices.png --scene devices
+```
+
+The second command draws a screen with sample data into a picture without opening a window;
+`src/window/sample.rs` lists the scenes. Release builds for Linux are static, which graphics
+drivers do not work with, so `scripts/build.sh` builds the window separately for glibc and packs
+it inside.

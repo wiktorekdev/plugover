@@ -12,6 +12,7 @@ const RELAY_BIN: &str = "/usr/local/bin/plugover";
 const RELAY_BIN_STEAMOS: &str = "/var/lib/plugover/plugover";
 /// Where distribution packages (AUR, .deb) put the binary; setup then uses it in place.
 const PACKAGED: &str = "/usr/bin/plugover";
+const UPDATE_UNIT: &str = "/etc/systemd/system/plugover-relay-update.service";
 const RELAY_UNIT: &str = "/etc/systemd/system/plugover-relay.service";
 const RELAY_STATE: &str = "/var/lib/plugover";
 /// What setup opened in the firewall, so uninstall removes exactly that.
@@ -29,6 +30,7 @@ const NFT_CONF: &str = "/etc/nftables.conf";
 const ZSH_COMPLETION: &str = "/usr/local/share/zsh/site-functions/_plugover";
 const VHCI: &str = "/sys/devices/platform/vhci_hcd.0";
 const PORT: u16 = crate::proto::DEFAULT_PORT;
+const DESKTOP_ENTRY: &str = include_str!("../../data/plugover.desktop");
 
 fn packaged() -> bool {
     is_me(Path::new(PACKAGED))
@@ -84,6 +86,12 @@ pub fn logs(role: Role, follow: bool, lines: usize) -> Result<()> {
 /// Which roles are installed here.
 pub fn installed() -> (bool, bool) {
     (Path::new(RELAY_UNIT).exists(), host_unit().exists())
+}
+
+pub fn service_binary(relay: bool) -> Option<PathBuf> {
+    if relay && !Path::new(UPDATE_UNIT).is_file() { return None; }
+    let (unit, bin) = if relay { (PathBuf::from(RELAY_UNIT), PathBuf::from(own_relay_bin())) } else { (host_unit(), host_bin()) };
+    (unit_bin(&unit).as_ref() == Some(&bin) && is_me(&bin)).then_some(bin)
 }
 
 pub fn is_packaged() -> bool {
@@ -163,8 +171,8 @@ pub fn firewall_networks() -> Option<Vec<String>> {
     Some(record.split_whitespace().skip(1).map(str::to_string).collect())
 }
 
-/// punktfunk is here but its console has no Plugover page: it came after Plugover's setup.
-pub fn console_lacks_plugin() -> bool {
+/// punktfunk is here without our plugin, so its streams go unseen: it came after Plugover's setup.
+pub fn punktfunk_lacks_plugin() -> bool {
     let added = fs::read_dir(plugin_vendor()).into_iter().flatten().flatten().any(|e| e.file_name().to_string_lossy().starts_with("punktfunk-plugin-plugover-"));
     !added && probe("punktfunk-host", &["--version"]).is_some()
 }
@@ -367,6 +375,23 @@ RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 WantedBy=multi-user.target
 ";
 
+// The network-facing service never needs write access to /usr/local/bin.
+const UPDATE_SERVICE: &str = "[Unit]
+Description=Install a signed Plugover relay release
+
+[Service]
+Type=oneshot
+ExecStart=@BIN@ update --relay-job
+TimeoutStartSec=12min
+StateDirectory=plugover
+ProtectSystem=strict
+ReadWritePaths=@DIR@
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+";
+
 fn plan_relay(found: &Found, ctx: &Ctx) -> Result<Plan> {
     if !has_module("usbip-host") {
         bail!("this kernel has no usbip-host module, which the relay needs (some distros ship it in a separate linux-*-extra or usbip package)");
@@ -420,7 +445,7 @@ fn plan_relay(found: &Found, ctx: &Ctx) -> Result<Plan> {
         } else {
             ok("The relay is up to date", "pairings are kept");
         }
-        println!("\n  {} on the host, open Plugover in the punktfunk console, or run {}.", paint(DIM, "Next:"), cmd("plugover pair"));
+        println!("\n  {} on the host, open Plugover, or run {}.", paint(DIM, "Next:"), cmd("plugover pair"));
         Ok(())
     });
     Ok(Plan { lines, steps, root: true, after })
@@ -429,6 +454,12 @@ fn plan_relay(found: &Found, ctx: &Ctx) -> Result<Plan> {
 fn start_relay() -> Result<()> {
     // A relay started by hand would hold the port. The pattern cannot match sudo's own command line.
     let _ = root("pkill", &["-f", "^[^ ]*plugover relay"]);
+    if !packaged() {
+        let dir = Path::new(relay_bin()).parent().unwrap().to_string_lossy();
+        root_write(UPDATE_UNIT, &UPDATE_SERVICE.replace("@BIN@", relay_bin()).replace("@DIR@", &dir))?;
+    } else {
+        root("rm", &["-f", UPDATE_UNIT])?;
+    }
     root_write(RELAY_UNIT, &RELAY_SERVICE.replace("@BIN@", relay_bin()))?;
     root("systemctl", &["daemon-reload"])?;
     root("systemctl", &["enable", "plugover-relay"])?;
@@ -580,7 +611,7 @@ fn close_firewall() -> Result<()> {
 // --- Host --------------------------------------------------------------------------------------
 
 const HOST_SERVICE: &str = "[Unit]
-Description=Plugover host daemon: plugs relay devices in while you stream
+Description=Plugover: plugs relay devices in while you stream
 After=network-online.target
 
 [Service]
@@ -610,9 +641,9 @@ fn plan_host(found: &Found) -> Result<Plan> {
     });
     let plugin = found.punktfunk && !PLUGIN.is_empty();
     lines.push(match (found.punktfunk, PLUGIN.is_empty()) {
-        (true, false) => line(Mark::Todo, "Add the Plugover page to the punktfunk console", "and turn its plugin runner on"),
-        (true, true) => line(Mark::Warn, "This build has no console plugin inside", "release builds from scripts/build.sh do"),
-        (false, _) if !found.sunshine.is_empty() => line(Mark::Ok, "No punktfunk console here", format!("{} opens the Plugover page", crate::term::cmd("plugover ui"))),
+        (true, false) => line(Mark::Todo, "Add the Plugover plugin to punktfunk", "it tells Plugover when a stream runs"),
+        (true, true) => line(Mark::Warn, "This build has no punktfunk plugin inside", "release builds from scripts/build.sh do"),
+        (false, _) if !found.sunshine.is_empty() => line(Mark::Ok, "Plugover in the app menu", "with an icon in the notification area while it runs"),
         (false, _) => line(Mark::Warn, "No streaming app found", "devices you turn on stay connected; run setup again after installing one"),
     });
     // Writing vhci-hcd's attach file creates a USB device, so it stays with one group. punktfunk's
@@ -705,7 +736,7 @@ fn plan_host(found: &Found) -> Result<Plan> {
     steps.push(("Adding tab completion".into(), Box::new(move || add_completion(root))));
     steps.push(("Starting the host service".into(), Box::new(start_host)));
     if plugin {
-        steps.push(("Adding the console plugin".into(), Box::new(add_plugin)));
+        steps.push(("Adding the punktfunk plugin".into(), Box::new(add_plugin)));
     }
     steps.push((
         "Checking that the host daemon answers".into(),
@@ -729,13 +760,101 @@ fn plan_host(found: &Found) -> Result<Plan> {
     Ok(Plan { lines, root, steps, after })
 }
 
+/// Plugover in the app menu. A package brings its own files; otherwise the host writes them each
+/// time it starts, so an update from a version without them adds them too.
+fn launcher_files() -> [PathBuf; 2] {
+    let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| crate::home().join(".local/share"));
+    [data.join("applications/plugover.desktop"), data.join("icons/hicolor/scalable/apps/plugover.svg")]
+}
+
+pub fn add_launcher() -> Result<()> {
+    let Some(bin) = service_binary(false).filter(|_| !packaged()) else { return Ok(()) };
+    let [entry, icon] = launcher_files();
+    let exec = format!("Exec=\"{}\" open", bin.display());
+    let texts = [(entry, DESKTOP_ENTRY.replace("Exec=plugover open", &exec)), (icon, include_str!("../../data/plugover.svg").into())];
+    for (path, text) in texts {
+        if fs::read_to_string(&path).ok().as_ref() != Some(&text) {
+            fs::create_dir_all(path.parent().context("no folder for the app menu entry")?)?;
+            fs::write(&path, text)?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether the host starts at login; `None` when setup did not install it.
+pub fn autostart() -> Option<bool> {
+    host_unit().exists().then(|| user_units().join("default.target.wants/plugover-host.service").is_symlink())
+}
+
+pub fn set_autostart(on: bool) -> Result<()> {
+    exec(Command::new("systemctl").args(["--user", if on { "enable" } else { "disable" }, "plugover-host"])).map(drop)
+}
+
+/// Opens the window from the daemon, which may have started before the desktop and so not know
+/// its display: the user's service manager does by now.
+pub fn open_window() -> Result<()> {
+    let me = std::env::current_exe()?;
+    exec(Command::new("systemd-run").args(["--user", "--collect", "--quiet", "--"]).arg(me).arg("open")).map(drop)
+}
+
+/// Opens the window in this process, starting Plugover first if it does not run.
+pub fn open(socket: &Path) -> Result<()> {
+    anyhow::ensure!(
+        ["WAYLAND_DISPLAY", "DISPLAY"].iter().any(|v| std::env::var_os(v).is_some()),
+        "there is no desktop here to open a window on; plugover --help lists the commands that do the same"
+    );
+    start_if_stopped(socket)?;
+    #[cfg(feature = "window")]
+    {
+        crate::window::run(socket.into(), Default::default());
+        Ok(())
+    }
+    #[cfg(not(feature = "window"))]
+    run_packed(socket)
+}
+
+fn start_if_stopped(socket: &Path) -> Result<()> {
+    let up = || crate::hostd::call(socket, &crate::hostd::Request::Status).is_ok();
+    if up() {
+        return Ok(());
+    }
+    anyhow::ensure!(host_unit().exists(), "Plugover is not set up as a host here; run {}", cmd("plugover setup --host"));
+    exec(Command::new("systemctl").args(["--user", "start", "plugover-host"]))?;
+    wait_for("Plugover", up)
+}
+
+/// The window needs the desktop's own graphics libraries, which a static program cannot load, so
+/// release builds carry it as a second program (scripts/build.sh) and run it from memory.
+#[cfg(not(feature = "window"))]
+fn run_packed(socket: &Path) -> Result<()> {
+    use std::{io::Write, os::{fd::{AsRawFd, FromRawFd}, unix::process::CommandExt}};
+    const PACKED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/window.z"));
+    anyhow::ensure!(!PACKED.is_empty(), "this build of Plugover has no window; plugover --help lists the commands that do the same");
+    let program = miniz_oxide::inflate::decompress_to_vec(PACKED).map_err(|e| anyhow::anyhow!("unpacking the window: {e}"))?;
+    // SAFETY: the name is NUL-terminated, and the descriptor returned is ours alone.
+    let mut file = unsafe {
+        let fd = libc::memfd_create(c"plugover-window".as_ptr(), libc::MFD_CLOEXEC);
+        anyhow::ensure!(fd >= 0, "unpacking the window: {}", std::io::Error::last_os_error());
+        fs::File::from_raw_fd(fd)
+    };
+    file.write_all(&program)?;
+    drop(program);
+    let error = Command::new(format!("/proc/self/fd/{}", file.as_raw_fd())).arg0("plugover").arg("--socket").arg(socket).arg("window").exec();
+    // The usual reason is a system without glibc.
+    Err(error).context("the window cannot run on this system; plugover --help lists the commands that do the same")
+}
+
 fn start_host() -> Result<()> {
+    // Someone who turned "Start at login" off keeps it off.
+    let first = autostart().is_none();
     fs::create_dir_all(user_units())?;
     let bin = if packaged() { PACKAGED.to_string() } else { "%h/.local/bin/plugover".into() };
     fs::write(host_unit(), HOST_SERVICE.replace("@BIN@", &bin))?;
     let user = |args: &[&str]| exec(Command::new("systemctl").arg("--user").args(args)).map(drop);
     user(&["daemon-reload"])?;
-    user(&["enable", "plugover-host"])?;
+    if first {
+        user(&["enable", "plugover-host"])?;
+    }
     user(&["restart", "plugover-host"])
 }
 
@@ -757,7 +876,7 @@ fn plan_uninstall(found: &Found, ctx: &Ctx) -> Result<Plan> {
         lines.push(line(Mark::Todo, "Remove the relay", "service, binary, module setting and firewall rules"));
     }
     if host {
-        lines.push(line(Mark::Todo, "Remove the host", "service, binary and console plugin"));
+        lines.push(line(Mark::Todo, "Remove the host", "service, binary, app menu entry and punktfunk plugin"));
     }
     // What stays, so removing one role of two is not a surprise.
     for (kept, what) in [(found.relay.is_some() && !relay, "relay"), (found.host.is_some() && !host, "host")] {
@@ -796,7 +915,7 @@ fn remove_relay(purge: bool) -> Result<()> {
     if let Err(e) = close_firewall() {
         warn("Could not remove the firewall rules", format!("{e:#}"), Some(&format!("remove the ones for TCP {PORT} by hand")));
     }
-    root("rm", &["-f", RELAY_UNIT, &modules_file("usbip-host"), &format!("{NFT_CONF}.plugover-backup")])?;
+    root("rm", &["-f", RELAY_UNIT, UPDATE_UNIT, "/var/lib/plugover/relay-update.toml", "/var/lib/plugover/relay-update.lock", &modules_file("usbip-host"), &format!("{NFT_CONF}.plugover-backup")])?;
     if let Some(bin) = ours {
         root("rm", &["-f", &bin.to_string_lossy()])?;
     }
@@ -825,6 +944,9 @@ fn remove_host(purge: bool) -> Result<()> {
     let bin = unit_bin(&host_unit());
     let _ = exec(Command::new("systemctl").args(["--user", "disable", "--now", "plugover-host"]));
     let _ = fs::remove_file(host_unit());
+    for file in launcher_files() {
+        let _ = fs::remove_file(file);
+    }
     if let Some(b) = bin.filter(|b| b != Path::new(PACKAGED)) {
         let _ = fs::remove_file(b);
     }

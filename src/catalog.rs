@@ -7,7 +7,6 @@ use std::{collections::HashMap, fs, sync::LazyLock};
 
 /// Declaration order is priority order when a device looks like several things.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, clap::ValueEnum)]
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Wheel,
@@ -55,7 +54,6 @@ impl Kind {
 
 /// Where the name came from, so the UI can say how sure it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum Source {
     Catalog,
@@ -67,7 +65,6 @@ pub enum Source {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Identity {
     /// What the UI shows: "Logitech G29 Driving Force", without repeating the maker.
     pub title: String,
@@ -106,7 +103,6 @@ static CATALOG: LazyLock<HashMap<(u16, u16), Entry>> = LazyLock::new(|| {
 
 /// Whose labels a pad's buttons carry: A B X Y, the PlayStation shapes, or Nintendo's B A Y X.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "lowercase")]
 pub enum PadFamily {
     Xbox,

@@ -124,15 +124,20 @@ pub enum RelayRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         expected_owner: Option<String>,
     },
+    Manage { action: crate::maintenance::Action },
+    BtReconnect { address: String, on: bool },
     /// Look for Bluetooth input devices for `seconds`; the reply lists them.
     BtScan { seconds: u64 },
     /// Pair, trust and connect the Bluetooth device at `address`.
     BtPair { address: String },
     BtForget { address: String },
+    BtDisconnect { address: String },
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct RelayReply {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<serde_json::Value>,
     pub ok: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -181,7 +186,6 @@ pub enum PairReply {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct DeviceInfo {
     pub busid: String,
     /// vendor:product, e.g. 046d:c24f.
@@ -202,7 +206,6 @@ pub struct DeviceInfo {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Battery {
     pub percent: u8,
     pub charging: bool,
@@ -211,9 +214,13 @@ pub struct Battery {
 /// Sent by the relay on connect, on every change, and every few seconds as a heartbeat.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub management: Option<bool>,
     pub relay_id: String,
     pub relay: String,
     pub devices: Vec<DeviceInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bluetooth: Option<bool>,
     /// Plugover version on the relay.
     #[serde(default)]
     pub version: String,
@@ -284,7 +291,7 @@ mod tests {
 
     #[test]
     fn pongs_and_snapshots_tell_apart() {
-        let snap = Snapshot { relay_id: "r".into(), relay: "rig".into(), devices: vec![], version: "0.5.1".into() };
+        let snap = Snapshot { management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(), devices: vec![], version: "0.5.1".into() };
         let mut buf = Vec::new();
         send(&mut buf, &Pong { pong: 7 }).unwrap();
         send(&mut buf, &snap).unwrap();

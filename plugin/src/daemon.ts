@@ -7,8 +7,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 const WINDOWS = process.platform === "win32";
-/** Longest a request may take: a pairing or a slow attach is a few seconds. */
-// Pairing a Bluetooth device through the relay can take most of a minute.
+/** Longest a request may take: a stream's start waits for its devices to connect. */
 const TIMEOUT_MS = 75_000;
 const SOCKET = WINDOWS
 	? "\\\\.\\pipe\\plugover-host"
@@ -23,8 +22,6 @@ export function daemon(req: Record<string, unknown>): Promise<Reply> {
 		let buf = "";
 		let answered = false;
 		s.setEncoding("utf8");
-		// Pairing and plugging in wait on the network, but never this long; a page waiting forever
-		// on a stuck daemon would look like it is still loading.
 		s.setTimeout(TIMEOUT_MS, () => s.destroy(new Error("it did not answer in time")));
 		s.on("connect", () => s.write(`${JSON.stringify(req)}\n`));
 		s.on("data", (chunk) => {

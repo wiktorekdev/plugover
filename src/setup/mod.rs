@@ -7,7 +7,12 @@ mod linux;
 #[cfg(not(windows))]
 use linux as os;
 #[cfg(not(windows))]
-pub use linux::{console_lacks_plugin, firewall_networks, input_readable};
+pub use linux::{add_launcher, firewall_networks, input_readable, punktfunk_lacks_plugin};
+pub use os::{autostart, open, open_window, set_autostart};
+#[cfg(windows)]
+pub use windows::supervise;
+#[cfg(all(windows, feature = "window"))]
+pub use windows::start_if_stopped;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
@@ -293,6 +298,8 @@ pub fn newer(a: &str, b: &str) -> bool {
     parse(a) > parse(b)
 }
 
+pub fn packaged_install() -> bool { os::is_packaged() }
+
 fn curl() -> &'static str {
     if cfg!(windows) { "curl.exe" } else { "curl" }
 }
@@ -311,6 +318,42 @@ pub fn latest_release() -> Result<String> {
     let release: serde_json::Value = serde_json::from_str(&exec(Command::new(curl()).args(["-fsSL", "-m", "20", "-H", "Accept: application/vnd.github+json", RELEASES]))?)
         .context("GitHub answered something unexpected")?;
     Ok(release["tag_name"].as_str().context("the latest release has no tag")?.trim_start_matches('v').to_string())
+}
+
+pub fn service_binary(relay: bool) -> Option<PathBuf> {
+    if packaged_install() { return None; }
+    os::service_binary(relay)
+}
+
+pub fn verified_download(latest: &str, verifying: impl FnOnce()) -> Result<(PathBuf, PathBuf)> {
+    anyhow::ensure!(crate::maintenance::version(latest), "Expected a stable release version");
+    // A fresh directory only we can write: the file is checked here, then runs as root.
+    let dir = std::env::temp_dir().join(format!("plugover-{latest}-{}", hex::encode(crate::auth::random::<6>())));
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(&dir).with_context(|| format!("creating {}", dir.display()))?;
+    let result = (|| -> Result<PathBuf> {
+        let (file, sums, sig) = (dir.join(asset(latest)), dir.join("SHA256SUMS"), dir.join("SHA256SUMS.sig"));
+        for (name, path) in [(asset(latest), &file), ("SHA256SUMS".into(), &sums), ("SHA256SUMS.sig".into(), &sig)] {
+            let url = format!("{DOWNLOADS}/v{latest}/{name}");
+            exec(Command::new(curl()).args(["-fsSL", "-m", "180", "-o"]).arg(path).arg(&url)).with_context(|| format!("downloading {url}"))?;
+        }
+        // Whoever could swap the file on GitHub could swap the checksums too, but not sign them.
+        verifying();
+        check_signature(&fs::read(&sums)?, &fs::read(&sig)?)?;
+        let want = fs::read_to_string(&sums)?
+            .lines()
+            .find_map(|l| l.strip_suffix(&asset(latest)).map(|h| h.trim().to_string()))
+            .context("SHA256SUMS does not list this platform's file")?;
+        check_sha256(&file, &want)?;
+        #[cfg(unix)]
+        fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+        Ok(file)
+    })();
+    if result.is_err() { let _ = fs::remove_dir_all(&dir); }
+    Ok((dir, result?))
 }
 
 /// Installs the newest release over whatever is set up here, keeping pairings and settings.
@@ -333,27 +376,7 @@ pub fn update(check_only: bool, yes: bool) -> Result<()> {
         return Ok(());
     }
 
-    // A fresh directory only we can write: the file is checked here, then runs as root.
-    let dir = std::env::temp_dir().join(format!("plugover-{latest}-{}", hex::encode(crate::auth::random::<6>())));
-    #[cfg_attr(not(unix), allow(unused_mut))]
-    let mut builder = fs::DirBuilder::new();
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder.create(&dir).with_context(|| format!("creating {}", dir.display()))?;
-    let (file, sums, sig) = (dir.join(asset(&latest)), dir.join("SHA256SUMS"), dir.join("SHA256SUMS.sig"));
-    for (name, path) in [(asset(&latest), &file), ("SHA256SUMS".into(), &sums), ("SHA256SUMS.sig".into(), &sig)] {
-        let url = format!("{DOWNLOADS}/v{latest}/{name}");
-        exec(Command::new(curl()).args(["-fsSL", "-o"]).arg(path).arg(&url)).with_context(|| format!("downloading {url}"))?;
-    }
-    // Whoever could swap the file on GitHub could swap the checksums too, but not sign them.
-    check_signature(&fs::read(&sums)?, &fs::read(&sig)?)?;
-    let want = fs::read_to_string(&sums)?
-        .lines()
-        .find_map(|l| l.strip_suffix(&asset(&latest)).map(|h| h.trim().to_string()))
-        .context("SHA256SUMS does not list this platform's file")?;
-    check_sha256(&file, &want)?;
-    #[cfg(unix)]
-    fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+    let (_dir, file) = verified_download(&latest, || {})?;
     ok(&format!("Downloaded Plugover {latest}"), "signed, checksum matches");
 
     // The new binary installs itself, the same way the installer would.
@@ -365,7 +388,7 @@ pub fn update(check_only: bool, yes: bool) -> Result<()> {
     }
     // On Windows setup may still be running from it in an elevated window.
     #[cfg(unix)]
-    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(&_dir);
     Ok(())
 }
 
@@ -598,16 +621,17 @@ pub fn version_of(bin: &Path) -> Option<String> {
     probe(bin, &["--version"])?.split_whitespace().nth(1).map(str::to_string)
 }
 
-/// Waits up to five seconds for `ready`.
+/// Waits for `ready`. On Windows the virus scanner reads a new program before its first start,
+/// which can take 20 seconds.
 pub fn wait_for(what: &str, mut ready: impl FnMut() -> bool) -> Result<()> {
     let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(5) {
+    while start.elapsed() < Duration::from_secs(60) {
         if ready() {
             return Ok(());
         }
         thread::sleep(Duration::from_millis(100));
     }
-    bail!("{what} did not answer within five seconds")
+    bail!("{what} did not answer within a minute")
 }
 
 pub fn relay_answers() -> bool {
@@ -615,7 +639,7 @@ pub fn relay_answers() -> bool {
     std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_ok()
 }
 
-/// The console plugin, built into release binaries by scripts/build.sh. Empty in a plain build.
+/// The punktfunk plugin, built into release binaries by scripts/build.sh. Empty in a plain build.
 pub const PLUGIN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/plugin.tgz"));
 
 pub fn plugin_file() -> String {
@@ -659,7 +683,7 @@ pub fn next_steps_host() {
     let paired = crate::hostd::call(&crate::endpoint(), &crate::hostd::Request::Status)
         .is_ok_and(|v| v["relays"].as_array().is_some_and(|r| !r.is_empty()));
     let what = if paired { "to pick the devices that connect when you stream" } else { "and pair with your relay" };
-    println!("\n  {} open {} in the punktfunk console, or run {}, {what}.", paint(DIM, "Next:"), paint(BOLD, "Plugover"), cmd("plugover ui"));
+    println!("\n  {} open {} from the app menu, or run {}, {what}.", paint(DIM, "Next:"), paint(BOLD, "Plugover"), cmd("plugover open"));
 }
 
 /// Lines and steps that make Sunshine and its forks tell the host daemon about their streams.

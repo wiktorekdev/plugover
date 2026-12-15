@@ -2,8 +2,8 @@
 
 Plugover forwards USB devices from a **relay** (where they are plugged in) to a **host** (the
 gaming PC) over USB/IP, pairs and encrypts the connection, and connects devices while a stream
-runs. One Rust binary does both roles and the CLI; `plugin/` is the punktfunk plugin and the web
-page the host daemon serves. Users and contributors read [docs/](docs/) and
+runs. One Rust binary does both roles and the CLI; `plugin/` is the optional punktfunk plugin,
+which only reports streams. Users and contributors read [docs/](docs/) and
 [CONTRIBUTING.md](CONTRIBUTING.md); this file has what those leave out.
 
 ## Checks
@@ -11,15 +11,14 @@ page the host daemon serves. Users and contributors read [docs/](docs/) and
 Run what CI runs before calling a change done:
 
 ```sh
-cargo test
+cargo test --features window
 cargo clippy --all-targets -- -D warnings
-cargo clippy --all-targets --target x86_64-pc-windows-gnu -- -D warnings
+cargo clippy --all-targets --features window -- -D warnings
+cargo clippy --all-targets --features window --target x86_64-pc-windows-gnu -- -D warnings
 cargo clippy --all-targets --target x86_64-unknown-linux-musl -- -D warnings
 cd plugin && bun test && bun run typecheck && bun run build
 ```
 
-- `cargo test` writes the page's TypeScript types from `src/api.rs` into
-  `plugin/ui/src/generated/`. Commit them; CI fails when they differ.
 - Windows-only code is only compiled by clippy on Linux. Test paths with `:` in them fail on
   Windows, so gate such tests with `#[cfg(unix)]`.
 - Tests never need root or hardware: they use a fake sysfs under a temp dir (`SYS` is a parameter
@@ -32,7 +31,11 @@ cd plugin && bun test && bun run typecheck && bun run build
   port, a vendor:product id or a name (`cli::find_device`) and get tab completion through
   `ArgValueCandidates` (`cli::complete`).
 - `src/relay.rs` the relay service, `src/host.rs` the host's side of a connection, `src/hostd/`
-  the host daemon (status, routing, sessions, the API the page and CLI use).
+  the host daemon (status, routing, sessions, the API the window and CLI use), `src/tray.rs` its icon.
+- `src/window/` the Plugover window, drawn with Rune and compiled with the `window` feature. It is
+  a separate process and a client of the daemon's API. After changing a screen, look at it:
+  `cargo run --features window,rune/devtools -- window --snap out.png --scene devices` (scenes are
+  in `sample.rs`). Without `rune/devtools` this opens a real window instead.
 - `src/proto.rs` the wire format. Every channel except pairing starts with `proto::BOUND`;
   there is no other handshake and no unencrypted channel. A protocol change also updates
   `SECURITY.md`, which states what Plugover guarantees.
@@ -44,7 +47,9 @@ cd plugin && bun test && bun run typecheck && bun run build
 ## Constraints
 
 - Linux release binaries are static musl builds, one file per architecture. Do not add
-  dependencies that need C libraries such as GTK.
+  dependencies that need C libraries such as GTK. The window is the one exception: a glibc build
+  that `scripts/build.sh` packs inside the static one.
+- Rune is young and changes fast, so it is pinned to one revision in `Cargo.toml`.
 - Hosts and relays are often on different versions for a while. Fields added to the wire or the
   API get `#[serde(default)]`; `doctor` warns about version mismatches.
 - Settings files (`host.toml`, `relay.toml`) from older versions must keep loading.

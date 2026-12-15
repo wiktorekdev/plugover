@@ -5,8 +5,11 @@ use serde::{Deserialize, Serialize};
 
 /// A Bluetooth input device the relay can see or knows.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct Nearby {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rssi: Option<i16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reconnect: Option<bool>,
     /// Like 8C:41:F2:97:4F:28.
     pub address: String,
     pub name: String,
@@ -25,7 +28,7 @@ pub fn address(input: &str) -> anyhow::Result<String> {
 }
 
 #[cfg(target_os = "linux")]
-pub use linux::{batteries, forget, pair, scan};
+pub use linux::{batteries, disconnect, forget, known, pair, reconnect, scan};
 
 #[cfg(target_os = "linux")]
 mod linux {
@@ -74,7 +77,7 @@ mod linux {
                 input.then(|| {
                     let name = Some(text("Alias")).filter(|n| !n.is_empty()).unwrap_or_else(|| text("Name"));
                     let paired = flag("Paired") || flag("CablePairing");
-                    (path.to_string(), Nearby { address: text("Address"), name, paired, connected: flag("Connected"), icon })
+                    (path.to_string(), Nearby { rssi: p.get("RSSI").and_then(|v| i16::try_from(v.clone()).ok()), reconnect: None, address: text("Address"), name, paired, connected: flag("Connected"), icon })
                 })
             })
             .collect();
@@ -90,6 +93,45 @@ mod linux {
         Ok(())
     }
 
+    /// List remembered devices without powering the adapter or starting discovery.
+    pub fn known() -> Result<Vec<Nearby>> {
+        zbus::block_on(async {
+            let c = Connection::system().await.context("connecting to the system bus")?;
+            let objs = objects(&c).await?;
+            adapter(&objs)?;
+            Ok(devices(&objs).into_iter().map(|(_, d)| d).filter(|d| d.paired || d.connected).collect())
+        })
+    }
+
+    // Connect only existing bonds. Never pair or trust a new device in the background.
+    pub fn reconnect(path: &std::path::Path, targets: &[String]) {
+        let _ = zbus::block_on(async {
+            let c = Connection::system().await?;
+            let objs = objects(&c).await?;
+            for (p, device) in devices(&objs) {
+                if device.connected || !device.paired || !targets.contains(&device.address) { continue; }
+                if !crate::state::load::<crate::state::RelayState>(path)?.reconnect.contains(&device.address) { continue; }
+                let d = proxy(&c,&p,"org.bluez.Device1").await?;
+                let _ = d.call::<_,_,()>("Connect",&()).await;
+            }
+            Ok::<_,anyhow::Error>(())
+        });
+    }
+
+    pub fn disconnect(address: &str) -> Result<()> {
+        zbus::block_on(async {
+            let c = Connection::system().await.context("connecting to the system bus")?;
+            let (path, dev) = devices(&objects(&c).await?).into_iter()
+                .find(|(_, d)| d.address.eq_ignore_ascii_case(address))
+                .context("Bluetooth device no longer available")?;
+            if dev.connected {
+                proxy(&c, &path, "org.bluez.Device1").await?.call::<_, _, ()>("Disconnect", &()).await
+                    .with_context(|| format!("disconnecting {}", dev.name))?;
+            }
+            Ok(())
+        })
+    }
+
     /// Looks for devices for `secs` seconds; lists them with the ones already paired.
     pub fn scan(secs: u64) -> Result<Vec<Nearby>> {
         zbus::block_on(async {
@@ -100,8 +142,9 @@ mod linux {
             a.call::<_, _, ()>("StartDiscovery", &()).await.context("starting to look for devices")?;
             // zbus answers the bus on its own thread meanwhile.
             thread::sleep(Duration::from_secs(secs));
+            let found = objects(&c).await;
             let _ = a.call::<_, _, ()>("StopDiscovery", &()).await;
-            Ok(devices(&objects(&c).await?).into_iter().map(|(_, d)| d).collect())
+            Ok(devices(&found?).into_iter().map(|(_, d)| d).collect())
         })
     }
 

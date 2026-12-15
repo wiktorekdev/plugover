@@ -1,0 +1,353 @@
+//! Streaming apps, this computer's Plugover, and how the window looks.
+
+use super::{App, Sheet, Theme, activity::clock, icons, look::{self, Look, Tone, button, choice, dialog, line, notice, switch, when}, updates};
+use crate::{api::Status, state};
+use rune::{El, TextStyle, Tx, col, el, icon, row, text};
+use rune_kit::SegmentedControl;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::collections::HashSet;
+
+#[derive(Clone, Deserialize)]
+pub struct StreamApp {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub editable: bool,
+    pub enabled: bool,
+    #[serde(default)]
+    pub automatic: bool,
+    #[serde(default)]
+    pub flatpak: bool,
+}
+
+#[derive(Deserialize)]
+pub struct Integrations {
+    pub apps: Vec<StreamApp>,
+    pub punktfunk: bool,
+    /// Its streams count here.
+    #[serde(default = "yes")]
+    pub punktfunk_on: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Deserialize)]
+pub struct Diagnosis {
+    healthy: bool,
+    report: String,
+}
+
+#[derive(Default)]
+pub struct State {
+    pub found: Option<Integrations>,
+    scanning: bool,
+    scanned: u64,
+    error: Option<String>,
+    /// Apps that still run with their old configuration.
+    changed: HashSet<String>,
+    changing: bool,
+    pub autostart: Option<bool>,
+    diagnosis: Option<(Diagnosis, u64)>,
+    diagnosing: bool,
+    undiagnosed: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Autostart {
+    on: bool,
+}
+
+impl App {
+    pub fn load_settings(&mut self) {
+        self.scan_apps();
+        if !self.updates.contains_key(&None) {
+            self.look_up(None);
+        }
+        self.app_action::<Autostart>("autostart", json!({}), |s, answer, _| s.settings.autostart = answer.ok().map(|a| a.on));
+    }
+
+    fn scan_apps(&mut self) {
+        if std::mem::replace(&mut self.settings.scanning, true) {
+            return;
+        }
+        self.app_action::<Integrations>("integrations", json!({}), |s, answer, _| {
+            let at = &mut s.settings;
+            (at.scanning, at.scanned) = (false, state::now());
+            match answer {
+                Ok(found) => (at.found, at.error) = (Some(found), None),
+                Err(e) => at.error = Some(e),
+            }
+        });
+    }
+
+    fn diagnose(&mut self) {
+        if std::mem::replace(&mut self.settings.diagnosing, true) {
+            return;
+        }
+        self.settings.undiagnosed = None;
+        self.app_action::<Diagnosis>("diagnose", json!({}), |s, answer, _| {
+            s.settings.diagnosing = false;
+            match answer {
+                Ok(d) => s.settings.diagnosis = Some((d, state::now())),
+                Err(e) => s.settings.undiagnosed = Some(e),
+            }
+        });
+    }
+
+    fn set_hook(&mut self, app: &StreamApp) {
+        let (app, enable) = (app.clone(), !app.enabled);
+        self.settings.changing = true;
+        // The switch moves at once; the scan below puts right what did not work.
+        if let Some(found) = &mut self.settings.found {
+            if app.id == "punktfunk" {
+                found.punktfunk_on = enable;
+            }
+            found.apps.iter_mut().filter(|a| a.id == app.id && a.flatpak == app.flatpak).for_each(|a| a.enabled = enable);
+        }
+        self.app_action::<Value>("integration", json!({"id":app.id,"flatpak":app.flatpak,"enable":enable}), move |s, answer, _| {
+            s.settings.changing = false;
+            match answer {
+                Ok(answer) => {
+                    let restart = (answer["restart"] == true).then(|| format!("Restart {} to apply changes.", app.title));
+                    let id = format!("{}{}", app.id, app.flatpak);
+                    if restart.is_some() {
+                        s.settings.changed.insert(id);
+                    } else {
+                        s.settings.changed.remove(&id);
+                    }
+                    s.note(format!("{} {}", app.title, if enable { "enabled" } else { "disabled" }), restart);
+                }
+                Err(e) => s.problem("The app was not changed", e),
+            }
+            s.scan_apps();
+        });
+    }
+}
+
+fn section(l: &Look, key: &str, title: &str, end: El, body: El) -> El {
+    col().key(key).w_full().gap(12.0)
+        .child(row().key("head").w_full().h(34.0).center_y().justify_between().child(text(title).key("title").font(look::HEAD).color(l.ink)).child(end))
+        .child(body)
+}
+
+pub fn page(s: &App, l: &Look, status: &Status, layer: &mut Vec<El>) -> El {
+    let narrow = l.width < 1000.0;
+    let side = |key: &str| if narrow { col().w_full() } else { col().grow(1.0).flex_basis(0.0).shrink() }.key(key).gap(32.0);
+    if narrow { col() } else { row() }.key("settings").w_full().gap(32.0).items_start()
+        .child(side("left").child(computer(s, l, status)).child(streams(s, l, status)))
+        .child(side("right").child(appearance(s, l)).child(alerts(s, l, layer)))
+}
+
+fn computer(s: &App, l: &Look, status: &Status) -> El {
+    let on = s.settings.autostart;
+    let d = s.settings.diagnosis.as_ref();
+    let rows = [
+        updates::panel(s, l, None, &status.host, Some(&status.version), status.update.as_deref()),
+        line(l, "autostart", &icons::POWER, "Start at login", "Keeps devices connecting without opening this window.", switch(l, "switch", "Start Plugover at login", on == Some(true), on.is_some(), move |s, _| {
+            let on = on != Some(true);
+            // The switch moves at once, like the others, and goes back if that did not work.
+            s.settings.autostart = Some(on);
+            s.app_action::<Autostart>("autostart", json!({ "on": on }), move |s, answer, _| match answer {
+                Ok(a) => s.settings.autostart = Some(a.on),
+                Err(e) => {
+                    s.settings.autostart = Some(!on);
+                    s.problem("The setting was not changed", e);
+                }
+            });
+        })),
+        line(
+            l,
+            "diagnostics",
+            &icons::STETHOSCOPE,
+            "Diagnostics",
+            &d.map_or("Drivers, permissions and connectivity".into(), |(d, at)| format!("{} · {}", verdict(d), clock(*at))),
+            button(l, "run", if d.is_some() { "View report" } else { "Run diagnostics" }, None, Tone::Plain).on_press(|s: &mut App| {
+                s.open(Sheet::Report);
+                if s.settings.diagnosis.is_none() {
+                    s.diagnose();
+                }
+            }),
+        ),
+    ];
+    section(l, "computer", &status.host, el().key("end"), look::rows(l, l.panel("panel"), rows))
+}
+
+fn streams(s: &App, l: &Look, status: &Status) -> El {
+    let st = &s.settings;
+    let live = |id: &str| status.sessions.iter().any(|x| x.eq_ignore_ascii_case(id));
+    let again = when(!st.scanning && !st.changing, button(l, "rescan", if st.scanning { "Scanning…" } else { "Rescan" }, Some(&icons::REFRESH_CW), Tone::Plain), |s, _| s.scan_apps());
+    let mut body = col().key("body").w_full().gap(10.0);
+    if let Some(found) = &st.found {
+        let mut rows = Vec::new();
+        for a in &found.apps {
+            let id = format!("{}{}", a.id, a.flatpak);
+            let active = live(&a.id);
+            let restart = format!("Restart {} to apply changes", a.title);
+            let detail = if active {
+                "Streaming now"
+            } else if st.changed.contains(&id) {
+                &restart
+            } else if a.automatic && a.enabled {
+                "Detected from logs · Experimental"
+            } else if a.automatic {
+                "Its streams are ignored"
+            } else if !a.editable {
+                "Configuration unavailable"
+            } else if a.enabled {
+                "Follows stream start and stop"
+            } else {
+                "Its streams are ignored"
+            };
+            let app = a.clone();
+            let free = !st.changing && (a.automatic || a.editable);
+            let end = switch(l, "switch", &format!("Follow streams of {}", a.title), a.enabled, free, move |s, _| s.set_hook(&app));
+            rows.push(line(l, &id, icons::app(&a.id), &a.title, detail, end));
+        }
+        let seen = found.punktfunk || live("punktfunk");
+        rows.push(line(
+            l,
+            "punktfunk",
+            icons::app("punktfunk"),
+            "punktfunk",
+            if live("punktfunk") {
+                "Streaming now"
+            } else if !found.punktfunk_on {
+                "Its streams are ignored"
+            } else if seen {
+                "Detected by its plugin"
+            } else {
+                "Needs its plugin · No recent signal"
+            },
+            if seen || !found.punktfunk_on {
+                let app = StreamApp { id: "punktfunk".into(), title: "punktfunk".into(), editable: false, enabled: found.punktfunk_on, automatic: true, flatpak: false };
+                switch(l, "switch", "Follow streams of punktfunk", found.punktfunk_on, !st.changing, move |s, _| s.set_hook(&app))
+            } else {
+                button(l, "guide", "Setup guide", None, Tone::Plain).on_press(|_: &mut App, tx: &mut Tx| {
+                    let _ = tx.open_url(&format!("{}/install.html#what-setup-does", crate::DOCS.trim_end_matches('/')));
+                })
+            },
+        ));
+        body = body.child(look::rows(l, l.panel("panel"), rows));
+        let how = if status.watching { "Automatic devices follow your streams." } else { "Automatic devices stay connected until a stream is detected." };
+        body = body.child(text(format!("Scanned at {} · {how}", clock(st.scanned))).key("how").font(look::SMALL).color(l.dim).wrap());
+    } else if st.error.is_none() {
+        body = body.child(l.panel("panel").child(row().key("wait").h(66.0).px(18.0).gap(12.0).center_y().child(look::spinner(l)).child(text("Looking for streaming apps…").key("text").font(look::BODY).color(l.dim))));
+    }
+    if let Some(e) = &st.error {
+        body = body.child(notice(l, "error", e));
+    }
+    section(l, "streams", "Stream detection", again, body)
+}
+
+fn appearance(s: &App, l: &Look) -> El {
+    let themes = [Theme::System, Theme::Light, Theme::Dark];
+    let now = themes.iter().position(|t| *t == s.prefs.theme);
+    let (compact, graphs) = (s.prefs.compact, s.prefs.graphs);
+    let rows = [
+        line(l, "theme", &icons::SUN, "Theme", "Follow the system or pick one.", SegmentedControl::new(&["System", "Light", "Dark"], now).label("Theme").on_pick(move |s: &mut App, i, _| s.set_prefs(|p| p.theme = themes[i])).build(&l.k)),
+        line(l, "compact", &icons::LIST, "Compact device rows", "Fit more devices on screen.", switch(l, "switch", "Compact device rows", compact, true, move |s, _| s.set_prefs(|p| p.compact = !compact))),
+        line(l, "graphs", &icons::CHART_NO_AXES_COMBINED, "Network graphs", "Show round trip and jitter under each relay.", switch(l, "switch", "Network graphs", graphs, true, move |s, _| s.set_prefs(|p| p.graphs = !graphs))),
+    ];
+    section(l, "appearance", "Appearance", el().key("end"), look::rows(l, l.panel("panel"), rows))
+}
+
+fn alerts(s: &App, l: &Look, layer: &mut Vec<El>) -> El {
+    let on = s.prefs.battery_alerts;
+    let mut end = row().key("end").gap(12.0).center_y();
+    if on {
+        let levels: Vec<(String, String)> = (5..=30).step_by(5).map(|n| (n.to_string(), format!("{n}%"))).collect();
+        let options: Vec<(&str, &str)> = levels.iter().map(|(v, n)| (v.as_str(), n.as_str())).collect();
+        end = end.child(choice(s, l, "battery-at", "Battery warning threshold", &options, &s.prefs.battery_at.to_string(), 92.0, layer, |s, v, _| {
+            if let Ok(n) = v.parse() {
+                s.set_prefs(|p| p.battery_at = n);
+            }
+        }));
+    }
+    end = end.child(switch(l, "switch", "Low battery alerts", on, true, move |s, _| s.set_prefs(|p| p.battery_alerts = !on)));
+    section(l, "alerts", "Alerts", el().key("end"), l.panel("panel").child(line(l, "battery", &icons::BATTERY_LOW, "Low battery alerts", "While this window is open", end)))
+}
+
+/// Doctor's one-line findings, without the details under them.
+fn checks(report: &str) -> Vec<&str> {
+    report.lines().map(str::trim).filter(|l| ["✓ ", "! ", "✗ "].iter().any(|m| l.starts_with(m))).collect()
+}
+
+fn verdict(d: &Diagnosis) -> String {
+    match checks(&d.report).iter().filter(|c| !c.starts_with('✓')).count() {
+        0 if d.healthy => "Passed".into(),
+        0 => "Action needed".into(),
+        n => format!("{n} flagged"),
+    }
+}
+
+pub fn report(s: &App, l: &Look, layer: &mut Vec<El>) {
+    let st = &s.settings;
+    let mut body = col().key("body").w_full().gap(16.0);
+    let mut say = "Checking this computer…".to_string();
+    if let Some(e) = &st.undiagnosed {
+        say = "The check failed".into();
+        body = body.child(notice(l, "failed", e));
+    } else if let Some((d, _)) = &st.diagnosis {
+        if !st.diagnosing {
+            say = verdict(d);
+        }
+        let mut list = col().key("checks").w_full().gap(9.0);
+        for (i, c) in checks(&d.report).into_iter().enumerate() {
+            let (good, what) = (c.starts_with('✓'), c.chars().skip(2).collect::<String>());
+            list = list.child(
+                row().key(format!("check{i}")).w_full().gap(10.0).items_start()
+                    .child(icon(if good { &icons::CHECK } else { &icons::CIRCLE_ALERT }, 17.0).key("icon").color(if good { l.good } else { l.amber }))
+                    .child(text(what).key("text").font(look::BODY).color(l.ink).grow(1.0).wrap_anywhere()),
+            );
+        }
+        body = body.child(list).child(
+            el().key("full").w_full().max_h(220.0).padding(14.0).radius(8.0).fill(l.base).border(1.0, l.line).scroll(rune::ScrollSpec::default())
+                .child(text(d.report.trim().to_string()).key("report").font(TextStyle::new(12.0, 400.0).mono()).color(l.dim).wrap_anywhere().selectable(true)),
+        );
+    } else {
+        body = body.child(row().key("wait").w_full().h(80.0).center().child(look::spinner(l)));
+    }
+    let mut foot = row().key("foot").w_full().justify_between().child(when(!st.diagnosing, button(l, "again", if st.diagnosing { "Running…" } else { "Run again" }, Some(&icons::REFRESH_CW), Tone::Plain), |s, _| s.diagnose()));
+    if st.diagnosis.is_some() {
+        foot = foot.child(button(l, "copy", "Copy report", Some(&icons::COPY), Tone::Plain).on_press(|s: &mut App, tx: &mut Tx| {
+            if let Some((d, _)) = &s.settings.diagnosis {
+                tx.copy(d.report.clone());
+                s.note("Report copied", None);
+            }
+        }));
+    }
+    dialog("report-dialog", "Diagnostics", &say, 640.0).child(look::inside(body.child(foot))).build(&l.k, layer);
+}
+
+impl State {
+    #[cfg(test)]
+    pub fn follows(&self, app: &str) -> bool {
+        self.found.as_ref().is_some_and(|f| if app == "punktfunk" { f.punktfunk_on } else { f.apps.iter().any(|a| a.id == app && a.enabled) })
+    }
+
+    #[cfg(any(test, debug_assertions))]
+    pub fn sample(&mut self) {
+        self.autostart = Some(true);
+        self.scanned = state::now();
+        self.found = Some(Integrations {
+            punktfunk: true,
+            punktfunk_on: true,
+            apps: vec![StreamApp { id: "sunshine".into(), title: "Sunshine".into(), editable: true, enabled: true, automatic: false, flatpak: false }],
+        });
+        self.diagnosis = Some((Diagnosis { healthy: false, report: "✓ The host service runs\n! Force feedback: no driver\n    install new-lg4ff\n✓ Sim Rig answers in 1.4 ms".into() }, state::now()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_report_is_summed_up_by_its_findings() {
+        let d = |healthy, report: &str| super::verdict(&super::Diagnosis { healthy, report: report.into() });
+        assert_eq!(d(true, "✓ one\n  detail ! not a finding\n✓ two"), "Passed");
+        assert_eq!(d(false, "✓ one\n! two\n✗ three"), "2 flagged");
+        assert_eq!(d(false, "cannot run"), "Action needed");
+    }
+}

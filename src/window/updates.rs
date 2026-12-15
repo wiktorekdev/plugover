@@ -1,0 +1,283 @@
+//! Updating Plugover, here and on relays.
+
+use super::{App, Sheet, activity::clock, icons, look::{self, Look, Tone, button, notice}};
+use crate::{api::Status, state};
+use rune::{El, Tx, col, el, icon, row, text};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::time::{Duration, Instant};
+
+const STAGES: [(&str, &str); 5] =
+    [("checking", "Checking release"), ("downloading", "Downloading"), ("verifying", "Verifying signature"), ("installing", "Installing"), ("restarting", "Restarting service")];
+const POLL: Duration = Duration::from_millis(1150);
+/// Longer than an update may take, so silence after this means it went wrong.
+const PATIENCE: Duration = Duration::from_secs(760);
+
+fn late((_, since): &(String, Instant)) -> bool {
+    since.elapsed() >= PATIENCE
+}
+
+/// What an installed Plugover says about itself; a relay also says the rest.
+#[derive(Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Info {
+    pub current: String,
+    latest: Option<String>,
+    available: Option<bool>,
+    packaged: bool,
+    installable: bool,
+    stage: String,
+    failure: Option<String>,
+    pub hostname: String,
+    pub platform: String,
+    pub arch: String,
+    pub hosts: u32,
+    pub uptime: u64,
+    pub port: u16,
+    pub reconnect_seconds: Option<u64>,
+}
+
+#[derive(Default)]
+pub struct State {
+    pub info: Option<Info>,
+    checked: Option<u64>,
+    /// What was asked and not answered yet.
+    asking: Option<&'static str>,
+    error: Option<String>,
+    /// The version being installed, and since when.
+    target: Option<(String, Instant)>,
+    finished: Option<String>,
+}
+
+impl State {
+    pub fn running(&self) -> bool {
+        self.target.is_some() || self.stage().is_some()
+    }
+
+    fn stage(&self) -> Option<usize> {
+        let now = &self.info.as_ref()?.stage;
+        STAGES.iter().position(|(s, _)| s == now)
+    }
+
+    fn give_up(&mut self) {
+        self.target = None;
+        if let Some(i) = &mut self.info {
+            i.stage.clear();
+        }
+        self.error = Some("Could not verify the installed version.".into());
+    }
+
+    fn done(&mut self, version: &str) {
+        *self = Self { finished: Some(format!("Updated to {version}")), ..Self::default() };
+    }
+
+    #[cfg(any(test, debug_assertions))]
+    pub fn sample(&mut self) {
+        self.info = Some(Info { current: crate::proto::VERSION.into(), latest: Some("9.0.0".into()), available: Some(true), installable: true, ..Info::default() });
+        self.checked = Some(state::now());
+    }
+}
+
+impl App {
+    /// Reads what is installed there, once.
+    pub fn look_up(&mut self, relay: Option<String>) {
+        self.manage(relay, "info", json!({}));
+    }
+
+    pub fn set_retry(&mut self, relay: &str, seconds: u64) {
+        self.manage(Some(relay.into()), "reconnect_interval", json!({ "seconds": seconds }));
+    }
+
+    fn manage(&mut self, relay: Option<String>, action: &'static str, mut body: Value) {
+        let u = self.updates.entry(relay.clone()).or_default();
+        if u.asking.is_some() {
+            return;
+        }
+        u.asking = Some(action);
+        if action != "info" {
+            (u.error, u.finished) = (None, None);
+        }
+        body["action"] = action.into();
+        if let Some(r) = &relay {
+            body["relay"] = r.as_str().into();
+        }
+        let version = body["version"].as_str().map(str::to_string);
+        self.app_action::<Info>("manage", body, move |s, answer, _| s.managed(relay, action, version, answer));
+    }
+
+    fn managed(&mut self, relay: Option<String>, action: &str, version: Option<String>, answer: Result<Info, String>) {
+        let Some(u) = self.updates.get_mut(&relay) else { return };
+        u.asking = None;
+        match answer {
+            Ok(mut new) => {
+                if action == "check" {
+                    u.checked = Some(state::now());
+                }
+                if new.stage == "failed" && action != "check" {
+                    (u.error, u.target) = (Some(new.failure.clone().unwrap_or_else(|| "The update failed".into())), None);
+                } else if let Some((target, _)) = u.target.take_if(|(t, _)| new.stage == "idle" && *t == new.current) {
+                    return u.done(&target);
+                } else if let Some(v) = version {
+                    (u.target, u.error) = (Some((v, Instant::now())), None);
+                }
+                // Only a check says what the latest release is.
+                if let Some(old) = u.info.as_ref().filter(|old| action != "check" && old.current == new.current) {
+                    (new.latest, new.available) = (old.latest.clone(), old.available);
+                    new.reconnect_seconds = new.reconnect_seconds.or(old.reconnect_seconds);
+                }
+                u.info = Some(new);
+                if u.stage().is_none() && u.target.as_ref().is_some_and(late) {
+                    u.give_up();
+                }
+            }
+            // Nobody answers while the service restarts.
+            Err(_) if u.target.as_ref().is_some_and(|t| !late(t)) => {}
+            Err(_) if u.target.is_some() => u.give_up(),
+            Err(e) => u.error = Some(e),
+        }
+        if u.running() {
+            self.later(POLL, move |s, _| s.look_up(relay));
+        }
+    }
+
+    /// The new version answering is what says an update is done.
+    pub fn updates_seen(&mut self, status: &Status) {
+        for (relay, u) in &mut self.updates {
+            let now = match relay {
+                None => Some(&status.version),
+                Some(id) => status.relays.iter().find(|r| r.id == *id && r.online).and_then(|r| r.version.as_ref()),
+            };
+            if let Some((target, _)) = u.target.take_if(|(t, _)| now == Some(t)) {
+                u.done(&target);
+            }
+        }
+    }
+}
+
+/// The version there and what can be done about it. `hint` is a newer release seen elsewhere.
+pub fn panel(s: &App, l: &Look, relay: Option<String>, name: &str, current: Option<&str>, hint: Option<&str>) -> El {
+    let none = State::default();
+    let u = s.updates.get(&relay).unwrap_or(&none);
+    let info = u.info.as_ref();
+    let latest = match info {
+        Some(i) if i.available == Some(true) => i.latest.as_deref(),
+        Some(i) if i.latest.is_some() => None,
+        _ => hint,
+    };
+    let running = u.running();
+    let busy = running || u.asking.is_some_and(|a| a != "info");
+    let mut summary = if running {
+        u.stage().map_or("Waiting for the service…", |i| STAGES[i].1).to_string()
+    } else if u.asking == Some("check") {
+        "Checking GitHub…".into()
+    } else if let Some(done) = &u.finished {
+        done.clone()
+    } else if let Some(v) = latest {
+        format!("Version {v} available")
+    } else if u.checked.is_some() {
+        "Up to date".into()
+    } else {
+        "Installed version".into()
+    };
+    if let Some(at) = u.checked.filter(|_| !busy && u.error.is_none()) {
+        summary += &format!(" · Checked {}", clock(at));
+    }
+    let end = if busy {
+        look::spinner(l)
+    } else {
+        let relay = relay.clone();
+        button(l, "check", if u.checked.is_some() { "Check again" } else { "Check for updates" }, Some(&icons::REFRESH_CW), Tone::Plain).on_press(move |s: &mut App| s.manage(relay.clone(), "check", json!({})))
+    };
+    let mut out = col().key("update-panel").w_full().child(
+        row().key("version").w_full().min_h(66.0).px(18.0).py(12.0).gap(16.0).center_y()
+            .child(icon(&icons::MARK, 20.0).key("mark"))
+            .child(
+                col().key("text").grow(1.0).shrink().gap(2.0)
+                    .child(text(format!("Plugover {}", info.map(|i| i.current.as_str()).or(current).unwrap_or_default())).key("title").font(look::STRONG).color(l.ink))
+                    .child(text(summary).key("summary").font(look::SMALL).color(l.dim).wrap().live_region(rune::LiveRegion::Polite)),
+            )
+            .child(end),
+    );
+    if running {
+        let at = u.stage().map_or(0, |i| i + 1);
+        out = out.child(row().key("progress").label("Update progress").w_full().px(18.0).pb(16.0).gap(6.0).children((0..STAGES.len()).map(|i| el().key(format!("s{i}")).h(4.0).grow(1.0).radius(2.0).fill(if i < at { l.violet } else { l.line }))));
+    }
+    if let Some(e) = u.error.as_ref().filter(|_| !running) {
+        out = out.child(el().key("failed").w_full().px(18.0).pb(14.0).child(notice(l, "error", e)));
+    }
+    let extra = |key: &str| row().key(key).w_full().min_h(52.0).px(18.0).py(8.0).center_y().justify_between();
+    if let Some(v) = latest.filter(|_| !running) {
+        let (url, version) = (format!("https://github.com/wiktorekdev/plugover/releases/tag/v{v}"), v.to_string());
+        let mut line = extra("release").child(
+            text(format!("What's new in {v}")).key("notes").role("link").focusable(true).cursor(rune::Cursor::Pointer).font(look::BODY).color(l.violet).on_press(move |_: &mut App, tx: &mut Tx| {
+                let _ = tx.open_url(&url);
+            }),
+        );
+        let small = |what: &str| text(what).key("cannot").font(look::SMALL).color(l.dim);
+        if let Some(i) = info.filter(|i| i.available == Some(true)) {
+            line = line.child(if i.packaged {
+                small("Update with your package manager.")
+            } else if !i.installable {
+                small("Run setup on that computer to enable updates.")
+            } else {
+                let (relay, name) = (relay.clone(), name.to_string());
+                button(l, "install", "Install update", Some(&icons::DOWNLOAD), Tone::Main).on_press(move |s: &mut App| s.open(Sheet::Change { relay: relay.clone(), name: name.clone(), version: version.clone() }))
+            });
+        }
+        out = out.child(l.rule("release-rule")).child(line);
+    }
+    out
+}
+
+pub fn confirm(l: &Look, relay: &Option<String>, name: &str, version: &str, layer: &mut Vec<El>) {
+    let (relay, to) = (relay.clone(), version.to_string());
+    look::ask(
+        l,
+        "change-dialog",
+        &format!("Update {name} to {version}?"),
+        "Plugover will restart there. Devices in use may disconnect.",
+        "Update now",
+        Tone::Main,
+        layer,
+        move |s, _| s.manage(relay.clone(), "install", json!({ "version": to, "confirm": true })),
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn info(current: &str, stage: &str) -> Info {
+        Info { current: current.into(), stage: stage.into(), ..Info::default() }
+    }
+
+    #[test]
+    fn an_update_ends_when_the_new_version_answers_and_survives_the_restart() {
+        let mut s = App::new(None);
+        s.updates.insert(None, State::default());
+        s.managed(None, "install", Some("2.0.0".into()), Ok(info("1.0.0", "checking")));
+        assert!(s.updates[&None].running());
+        s.managed(None, "info", None, Err("connection refused".into()));
+        let u = &s.updates[&None];
+        assert!(u.running() && u.error.is_none(), "silence during the restart is expected");
+        s.managed(None, "info", None, Ok(info("2.0.0", "idle")));
+        let u = &s.updates[&None];
+        assert!(!u.running() && u.finished.as_deref() == Some("Updated to 2.0.0"));
+
+        s.managed(None, "install", Some("3.0.0".into()), Ok(info("2.0.0", "checking")));
+        let failed = Info { failure: Some("bad signature".into()), ..info("2.0.0", "failed") };
+        s.managed(None, "info", None, Ok(failed));
+        let u = &s.updates[&None];
+        assert!(!u.running() && u.error.as_deref() == Some("bad signature"));
+
+        // The old version answering, or nobody, for too long. (No such moment just after boot.)
+        let Some(long_ago) = Instant::now().checked_sub(PATIENCE) else { return };
+        for answer in [Ok(info("2.0.0", "idle")), Err("connection refused".into())] {
+            s.managed(None, "install", Some("3.0.0".into()), Ok(info("2.0.0", "checking")));
+            s.updates.get_mut(&None).unwrap().target.as_mut().unwrap().1 = long_ago;
+            s.managed(None, "info", None, answer);
+            let u = &s.updates[&None];
+            assert!(!u.running() && u.error.as_deref() == Some("Could not verify the installed version."));
+        }
+    }
+}
