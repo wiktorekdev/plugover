@@ -28,10 +28,11 @@ mod sunshine;
 mod sysfs;
 mod term;
 mod tls;
-mod ui;
 mod usbip;
 mod usbipd;
 mod vhci;
+#[cfg(feature = "window")]
+mod window;
 
 use anstream::{eprintln, print, println};
 use anyhow::Result;
@@ -126,7 +127,7 @@ enum Cmd {
         /// A port on the relay (1-4), vendor:product, or a name, as `plugover status` shows them.
         #[arg(add = ArgValueCandidates::new(cli::complete::devices))]
         device: String,
-        /// What the console and `plugover status` call it.
+        /// What the window and `plugover status` call it.
         #[arg(long)]
         name: Option<String>,
         /// What kind of device it is (sets its icon).
@@ -171,10 +172,18 @@ enum Cmd {
         #[arg(value_parser = ["on", "off"])]
         state: String,
     },
-    /// Open the Plugover page in a browser.
-    Ui,
-    /// Keep a Plugover menu in the desktop notification area.
-    Tray,
+    /// Open the Plugover window, and start Plugover if it is not running.
+    #[command(alias = "ui")]
+    Open,
+    /// Return every device and stop Plugover until you open it or log in again.
+    Quit,
+    /// The window itself; `plugover open` runs it.
+    #[cfg(feature = "window")]
+    #[command(hide = true)]
+    Window {
+        #[command(flatten)]
+        args: window::Args,
+    },
     /// Print tab completion for a shell. Setup installs it for bash, zsh and fish on Linux.
     ///
     /// For PowerShell: plugover completions powershell >> $PROFILE
@@ -249,7 +258,7 @@ enum Cmd {
     },
     /// Pair Bluetooth controllers and keyboards with this relay.
     ///
-    /// Hosts use them like USB devices. Hosts can also pair them from the Plugover page.
+    /// Hosts use them like USB devices. Hosts can also pair them in Plugover.
     #[command(subcommand)]
     Bluetooth(BluetoothCmd),
     /// Lend devices to paired hosts (the relay service runs this).
@@ -265,6 +274,10 @@ enum Cmd {
     Host {
         #[arg(long, default_value_os_t = config_dir().join("host.toml"))]
         config: PathBuf,
+        /// Run it again when it crashes, with its output in the log file.
+        #[cfg(windows)]
+        #[arg(long)]
+        supervise: bool,
     },
     /// Say that a stream started or stopped.
     ///
@@ -366,16 +379,6 @@ fn endpoint() -> PathBuf {
     env::var_os("XDG_STATE_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".local/state")).join("plugover/host.sock")
 }
 
-fn open_page(url: &str) {
-    #[cfg(windows)]
-    let opened = std::process::Command::new("cmd").args(["/C", "start", "", url]).status();
-    #[cfg(not(windows))]
-    let opened = std::process::Command::new("xdg-open").arg(url).status();
-    if !opened.is_ok_and(|s| s.success()) {
-        println!("Open this address in a browser on this computer within a minute: {url}");
-    }
-}
-
 fn run(cli: Cli) -> Result<()> {
     let call = |req: Request| hostd::call(&cli.socket, &req);
     let status = || hostd::ask::<api::Status>(&cli.socket, &Request::Status);
@@ -408,10 +411,15 @@ fn run(cli: Cli) -> Result<()> {
             };
             print_share(&st);
         }
-        Cmd::Host { config } => {
+        #[cfg(windows)]
+        Cmd::Host { supervise: true, .. } => setup::supervise()?,
+        Cmd::Host { config, .. } => {
             #[cfg(target_os = "linux")]
             if let Some(bin) = setup::service_binary(false) {
                 maintenance::sweep(&bin);
+                if let Err(e) = setup::add_launcher() {
+                    eprintln!("no entry in the app menu: {e:#}");
+                }
             }
             hostd::Daemon::open(SYS.into(), config)?.run(&cli.socket)?
         }
@@ -500,13 +508,19 @@ fn run(cli: Cli) -> Result<()> {
             done(format!("Auto-connect is {setting} for {what}."));
         }
         Cmd::Completions { shell } => std::io::Write::write_all(&mut std::io::stdout(), &completion(shell))?,
-        Cmd::Tray => tray::run()?,
-        Cmd::Ui => {
-            anyhow::ensure!(!ui::UI.is_empty(), "this build of Plugover has no page inside; release builds from scripts/build.sh do");
-            anyhow::ensure!(roles() != (false, true), "this computer is a relay; its devices are on the Plugover page of the host: run `plugover ui` there");
-            let code = call(Request::UiCode)?;
-            let url = format!("http://127.0.0.1:{}/login?code={}", ui::PORT, code["code"].as_str().unwrap_or_default());
-            open_page(&url);
+        Cmd::Open => {
+            anyhow::ensure!(roles() != (false, true), "this computer is a relay; open Plugover on the host, the computer the games run on");
+            setup::open(&cli.socket)?
+        }
+        Cmd::Quit => {
+            call(Request::Quit)?;
+            done("Plugover stopped. Its devices are back with the relay.".into());
+        }
+        #[cfg(feature = "window")]
+        Cmd::Window { args } => {
+            #[cfg(windows)]
+            setup::start_if_stopped(&cli.socket)?;
+            window::run(cli.socket, args)
         }
         #[cfg(target_os = "linux")]
         Cmd::Bluetooth(b) => match b {
@@ -600,7 +614,7 @@ fn welcome() {
 }
 
 /// Commands by where they are used, in the order `plugover --help` lists them.
-const HOST_COMMANDS: [&str; 12] = ["ui", "status", "pair", "discover", "unpair", "attach", "detach", "auto", "label", "desktop", "session", "tray"];
+const HOST_COMMANDS: [&str; 12] = ["open", "status", "pair", "discover", "unpair", "attach", "detach", "auto", "label", "desktop", "session", "quit"];
 const RELAY_COMMANDS: [&str; 6] = ["status", "code", "unpair", "share", "devices", "bluetooth"];
 const SHARED_COMMANDS: [&str; 4] = ["setup", "update", "doctor", "logs"];
 

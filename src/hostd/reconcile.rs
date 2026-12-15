@@ -43,8 +43,11 @@ impl Daemon {
         self.reconcile_locked(pass);
     }
 
-    /// Rule edits already hold this lock. Finish their pass before the page asks for status.
+    /// Rule edits already hold this lock. Finish their pass before the window asks for status.
     pub(super) fn reconcile_locked(&self, _pass: std::sync::MutexGuard<'_, ()>) {
+        if self.quitting.load(Ordering::SeqCst) {
+            return;
+        }
         // A lease that ran out ends the stream like a stop would.
         self.apply_session();
         let mut dropped = Vec::new();

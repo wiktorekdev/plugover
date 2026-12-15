@@ -16,15 +16,17 @@ mdbook serve        # http://localhost:3000, rebuilds on save
 To update the controllers and wheels taken from SDL and SDL_GameControllerDB, see
 `scripts/sdl-devices.py`.
 
-## Build the standalone panel without punktfunk
+## The window
 
-From the repository root on Linux, run:
+The window is drawn with [Rune](https://github.com/anomalyco/rune) and compiled only with the
+`window` feature:
 
 ```sh
-(cd ui && bun install --frozen-lockfile && bun run build)
-PLUGOVER_UI="$PWD/ui/dist" cargo build --locked
+cargo run --features window -- open
+cargo run --features window,rune/devtools -- window --snap devices.png --scene devices
 ```
 
-The host service serves the files embedded in its own binary. Opening the page with
-a newer CLI while an older service is running still shows the older page.
-The optional plugin copies the same build when you run `bun run build` in `plugin/`.
+The second command draws a screen with sample data into a picture without opening a window;
+`src/window/sample.rs` lists the scenes. Release builds for Linux are static, which graphics
+drivers do not work with, so `scripts/build.sh` builds the window separately for glibc and packs
+it inside.

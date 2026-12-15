@@ -7,7 +7,12 @@ mod linux;
 #[cfg(not(windows))]
 use linux as os;
 #[cfg(not(windows))]
-pub use linux::{console_lacks_plugin, firewall_networks, input_readable};
+pub use linux::{add_launcher, firewall_networks, input_readable, punktfunk_lacks_plugin};
+pub use os::{autostart, open, open_window, set_autostart};
+#[cfg(windows)]
+pub use windows::supervise;
+#[cfg(all(windows, feature = "window"))]
+pub use windows::start_if_stopped;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
@@ -633,7 +638,7 @@ pub fn relay_answers() -> bool {
     std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_ok()
 }
 
-/// The console plugin, built into release binaries by scripts/build.sh. Empty in a plain build.
+/// The punktfunk plugin, built into release binaries by scripts/build.sh. Empty in a plain build.
 pub const PLUGIN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/plugin.tgz"));
 
 pub fn plugin_file() -> String {
@@ -677,7 +682,7 @@ pub fn next_steps_host() {
     let paired = crate::hostd::call(&crate::endpoint(), &crate::hostd::Request::Status)
         .is_ok_and(|v| v["relays"].as_array().is_some_and(|r| !r.is_empty()));
     let what = if paired { "to pick the devices that connect when you stream" } else { "and pair with your relay" };
-    println!("\n  {} open {} in the punktfunk console, or run {}, {what}.", paint(DIM, "Next:"), paint(BOLD, "Plugover"), cmd("plugover ui"));
+    println!("\n  {} open {} from the app menu, or run {}, {what}.", paint(DIM, "Next:"), paint(BOLD, "Plugover"), cmd("plugover open"));
 }
 
 /// Lines and steps that make Sunshine and its forks tell the host daemon about their streams.

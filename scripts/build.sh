@@ -7,22 +7,22 @@
 #   winget/                                  manifests for a microsoft/winget-pkgs pull request
 #   aur/                                     PKGBUILD for the plugover-bin AUR package
 #   SHA256SUMS, SHA256SUMS.sig                checksums, signed with the release key
-# The console plugin is built first and goes inside every binary.
+# The punktfunk plugin is built first and goes inside every binary.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
 plugin_version=$(grep -m1 '"version"' plugin/package.json | cut -d'"' -f4)
 [ "$version" = "$plugin_version" ] || { echo "Cargo.toml is $version but plugin/package.json is $plugin_version"; exit 1; }
 
-(cd ui && bun install --frozen-lockfile && bun run build)
 (cd plugin && bun install --frozen-lockfile && bun run build && rm -f ./*.tgz && bun pm pack)
 export PLUGOVER_PLUGIN=$PWD/plugin/punktfunk-plugin-plugover-$version.tgz
-export PLUGOVER_UI=$PWD/ui/dist
 # Release files say the plain version, wherever they are built from.
 export PLUGOVER_RELEASE=1
 # Build paths would otherwise end up in panic messages.
 export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=~"
-# Every target is a static musl build except Windows. ARM needs a writable zig lib dir because
+# Every Linux release is a static musl build. The window needs the desktop's own graphics drivers,
+# so it is a second build for glibc 2.31 and later, packed inside the first; 32-bit ARM has none.
+# ARM needs a writable zig lib dir because
 # cargo-zigbuild patches a header in it.
 zig_lib=$(zig env | sed -nE 's/.*lib_dir"? *[:=] *"([^"]*)".*/\1/p')
 if [ ! -w "$zig_lib" ]; then
@@ -31,8 +31,15 @@ if [ ! -w "$zig_lib" ]; then
 fi
 declare -A linux=([x86_64]=x86_64-unknown-linux-musl [aarch64]=aarch64-unknown-linux-musl [armv7]=armv7-unknown-linux-musleabihf)
 declare -A debian=([x86_64]=amd64 [aarch64]=arm64 [armv7]=armhf)
-for arch in "${!linux[@]}"; do cargo zigbuild --release --target "${linux[$arch]}"; done
-cargo zigbuild --release --target x86_64-pc-windows-gnu
+for arch in "${!linux[@]}"; do
+    window=
+    if [ "$arch" != armv7 ]; then
+        cargo zigbuild --profile window --features window --target "$arch-unknown-linux-gnu.2.31"
+        window=$PWD/target/$arch-unknown-linux-gnu/window/plugover
+    fi
+    PLUGOVER_WINDOW=$window cargo zigbuild --release --target "${linux[$arch]}"
+done
+cargo zigbuild --release --features window --target x86_64-pc-windows-gnu
 
 rm -rf dist && mkdir -p dist/winget
 for arch in "${!linux[@]}"; do cp "target/${linux[$arch]}/release/plugover" "dist/plugover-$version-linux-$arch"; done
@@ -47,6 +54,7 @@ fill() {
         -e "s#__SHA_AARCH64__#$(sha "dist/plugover-$version-linux-aarch64")#" \
         -e "s#__SHA_ARMV7__#$(sha "dist/plugover-$version-linux-armv7")#" \
         -e "s#__SHA_LICENSE__#$(sha LICENSE)#" \
+        -e "s#__SHA_DESKTOP__#$(sha data/plugover.desktop)#" -e "s#__SHA_ICON__#$(sha data/plugover.svg)#" \
         -e "s#__ARCH__#${deb_arch:-}#" "$1" >"$2"
     if grep -n '__[A-Z_0-9]*__' "$2"; then exit 1; fi
 }
@@ -66,6 +74,8 @@ for arch in "${!linux[@]}"; do
     install -m755 packaging/deb/postinst packaging/deb/prerm "$root/DEBIAN/"
     install -m755 "dist/plugover-$version-linux-$arch" "$root/usr/bin/plugover"
     install -m644 LICENSE "$root/usr/share/doc/plugover/copyright"
+    install -Dm644 data/plugover.desktop "$root/usr/share/applications/plugover.desktop"
+    install -Dm644 data/plugover.svg "$root/usr/share/icons/hicolor/scalable/apps/plugover.svg"
     install -Dm644 "$comp/bash" "$root/usr/share/bash-completion/completions/plugover"
     install -Dm644 "$comp/zsh" "$root/usr/share/zsh/vendor-completions/_plugover"
     install -Dm644 "$comp/fish" "$root/usr/share/fish/vendor_completions.d/plugover.fish"

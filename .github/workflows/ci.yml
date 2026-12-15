@@ -21,14 +21,11 @@ jobs:
           components: clippy
           targets: x86_64-pc-windows-gnu,x86_64-unknown-linux-musl
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo test
-      - name: Generated TypeScript types are committed
-        run: |
-          git status --porcelain ui/src/generated
-          test -z "$(git status --porcelain ui/src/generated)" || { echo "commit what cargo test generated"; exit 1; }
+      - run: cargo test --features window
       - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo clippy --all-targets --features window -- -D warnings
       # Checking needs no linker, so this covers the Windows-only code without a Windows runner.
-      - run: cargo clippy --all-targets --target x86_64-pc-windows-gnu -- -D warnings
+      - run: cargo clippy --all-targets --features window --target x86_64-pc-windows-gnu -- -D warnings
       # Releases are musl builds, where some libc types differ from glibc (ioctl takes an int).
       - run: cargo clippy --all-targets --target x86_64-unknown-linux-musl -- -D warnings
 
@@ -44,7 +41,7 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo test
+      - run: cargo test --features window
 
   plugin:
     runs-on: ubuntu-latest
@@ -56,7 +53,6 @@ jobs:
         with:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-      - run: cd ../ui && bun install --frozen-lockfile && bun test && bun run typecheck && bun run build
       - run: bun install --frozen-lockfile
       - run: bun test
       - run: bun run typecheck

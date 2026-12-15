@@ -1,11 +1,15 @@
 //! A paired host can ask for a release, never supply a download URL or an executable.
-use crate::{proto::VERSION, setup, state};
+#[cfg(target_os = "linux")]
+use crate::state;
+use crate::{proto::VERSION, setup};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+#[cfg(target_os = "linux")]
+use std::path::Path;
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::Command,
     sync::Mutex,
     thread,
@@ -18,14 +22,7 @@ pub enum Action {
     ReconnectInterval { seconds: u64 },
     Check,
     Install { version: String },
-    Rollback { version: String },
 }
-#[derive(Default, Serialize, Deserialize)]
-struct Receipt {
-    installed: String,
-    previous: String,
-}
-
 static JOB: Mutex<(&str, Option<String>)> = Mutex::new(("idle", None));
 pub fn version(value: &str) -> bool {
     value.split('.').count() == 3
@@ -33,17 +30,9 @@ pub fn version(value: &str) -> bool {
             !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) && p.parse::<u32>().is_ok()
         })
 }
-fn previous(path: &Path) -> Option<String> {
-    let receipt = state::load::<Receipt>(&path.with_extension("rollback.toml")).ok()?;
-    (receipt.installed == VERSION
-        && version(&receipt.previous)
-        && setup::newer(VERSION, &receipt.previous))
-    .then_some(receipt.previous)
-}
 pub fn run(action: Action, relay: bool) -> Result<Value> {
     let bin = setup::service_binary(relay);
-    let rollback = bin.as_deref().and_then(previous);
-    let mut result = json!({"ok":true,"current":VERSION,"platform":std::env::consts::OS,"arch":std::env::consts::ARCH,"packaged":setup::packaged_install(),"installable":bin.is_some(),"rollback":rollback});
+    let mut result = json!({"ok":true,"current":VERSION,"platform":std::env::consts::OS,"arch":std::env::consts::ARCH,"packaged":setup::packaged_install(),"installable":bin.is_some()});
     match action {
         Action::Info => (),
         Action::ReconnectInterval { .. } => anyhow::bail!("Choose a paired Linux relay"),
@@ -53,28 +42,16 @@ pub fn run(action: Action, relay: bool) -> Result<Value> {
             result["available"] = setup::newer(&latest, VERSION).into();
             result["latest"] = latest.into();
         }
-        Action::Install { .. } | Action::Rollback { .. } => {
-            let reverting = matches!(action, Action::Rollback { .. });
-            let expected = match action {
-                Action::Install { version } | Action::Rollback { version } => version,
-                _ => unreachable!(),
-            };
+        Action::Install { version: expected } => {
             let path = bin.context("Use the installed service to update Plugover")?;
             ensure!(version(&expected), "Check the release again");
-            if reverting {
-                ensure!(
-                    rollback.as_ref() == Some(&expected),
-                    "The previous release is unavailable"
-                );
-            } else {
-                ensure!(
-                    setup::newer(&expected, VERSION),
-                    "This release is already installed"
-                );
-            }
+            ensure!(
+                setup::newer(&expected, VERSION),
+                "This release is already installed"
+            );
             #[cfg(target_os = "linux")]
             if relay {
-                enqueue(&expected, reverting)?;
+                enqueue(&expected)?;
                 result["stage"] = "checking".into();
                 return Ok(result);
             }
@@ -87,7 +64,7 @@ pub fn run(action: Action, relay: bool) -> Result<Value> {
                 *job = ("checking", None);
             }
             thread::spawn(move || {
-                if let Err(e) = apply(path, relay, &expected, reverting) {
+                if let Err(e) = apply(path, relay, &expected) {
                     *JOB.lock().unwrap() = ("failed", Some(format!("{e:#}")));
                 }
             });
@@ -116,7 +93,6 @@ const PLAN: &str = "/var/lib/plugover/relay-update.toml";
 struct RelayJob {
     from: String,
     target: String,
-    reverting: bool,
     created: u64,
     stage: String,
     error: Option<String>,
@@ -129,7 +105,7 @@ impl RelayJob {
 }
 
 #[cfg(target_os = "linux")]
-fn enqueue(target: &str, reverting: bool) -> Result<()> {
+fn enqueue(target: &str) -> Result<()> {
     state::update(Path::new(PLAN), |job: &mut RelayJob| {
         ensure!(
             !job.fresh()
@@ -140,7 +116,6 @@ fn enqueue(target: &str, reverting: bool) -> Result<()> {
         *job = RelayJob {
             from: VERSION.into(),
             target: target.into(),
-            reverting,
             created: state::now(),
             stage: "checking".into(),
             error: None,
@@ -176,18 +151,11 @@ pub fn relay_job() -> Result<()> {
     let result = (|| -> Result<()> {
         let bin = setup::service_binary(true).context("Relay is not installed")?;
         ensure!(version(&job.target), "Invalid release");
-        if job.reverting {
-            ensure!(
-                previous(&bin).as_ref() == Some(&job.target),
-                "Previous release unavailable"
-            );
-        } else {
-            ensure!(
-                setup::newer(&job.target, VERSION),
-                "Release already installed"
-            );
-        }
-        apply(bin, true, &job.target, job.reverting)
+        ensure!(
+            setup::newer(&job.target, VERSION),
+            "Release already installed"
+        );
+        apply(bin, true, &job.target)
     })();
     match &result {
         Ok(()) => record("reopen", None)?,
@@ -204,14 +172,11 @@ fn stage(relay: bool, s: &'static str) {
     }
     *JOB.lock().unwrap() = (s, None);
 }
-fn apply(bin: PathBuf, relay: bool, target: &str, reverting: bool) -> Result<()> {
-    // Only the latest official release or the previous local installation.
-    if !reverting {
-        ensure!(
-            setup::latest_release()? == target,
-            "The release changed. Check for updates again."
-        );
-    }
+fn apply(bin: PathBuf, relay: bool, target: &str) -> Result<()> {
+    ensure!(
+        setup::latest_release()? == target,
+        "The release changed. Check for updates again."
+    );
     stage(relay, "downloading");
     let (dir, file) = setup::verified_download(target, || stage(relay, "verifying"))?;
     let result = (|| -> Result<()> {
@@ -220,12 +185,8 @@ fn apply(bin: PathBuf, relay: bool, target: &str, reverting: bool) -> Result<()>
             setup::service_binary(relay).as_ref() == Some(&bin),
             "Service changed during download"
         );
-        let receipt = Receipt {
-            installed: target.into(),
-            previous: VERSION.into(),
-        };
         #[cfg(target_os = "linux")]
-        replace_binary(&bin, &file, &receipt, || {
+        replace_binary(&bin, &file, || {
             stage(relay, "restarting");
             // Restarting the host ends this process, so nothing after it is sure to run.
             let _ = fs::remove_dir_all(&dir);
@@ -246,7 +207,6 @@ fn apply(bin: PathBuf, relay: bool, target: &str, reverting: bool) -> Result<()>
         })?;
         #[cfg(windows)]
         {
-            state::save(&bin.with_extension("rollback.toml"), &receipt)?;
             // The installed binary is locked until the scheduled tasks stop.
             let child = Command::new(&file)
                 .args(["setup", if relay { "--relay" } else { "--host" }, "--yes"])
@@ -282,15 +242,12 @@ pub fn sweep(bin: &Path) {
 fn replace_binary(
     bin: &Path,
     file: &Path,
-    receipt: &Receipt,
     restart: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     let name = hex::encode(crate::auth::random::<8>());
     let next = bin.with_extension(format!("{name}.new"));
     let backup = bin.with_extension(format!("{name}.old"));
-    let record = bin.with_extension("rollback.toml");
-    let prior = state::load::<Receipt>(&record)?;
     let result = (|| -> Result<()> {
         let mut out = fs::OpenOptions::new()
             .create_new(true)
@@ -305,9 +262,8 @@ fn replace_binary(
             let _ = fs::remove_file(&backup);
             return Err(error.into());
         }
-        if let Err(e) = state::save(&record, receipt).and_then(|_| restart()) {
+        if let Err(e) = restart() {
             fs::rename(&backup, bin).context("Failed to restore the previous release")?;
-            state::save(&record, &prior)?;
             return Err(e.context("Restored the original release"));
         }
         let _ = fs::remove_file(&backup);
@@ -331,39 +287,28 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn restart_failure_restores_binary_and_receipt() {
+    fn restart_failure_restores_the_binary() {
         let dir = std::env::temp_dir().join(hex::encode(crate::auth::random::<10>()));
         fs::create_dir(&dir).unwrap();
         let bin = dir.join("plugover");
         let file = dir.join("download");
         fs::write(&bin, "running").unwrap();
         fs::write(&file, "replacement").unwrap();
-        let receipt = Receipt {
-            installed: "0.15.0".into(),
-            previous: VERSION.into(),
-        };
         assert!(
-            replace_binary(&bin, &file, &receipt, || anyhow::bail!(
+            replace_binary(&bin, &file, || anyhow::bail!(
                 "service unavailable"
             ))
             .is_err()
         );
         assert_eq!(fs::read_to_string(&bin).unwrap(), "running");
-        assert!(previous(&bin).is_none());
-        replace_binary(&bin, &file, &receipt, || Ok(())).unwrap();
+        replace_binary(&bin, &file, || Ok(())).unwrap();
         assert_eq!(fs::read_to_string(&bin).unwrap(), "replacement");
-        assert_eq!(
-            state::load::<Receipt>(&bin.with_extension("rollback.toml"))
-                .unwrap()
-                .previous,
-            VERSION
-        );
         let left = dir.join("plugover.58629d00d169807c.old");
         fs::write(&left, "interrupted").unwrap();
         fs::write(dir.join("plugover.mine.old"), "someone's").unwrap();
         sweep(&bin);
         assert!(!left.exists() && bin.exists());
-        assert!(dir.join("plugover.mine.old").exists() && bin.with_extension("rollback.toml").exists());
+        assert!(dir.join("plugover.mine.old").exists());
         fs::remove_dir_all(dir).unwrap();
     }
     #[test]
@@ -372,22 +317,5 @@ mod tests {
             assert!(!version(bad));
         }
         assert!(version("0.12.1"));
-    }
-    #[test]
-    fn rollback_is_bound_to_the_installation() {
-        let dir = std::env::temp_dir().join(hex::encode(crate::auth::random::<10>()));
-        let path = dir.join("plugover");
-        for (installed, valid) in [("0.0.1", false), (VERSION, true)] {
-            state::save(
-                &path.with_extension("rollback.toml"),
-                &Receipt {
-                    installed: installed.into(),
-                    previous: "0.0.2".into(),
-                },
-            )
-            .unwrap();
-            assert_eq!(previous(&path).is_some(), valid);
-        }
-        fs::remove_dir_all(dir).unwrap();
     }
 }

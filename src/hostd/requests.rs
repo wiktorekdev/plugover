@@ -1,4 +1,4 @@
-//! Answers to the CLI, the page and the punktfunk plugin.
+//! Answers to the CLI, the window and the punktfunk plugin.
 
 use super::*;
 
@@ -213,11 +213,12 @@ impl Daemon {
                     host::request(&relay, &proto::RelayRequest::Take { busid: busid.clone(), expected_owner })?;
                 }
                 let _pass = self.reconciling.lock().unwrap();
+                anyhow::ensure!(!self.quitting.load(Ordering::SeqCst), "Plugover is quitting");
                 let slot = (relay.id.clone(), busid);
                 let dev = self.live.lock().unwrap().get(&relay.id).and_then(|s| s.devices.iter().find(|d| d.busid == slot.1).cloned());
                 // The relay would only say no.
                 if let Some(owner) = dev.as_ref().and_then(|d| d.lent_to.as_ref()).filter(|_| !take && !self.attached.lock().unwrap().contains_key(&slot)) {
-                    anyhow::bail!("{owner} has {}; take it over with plugover attach --take {}, or from the Plugover page", slot.1, slot.1);
+                    anyhow::bail!("{owner} has {}; take it over with plugover attach --take {}, or in Plugover", slot.1, slot.1);
                 }
                 let (id, serial, kind) = dev.map(|d| (d.id, d.serial, Some(d.identity.kind))).unwrap_or_default();
                 let a = vhci::attach(&self.sys, &relay, &slot.1, vhci::vendor(&id))
@@ -248,7 +249,7 @@ impl Daemon {
                 #[cfg(target_os = "linux")]
                 {
                     let (port, devid) = self.attached.lock().unwrap().get(&(relay, busid.clone())).map(|a| (a.port, a.devid)).context("Connect the device first")?;
-                    crate::inputs::measure(&self.sys, &busid, port, devid, node)?
+                    json!({ "ok": true, "gaps": crate::inputs::measure(&self.sys, &busid, port, devid, node)? })
                 }
                 #[cfg(not(target_os = "linux"))]
                 { let _ = (relay,busid,node); anyhow::bail!("Input tests require a Linux host") }
@@ -270,11 +271,17 @@ impl Daemon {
             Request::BtScan { relay, seconds } => self.bluetooth(relay, proto::RelayRequest::BtScan { seconds })?,
             Request::BtPair { relay, address } => self.bluetooth(relay, proto::RelayRequest::BtPair { address })?,
             Request::BtForget { relay, address } => self.bluetooth(relay, proto::RelayRequest::BtForget { address })?,
-            Request::UiCode => json!({ "ok": true, "code": self.ui.code(), "port": crate::ui::PORT }),
+            Request::App { action, body } => crate::desktop::run(&action, &body, self)?,
+            Request::Quit => {
+                let me = self.clone();
+                // The answer leaves first.
+                thread::spawn(move || me.quit());
+                json!({ "ok": true })
+            }
             Request::Session { active, source, ttl, port } => {
                 anyhow::ensure!(!source.is_empty() && source.len() <= 64, "a session source needs a short name");
                 anyhow::ensure!(ttl.is_none_or(|t| (1..=86_400).contains(&t)), "a session lease lasts 1 second to 1 day");
-                if let Some(port) = port {
+                if let Some(port) = port.filter(|_| !self.ignores(&source)) {
                     let mut current = self.cfg.lock().unwrap();
                     if current.watch.get(&source) != Some(&port) {
                         let mut cfg = current.clone();

@@ -97,6 +97,9 @@ pub struct HostConfig {
     /// and the port that app listens on while it runs: while it answers, the source is watching.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub watch: std::collections::BTreeMap<String, u16>,
+    /// Sources whose streams do nothing here, turned off in the window's settings.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ignored: Vec<String>,
 }
 
 impl HostConfig {
@@ -233,7 +236,6 @@ impl AutoRule {
 
 /// When a chosen device connects.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
     /// During streams when something here reports them (punktfunk, a host app's hook), always
@@ -364,6 +366,7 @@ mod tests {
             desktop: vec!["046d:c31c".into()],
             sources: Some(vec!["punktfunk".into()]),
             watch: [("sunshine".to_string(), 47989)].into(),
+            ignored: vec!["steam".into()],
         };
         let mut cfg = cfg;
         set_label(&mut cfg.label, "0fd9:0080".into(), Some(" Stream Deck ".into()), None).unwrap();

@@ -14,6 +14,10 @@ const USBIP_VERSION: &str = "0.9.8.0";
 const USBIP_SHA: &str = "81f426741f7ee2ed991febe24a22daca8400b6ae2f171054e3fb404897e15d39";
 const RELAY_TASK: &str = "Plugover relay";
 const HOST_TASK: &str = "Plugover host";
+/// Started by the Start menu entry and the icon. A task, because the window needs the rights the
+/// host runs with to talk to it, and a task has them without asking each time.
+const WINDOW_TASK: &str = "Plugover window";
+const START_MENU: &str = r"Microsoft\Windows\Start Menu\Programs\Plugover.lnk";
 
 fn install_dir() -> PathBuf {
     std::env::var_os("ProgramFiles").map(PathBuf::from).unwrap_or_else(|| r"C:\Program Files".into()).join("Plugover")
@@ -353,6 +357,114 @@ fn register_task(name: &str, arg: &str, log: &str) -> Result<()> {
     .map(drop)
 }
 
+/// Registers the host to run in the session of the person at this computer, where it can show its
+/// icon, from their login on. An administrator's tasks run with full rights without asking each
+/// time. For anyone else, and while nobody is logged in (an update can come then), it runs as
+/// SYSTEM from startup instead, without an icon.
+fn register_host() -> Result<()> {
+    let user = ps("$user = (Get-CimInstance Win32_ComputerSystem).UserName
+         if ($user -and ((Get-LocalGroupMember -SID 'S-1-5-32-544').Name -contains $user)) { $user }")
+        .unwrap_or_default();
+    let user = user.trim();
+    let shortcut = std::env::var_os("ProgramData").map(PathBuf::from).unwrap_or_else(|| r"C:\ProgramData".into()).join(START_MENU);
+    if user.is_empty() {
+        warn("Plugover runs without its icon", "nobody with administrator rights is logged in", Some("log in as an administrator and run setup again to get it"));
+        return register_task(HOST_TASK, "host", "host.log");
+    }
+    // Someone who turned "Start at login" off keeps it off.
+    ps(&format!(
+        "$old = Get-ScheduledTask -TaskName {host} -ErrorAction SilentlyContinue
+         $enabled = -not $old -or $old.Triggers[0].Enabled
+         $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
+         $principal = New-ScheduledTaskPrincipal -UserId {user} -LogonType Interactive -RunLevel Highest
+         $trigger = New-ScheduledTaskTrigger -AtLogOn -User {user}
+         $trigger.Enabled = $enabled
+         $action = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument ('--headless \"' + {exe} + '\" host --supervise')
+         Register-ScheduledTask -TaskName {host} -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
+         $action = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument ('--headless \"' + {exe} + '\" window')
+         Register-ScheduledTask -TaskName {window} -Action $action -Settings $settings -Principal $principal -Force | Out-Null
+         $link = (New-Object -ComObject WScript.Shell).CreateShortcut({shortcut})
+         $link.TargetPath = 'conhost.exe'
+         $link.Arguments = '--headless schtasks.exe /Run /TN \"' + {window} + '\"'
+         $link.IconLocation = {exe}
+         $link.Description = 'Plugover'
+         $link.Save()
+         Start-ScheduledTask -TaskName {host}",
+        host = q(HOST_TASK),
+        window = q(WINDOW_TASK),
+        user = q(user),
+        exe = q(installed_exe()),
+        shortcut = q(shortcut),
+    ))
+    .map(drop)
+}
+
+/// What the task runs: the host, its output in the log, again after a crash and not after it quit.
+pub fn supervise() -> Result<()> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    loop {
+        let log = fs::OpenOptions::new().create(true).append(true).open(crate::program_data().join("host.log"))?;
+        let status = Command::new(std::env::current_exe()?)
+            .arg("host")
+            .stdin(Stdio::null())
+            .stdout(log.try_clone()?)
+            .stderr(log)
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()?;
+        if status.success() {
+            return Ok(());
+        }
+        thread::sleep(Duration::from_secs(2));
+    }
+}
+
+fn run_task(name: &str) -> Result<()> {
+    anyhow::ensure!(task_exists(name), "Plugover is not set up as a host here; run {}", cmd("plugover setup --host"));
+    exec(Command::new("schtasks").args(["/Run", "/TN", name])).map(drop)
+}
+
+/// Asking Windows takes a second or so, and only this process changes it.
+static AUTOSTART: std::sync::Mutex<Option<Option<bool>>> = std::sync::Mutex::new(None);
+
+/// Whether the host starts at login; `None` when setup did not install it.
+pub fn autostart() -> Option<bool> {
+    *AUTOSTART.lock().unwrap().get_or_insert_with(|| {
+        let enabled = ps(&format!("(Get-ScheduledTask -TaskName {}).Triggers[0].Enabled", q(HOST_TASK))).ok()?;
+        Some(enabled.trim() == "True")
+    })
+}
+
+pub fn set_autostart(on: bool) -> Result<()> {
+    ps(&format!(
+        "$task = Get-ScheduledTask -TaskName {}
+         $task.Triggers[0].Enabled = ${on}
+         Set-ScheduledTask -InputObject $task | Out-Null",
+        q(HOST_TASK)
+    ))?;
+    *AUTOSTART.lock().unwrap() = Some(Some(on));
+    Ok(())
+}
+
+pub fn open_window() -> Result<()> {
+    run_task(WINDOW_TASK)
+}
+
+pub fn open(_socket: &Path) -> Result<()> {
+    open_window()
+}
+
+/// Starts the host when the window opens and it does not run.
+#[cfg(feature = "window")]
+pub fn start_if_stopped(socket: &Path) -> Result<()> {
+    let up = || crate::hostd::call(socket, &crate::hostd::Request::Status).is_ok();
+    if up() {
+        return Ok(());
+    }
+    run_task(HOST_TASK)?;
+    wait_for("Plugover", up)
+}
+
 fn firewall_rule(name: &str, rule: &str) -> String {
     format!(
         "Remove-NetFirewallRule -DisplayName {n} -ErrorAction SilentlyContinue
@@ -403,7 +515,7 @@ fn plan_relay(found: &Found, d: &Detected, ctx: &Ctx) -> Result<Plan> {
         } else {
             ok("The relay is up to date", "pairings are kept");
         }
-        println!("\n  {} on the host, open Plugover in the punktfunk console, or run {}.", paint(DIM, "Next:"), cmd("plugover pair"));
+        println!("\n  {} on the host, open Plugover, or run {}.", paint(DIM, "Next:"), cmd("plugover pair"));
         Ok(())
     });
     Ok(Plan { lines, steps, root: true, after })
@@ -443,9 +555,9 @@ fn plan_host(found: &Found, d: &Detected) -> Result<Plan> {
     lines.push(install_line(&found.host, "host"));
     let punktfunk = d.punktfunk.clone();
     lines.push(match (&punktfunk, PLUGIN.is_empty()) {
-        (Some(_), false) => line(Mark::Todo, "Add the Plugover page to the punktfunk console", "and turn its plugin runner on"),
-        (Some(_), true) => line(Mark::Warn, "This build has no console plugin inside", "release builds from scripts/build.sh do"),
-        (None, _) if !found.sunshine.is_empty() => line(Mark::Ok, "No punktfunk console here", format!("{} opens the Plugover page", crate::term::cmd("plugover ui"))),
+        (Some(_), false) => line(Mark::Todo, "Add the Plugover plugin to punktfunk", "it tells Plugover when a stream runs"),
+        (Some(_), true) => line(Mark::Warn, "This build has no punktfunk plugin inside", "release builds from scripts/build.sh do"),
+        (None, _) if !found.sunshine.is_empty() => line(Mark::Ok, "Plugover in the Start menu", "with an icon in the notification area while it runs"),
         (None, _) => line(Mark::Warn, "No streaming app found", "devices you turn on stay connected; run setup again after installing one"),
     });
 
@@ -458,9 +570,9 @@ fn plan_host(found: &Found, d: &Detected) -> Result<Plan> {
         "Letting mDNS through the firewall".into(),
         Box::new(|| ps(&firewall_rule("Plugover (mDNS)", &format!("-Program {} -Protocol UDP -LocalPort 5353 -Action Allow", q(installed_exe())))).map(drop)),
     ));
-    steps.push(("Starting the host daemon".into(), Box::new(|| register_task(HOST_TASK, "host", "host.log"))));
+    steps.push(("Starting the host daemon".into(), Box::new(register_host)));
     if let Some(pf) = punktfunk.filter(|_| !PLUGIN.is_empty()) {
-        steps.push(("Adding the console plugin".into(), Box::new(move || add_plugin(&pf))));
+        steps.push(("Adding the punktfunk plugin".into(), Box::new(move || add_plugin(&pf))));
     }
     steps.push((
         "Checking that the host daemon answers".into(),
@@ -534,6 +646,19 @@ fn remove(relay: bool, host: bool, everything: bool, purge: bool) -> Result<()> 
             );
         }
     }
+    if host {
+        let shortcut = std::env::var_os("ProgramData").map(PathBuf::from).unwrap_or_else(|| r"C:\ProgramData".into()).join(START_MENU);
+        script += &format!(
+            "Unregister-ScheduledTask -TaskName {} -Confirm:$false -ErrorAction SilentlyContinue
+             Remove-Item {} -ErrorAction SilentlyContinue
+             Get-CimInstance Win32_Process -Filter \"Name='plugover.exe'\" |
+                 Where-Object {{ $_.ProcessId -ne {} -and $_.CommandLine -match 'plugover\\.exe\"? +(host|window)\\b' }} |
+                 ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}\n",
+            q(WINDOW_TASK),
+            q(shortcut),
+            std::process::id()
+        );
+    }
     if everything {
         script += &path_script(false);
         script += &format!("Get-Process plugover -ErrorAction SilentlyContinue | Where-Object Id -ne {} | Stop-Process -Force\n", std::process::id());
@@ -559,7 +684,7 @@ fn remove(relay: bool, host: bool, everything: bool, purge: bool) -> Result<()> 
                 let (state, window) = (crate::relay_state(), crate::state::PairingWindow::path(&crate::relay_state()));
                 vec![state.with_extension("lock"), window.with_extension("lock"), state, window]
             }
-            (false, false) => vec![data.join("host.toml"), data.join("api")],
+            (false, false) => vec![data.join("host.toml"), data.join("window.toml"), data.join("battery.toml"), data.join("api")],
         };
         for path in gone {
             script += &format!("Remove-Item -Recurse -Force {} -ErrorAction SilentlyContinue\n", q(path));

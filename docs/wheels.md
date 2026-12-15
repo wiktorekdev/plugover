@@ -16,8 +16,8 @@ That also means the host needs the wheel's driver, even if the wheel was never p
 | Simagic | [simagic-ff](https://github.com/JacKeTUs/simagic-ff) |
 
 When a connected wheel has no force feedback, `plugover status`, `plugover doctor` and the
-Plugover page say so and name the driver if Plugover knows it. After installing a driver, connect
-the wheel again: one click on the page, no need to touch the cable.
+Plugover window say so and name the driver if Plugover knows it. After installing a driver, connect
+the wheel again: one click in the Plugover window, no need to touch the cable.
 
 [Oversteer](https://github.com/berarma/oversteer) works on the host for rotation range and other
 settings.

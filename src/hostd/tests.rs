@@ -64,6 +64,33 @@ fn a_stream_runs_while_any_source_holds_a_lease() {
     session("cli", false);
     assert!(!on() && d.status().sessions.is_empty());
 
+    // Turned off mid-stream, a source's stream ends and later ones do nothing, until it is back on.
+    // Devices that follow streams go back, though nothing reports streams any more.
+    {
+        let mut cfg = d.cfg.lock().unwrap();
+        cfg.remembered_sources().clear();
+        cfg.auto.push(rule("046d:c24f", state::Mode::Auto));
+        d.heard.lock().unwrap().clear();
+    }
+    d.live.lock().unwrap().insert("r".into(), Snapshot {
+        management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(),
+        devices: vec![device("1-1", "046d:c24f")], version: proto::VERSION.into(),
+    });
+    let stays = || d.stays(&("r".into(), "1-1".into()), d.watching());
+    d.set_ignored("parsec", true).unwrap();
+    assert!(stays(), "an app that never streamed here changes nothing");
+    d.set_ignored("parsec", false).unwrap();
+    session("steam", true);
+    d.set_ignored("steam", true).unwrap();
+    assert!(!on() && !stays());
+    session("steam", true);
+    assert!(!on() && !d.heard_recently("steam"));
+    assert!(state::load::<HostConfig>(&root.join("host.toml")).unwrap().ignored == ["steam"]);
+    d.set_ignored("steam", false).unwrap();
+    session("steam", true);
+    assert!(on());
+    session("steam", false);
+
     // A lease that is not renewed ends the stream by itself.
     d.set_session("sunshine", true, Some(Duration::from_millis(50)));
     assert!(on());
@@ -595,19 +622,18 @@ fn editing_a_hook_updates_stream_detection_and_rolls_back_on_failure() {
     let exe = dir.join("plugover");
     fs::write(&host.config,"port = 47990\n").unwrap();
     fs::create_dir(&path).unwrap();
-    assert!(d.configure_hook(&host,&exe,true).is_err());
+    assert!(d.follow_hook(&host,&exe).is_err());
     assert_eq!(fs::read_to_string(&host.config).unwrap(),"port = 47990\n");
     fs::remove_dir(&path).unwrap();
-    d.configure_hook(&host,&exe,true).unwrap();
+    d.follow_hook(&host,&exe).unwrap();
     assert!(d.watching());
     assert_eq!(d.cfg.lock().unwrap().watch["sunshine"],47990);
     d.set_session("sunshine",true,None);
-    assert!(d.configure_hook(&host,&exe,false).is_err());
-    d.set_session("sunshine",false,None);
-    d.configure_hook(&host,&exe,false).unwrap();
-    assert!(!d.watching());
-    assert!(d.cfg.lock().unwrap().watch.is_empty());
-    assert!(!crate::sunshine::hooked(&fs::read_to_string(&host.config).unwrap()));
+    d.set_ignored("sunshine",true).unwrap();
+    assert!(d.sessions().is_empty() && !d.session.load(Ordering::SeqCst), "turning it off ends its stream");
+    d.set_session("sunshine",true,None);
+    assert!(d.sessions().is_empty(), "the app still runs its commands");
+    assert!(!d.follow_hook(&host,&exe).unwrap() && !d.ignores("sunshine"), "its commands never left, so no restart");
     fs::remove_dir_all(dir).unwrap();
 }
 

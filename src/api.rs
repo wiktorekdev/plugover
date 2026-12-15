@@ -1,11 +1,9 @@
-//! What the host daemon reports, shared by the CLI, `doctor` and the console page. `cargo test`
-//! writes the console's TypeScript types from these into ui/src/generated/.
+//! What the host daemon reports, shared by the CLI, `doctor` and the window.
 
 use crate::{proto::DeviceInfo, state::Mode};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct Status {
     pub host: String,
     /// Plugover on this host; empty from daemons before 0.5.
@@ -34,13 +32,14 @@ pub struct Status {
     /// other programs hold.
     #[serde(default)]
     pub ports: Vec<u32>,
+    /// Plugover is quitting, so its window closes too.
+    #[serde(default)]
+    pub quitting: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct RelayStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(test, ts(optional))]
     pub management: Option<bool>,
     pub id: String,
     pub name: String,
@@ -61,19 +60,15 @@ pub struct RelayStatus {
     pub missing: Vec<Missing>,
     // Older daemons only sent a human-readable error.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(test, ts(optional))]
     pub pairing_required: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(test, ts(optional))]
     pub bluetooth: Option<bool>,
 }
 
-/// What one input node of a game device plugged in here reads now, for the page's input test.
+/// What one input node of a game device plugged in here reads now, for the window's control test.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct InputNode {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(test, ts(optional))]
     pub feedback: Option<String>,
     pub name: String,
     pub axes: Vec<Axis>,
@@ -84,7 +79,6 @@ pub struct InputNode {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct Axis {
     /// Linux ABS_* code: 0 X, 1 Y, 2 Z, 3 RX, 4 RY, 5 RZ, 16 and 17 the first hat.
     pub code: u16,
@@ -94,7 +88,6 @@ pub struct Axis {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct DeviceStatus {
     #[serde(flatten)]
     pub info: DeviceInfo,
@@ -139,7 +132,6 @@ pub struct DeviceStatus {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct NoForceFeedback {
     /// The driver it needs, when Plugover knows it.
     pub driver: Option<String>,
@@ -147,7 +139,6 @@ pub struct NoForceFeedback {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct DeviceNaming {
     /// The title the device would have without its own name.
     pub model_title: String,
@@ -160,21 +151,17 @@ pub struct DeviceNaming {
 
 /// What happened to a device since the host daemon started. Times are Unix seconds.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct History {
     /// Times it vanished while plugged in here (the network, or the relay, let go of it).
     pub drops: u32,
-    #[cfg_attr(test, ts(type = "number | null"))]
     pub last_drop: Option<u64>,
     /// The last time it could not connect, and why, even if it connected since.
     pub last_error: Option<String>,
-    #[cfg_attr(test, ts(type = "number | null"))]
     pub last_error_at: Option<u64>,
 }
 
 /// Round trips over the network to the relay, in milliseconds, over the last few seconds.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct Latency {
     pub average: f64,
     /// Slowest minus fastest: how steady the link is, which matters as much for force feedback.
@@ -199,7 +186,6 @@ impl Latency {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "lowercase")]
 pub enum DeviceState {
     /// Plugged in here.
@@ -210,7 +196,6 @@ pub enum DeviceState {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct Missing {
     /// vendor:product.
     pub id: String,
@@ -226,7 +211,6 @@ pub struct Missing {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct MissingName {
     pub port: String,
     pub serial: Option<String>,
@@ -234,7 +218,6 @@ pub struct MissingName {
 
 /// A relay announced on the network.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct Found {
     pub id: String,
     pub name: String,
@@ -246,7 +229,6 @@ pub struct Found {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct Discovered {
     pub relays: Vec<Found>,
 }

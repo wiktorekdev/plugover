@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Plugover
+Comment=Use USB wheels, pedals and controllers on the PC you stream games from
+Exec=plugover open
+Icon=plugover
+Terminal=false
+Categories=Game;Utility;
+Keywords=USB;Bluetooth;controller;wheel;Moonlight;Sunshine;
+StartupWMClass=plugover

@@ -5,13 +5,10 @@ use serde::{Deserialize, Serialize};
 
 /// A Bluetooth input device the relay can see or knows.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct Nearby {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(test, ts(optional))]
     pub rssi: Option<i16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(test, ts(optional))]
     pub reconnect: Option<bool>,
     /// Like 8C:41:F2:97:4F:28.
     pub address: String,

@@ -20,7 +20,7 @@ plugover bluetooth forget <address>
 ```
 
 After that, turn the controller on and it reconnects to the relay by itself, a few seconds later.
-Battery level shows on the page and in `plugover status`.
+Battery level shows in the Plugover window and in `plugover status`.
 
 If `plugover doctor` on the host says `/dev/uhid` is not writable, run `plugover setup --host`
 again; it adds the rule that allows it.

@@ -1,4 +1,4 @@
-//! The status the page, the CLI and `plugover doctor` show.
+//! The status the window, the CLI and `plugover doctor` show.
 
 use super::*;
 
@@ -111,6 +111,6 @@ impl Daemon {
                 }
             })
             .collect();
-        api::Status { host: self.name.clone(), version: proto::VERSION.into(), session: self.session.load(Ordering::SeqCst), sessions, watching, bluetooth: cfg!(target_os = "linux"), screens: cfg!(target_os = "linux"), update: self.update.lock().unwrap().clone(), relays, ports }
+        api::Status { host: self.name.clone(), version: proto::VERSION.into(), session: self.session.load(Ordering::SeqCst), sessions, watching, bluetooth: cfg!(target_os = "linux"), screens: cfg!(target_os = "linux"), update: self.update.lock().unwrap().clone(), relays, ports, quitting: self.quitting.load(Ordering::SeqCst) }
     }
 }

@@ -157,8 +157,8 @@ fn check_host(endpoint: &Path) -> bool {
             healthy = false;
             fail("Plugging devices in", "not allowed for this user", Some(&format!("{} sets it up; then log in again", cmd("plugover setup --host"))));
         }
-        if crate::setup::console_lacks_plugin() {
-            warn("punktfunk console", "has no Plugover page", Some(&format!("{} adds it", cmd("plugover setup --host"))));
+        if crate::setup::punktfunk_lacks_plugin() {
+            warn("punktfunk", "has no Plugover plugin, so its streams go unseen", Some(&format!("{} adds it", cmd("plugover setup --host"))));
         }
     }
     #[cfg(windows)]
@@ -216,7 +216,7 @@ fn check_host(endpoint: &Path) -> bool {
         }
     }
     if status.relays.is_empty() {
-        warn("Relays", "none paired", Some(&format!("{}, or Plugover in the punktfunk console", cmd("plugover pair"))));
+        warn("Relays", "none paired", Some(&format!("{}, or Pair relay in Plugover", cmd("plugover pair"))));
     }
     for r in &status.relays {
         healthy &= check_paired(r, daemon);

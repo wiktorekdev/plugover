@@ -1,4 +1,4 @@
-//! Operations of the standalone page. Never forwarded to the plugin or a remote host.
+//! What the window can do beyond devices. Never offered to the punktfunk plugin or a relay.
 use crate::{proto, sunshine};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -6,7 +6,7 @@ use std::{fs, process::Command, sync::Mutex};
 
 static CHANGE: Mutex<()> = Mutex::new(());
 
-pub fn local(
+pub fn run(
     op: &str,
     body: &Value,
     daemon: &std::sync::Arc<crate::hostd::Daemon>,
@@ -23,7 +23,7 @@ pub fn local(
             )
         }
         "manage" | "release" | "install" => {
-            use crate::maintenance::{Action, run};
+            use crate::maintenance::{self, Action};
             let action = match op {
                 "release" => Action::Check,
                 "install" => Action::Install {
@@ -34,7 +34,7 @@ pub fn local(
                 },
                 _ => serde_json::from_value(body.clone())?,
             };
-            if matches!(action, Action::Install { .. } | Action::Rollback { .. }) {
+            if matches!(action, Action::Install { .. }) {
                 ensure!(body["confirm"] == true, "Confirm the update first");
             }
             if op == "manage"
@@ -47,7 +47,7 @@ pub fn local(
                     .details
                     .context("Update the relay to enable management");
             }
-            let info = run(action, false)?;
+            let info = maintenance::run(action, false)?;
             if let Some(v) = info["latest"].as_str() {
                 daemon.note_release(v);
             }
@@ -69,31 +69,53 @@ pub fn local(
             for host in sunshine::find() {
                 let conf = fs::read_to_string(&host.config);
                 apps.push(json!({"id":host.name,"title":host.title(),"flatpak":host.flatpak,
-                    "enabled":conf.as_ref().is_ok_and(|c| sunshine::hooked(c)), "editable":conf.is_ok()}));
+                    "enabled":conf.as_ref().is_ok_and(|c| sunshine::hooked(c)) && !daemon.ignores(&host.name), "editable":conf.is_ok()}));
             }
             for app in crate::follow::find().iter().filter(|a| !a.hooked()) {
                 apps.push(
-                    json!({"id":app.source(),"title":app.title(),"enabled":true,"automatic":true}),
+                    json!({"id":app.source(),"title":app.title(),"enabled":!daemon.ignores(app.source()),"automatic":true}),
                 );
             }
             Ok(
-                json!({"ok":true,"apps":apps,"punktfunk":daemon.heard_recently("punktfunk")}),
+                json!({"ok":true,"apps":apps,"punktfunk":daemon.heard_recently("punktfunk"),"punktfunk_on":!daemon.ignores("punktfunk")}),
             )
+        }
+        "autostart" => {
+            if let Some(on) = body["on"].as_bool() {
+                crate::setup::set_autostart(on)?;
+            }
+            Ok(json!({"ok":true,"on":crate::setup::autostart()}))
+        }
+        // Asked by a window older than this daemon, which closes once another is on its way.
+        "window" => {
+            crate::setup::open_window()?;
+            Ok(json!({"ok":true}))
         }
         "integration" => {
             let _guard = CHANGE
                 .try_lock()
                 .ok()
                 .context("Another change is in progress")?;
+            let enable = body["enable"]
+                .as_bool()
+                .context("Choose whether to enable the integration")?;
+            // Turned off, an app is not listened to. Only Sunshine and its forks need anything to
+            // be turned on: commands in their configuration.
+            let source = body["id"].as_str().unwrap_or_default();
+            if !enable
+                || source == "punktfunk"
+                || crate::follow::find()
+                    .iter()
+                    .any(|a| !a.hooked() && a.source() == source)
+            {
+                daemon.set_ignored(source, !enable)?;
+                return Ok(json!({"ok":true}));
+            }
             let host = sunshine::find()
                 .into_iter()
                 .find(|h| body["id"] == h.name && body["flatpak"] == h.flatpak)
                 .context("Streaming app no longer found")?;
-            let enable = body["enable"]
-                .as_bool()
-                .context("Choose whether to enable the integration")?;
-            daemon.configure_hook(&host, &exe, enable)?;
-            Ok(json!({"ok":true}))
+            Ok(json!({"ok":true,"restart":daemon.follow_hook(&host, &exe)?}))
         }
         _ => anyhow::bail!("unknown action"),
     }
@@ -106,16 +128,14 @@ mod tests {
     fn changing_software_requires_a_target_and_confirmation() {
         let dir = std::env::temp_dir().join(format!("plugover-confirm-{}", std::process::id()));
         let d = crate::hostd::Daemon::open(dir.join("sys"), dir.join("host.toml")).unwrap();
-        for action in ["install", "rollback"] {
-            let body = json!({"action":action,"version":"0.12.1"});
-            assert!(
-                local("manage", &body, &d)
-                    .unwrap_err()
-                    .to_string()
-                    .contains("Confirm")
-            );
-        }
-        assert!(local("install", &json!({"confirm":true}), &d).is_err());
-        assert!(local("manage", &json!({"action":"info","relay":"other"}), &d).is_err());
+        let body = json!({"action":"install","version":"0.12.1"});
+        assert!(
+            run("manage", &body, &d)
+                .unwrap_err()
+                .to_string()
+                .contains("Confirm")
+        );
+        assert!(run("install", &json!({"confirm":true}), &d).is_err());
+        assert!(run("manage", &json!({"action":"info","relay":"other"}), &d).is_err());
     }
 }

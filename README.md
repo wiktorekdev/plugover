@@ -13,7 +13,7 @@ Plugover lets you use USB devices plugged into another computer. It's a free, op
 alternative to VirtualHere for Windows and Linux.
 
 Plugover uses USB/IP and adds pairing, encrypted connections, per-device sharing rules, and a
-web interface. You can use it on your local network, through Tailscale or over the internet.
+desktop app. You can use it on your local network, through Tailscale or over the internet.
 With Sunshine, Apollo or punktfunk, devices connect when a stream starts and return when it ends.
 
 > **[Documentation ↗](https://wiktorekdev.github.io/plugover/)**

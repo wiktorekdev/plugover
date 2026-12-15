@@ -10,19 +10,18 @@ first, so we can agree on the shape before you write it. Security problems go
 [Building](docs/building.md) has the basics. CI runs these, so run them before you push:
 
 ```sh
-cargo test
+cargo test --features window
 cargo clippy --all-targets -- -D warnings
-cargo clippy --all-targets --target x86_64-pc-windows-gnu -- -D warnings   # the Windows code
+cargo clippy --all-targets --features window -- -D warnings
+cargo clippy --all-targets --features window --target x86_64-pc-windows-gnu -- -D warnings   # the Windows code
+cargo clippy --all-targets --target x86_64-unknown-linux-musl -- -D warnings
 
-(cd ui && bun install && bun test && bun run typecheck && bun run build)
 cd plugin
 bun install
 bun test
 bun run typecheck
 ```
 
-- `cargo test` regenerates the page's TypeScript types in `ui/src/generated/`; commit them
-  with the Rust change that caused them.
 - The version in `Cargo.toml` and `plugin/package.json` stays the same.
 
 ## Pull requests

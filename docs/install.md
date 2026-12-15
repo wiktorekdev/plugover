@@ -28,9 +28,9 @@ which networks to let hosts in from; give more than one with commas, such as
 ([Playing away from home](remote.md)). At the end it shows a pairing code.
 
 On the **host** it loads `vhci-hcd` (or installs the usbip-win2 driver on Windows) and starts the
-host daemon as your user. Where needed it adds udev rules and a `plugover` group, so you may plug
+host daemon as your user, with an icon in the system tray ([The Plugover app](panel.md)). Where needed it adds udev rules and a `plugover` group, so you may plug
 devices in and use Bluetooth devices and keyboards from a relay; after joining the group, log out
-and back in. It adds the Plugover page to the punktfunk console and a prep command to Sunshine and
+and back in. It adds Plugover to the app menu, a plugin to punktfunk that tells it when a stream runs, and a prep command to Sunshine and
 its forks, if it finds them.
 
 On Linux it also installs tab completion for bash, zsh and fish. [Files and services](files.md)

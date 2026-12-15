@@ -16,7 +16,7 @@ Plugover notices when a stream starts in punktfunk, Sunshine and its forks such 
 few other apps ([the list](auto-connect.md#which-streams-plugover-sees)). It is a free, open-source
 alternative to VirtualHere, built on USB/IP.
 
-![The Plugover page](img/console.png)
+![The Plugover window](img/console.png)
 
 ## Works with
 

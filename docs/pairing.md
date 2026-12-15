@@ -4,8 +4,8 @@ A host can use a relay's devices only after pairing with it once.
 
 1. On the relay, get a code. Setup shows one at the end; later, run `sudo plugover code`
    (on Windows, in an administrator terminal).
-2. On the host, enter it: in the punktfunk console under **Plugover**, on the page `plugover ui`
-   opens, or with `plugover pair`.
+2. On the host, enter it: open **Plugover** from the app menu and choose the relay, or run
+   `plugover pair`.
 
 The host finds relays on the local network by itself. If it does not (a different subnet, a VPN),
 give the address or a name: `plugover pair 192.168.1.20`, `plugover pair rig.tail1234.ts.net`. A

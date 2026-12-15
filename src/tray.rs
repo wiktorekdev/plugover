@@ -1,92 +1,158 @@
-//! An optional desktop client. No display server is required by either service.
-use crate::{
-    api, endpoint,
-    hostd::{self, Request},
-};
-use anyhow::Result;
-use trayicon::{MenuBuilder, TrayIconBuilder};
+//! The icon in the notification area: what Plugover is doing, and the way to open it, return the
+//! devices and quit. It belongs to the host daemon's own process, so while the icon is there
+//! Plugover runs. Without a desktop the daemon runs just the same.
 
-#[derive(Clone, PartialEq)]
+use crate::{hostd::Daemon, setup};
+use anyhow::Result;
+use std::{sync::{Arc, mpsc}, thread, time::Duration};
+use trayicon::{MenuBuilder, MenuItem, TrayIcon, TrayIconBuilder};
+
+/// How often the menu catches up with the devices, and a panel that came late or restarted is
+/// noticed.
+const TICK: Duration = Duration::from_secs(2);
+
+#[derive(Clone, PartialEq, Debug)]
 enum Action {
+    Nothing,
     Open,
     Return,
+    Autostart,
     Quit,
 }
 
-fn return_devices() -> Result<()> {
-    let path = endpoint();
-    let status = hostd::ask::<api::Status>(&path, &Request::Status)?;
-    for r in status.relays {
-        for d in r.devices {
-            if matches!(d.state, api::DeviceState::Here) {
-                let req = Request::Detach {
-                    relay: Some(r.id.clone()),
-                    busid: d.info.busid,
-                };
-                if let Err(e) = hostd::call(&path, &req) {
-                    eprintln!("{e:#}");
-                }
-            }
+pub fn start(d: Arc<Daemon>) {
+    thread::spawn(move || {
+        if let Err(e) = run(&d) {
+            eprintln!("no icon in the notification area: {e:#}");
         }
-    }
-    Ok(())
+    });
 }
 
-pub fn run() -> Result<()> {
-    let (tx, rx) = std::sync::mpsc::channel();
+fn summary(connected: usize, streaming: bool) -> String {
+    let devices = match connected {
+        0 => "No devices connected".into(),
+        1 => "1 device connected".into(),
+        n => format!("{n} devices connected"),
+    };
+    if streaming { format!("{devices} · Streaming") } else { devices }
+}
+
+fn menu(d: &Daemon) -> MenuBuilder<Action> {
+    let (connected, streaming) = d.summary();
+    let line = |name: &str, disabled, id| MenuItem::Item { name: name.into(), disabled, id, icon: None };
     let menu = MenuBuilder::new()
-        .item("Open Plugover", Action::Open)
-        .item("Return connected devices", Action::Return)
+        .with(line(&summary(connected, streaming), true, Action::Nothing))
         .separator()
-        .item("Quit tray", Action::Quit);
-    let _tray = TrayIconBuilder::new()
-        .sender(move |event: &Action| {
-            let _ = tx.send(event.clone());
-        })
+        .item("Open Plugover", Action::Open)
+        .with(line("Return all devices", connected == 0, Action::Return));
+    match setup::autostart() {
+        Some(on) => menu.checkable("Start at login", on, Action::Autostart),
+        None => menu,
+    }
+    .separator()
+    .item("Quit Plugover", Action::Quit)
+}
+
+fn icon(d: &Daemon, tx: mpsc::Sender<Action>) -> Result<TrayIcon<Action>> {
+    TrayIconBuilder::new()
+        .sender(move |event: &Action| drop(tx.send(event.clone())))
+        .title("Plugover")
         .tooltip("Plugover")
         .icon_from_buffer(include_bytes!("../data/plugover.ico"))
         .on_click(Action::Open)
-        .menu(menu)
+        .menu(menu(d))
         .build()
-        .map_err(|e| anyhow::anyhow!("Could not start tray: {e:?}"))?;
+        .map_err(|e| anyhow::anyhow!("{e:?}"))
+}
+
+fn act(d: &Arc<Daemon>, action: Action) {
+    let d = d.clone();
+    // Returning devices waits for the kernel; the menu must not.
+    thread::spawn(move || {
+        let done = match action {
+            Action::Nothing => Ok(()),
+            Action::Open => setup::open_window(),
+            Action::Return => d.return_all(),
+            Action::Autostart => setup::set_autostart(setup::autostart() != Some(true)),
+            Action::Quit => d.quit(),
+        };
+        if let Err(e) = done {
+            eprintln!("{e:#}");
+        }
+    });
+}
+
+#[cfg(target_os = "linux")]
+fn run(d: &Arc<Daemon>) -> Result<()> {
+    const PANEL: &str = "org.kde.StatusNotifierWatcher";
+    let (tx, rx) = mpsc::channel();
+    let mut bus = None;
+    let mut shown: Option<TrayIcon<Action>> = None;
+    let mut registered = None;
     loop {
-        #[cfg(windows)]
-        let action = {
-            use windows_sys::Win32::UI::WindowsAndMessaging::{
-                DispatchMessageW, GetMessageW, MSG, TranslateMessage,
-            };
-            // The thread that owns the tray window must also dispatch its messages.
-            unsafe {
-                let mut msg: MSG = std::mem::zeroed();
-                if GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) <= 0 {
-                    break;
+        // The daemon often starts before the desktop, and a panel may restart: the icon goes to
+        // whichever panel is there now.
+        if bus.is_none() {
+            bus = zbus::block_on(zbus::Connection::session()).ok();
+        }
+        let panel = bus.as_ref().and_then(|bus| {
+            let reply = zbus::block_on(bus.call_method(Some("org.freedesktop.DBus"), "/org/freedesktop/DBus", Some("org.freedesktop.DBus"), "GetNameOwner", &PANEL)).ok()?;
+            reply.body().deserialize::<String>().ok()
+        });
+        if panel.is_some() && panel != registered {
+            match &shown {
+                None => shown = Some(icon(d, tx.clone())?),
+                Some(_) => {
+                    let name = format!("org.kde.StatusNotifierItem-{}-1", std::process::id());
+                    if let Some(bus) = &bus {
+                        let _ = zbus::block_on(bus.call_method(Some(PANEL), "/StatusNotifierWatcher", Some(PANEL), "RegisterStatusNotifierItem", &name));
+                    }
                 }
+            }
+        }
+        registered = panel;
+        if let Some(icon) = &mut shown {
+            let _ = icon.set_menu(&menu(d));
+            let (connected, streaming) = d.summary();
+            let _ = icon.set_tooltip(&format!("Plugover · {}", summary(connected, streaming)));
+        }
+        if let Ok(action) = rx.recv_timeout(TICK) {
+            act(d, action);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn run(d: &Arc<Daemon>) -> Result<()> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        DispatchMessageW, MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, QS_ALLINPUT, TranslateMessage,
+    };
+    let (tx, rx) = mpsc::channel();
+    let mut shown = icon(d, tx)?;
+    loop {
+        // SAFETY: plain message loop calls with a message this frame owns. The thread that owns
+        // the icon's hidden window must also dispatch its messages.
+        unsafe {
+            MsgWaitForMultipleObjects(0, std::ptr::null(), 0, TICK.as_millis() as u32, QS_ALLINPUT);
+            let mut msg: MSG = std::mem::zeroed();
+            while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
-            let Ok(a) = rx.try_recv() else { continue };
-            a
-        };
-        #[cfg(not(windows))]
-        let action = rx.recv()?;
-        match action {
-            Action::Open => {
-                let exe = std::env::current_exe()?;
-                std::thread::spawn(move || {
-                    if let Err(e) = std::process::Command::new(exe).arg("ui").status() {
-                        eprintln!("{e}");
-                    }
-                });
-            }
-            Action::Return => {
-                std::thread::spawn(|| {
-                    if let Err(e) = return_devices() {
-                        eprintln!("{e:#}");
-                    }
-                });
-            }
-            Action::Quit => break,
         }
+        rx.try_iter().for_each(|action| act(d, action));
+        let _ = shown.set_menu(&menu(d));
+        let (connected, streaming) = d.summary();
+        let _ = shown.set_tooltip(&format!("Plugover · {}", summary(connected, streaming)));
     }
-    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_first_line_says_what_runs() {
+        assert_eq!(super::summary(0, false), "No devices connected");
+        assert_eq!(super::summary(1, false), "1 device connected");
+        assert_eq!(super::summary(2, true), "2 devices connected · Streaming");
+    }
 }

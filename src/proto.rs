@@ -186,7 +186,6 @@ pub enum PairReply {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct DeviceInfo {
     pub busid: String,
     /// vendor:product, e.g. 046d:c24f.
@@ -207,7 +206,6 @@ pub struct DeviceInfo {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Battery {
     pub percent: u8,
     pub charging: bool,

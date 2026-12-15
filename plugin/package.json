@@ -9,8 +9,7 @@
 		"dist"
 	],
 	"scripts": {
-		"build": "bun run build:server && rm -rf dist/ui && cp -R ../ui/dist dist/ui",
-		"build:server": "bun build src/index.ts --target=bun --outdir dist --external effect --external '@punktfunk/*'",
+		"build": "rm -rf dist && bun build src/index.ts --target=bun --outdir dist --external effect --external '@punktfunk/*'",
 		"typecheck": "tsc --noEmit -p ."
 	},
 	"dependencies": {

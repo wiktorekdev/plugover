@@ -125,8 +125,10 @@ pub enum Request {
     BtScan { relay: Option<String>, seconds: u64 },
     BtPair { relay: Option<String>, address: String },
     BtForget { relay: Option<String>, address: String },
-    /// A one-time code for `plugover ui`. Not for the page itself, which cannot ask for one.
-    UiCode,
+    /// What the window asks beyond the devices: updates, diagnostics, streaming apps (`desktop`).
+    App { action: String, #[serde(default)] body: Value },
+    /// Return every device and stop until Plugover is started again.
+    Quit,
     /// A stream started or stopped. Each `source` (the punktfunk plugin, a host app's hook, the
     /// CLI) holds its own lease; a stream runs while any lease does. With `ttl` (seconds) a lease
     /// ends by itself unless renewed, for sources that may die without saying stop. With `port`,
@@ -260,8 +262,8 @@ pub struct Daemon {
     refresh_apps: AtomicBool,
     activity: Mutex<VecDeque<Value>>,
     update: Mutex<Option<String>>,
-    /// Who may use the page `plugover ui` opens.
-    pub ui: crate::ui::Gate,
+    /// Set once, when Plugover quits: from then on nothing is plugged in.
+    quitting: AtomicBool,
     /// Some lease holds, as last applied.
     session: AtomicBool,
     /// Keyboard and mouse nodes passed into a stream's own screen, by node.
@@ -305,7 +307,7 @@ impl Daemon {
             refresh_apps: AtomicBool::new(false),
             activity: Mutex::default(),
             update: Mutex::default(),
-            ui: crate::ui::Gate::new(),
+            quitting: AtomicBool::new(false),
             session: AtomicBool::new(false),
             #[cfg(target_os = "linux")]
             routes: Mutex::default(),
@@ -326,8 +328,7 @@ impl Daemon {
         for id in ids {
             self.watch(id);
         }
-        let page = self.clone();
-        thread::spawn(move || crate::ui::serve(page));
+        crate::tray::start(self.clone());
         let probe = self.clone();
         thread::spawn(move || probe.probe_hosts());
         let releases = self.clone();
@@ -348,6 +349,45 @@ impl Daemon {
             me.reconcile();
         });
         self.serve(socket)
+    }
+
+    /// How many devices are connected here, and whether a stream runs.
+    pub(crate) fn summary(&self) -> (usize, bool) {
+        (self.attached.lock().unwrap().len(), self.session.load(Ordering::SeqCst))
+    }
+
+    /// Returns every device, as if each was returned by hand: they stay with the relay until the
+    /// next stream or until they are connected again.
+    pub(crate) fn return_all(&self) -> Result<()> {
+        let _pass = self.reconciling.lock().unwrap();
+        let all: Vec<Slot> = self.attached.lock().unwrap().keys().cloned().collect();
+        self.held.lock().unwrap().extend(all);
+        self.unplug(|_| true);
+        #[cfg(target_os = "linux")]
+        self.remember();
+        let left = self.attached.lock().unwrap().len();
+        anyhow::ensure!(left == 0, "{left} could not be returned");
+        Ok(())
+    }
+
+    /// Returns every device and ends the process. Exiting cleanly tells the service manager not
+    /// to start it again.
+    pub(crate) fn quit(&self) -> Result<()> {
+        self.quitting.store(true, Ordering::SeqCst);
+        let began = Instant::now();
+        let returned = {
+            let _pass = self.reconciling.lock().unwrap();
+            self.unplug(|_| true);
+            #[cfg(target_os = "linux")]
+            self.remember();
+            self.attached.lock().unwrap().is_empty()
+        };
+        if !returned {
+            eprintln!("quitting with devices that could not be returned");
+        }
+        // The window asks for the status every second; let it see this and close.
+        thread::sleep(Duration::from_millis(1500).saturating_sub(began.elapsed()));
+        std::process::exit(0)
     }
 
     /// The caller holds the config lock from snapshot through commit.

@@ -1,4 +1,4 @@
-//! The page's input test: what the controls of a game device plugged in here read right now,
+//! The window's input test: what the controls of a game device plugged in here read right now,
 //! straight from its input nodes. Keyboards and mice are left out; their keys are nobody's
 //! business but the typist's.
 
@@ -126,40 +126,26 @@ fn game_node(
         .context("Controller disconnected")
 }
 
-fn report_stats(times: &[i64]) -> serde_json::Value {
-    let mut gaps: Vec<f64> = times
-        .windows(2)
-        .map(|p| (p[1] - p[0]) as f64 / 1000.)
-        .collect();
-    if gaps.len() < 2 || gaps.iter().sum::<f64>() <= 0.0 {
-        return serde_json::json!({"ok":true,"reports":times.len()});
-    }
-    let mean = gaps.iter().sum::<f64>() / gaps.len() as f64;
-    let jitter = (gaps.iter().map(|t| (t - mean).powi(2)).sum::<f64>() / gaps.len() as f64).sqrt();
-    gaps.sort_by(f64::total_cmp);
-    serde_json::json!({"ok":true,"reports":times.len(),"hz":1000./mean,"mean":mean,"jitter":jitter,"p95":gaps[(gaps.len()*95).div_ceil(100)-1]})
-}
+/// How long one call to `measure` listens. The window asks again and again.
+const SLICE: std::time::Duration = std::time::Duration::from_millis(200);
 
-// Count SYN_REPORT boundaries at the kernel timestamps, not browser refreshes.
-// evdev can suppress unchanged samples. This is report rate under movement.
+/// The milliseconds between input reports (SYN_REPORT, at kernel timestamps) over one `SLICE`.
+/// evdev can suppress unchanged samples, so this is the report rate under movement.
 pub fn measure(
     sys: &Path,
     busid: &str,
     port: u32,
     devid: u32,
     index: usize,
-) -> Result<serde_json::Value> {
-    use std::{
-        io::Read,
-        os::unix::fs::OpenOptionsExt,
-        time::{Duration, Instant},
-    };
+) -> Result<Vec<f64>> {
+    use std::{io::Read, os::unix::fs::OpenOptionsExt, time::Instant};
     let (path, _) = game_node(sys, busid, port, devid, index)?;
     let mut file = fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NONBLOCK)
         .open(path)?;
-    let mut times = Vec::new();
+    let mut last: Option<i64> = None;
+    let mut gaps = Vec::new();
     let mut fd = libc::pollfd {
         fd: file.as_raw_fd(),
         events: libc::POLLIN,
@@ -168,7 +154,7 @@ pub fn measure(
     const SIZE: usize = size_of::<libc::input_event>();
     let mut buf = [0u8; SIZE * 128];
     let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(3) {
+    while start.elapsed() < SLICE {
         // SAFETY: fd is one initialized pollfd and the open file outlives this call.
         let n = unsafe { libc::poll(&mut fd, 1, 50) };
         if n < 0 {
@@ -187,7 +173,11 @@ pub fn measure(
                 continue;
             }
             let code = u16::from_ne_bytes([kind[2], kind[3]]);
-            anyhow::ensure!(code != 3, "Input queue overflowed. Try again.");
+            if code == 3 {
+                // SYN_DROPPED: reports were lost here, so no gap spans it.
+                last = None;
+                continue;
+            }
             if code != 0 {
                 continue;
             }
@@ -200,14 +190,13 @@ pub fn measure(
             };
             let (sec, us) = time.split_at(time.len() / 2);
             let at = word(sec) * 1_000_000 + word(us);
-            anyhow::ensure!(
-                times.last().is_none_or(|last| at >= *last),
-                "Clock changed. Measure again."
-            );
-            times.push(at);
+            // The clock can be set back.
+            if let Some(gap) = last.replace(at).map(|last| at - last).filter(|gap| *gap >= 0) {
+                gaps.push(gap as f64 / 1000.);
+            }
         }
     }
-    Ok(report_stats(&times))
+    Ok(gaps)
 }
 
 fn feedback(dev: &Path) -> Option<&'static str> {
@@ -283,16 +272,4 @@ pub fn pulse(
     drop(file);
     std::thread::sleep(Duration::from_millis(780));
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn report_gaps_and_idle() {
-        let stats = super::report_stats(&[1000, 3000, 5000, 7000]);
-        assert_eq!(stats["hz"], 500.0);
-        assert_eq!(stats["p95"], 2.0);
-        assert!(super::report_stats(&[])["hz"].is_null());
-        assert_eq!(super::report_stats(&[0, 1000, 3000])["jitter"], 0.5);
-    }
 }

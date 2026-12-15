@@ -1,57 +1,13 @@
 // Bridges punktfunk and the Plugover host daemon: tells the daemon when a stream starts and
-// stops, and serves the settings page inside the punktfunk console. All USB work happens in
-// the daemon, which runs outside the plugin sandbox.
+// stops. All USB work happens in the daemon, which runs outside the plugin sandbox.
 
-import { type Punktfunk, definePlugin, servePluginUi } from "@punktfunk/host";
-import pkg from "../package.json" with { type: "json" };
-import { daemon } from "./daemon";
-import { handle } from "./ui-api";
-
-const RESYNC_MS = 10_000;
-
-/** Keeps the daemon's idea of "a stream is running" in step with punktfunk. */
-function followStreams(pf: Punktfunk) {
-	let told: boolean | undefined;
-	const tell = async (active: boolean) => {
-		if (told === active) return;
-		try {
-			await daemon({ op: "session", active });
-			told = active;
-		} catch (e) {
-			console.warn(`plugover: ${(e as Error).message}`);
-		}
-	};
-	const resync = async () => {
-		try {
-			const status = (await pf.request("GET", "/status")) as { active_sessions?: number };
-			await tell((status.active_sessions ?? 0) > 0);
-		} catch (e) {
-			console.warn(`plugover: could not read the stream state (${(e as Error).message})`);
-		}
-	};
-	pf.events.on("stream.started", () => tell(true));
-	pf.events.on("stream.stopped", resync);
-	pf.events.on("session.ended", resync);
-	// Covers a missed event and a daemon that restarted mid-stream.
-	setInterval(() => {
-		told = undefined;
-		void resync();
-	}, RESYNC_MS);
-	void resync();
-}
+import { definePlugin } from "@punktfunk/host";
+import { followStreams } from "./streams";
 
 export default definePlugin({
 	name: "plugover",
 	main: async (pf) => {
 		followStreams(pf);
-		await servePluginUi(pf, {
-			id: "plugover",
-			title: "Plugover",
-			icon: "cable",
-			version: pkg.version,
-			staticDir: new URL("./ui", import.meta.url),
-			fetch: handle,
-		});
 		await new Promise(() => {});
 	},
 });
