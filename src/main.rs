@@ -435,7 +435,12 @@ fn run(cli: Cli) -> Result<()> {
                 // A device that is not plugged in can still be named by its id.
                 (Some(d), _) => {
                     let id = if is_id(&d) { d } else { cli::local_id(&d)? };
-                    relay::share(&state, with, Some((&id, toggle.as_deref() == Some("on"))))?
+                    let on = toggle.as_deref() == Some("on");
+                    let risk = cli::local_risk(&id);
+                    if let Some(risk) = risk.filter(|_| on && with.is_none()) {
+                        eprintln!("{} {}", paint(term::WARN.bold(), "!"), relay::warning(risk));
+                    }
+                    relay::share(&state, with, Some(relay::Change { device: &id, on, risk, narrow: true }))?
                 }
                 (None, true) => relay::share(&state, with, None)?,
                 (None, false) if takeover.is_some() => relay::set_takeover(&state, with.expect("clap requires --with"), takeover.as_deref() == Some("on"))?,

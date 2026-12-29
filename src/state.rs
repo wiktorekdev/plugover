@@ -2,7 +2,7 @@
 //! which devices it uses when you play. Stored as TOML, written atomically, readable only by
 //! the owner because it holds keys.
 
-use crate::auth;
+use crate::{auth, catalog::Risk};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{fs, io::Write, path::Path};
@@ -16,9 +16,15 @@ pub struct RelayState {
     pub reconnect_seconds: Option<u64>,
     /// Random id announced over mDNS, so hosts find the relay again after an address change.
     pub id: String,
-    /// vendor:product ids hosts may use. Unset shares every device except hubs and storage.
+    /// vendor:product ids hosts may use. Unset shares every device but those in `unshared`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub share: Option<Vec<String>>,
+    /// Models turned off while everything else is shared.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unshared: Vec<String>,
+    /// Storage and network adapters someone turned on; no list above covers those.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub risky: Vec<String>,
     #[serde(default)]
     pub hosts: Vec<PairedHost>,
     /// The port the relay service listens on, when not `proto::DEFAULT_PORT`; for `doctor`.
@@ -28,16 +34,19 @@ pub struct RelayState {
 
 impl RelayState {
     /// Whether the relay lends this model at all.
-    pub fn shares(&self, device: &str) -> bool {
-        listed(&self.share, device)
+    pub fn shares(&self, device: &str, risk: Option<Risk>) -> bool {
+        match risk {
+            Some(_) => self.risky.iter().any(|d| d == device),
+            None => listed(&self.share, &self.unshared, device),
+        }
     }
 
     /// Why `host` may not have a device even though it could be lent.
-    pub fn withheld(&self, host: &str, device: &str) -> Option<&'static str> {
-        if !self.shares(device) {
-            return Some("not shared by the relay");
+    pub fn withheld(&self, host: &str, device: &str, risk: Option<Risk>) -> Option<&'static str> {
+        if !self.shares(device, risk) {
+            return Some(risk.map_or("not shared by the relay", Risk::label));
         }
-        self.hosts.iter().any(|h| h.id == host && !listed(&h.share, device)).then_some("not shared with this computer")
+        self.hosts.iter().any(|h| h.id == host && !h.may_use(device)).then_some("not shared with this computer")
     }
 
     /// One paired host by id or name.
@@ -46,9 +55,30 @@ impl RelayState {
     }
 }
 
-/// A share list allows what is on it; without one, everything.
-fn listed(share: &Option<Vec<String>>, device: &str) -> bool {
-    share.as_ref().is_none_or(|s| s.iter().any(|d| d == device))
+/// A share list allows what is on it; without one, everything not turned off.
+fn listed(share: &Option<Vec<String>>, unshared: &[String], device: &str) -> bool {
+    match share {
+        Some(s) => s.iter().any(|d| d == device),
+        None => !unshared.iter().any(|d| d == device),
+    }
+}
+
+/// Turns one model on or off in a share list. `narrow`: turning one on where there is no list yet
+/// starts one with only that model, as `plugover share` does.
+pub fn set_shared(share: &mut Option<Vec<String>>, unshared: &mut Vec<String>, device: &str, on: bool, narrow: bool) {
+    let was_off = unshared.iter().any(|d| d == device);
+    unshared.retain(|d| d != device);
+    match share {
+        Some(list) => {
+            list.retain(|d| d != device);
+            if on {
+                list.push(device.into());
+            }
+        }
+        None if !on => unshared.push(device.into()),
+        None if narrow && !was_off => *share = Some(vec![device.into()]),
+        None => {}
+    }
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -59,9 +89,18 @@ pub struct PairedHost {
     pub id: String,
     pub name: String,
     pub key: String,
-    /// vendor:product ids this host may use of those the relay shares. Unset allows all of them.
+    /// vendor:product ids this host may use of those the relay shares. Unset allows all of them
+    /// but those in `unshared`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub share: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unshared: Vec<String>,
+}
+
+impl PairedHost {
+    pub fn may_use(&self, device: &str) -> bool {
+        listed(&self.share, &self.unshared, device)
+    }
 }
 
 /// Open while a pairing code is valid; written by `plugover code`, read by the relay service.
@@ -499,14 +538,14 @@ mod tests {
     #[test]
     fn share_list_withholds_the_rest() {
         let mut st = RelayState::default();
-        assert_eq!(st.withheld("a", "046d:c24f"), None, "no list shares everything");
+        assert_eq!(st.withheld("a", "046d:c24f", None), None, "no list shares everything");
         st.share = Some(vec!["046d:c24f".into(), "054c:0ce6".into()]);
-        assert_eq!(st.withheld("a", "046d:c24f"), None);
-        assert!(st.withheld("a", "045e:028e").is_some());
+        assert_eq!(st.withheld("a", "046d:c24f", None), None);
+        assert!(st.withheld("a", "045e:028e", None).is_some());
         // One host may use less, and never more than the relay shares.
         st.hosts.push(PairedHost { id: "a".into(), share: Some(vec!["054c:0ce6".into(), "045e:028e".into()]), ..Default::default() });
-        assert_eq!(["046d:c24f", "054c:0ce6", "045e:028e"].map(|d| st.withheld("a", d)), [Some("not shared with this computer"), None, Some("not shared by the relay")]);
-        assert_eq!(st.withheld("b", "046d:c24f"), None);
+        assert_eq!(["046d:c24f", "054c:0ce6", "045e:028e"].map(|d| st.withheld("a", d, None)), [Some("not shared with this computer"), None, Some("not shared by the relay")]);
+        assert_eq!(st.withheld("b", "046d:c24f", None), None);
         let back: RelayState = toml::from_str(&toml::to_string_pretty(&st).unwrap()).unwrap();
         assert_eq!((back.share, &back.hosts[0].share), (st.share, &st.hosts[0].share));
     }

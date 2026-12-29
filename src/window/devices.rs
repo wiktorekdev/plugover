@@ -1,19 +1,19 @@
 //! The devices of every relay: what they are, where they are, and the switch that connects them.
 
 use super::{
-    App, icons,
+    App, Sheet, icons,
     look::{self, Look, Tone, button, choice, fact, fact_el, ghost, quiet, switch, when},
     network,
 };
 use crate::{
     api::{DeviceNaming, DeviceState, DeviceStatus, Missing, RelayStatus, Status},
-    catalog::{Kind, Source},
+    catalog::{Kind, Risk, Source},
     hostd::Request,
     state::Mode,
 };
 use clap::ValueEnum;
 use rune::{Cursor, El, TextEdit, Tx, col, el, icon, row, text};
-use std::{collections::{HashMap, HashSet}, time::Duration};
+use std::{collections::{HashMap, HashSet}, rc::Rc, time::Duration};
 
 /// Same as LOW_BATTERY in src/cli.rs.
 const LOW_BATTERY: u8 = 15;
@@ -28,8 +28,17 @@ pub struct State {
     widening: Option<String>,
     /// Names being edited, by row.
     names: HashMap<String, Naming>,
+    /// What waits for an answer in [`Sheet::Careful`].
+    careful: Option<Careful>,
     /// Switches pressed in a row that is still being saved: which one, and where it was put.
     pub turned: HashMap<String, (&'static str, bool)>,
+}
+
+struct Careful {
+    title: String,
+    why: &'static str,
+    yes: &'static str,
+    go: Rc<dyn Fn(&mut App)>,
 }
 
 /// What a row does when it only saves a choice. That is quick, so nothing is said about it.
@@ -85,6 +94,17 @@ impl App {
         self.busy.get(key).copied().filter(|what| *what != SAVING)
     }
 
+    /// Does `go`, after asking when there is a reason to.
+    pub fn careful(&mut self, why: Option<&'static str>, title: String, yes: &'static str, go: impl Fn(&mut App) + 'static) {
+        match why {
+            None => go(self),
+            Some(why) => {
+                self.devices.careful = Some(Careful { title, why, yes, go: Rc::new(go) });
+                self.open(Sheet::Careful);
+            }
+        }
+    }
+
     fn name_changed(&mut self, key: &str, device: &DeviceStatus, relay: &str) {
         let Some(n) = self.devices.names.get_mut(key) else { return };
         n.edits += 1;
@@ -137,6 +157,12 @@ impl App {
     pub fn show_details(&mut self, key: &str) {
         self.devices.open.insert(key.into());
     }
+}
+
+pub fn careful(s: &App, l: &Look, layer: &mut Vec<El>) {
+    let Some(c) = &s.devices.careful else { return };
+    let go = c.go.clone();
+    look::ask(l, "careful-dialog", &c.title, c.why, c.yes, Tone::Main, layer, move |s, _| go(s));
 }
 
 /// A device's row, across refreshes.
@@ -311,6 +337,8 @@ fn battery(l: &Look, percent: u8, charging: bool) -> El {
         .child(text(format!("{percent}%{}", if charging { " charging" } else { "" })).key("text").font(look::SMALL).color(color).a11y_hidden())
 }
 
+pub const PULLED: &str = "Eject it in the system first. Returning a drive that is still in use is like pulling it out, and files can be damaged.";
+
 /// Space around a row, and between its cells.
 const PAD: f32 = 12.0;
 const GAP: f32 = 12.0;
@@ -370,6 +398,10 @@ fn device(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus,
     if withheld {
         say("withheld", "This computer cannot reconnect after you return it".into(), false);
     }
+    let drive = info.risk == Some(Risk::Storage);
+    if drive && here {
+        say("eject", "Eject it in the system before you return it".into(), false);
+    }
     if let Some(e) = d.error.as_ref().filter(|_| busy.is_none()) {
         say("error", format!("Could not connect: {e}"), true);
     }
@@ -389,8 +421,18 @@ fn device(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus,
         let on = !d.auto;
         let (port, serial) = scope(d, twin, on);
         let doing = if on && d.state == DeviceState::Free && (status.session || !status.watching) { "Connecting…" } else if !on && here { "Returning…" } else { SAVING };
+        let why = match info.risk.filter(|_| on) {
+            Some(Risk::Storage) => Some("It goes back to the relay when the stream ends, which is like pulling the drive out. Files still being written then can be damaged."),
+            Some(Risk::Network) => Some("The relay loses this adapter's connection while this computer uses it."),
+            None if !on && here && drive => Some(PULLED),
+            None => None,
+        };
+        let ask = if on { format!("Connect {title} by itself?") } else { format!("Return {title}?") };
         switch(l, "auto", &format!("Connect {} by itself", if model_rule { format!("every {title}") } else { name.clone() }), s.turned(&key, "auto", d.auto), !withheld, move |s, _| {
-            s.turn(&key.clone(), "auto", on, doing, Request::Auto { relay: Some(relay.clone()), device: id.clone(), on, port: port.clone(), serial: serial.clone(), mode }, None);
+            let (relay, id, key, port, serial) = (relay.clone(), id.clone(), key.clone(), port.clone(), serial.clone());
+            s.careful(why, ask.clone(), if on { "Turn on" } else { "Return" }, move |s| {
+                s.turn(&key, "auto", on, doing, Request::Auto { relay: Some(relay.clone()), device: id.clone(), on, port: port.clone(), serial: serial.clone(), mode }, None);
+            });
         })
     };
 
@@ -409,7 +451,10 @@ fn device(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus,
         actions = actions.child(when(busy.is_none(), b, move |s, _| {
             let (relay, busid) = (Some(relay.clone()), busid.clone());
             if here {
-                s.act(key.clone(), "Returning…", Request::Detach { relay, busid }, Some(format!("Returned {said}")));
+                let (key, said) = (key.clone(), said.clone());
+                s.careful(drive.then_some(PULLED), format!("Return {said}?"), "Return", move |s| {
+                    s.act(key.clone(), "Returning…", Request::Detach { relay: relay.clone(), busid: busid.clone() }, Some(format!("Returned {said}")));
+                });
             } else {
                 s.act(key.clone(), "Connecting…", Request::Attach { relay, busid, take: false, expected_owner: None }, Some(format!("Connected {said}")));
             }
@@ -427,7 +472,10 @@ fn device(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus,
                 return;
             }
             s.devices.taking = None;
-            s.act(key.clone(), "Taking over…", Request::Attach { relay: Some(relay.clone()), busid: busid.clone(), take: true, expected_owner: Some(owner.clone()) }, Some(format!("Connected {said}")));
+            let (relay, busid, key, said, owner) = (relay.clone(), busid.clone(), key.clone(), said.clone(), owner.clone());
+            s.careful(drive.then_some("The other computer loses it at once, which is like pulling the drive out. Files it is still writing can be damaged."), format!("Take over {said}?"), "Take over", move |s| {
+                s.act(key.clone(), "Taking over…", Request::Attach { relay: Some(relay.clone()), busid: busid.clone(), take: true, expected_owner: Some(owner.clone()) }, Some(format!("Connected {said}")));
+            });
         }));
     }
 

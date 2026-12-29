@@ -1,7 +1,7 @@
 //! Everything on the wire besides USB/IP itself. One TCP port; the first four bytes of a
 //! connection pick the channel.
 
-use crate::{auth, catalog::Identity};
+use crate::{auth, catalog::{Identity, Risk}};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::io::{self, BufRead, Read, Write};
 
@@ -203,6 +203,9 @@ pub struct DeviceInfo {
     /// Its own battery, when it has one and says how full it is; older relays send none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub battery: Option<Battery>,
+    /// Why losing the connection to it matters more; older relays never share such devices.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub risk: Option<Risk>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

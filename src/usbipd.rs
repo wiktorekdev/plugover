@@ -348,7 +348,7 @@ mod tests {
         assert!(devs[1].attached && devs[1].bound);
         assert_eq!(devs[0].dev.serial, None, "Windows made its instance id up: no serial number");
         assert_eq!(devs[1].dev.serial.as_deref(), Some("NA8B"));
-        assert_eq!(crate::catalog::blocked_reason(&devs[1].dev), Some("storage device"));
+        assert_eq!(crate::catalog::risk(&devs[1].dev), Some(crate::catalog::Risk::Storage));
         // "G HUB" is Logitech's software, not a USB hub; only a hub's own name should match.
         assert_eq!(crate::catalog::blocked_reason(&devs[0].dev), None);
     }
@@ -372,9 +372,9 @@ mod tests {
         // A German Windows calls a stick "USB-Massenspeichergerät": the class still says what it is.
         let json = r#"{"Devices": [{ "BusId": "1-3", "ClientIPAddress": null, "Description": "USB-Massenspeichergerät",
             "InstanceId": "USB\\VID_0BC2&PID_AB24\\NA8B", "IsForced": false, "PersistedGuid": null, "StubInstanceId": null }]}"#;
-        assert_eq!(crate::catalog::blocked_reason(&parse(json, |_| None).unwrap()[0].dev), None, "the English name was all there was");
+        assert_eq!(crate::catalog::risk(&parse(json, |_| None).unwrap()[0].dev), None, "the English name was all there was");
         let devs = parse(json, |id| (id == "USB\\VID_0BC2&PID_AB24\\NA8B").then(|| Classes::from_ids(&ids(&["USB\\Class_08&SubClass_06&Prot_50"]), &[]))).unwrap();
-        assert_eq!(crate::catalog::blocked_reason(&devs[0].dev), Some("storage device"));
+        assert_eq!(crate::catalog::risk(&devs[0].dev), Some(crate::catalog::Risk::Storage));
     }
 
     /// Runs the Configuration Manager calls for real: an unknown device has no classes, and

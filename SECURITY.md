@@ -27,7 +27,9 @@ Only the latest release gets fixes.
   installed signed release. No further approval on the relay is required.
   The relay chooses the download location and verifies the signature and checksum.
   The host cannot supply a binary, a URL or an arbitrary older version.
-  Hubs, storage and network adapters stay local. Unpair a host on the relay to
+  Hubs stay local. Storage and network adapters do too until someone turns one on at the relay
+  (from version 0.14); the drive the relay runs from, a mounted one and the adapter carrying the
+  connection are refused even then. Unpair a host on the relay to
   revoke its access.
 - **On Windows**, setup blocks usbipd-win's own port (TCP 3240), which has no authentication, so
   Plugover's pairing is the only way in.

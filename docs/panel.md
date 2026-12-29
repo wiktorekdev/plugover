@@ -46,8 +46,8 @@ This identifies the connection, not the USB speed.
   device cancels these retries. BlueZ may also connect on its own.
 - Use the relay's **...** menu to rename it on this host, forget it or open **Manage relay**,
   which shows its system, uptime, listening port, paired host count and release, and which devices
-  stay there and why. Hubs, storage and network adapters always do; the rest is decided on the
-  relay: see [Choosing what the relay shares](sharing.md).
+  stay there and why. Hubs always do, drives and network adapters until they are turned on. The relay
+  decides: see [Choosing what the relay shares](sharing.md).
 - The number beside the relay's name is the current round trip. Choose it for graphs of up to an hour of
   round-trip and jitter samples, kept while the window stays open. P50 shows the median and P95 the 95th percentile of the displayed samples. Unexpected dropouts are listed below.
 - The details of a wireless device show up to seven days of battery levels seen while the window

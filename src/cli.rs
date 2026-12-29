@@ -21,6 +21,8 @@ pub(crate) struct DeviceView {
     driver: Option<String>,
     #[serde(flatten)]
     identity: catalog::Identity,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    risk: Option<catalog::Risk>,
 }
 
 /// USB devices plugged into this machine.
@@ -39,7 +41,7 @@ pub(crate) fn local_views(labels: &[state::Label]) -> Result<Vec<DeviceView>> {
             let id = format!("{:04x}:{:04x}", d.vid, d.pid);
             let mut identity = catalog::identify(d, ids.as_ref());
             state::Label::apply(labels, &id, &mut identity);
-            DeviceView { busid: d.busid.clone(), id, driver: d.driver.clone(), identity }
+            DeviceView { busid: d.busid.clone(), id, driver: d.driver.clone(), identity, risk: catalog::risk(d) }
         })
         .collect())
 }
@@ -92,6 +94,11 @@ pub fn local_id(query: &str) -> Result<String> {
             bail!("{query:?} fits {}; use its vendor:product id", list.join(", "))
         }
     }
+}
+
+/// Whether the model `id`, plugged in here, is one to share with care.
+pub fn local_risk(id: &str) -> Option<catalog::Risk> {
+    local_views(&[]).unwrap_or_default().into_iter().find(|v| v.id == id)?.risk
 }
 
 /// Keeps long USB product names from pushing the other columns off screen.
@@ -332,7 +339,8 @@ pub fn print_relay_status(st: Option<&state::RelayState>) {
             let wn = widest(st.hosts.iter().map(|h| h.name.as_str()));
             for h in &st.hosts {
                 let may = match &h.share {
-                    None => String::new(),
+                    None if h.unshared.is_empty() => String::new(),
+                    None => format!("  not {}", h.unshared.join(", ")),
                     Some(l) if l.is_empty() => format!("  {}", paint(WARN, "may use no devices")),
                     Some(l) => format!("  may use only {}", l.join(", ")),
                 };
@@ -347,7 +355,7 @@ pub fn print_relay_status(st: Option<&state::RelayState>) {
         if crate::sysfs::export_status(crate::SYS.as_ref(), &v.busid) == Some(2) {
             return (GOOD, "in use by a host");
         }
-        match (&v.identity.blocked, st.map(|s| s.shares(&v.id))) {
+        match (&v.identity.blocked, st.map(|s| s.shares(&v.id, v.risk))) {
             (Some(_), _) => (DIM, "never shared"),
             (None, Some(false)) => (DIM, "not shared"),
             (None, Some(true)) => (ACCENT, "shared"),
@@ -388,7 +396,11 @@ pub fn print_share(st: &state::RelayState, only: Option<&str>) {
     if only.is_none() {
         match &st.share {
             None => {
-                println!("{} shares all eligible devices.", paint(BOLD, &me));
+                println!("{} shares every device except storage and network adapters.", paint(BOLD, &me));
+                if !st.unshared.is_empty() {
+                    println!("Turned off:");
+                    list(&st.unshared);
+                }
                 println!("{} {}", paint(DIM, "To share only some, run"), cmd("plugover share <id> on"));
             }
             Some(ids) => {
@@ -402,13 +414,21 @@ pub fn print_share(st: &state::RelayState, only: Option<&str>) {
             }
         }
     }
-    for h in st.hosts.iter().filter(|h| only.map_or(h.free_only || h.share.is_some(), |o| h.name == o || h.id == o)) {
+    if only.is_none() && !st.risky.is_empty() {
+        println!("Storage and network adapters turned on:");
+        list(&st.risky);
+    }
+    for h in st.hosts.iter().filter(|h| only.map_or(h.free_only || h.share.is_some() || !h.unshared.is_empty(), |o| h.name == o || h.id == o)) {
         if h.free_only || only.is_some() {
             let rule = if h.free_only { "can only connect free devices" } else { "can take over devices in use" };
             println!("{} {rule}.", paint(BOLD, &h.name));
         }
         match &h.share {
-            None => println!("All models shared by {me} are allowed."),
+            None if h.unshared.is_empty() => println!("All models shared by {me} are allowed."),
+            None => {
+                println!("{} may use every shared model except:", paint(BOLD, &h.name));
+                list(&h.unshared);
+            }
             Some(ids) => {
                 if ids.is_empty() {
                     println!("{} may use {}.", paint(BOLD, &h.name), paint(WARN, "no devices"));

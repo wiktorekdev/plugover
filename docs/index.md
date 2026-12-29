@@ -22,8 +22,8 @@ alternative to VirtualHere, built on USB/IP.
 
 - **Streaming:** Sunshine and its forks (Apollo, Vibeshine, Vibepollo, Polaris) and punktfunk, with
   Moonlight or any other client. Parsec and Steam Remote Play are experimental.
-- **Devices:** wheels, pedals, controllers and other USB input devices. Hubs, storage and network
-  adapters stay on the relay ([why](sharing.md)).
+- **Devices:** wheels, pedals, controllers and other USB input devices. Drives and network
+  adapters once you [turn them on](sharing.md#drives-and-network-adapters), from version 0.14.
 - **Systems:** Linux and Windows, on both the relay and the host. A phone, TV box or Shield can't be
   the relay yet; an [Android relay](https://github.com/wiktorekdev/plugover/issues/13) is being
   looked into.

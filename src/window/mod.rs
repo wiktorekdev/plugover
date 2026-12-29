@@ -66,6 +66,8 @@ enum Sheet {
     Rename { id: String },
     Forget { id: String },
     Controls { relay: String, busid: String },
+    /// Asks before a drive or a network adapter is moved.
+    Careful,
     Event,
     Report,
     Change { relay: Option<String>, name: String, version: String },
@@ -424,6 +426,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             Sheet::Rename { id } => relay::rename(s, l, id, &mut layer),
             Sheet::Forget { id } => relay::forget(s, l, id, &mut layer),
             Sheet::Controls { relay, busid } => controls::sheet(s, l, relay, busid, &mut layer),
+            Sheet::Careful => devices::careful(s, l, &mut layer),
             Sheet::Event => activity::details(s, l, &mut layer),
             Sheet::Report => settings::report(s, l, &mut layer),
             Sheet::Change { relay, name, version } => updates::confirm(l, relay, name, version, &mut layer),

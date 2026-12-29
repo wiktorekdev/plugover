@@ -59,6 +59,12 @@ pub const SCENES: &[Scene] = &[
         s.updates.entry(Some(RELAY.into())).or_default().sample();
         s.open(Sheet::Relay { id: RELAY.into() });
     }),
+    ("drive", |s| {
+        devices(s);
+        let d = &mut s.status.as_mut().unwrap().relays[0].devices[5];
+        (d.state, d.info.risk, d.info.identity.blocked) = (crate::api::DeviceState::Here, Some(crate::catalog::Risk::Storage), None);
+        s.careful(Some(super::devices::PULLED), "Return SanDisk Ultra?".into(), "Return", |_| {});
+    }),
     ("menu", |s| {
         devices(s);
         s.menu = Some(format!("relay-menu-{RELAY}"));

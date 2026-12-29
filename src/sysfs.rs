@@ -204,6 +204,57 @@ pub fn export_release(sys: &Path, busid: &str) -> io::Result<()> {
     write(&stub.join("rebind"), busid)
 }
 
+/// Where a USB drive is in use on this computer: its mount points, and "swap". `mounts` is a
+/// `mountinfo` file and `swaps` is `/proc/swaps`; partitions, and what LUKS, LVM or RAID makes of
+/// them, count too.
+#[cfg(unix)]
+pub fn storage_in_use(sys: &Path, dev: &UsbDevice, mounts: &str, swaps: &str) -> Vec<String> {
+    let class = sys.join("class/block");
+    let names = |dir: &Path| fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect::<Vec<_>>();
+    let mut blocks: Vec<String> = names(&class).into_iter().filter(|n| fs::canonicalize(class.join(n)).is_ok_and(|p| p.starts_with(&dev.path))).collect();
+    let mut at = 0;
+    while let Some(name) = blocks.get(at) {
+        let above = names(&class.join(name).join("holders"));
+        blocks.extend(above.into_iter().filter(|n| !blocks.contains(n)).collect::<Vec<_>>());
+        at += 1;
+    }
+    let numbers: Vec<String> = blocks.iter().filter_map(|n| read(&class.join(n), "dev")).collect();
+    // btrfs mounts show a number of their own, so the name counts too.
+    let paths: Vec<String> = blocks.iter().flat_map(|n| [Some(format!("/dev/{n}")), read(&class.join(n).join("dm"), "name").map(|m| format!("/dev/mapper/{m}"))]).flatten().collect();
+    let mut used: Vec<String> = mounts
+        .lines()
+        .filter_map(|l| {
+            let (place, source) = l.split_once(" - ")?;
+            let place: Vec<&str> = place.split(' ').collect();
+            let ours = numbers.iter().any(|n| n == place.get(2).unwrap_or(&"")) || source.split(' ').nth(1).is_some_and(|s| paths.iter().any(|p| p == s));
+            ours.then(|| place.get(4).map(|p| p.replace("\\040", " "))).flatten()
+        })
+        .collect();
+    if swaps.lines().filter_map(|l| l.split_whitespace().next()).any(|s| paths.iter().any(|p| p == s)) {
+        used.push("swap".into());
+    }
+    used.sort();
+    used.dedup();
+    used
+}
+
+/// Whether what is mounted there is part of the running system.
+pub fn part_of_system(mounted: &str) -> bool {
+    matches!(mounted, "/" | "/boot" | "/boot/efi" | "/efi" | "/usr" | "/var" | "/home" | "/etc" | "/nix" | "/nix/store" | "/gnu/store" | "/var/home" | "/sysroot" | "swap")
+}
+
+/// Whether the network interface `name` runs over the USB device, also through a bridge, a bond
+/// or a VLAN on top of it.
+#[cfg(unix)]
+pub fn net_runs_over(sys: &Path, name: &str, dev: &UsbDevice) -> bool {
+    let dir = sys.join("class/net").join(name);
+    if fs::canonicalize(&dir).is_ok_and(|p| p.starts_with(&dev.path)) {
+        return true;
+    }
+    let lower = fs::read_dir(&dir).into_iter().flatten().flatten().filter_map(|e| e.file_name().to_str()?.strip_prefix("lower_").map(str::to_string));
+    lower.into_iter().any(|l| net_runs_over(sys, &l, dev))
+}
+
 /// busids usbip-host would still claim. A relay that died mid-lend leaves these behind, and the
 /// device stays driverless until they are released.
 pub fn export_claimed(sys: &Path) -> Vec<String> {
@@ -441,7 +492,12 @@ mod tests {
 
     #[cfg(unix)] // Windows names cannot hold the colons sysfs uses
     fn fake_sys() -> PathBuf {
-        let root = std::env::temp_dir().join(format!("plugover-sysfs-{}", std::process::id()));
+        fake_sys_named("sysfs")
+    }
+
+    #[cfg(unix)]
+    fn fake_sys_named(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("plugover-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let dev = root.join("bus/usb/devices/1-2");
         let iface = dev.join("1-2:1.0");
@@ -462,6 +518,42 @@ mod tests {
         fs::write(iface.join("bInterfaceClass"), "03").unwrap();
         fs::write(iface.join("0003:046D:C24F.0001/report_descriptor"), [0x05, 0x01]).unwrap();
         root
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_drive_and_an_adapter_the_computer_uses_are_told() {
+        use std::os::unix::fs::symlink;
+        let sys = std::env::temp_dir().join(format!("plugover-inuse-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&sys);
+        let sys = { fs::create_dir_all(&sys).unwrap(); fs::canonicalize(&sys).unwrap() };
+        let usb = sys.join("devices/usb1/1-2");
+        for (file, text) in [("block/sda/dev", "8:0"), ("block/sda/sda1/dev", "8:1"), ("net/eth1/x", "")] {
+            fs::create_dir_all(usb.join(file).parent().unwrap()).unwrap();
+            fs::write(usb.join(file), text).unwrap();
+        }
+        let dm = sys.join("devices/virtual/block/dm-0");
+        fs::create_dir_all(dm.join("dm")).unwrap();
+        fs::write(dm.join("dev"), "254:0").unwrap();
+        fs::write(dm.join("dm/name"), "root").unwrap();
+        fs::create_dir_all(usb.join("block/sda/sda1/holders/dm-0")).unwrap();
+        fs::create_dir_all(sys.join("class/block")).unwrap();
+        fs::create_dir_all(sys.join("class/net/br0/lower_eth1")).unwrap();
+        fs::create_dir_all(sys.join("class/net/wlan0")).unwrap();
+        for (from, to) in [(usb.join("block/sda"), "class/block/sda"), (usb.join("block/sda/sda1"), "class/block/sda1"), (dm, "class/block/dm-0"), (usb.join("net/eth1"), "class/net/eth1")] {
+            symlink(from, sys.join(to)).unwrap();
+        }
+        let mut dev = read_device(&fake_sys_named("inuse-dev").join("bus/usb/devices"), "1-2").unwrap();
+        dev.path = usb.to_string_lossy().into_owned();
+        let none = "";
+        assert!(storage_in_use(&sys, &dev, "22 1 0:5 / /proc rw - proc proc rw\n23 1 8:17 / /data rw - ext4 /dev/sdb1 rw", none).is_empty());
+        assert_eq!(storage_in_use(&sys, &dev, "30 1 8:1 / /media/My\\040Stick rw - vfat /dev/sda1 rw", none), ["/media/My Stick"]);
+        assert_eq!(storage_in_use(&sys, &dev, "30 1 0:33 /@ / rw shared:1 - btrfs /dev/mapper/root rw", none), ["/"], "through LUKS, on btrfs");
+        assert_eq!(storage_in_use(&sys, &dev, none, "Filename Type\n/dev/sda1 partition 1 0 -2"), ["swap"]);
+        assert!(part_of_system("/") && part_of_system("swap") && !part_of_system("/media/stick"));
+        assert!(net_runs_over(&sys, "eth1", &dev) && net_runs_over(&sys, "br0", &dev));
+        assert!(!net_runs_over(&sys, "wlan0", &dev) && !net_runs_over(&sys, "gone", &dev));
+        fs::remove_dir_all(sys).unwrap();
     }
 
     #[test]

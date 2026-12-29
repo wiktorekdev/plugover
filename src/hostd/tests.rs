@@ -118,6 +118,7 @@ fn device(busid: &str, id: &str) -> proto::DeviceInfo {
         lent_to: None,
         reserved: false,
         serial: None,
+        risk: None,
         battery: None,
     }
 }

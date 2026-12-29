@@ -72,8 +72,26 @@ pub struct Identity {
     pub maker: String,
     pub kind: Kind,
     pub source: Source,
-    /// Set for devices that must never leave the relay.
+    /// Why it cannot be connected: it never leaves the relay, or the relay does not share it.
     pub blocked: Option<String>,
+}
+
+/// Devices a relay shares only once someone there turned them on, as losing the connection to one
+/// can cost more than a game.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Risk {
+    Storage,
+    Network,
+}
+
+impl Risk {
+    pub fn label(self) -> &'static str {
+        match self {
+            Risk::Storage => "storage device",
+            Risk::Network => "network adapter",
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -195,16 +213,20 @@ fn tidy_vendor(v: &str) -> String {
     v.to_string()
 }
 
+pub fn risk(dev: &UsbDevice) -> Option<Risk> {
+    if dev.class == 0x08 || dev.interfaces.iter().any(|i| i.class == 0x08) {
+        Some(Risk::Storage)
+    } else if dev.interfaces.iter().any(|i| i.net || (i.class == 0x02 && matches!(i.subclass, 0x06 | 0x0c | 0x0d | 0x0e))) {
+        Some(Risk::Network)
+    } else {
+        None
+    }
+}
+
+/// Why a device can never be lent, whatever the relay is told.
 pub fn blocked_reason(dev: &UsbDevice) -> Option<&'static str> {
     if dev.class == 0x09 {
         return Some("USB hub");
-    }
-    if dev.class == 0x08 || dev.interfaces.iter().any(|i| i.class == 0x08) {
-        return Some("storage device");
-    }
-    // Lending it out could cut the relay off the network.
-    if dev.interfaces.iter().any(|i| i.net) {
-        return Some("network adapter");
     }
     // Borrowed from another relay, on a computer that is a host too: usbip-host cannot lend it on.
     if dev.path.contains("/vhci_hcd.") {
@@ -474,14 +496,17 @@ mod tests {
         assert_eq!(identify(&device(0x0e8d, 0x0616, 0xef, vec![bt]), None).kind, Kind::Bluetooth);
         let mut wifi = iface(0xff, None);
         wifi.net = true;
-        assert_eq!(identify(&device(0x0bda, 0x8179, 0, vec![wifi]), None).blocked.as_deref(), Some("network adapter"));
+        assert_eq!(identify(&device(0x0bda, 0x8179, 0, vec![wifi]), None).blocked, None, "it can be shared by hand");
+        let net = |i: Interface| risk(&device(1, 1, 0, vec![i]));
+        assert_eq!(net(Interface { net: true, ..iface(0xff, None) }), Some(Risk::Network));
+        assert_eq!(net(Interface { subclass: 0x06, ..iface(0x02, None) }), Some(Risk::Network), "Ethernet by its class, for Windows");
+        assert_eq!(net(iface(0x02, None)), None, "a serial port is none");
 
         let mut g29 = identify(&device(0x046d, 0xc24f, 0, vec![]), None);
         g29.relabel(Some("Rig wheel"), None);
         assert_eq!((g29.title.as_str(), g29.kind, g29.source), ("Rig wheel", Kind::Wheel, Source::User));
 
-        let disk = identify(&device(0x0bc2, 0xab24, 0, vec![iface(8, None)]), None);
-        assert_eq!(disk.blocked.as_deref(), Some("storage device"));
+        assert_eq!(risk(&device(0x0bc2, 0xab24, 0, vec![iface(8, None)])), Some(Risk::Storage));
         assert_eq!(identify(&device(1, 1, 9, vec![]), None).blocked.as_deref(), Some("USB hub"));
         assert_eq!(catalog_title("046d:c24f").as_deref(), Some("Logitech G29 Driving Force"));
         assert_eq!(catalog_title("dead:beef"), None);
