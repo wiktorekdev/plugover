@@ -10,8 +10,8 @@ use anstream::println;
 const USBIPD_VERSION: &str = "5.3.0";
 const USBIPD_SHA: &str = "1c984914aec944de19b64eff232421439629699f8138e3ddc29301175bc6d938";
 /// usbip-win2 is the signed driver that plugs devices in on the host.
-const USBIP_VERSION: &str = "0.9.8.0";
-const USBIP_SHA: &str = "81f426741f7ee2ed991febe24a22daca8400b6ae2f171054e3fb404897e15d39";
+pub const USBIP_VERSION: &str = "0.9.8.1";
+const USBIP_SHA: &str = "38cad6d4432b52d5bb9409d9ad03b72fdffc4ada4cd3a48fbeca1a2752a8518a";
 const RELAY_TASK: &str = "Plugover relay";
 const HOST_TASK: &str = "Plugover host";
 /// Started by the Start menu entry and the icon. A task, because the window needs the rights the

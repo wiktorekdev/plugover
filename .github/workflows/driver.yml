@@ -1,0 +1,83 @@
+name: Driver
+
+# Installs the real usbip-win2 driver with Plugover's own setup and uses a made-up USB device
+# through it (src/driver_test.rs), on a clean Windows and over the driver earlier releases installed.
+on:
+  push:
+    branches: [main, "usbip-*"]
+    paths: [src/driver_test.rs, src/vhci.rs, src/usbip.rs, src/usbipd.rs, src/tls.rs, src/setup/windows.rs, .github/workflows/driver.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build Plugover and the test
+        shell: pwsh
+        run: |
+          cargo build
+          $test = cargo test --no-run --message-format json | ConvertFrom-Json | Where-Object { $_.executable -and $_.profile.test } | Select-Object -Last 1 -ExpandProperty executable
+          New-Item -ItemType Directory out | Out-Null
+          Copy-Item target/debug/plugover.exe out/plugover.exe
+          Copy-Item $test out/driver-test.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: driver-test
+          path: out/
+          if-no-files-found: error
+
+  driver:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        from: [nothing, 0.9.8.0]
+    name: driver (over ${{ matrix.from }})
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: driver-test
+      - name: Install and use the earlier driver
+        if: matrix.from != 'nothing'
+        shell: pwsh
+        timeout-minutes: 8
+        env:
+          FROM: ${{ matrix.from }}
+        run: |
+          curl.exe -fsSL -o old.exe "https://github.com/vadimgrn/usbip-win2/releases/download/v.$env:FROM/USBip-$env:FROM-x64.exe"
+          Start-Process -Wait ./old.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/COMPONENTS=main,client'
+          & "$env:ProgramFiles\USBip\usbip.exe" --version
+          ./driver-test.exe --ignored --exact driver_test::a_device_works_through_the_real_driver --nocapture
+      - name: Plugover's setup
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          $start = Get-Date
+          ./plugover.exe setup --host --yes
+          "exit $LASTEXITCODE after $([int]((Get-Date) - $start).TotalSeconds) s"
+          & "$env:ProgramFiles\USBip\usbip.exe" --version
+      - name: Use a device
+        shell: pwsh
+        timeout-minutes: 6
+        run: ./driver-test.exe --ignored --exact driver_test::a_device_works_through_the_real_driver --nocapture
+      - name: What Windows says
+        if: always()
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          Get-PnpDevice | Where-Object { $_.InstanceId -like 'ROOT\USB*' -or $_.InstanceId -like '*VID_1209*' } | Format-Table -AutoSize Status, Problem, InstanceId, FriendlyName
+          Get-Process devnode, usbip, unins000, plugover -ErrorAction SilentlyContinue | Format-Table Id, StartTime, Path
+          driverquery /v | Select-String usbip
+          Get-Content "$env:ProgramData\Plugover\host.log" -Tail 40 -ErrorAction SilentlyContinue

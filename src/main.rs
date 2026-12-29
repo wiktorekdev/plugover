@@ -10,6 +10,8 @@ mod discovery;
 mod desktop;
 mod tray;
 mod doctor;
+#[cfg(all(test, windows))]
+mod driver_test;
 mod follow;
 mod hid;
 mod host;

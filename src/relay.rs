@@ -243,7 +243,7 @@ impl Relay {
         self.accept(listener)
     }
 
-    fn accept(self: Arc<Self>, listener: TcpListener) -> Result<()> {
+    pub(crate) fn accept(self: Arc<Self>, listener: TcpListener) -> Result<()> {
         // Nothing is lent yet, so anything usbip-host still holds is left over from a crash. Its
         // entries for devices unplugged since stay (the kernel keeps them); `reclaim` gives back
         // whatever gets plugged into those ports.
