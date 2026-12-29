@@ -90,7 +90,8 @@ check only when you ask; `plugover update --notify off` does the same from a ter
 
 Under **Notifications** (from version 0.14), choose what this computer tells you through its own
 notifications, also while the window is closed: a battery that runs low, and a device that
-disconnects while a stream runs, with what happens next.
+goes away while it is in use, with what happens next. If you stream games from this computer, that
+means during a stream.
 
 On Linux, turn off **Round window corners** (from version 0.14) to give the window square ones, like
 a theme that has them. A maximized window always does.

@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=Application
 Name=Plugover
-Comment=Use USB wheels, pedals and controllers on the PC you stream games from
+Comment=Use USB devices plugged into another computer, over the network
 Exec=plugover open
 Icon=plugover
 Terminal=false
-Categories=Game;Utility;
-Keywords=USB;Bluetooth;controller;wheel;Moonlight;Sunshine;
+Categories=Utility;
+Keywords=USB;USB/IP;VirtualHere;network;Bluetooth;controller;wheel;Moonlight;Sunshine;
 StartupWMClass=plugover

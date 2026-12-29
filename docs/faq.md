@@ -15,14 +15,16 @@ host can [take it over](connecting.md#taking-a-device-over).
 It has not been tried with every maker's app yet. Update firmware on the computer the device is
 plugged into, though ([why](wheels.md#firmware)).
 
-**Do I need punktfunk?** No. See [which streaming apps Plugover follows](auto-connect.md#which-streams-plugover-sees);
-with any other, devices can stay connected all the time.
+**Do I need to stream games?** No. Without a streaming app, connect devices yourself or keep them
+connected all the time. If you do stream, see
+[which apps Plugover follows](auto-connect.md#which-streams-plugover-sees).
 
 **Is it free?** Yes, MIT licensed.
 
-**Can it replace VirtualHere?** For game streaming, yes: both forward USB devices over the network.
-Plugover is free and open source, pairs and encrypts the connection, and connects devices when a
-stream starts. VirtualHere runs on more systems; Plugover runs on Linux and Windows.
+**Can it replace VirtualHere?** On Linux and Windows, yes: both forward USB devices over the network.
+Plugover is free and open source, pairs and encrypts the connection, and lets you choose what each
+computer may use. VirtualHere runs on more systems and has been tried with more kinds of devices;
+[what has been tested](compatibility.md) with Plugover is mostly wheels and controllers.
 
 **Does it work with Moonlight?** Yes. Moonlight is the client, so the relay usually runs on the
 computer you play on and the host on the PC running Sunshine, Apollo or punktfunk. That computer

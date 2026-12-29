@@ -336,7 +336,7 @@ fn streams(s: &App, l: &Look, status: &Status) -> El {
         ));
         body = body.child(look::rows(l, l.panel("panel"), rows));
         if !status.watching {
-            body = body.child(text("Automatic devices stay connected until a stream is detected.").key("how").font(look::SMALL).color(l.dim).wrap());
+            body = body.child(text("Optional. Without a stream, devices with Auto on simply stay connected.").key("how").font(look::SMALL).color(l.dim).wrap());
         }
     } else if st.error.is_none() {
         body = body.child(l.panel("panel").child(row().key("wait").h(66.0).px(18.0).gap(12.0).center_y().child(look::spinner(l)).child(text("Looking for streaming apps…").key("text").font(look::BODY).color(l.dim))));
@@ -364,6 +364,7 @@ fn appearance(s: &App, l: &Look) -> El {
 
 fn alerts(s: &App, l: &Look, layer: &mut Vec<El>) -> El {
     let known = s.settings.alerts.is_some();
+    let streams = s.status.as_ref().is_some_and(|s| s.session || s.watching);
     let set = s.settings.alerts.clone().unwrap_or_default();
     let mut end = row().key("end").gap(12.0).center_y();
     if known && set.battery {
@@ -380,7 +381,7 @@ fn alerts(s: &App, l: &Look, layer: &mut Vec<El>) -> El {
     end = end.child(switch(l, "switch", "Low battery alerts", known && set.battery, known, move |s, _| s.set_alerts(Alerts { battery: !battery.battery, ..battery.clone() })));
     let rows = [
         line(l, "battery", &icons::BATTERY_LOW, "Low battery", "A notification when a device needs charging.", end),
-        line(l, "dropouts", &icons::CABLE, "Lost devices", "A notification when a device disconnects during a stream.", switch(l, "switch", "Lost device alerts", known && set.dropouts, known, move |s, _| {
+        line(l, "dropouts", &icons::CABLE, "Lost devices", if streams { "A notification when a device disconnects during a stream." } else { "A notification when a connected device goes away." }, switch(l, "switch", "Lost device alerts", known && set.dropouts, known, move |s, _| {
             s.set_alerts(Alerts { dropouts: !dropouts.dropouts, ..dropouts.clone() });
         })),
     ];

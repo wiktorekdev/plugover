@@ -30,7 +30,7 @@ body:
   - type: dropdown
     id: host
     attributes:
-      label: Host (the gaming PC)
+      label: Host (the computer that uses the devices)
       options: [Linux, Windows]
     validations:
       required: true
@@ -62,5 +62,5 @@ body:
     id: host-report
     attributes:
       label: Report from the host
-      description: Same command, on the gaming PC.
+      description: Same command, on the host.
       render: text

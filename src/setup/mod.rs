@@ -357,8 +357,8 @@ fn choose(found: &Found) -> Result<Option<Role>> {
     };
     let streams = found.punktfunk || !found.sunshine.is_empty();
     let mut items = vec![
-        (Some(Role::Host), "Host", format!("the games and the streaming app run here, the devices come to it{}", note(&found.host, streams))),
-        (Some(Role::Relay), "Relay", format!("the devices are plugged in here{}", note(&found.relay, !streams))),
+        (Some(Role::Host), "Host", format!("use devices here that are plugged into another computer{}", note(&found.host, streams))),
+        (Some(Role::Relay), "Relay", format!("share the devices plugged in here with other computers{}", note(&found.relay, !streams))),
     ];
     if found.relay.is_some() || found.host.is_some() {
         items.push((Some(Role::Uninstall), "Uninstall", "remove Plugover from this computer".into()));
@@ -554,7 +554,7 @@ pub fn open_to_all(networks: &[String]) -> bool {
 #[cfg(feature = "window")]
 pub use os::run_fix;
 
-const TAGLINE: &str = "USB devices from another computer, for game streaming";
+const TAGLINE: &str = "USB devices from another computer, over your network";
 
 fn banner() {
     crate::term::logo([String::new(), format!("{} {}", paint(BOLD, "plugover setup"), paint(DIM, VERSION)), paint(DIM, TAGLINE), String::new()]);
@@ -809,7 +809,7 @@ pub fn check_sha256(path: &Path, want: &str) -> Result<()> {
 pub fn next_steps_host() {
     let paired = crate::hostd::call(&crate::endpoint(), &crate::hostd::Request::Status)
         .is_ok_and(|v| v["relays"].as_array().is_some_and(|r| !r.is_empty()));
-    let what = if paired { "to pick the devices that connect when you stream" } else { "and pair with your relay" };
+    let what = if paired { "to choose the devices that connect by themselves" } else { "and pair with your relay" };
     println!("\n  {} open {} from the app menu, or run {}, {what}.", paint(DIM, "Next:"), paint(BOLD, "Plugover"), cmd("plugover open"));
 }
 

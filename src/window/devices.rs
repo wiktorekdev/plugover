@@ -570,15 +570,12 @@ fn details(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus
         })));
     }
     if d.auto && info.identity.blocked.is_none() {
-        let modes = [
-            ("auto", if status.watching { "Automatically (during streams)" } else { "Automatically (always for now)" }),
-            ("session", "Only during streams"),
-            ("always", "Always"),
-        ];
+        let modes = [("always", "Always"), ("session", "During streams")];
+        // A rule nobody chose a time for follows streams once something here reports them.
         let now = match d.mode {
-            Mode::Auto => "auto",
+            Mode::Auto if status.watching => "session",
             Mode::Session => "session",
-            Mode::Always => "always",
+            Mode::Auto | Mode::Always => "always",
         };
         let (relay, id, on) = (r.id.clone(), d.auto_model.clone().unwrap_or_else(|| info.id.clone()), key.to_string());
         let (port, serial) = if narrowed { d.only_this() } else { (None, None) };

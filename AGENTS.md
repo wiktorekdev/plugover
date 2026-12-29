@@ -1,8 +1,8 @@
 # Plugover for coding agents
 
 Plugover forwards USB devices from a **relay** (where they are plugged in) to a **host** (the
-gaming PC) over USB/IP, pairs and encrypts the connection, and connects devices while a stream
-runs. One Rust binary does both roles and the CLI; `plugin/` is the optional punktfunk plugin,
+computer that uses them) over USB/IP, pairs and encrypts the connection, and connects devices by
+themselves, always or while a stream runs. One Rust binary does both roles and the CLI; `plugin/` is the optional punktfunk plugin,
 which only reports streams. Users and contributors read [docs/](docs/) and
 [CONTRIBUTING.md](CONTRIBUTING.md); this file has what those leave out.
 
@@ -53,6 +53,13 @@ cd plugin && bun test && bun run typecheck && bun run build
 - Hosts and relays are often on different versions for a while. Fields added to the wire or the
   API get `#[serde(default)]`; `doctor` warns about version mismatches.
 - Settings files (`host.toml`, `relay.toml`) from older versions must keep loading.
+- Plugover is for any USB device and for anyone who would otherwise use VirtualHere. Never write a
+  text (window, installer, help, docs, package and repository descriptions) as if it were an app for
+  game streaming. Say first what it does for everyone: "computer" or "this PC", not "gaming PC";
+  "USB devices", not "wheels and controllers". Streaming is an optional extra: name it after that,
+  in its own sentence or section, and outside the settings show nothing about streams to someone
+  who has no streaming app.
+  Do not promise kinds of devices that `docs/compatibility.md` does not list as tested.
 - Docs, error messages and help are written for users: plain, short, no internals they cannot act
   on. Commit messages are one plain sentence about the effect, no prefixes.
 

@@ -3,7 +3,7 @@
 pkgname=plugover-bin
 pkgver=__VERSION__
 pkgrel=1
-pkgdesc='Use USB wheels, pedals and controllers on the PC you stream games from (USB/IP)'
+pkgdesc='Use USB devices plugged into another computer, over the network (USB/IP)'
 arch=('x86_64' 'aarch64' 'armv7h')
 url='https://github.com/wiktorekdev/plugover'
 license=('MIT')

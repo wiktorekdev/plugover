@@ -26,6 +26,14 @@ pub const SCENES: &[Scene] = &[
         s.battery.fill(RELAY, &pad);
         s.show_details(PAD_ROW);
     }),
+    // Someone who does not stream games.
+    ("no-streams", |s| {
+        devices(s);
+        s.show_details("sim-rig/1-1/046d:c24f");
+        let status = s.status.as_mut().unwrap();
+        (status.session, status.watching) = (false, false);
+        status.sessions.clear();
+    }),
     ("offline", |s| {
         devices(s);
         let r = &mut s.status.as_mut().unwrap().relays[0];
@@ -135,7 +143,7 @@ pub const SCENES: &[Scene] = &[
     ("notes", |s| {
         devices(s);
         s.note("Connected Logitech G29 Driving Force", None);
-        s.problem("That did not work", "the relay refused: Gaming PC has 1-1");
+        s.problem("That did not work", "the relay refused: Desktop PC has 1-1");
     }),
     ("down", |s| s.down = Some("the host daemon is not running".into())),
 ];
@@ -175,7 +183,7 @@ pub fn status() -> Status {
         let mut d = json!({
             "title":title,"name":title,"maker":title.split(' ').next(),"kind":kind,"source":"catalog","blocked":null,
             "id":id,"busid":busid,"state":if here { "here" } else { "free" },"auto":here,
-            "lent_to":here.then_some("Gaming PC"),
+            "lent_to":here.then_some("Desktop PC"),
             "naming":{"model_title":title,"model_name":null,"model_kind":null,"instance_name":null,"serial":null}
         });
         d.as_object_mut().unwrap().extend(extra.as_object().cloned().unwrap_or_default());
@@ -191,7 +199,7 @@ pub fn status() -> Status {
         device("USB Hub", Kind::Other, "2109:2817", "1-7", false, json!({"blocked":"USB hub"})),
     ];
     serde_json::from_value(json!({
-        "host":"Gaming PC","version":crate::proto::VERSION,"session":true,"sessions":["punktfunk"],"watching":true,"bluetooth":true,"screens":true,"tests":true,
+        "host":"Desktop PC","version":crate::proto::VERSION,"session":true,"sessions":["punktfunk"],"watching":true,"bluetooth":true,"screens":true,"tests":true,
         "relays":[{
             "id":RELAY,"name":"Sim Rig","address":"192.168.1.42:7275","online":true,"management":true,"version":crate::proto::VERSION,"bluetooth":true,
             "latency":{"average":1.4,"jitter":0.3},"devices":devices,

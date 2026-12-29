@@ -10,7 +10,7 @@ the roles installed on that computer; the others still work.
 | `status` | Paired relays, their devices and battery levels |
 | `pair`, `unpair`, `discover` | Pair with a relay, remove one, find them on the network |
 | `attach`, `detach` | Connect a device now, or give it back |
-| `auto` | Connect a device by itself, during streams or always |
+| `auto` | Connect a device by itself, always or during streams |
 | `label` | Fix a model's name or kind |
 | `desktop` | Keep a keyboard or mouse on the desktop during gamescope streams |
 | `session` | Tell Plugover a stream started or stopped |

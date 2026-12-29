@@ -368,11 +368,12 @@ fn header(s: &App, l: &Look, controls: (f32, f32)) -> El {
     }
     let mut right = row().key("right").gap(6.0).center_y();
     if let Some(status) = &s.status {
-        right = right.child(
+        // Many never stream; only those who do want to know that nothing streams now.
+        right = right.children((status.session || status.watching).then(|| {
             row().key("stream").gap(8.0).center_y().px(8.0)
                 .child(el().key("dot").size(7.0, 7.0).radius(3.5).fill(if status.session { l.good } else { l.dim.alpha(0.6) }))
-                .child(look::words(stream_line(status)).font(look::BODY).color(if status.session { l.ink } else { l.dim }).max_w(if l.width < 1000.0 { 150.0 } else { 300.0 }).truncate()),
-        );
+                .child(look::words(stream_line(status)).font(look::BODY).color(if status.session { l.ink } else { l.dim }).max_w(if l.width < 1000.0 { 150.0 } else { 300.0 }).truncate())
+        }));
         if !status.relays.is_empty() {
             right = right.child(look::ghost(l, "pair", "Pair relay", &icons::PLUS).on_press(|s: &mut App| s.start_pairing()));
         }
@@ -394,11 +395,10 @@ fn header(s: &App, l: &Look, controls: (f32, f32)) -> El {
 }
 
 fn stream_line(s: &Status) -> String {
-    match (s.session, s.watching) {
-        (true, _) if s.sessions.is_empty() => "Streaming".into(),
-        (true, _) => format!("{} active", s.sessions.join(", ")),
-        (false, true) => "Waiting for a stream".into(),
-        (false, false) => "No active stream".into(),
+    match s.session {
+        true if s.sessions.is_empty() => "Streaming".into(),
+        true => format!("{} active", s.sessions.join(", ")),
+        false => "Waiting for a stream".into(),
     }
 }
 

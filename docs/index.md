@@ -1,32 +1,34 @@
 # Plugover
 
-Plug a wheel, pedals or controller into the computer next to you and use it on the gaming PC you
-stream from. Plugover forwards the real USB device over your network, so the gaming PC sees it as if
-it were plugged in there: force feedback and rumble keep working, and so should the maker's
-software.
+Use a USB device plugged into one computer on another one, over your network. Plugover forwards the
+real device, so the other computer sees it as if it were plugged in there, and the maker's drivers
+and software should work with it too. It is a free, open-source alternative to VirtualHere for
+Windows and Linux, built on USB/IP.
 
 - The **relay** is the computer the devices are plugged into: a laptop, a mini PC, a Raspberry Pi,
   a Steam Deck.
-- The **host** is the gaming PC that runs the game and the streaming app.
+- The **host** is the computer that uses them.
 
-A relay can lend to several hosts, and a host can use several relays. Devices connect when a stream
-starts and go back to the relay when it ends, or stay connected all the time if you prefer.
+A relay can lend to several hosts, and a host can use several relays. Connect a device when you need
+it, or turn on [Auto](auto-connect.md) and it is there whenever both computers are on. You choose
+[what each computer may use](sharing.md), and every connection is encrypted.
 
-Plugover notices when a stream starts in punktfunk, Sunshine and its forks such as Apollo, and a
-few other apps ([the list](auto-connect.md#which-streams-plugover-sees)). It is a free, open-source
-alternative to VirtualHere, built on USB/IP.
+**Playing games from another room?** Force feedback and rumble keep working, and devices can connect
+when a stream starts in Sunshine, Apollo or punktfunk and go back when it ends
+([the list](auto-connect.md#which-streams-plugover-sees)).
 
 ![The Plugover window](img/console.png)
 
 ## Works with
 
-- **Streaming:** Sunshine and its forks (Apollo, Vibeshine, Vibepollo, Polaris) and punktfunk, with
-  Moonlight or any other client. Parsec and Steam Remote Play are experimental.
-- **Devices:** wheels, pedals, controllers and other USB input devices. Drives and network
-  adapters once you [turn them on](sharing.md#drives-and-network-adapters), from version 0.14.
+- **Devices:** USB devices in general. [What has been tested](compatibility.md) is mostly wheels and
+  controllers so far. Drives and network adapters work once you
+  [turn them on](sharing.md#drives-and-network-adapters), from version 0.14.
 - **Systems:** Linux and Windows, on both the relay and the host. A phone, TV box or Shield can't be
   the relay yet; an [Android relay](https://github.com/wiktorekdev/plugover/issues/13) is being
   looked into.
+- **Game streaming, if you use it:** Sunshine and its forks (Apollo, Vibeshine, Vibepollo, Polaris)
+  and punktfunk, with Moonlight or any other client. Parsec and Steam Remote Play are experimental.
 
 ## Compared with
 

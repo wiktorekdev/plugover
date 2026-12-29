@@ -1,5 +1,5 @@
 //! What the host tells through the desktop's own notifications, with or without the window open:
-//! a battery that runs low, and a device that went away while a stream runs.
+//! a battery that runs low, and a device that went away while it was in use.
 
 use crate::{
     api::{DeviceState, Status},
@@ -39,7 +39,8 @@ impl Told {
     fn news(&mut self, status: &Status, set: &Alerts) -> Vec<Alert> {
         let mut news = Vec::new();
         let gone = |title: &str, now: String| Alert { title: format!("{title} disconnected"), body: now };
-        let tell = set.dropouts && status.session;
+        // Where streams are reported, a device that goes away between them is not missed.
+        let tell = set.dropouts && (status.session || !status.watching);
         let mut here = HashMap::new();
         for r in &status.relays {
             for d in &r.devices {
@@ -190,7 +191,7 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_told_outside_streams_or_when_turned_off() {
+    fn nothing_is_told_between_streams_or_when_turned_off() {
         let mut t = Told::default();
         let quiet = Alerts { battery: false, dropouts: false, ..Default::default() };
         t.news(&status(true, pad("here", 90, false, 0)), &quiet);
@@ -198,5 +199,9 @@ mod tests {
         let mut calm = status(true, pad("here", 90, false, 2));
         calm.session = false;
         assert!(t.news(&calm, &Alerts::default()).is_empty());
+        // Nobody streams here: a device can be in use at any time.
+        let mut plain = status(true, pad("here", 90, false, 3));
+        (plain.session, plain.watching) = (false, false);
+        assert_eq!(t.news(&plain, &Alerts::default()).len(), 1);
     }
 }

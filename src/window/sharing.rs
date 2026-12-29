@@ -426,15 +426,15 @@ impl State {
         self.here = Some(serde_json::from_value(serde_json::json!({
             "id":"sim-rig","name":"Sim Rig","version":crate::proto::VERSION,"addresses":["192.168.1.42"],"new_devices":true,"pairing":null,
             "devices":[
-                device("Logitech G29 Driving Force", Kind::Wheel, "046d:c24f", "1-1", j(serde_json::json!({"lent_to":"Gaming PC"}))),
-                device("Thrustmaster T-LCM", Kind::Pedals, "044f:b371", "1-2", j(serde_json::json!({"lent_to":"Gaming PC","shared":false}))),
+                device("Logitech G29 Driving Force", Kind::Wheel, "046d:c24f", "1-1", j(serde_json::json!({"lent_to":"Desktop PC"}))),
+                device("Thrustmaster T-LCM", Kind::Pedals, "044f:b371", "1-2", j(serde_json::json!({"lent_to":"Desktop PC","shared":false}))),
                 device("DualSense Wireless Controller", Kind::Gamepad, "054c:0ce6", "bt-021020304050", j(serde_json::json!({"battery":{"percent":78,"charging":false},"not_for":["laptop"]}))),
                 device("Logitech MX Keys", Kind::Keyboard, "046d:b35b", "1-5", j(serde_json::json!({"shared":false}))),
                 device("SanDisk Ultra", Kind::Other, "0781:5581", "1-6", j(serde_json::json!({"shared":false,"risk":"storage"}))),
                 device("Samsung T7", Kind::Other, "04e8:61f5", "2-1", j(serde_json::json!({"shared":false,"risk":"storage","blocked":"Sim Rig runs from it"}))),
                 device("USB Hub", Kind::Other, "2109:2817", "1-7", j(serde_json::json!({"blocked":"USB hub","shared":false}))),
             ],
-            "computers":[{"id":"pc","name":"Gaming PC","online":true,"free_only":false},{"id":"laptop","name":"Laptop","online":false,"free_only":true}]
+            "computers":[{"id":"pc","name":"Desktop PC","online":true,"free_only":false},{"id":"laptop","name":"Laptop","online":false,"free_only":true}]
         })).expect("the sample is valid"));
     }
 

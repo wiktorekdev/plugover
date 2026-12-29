@@ -12,15 +12,20 @@ plugover auto g29 off
 
 | Mode | Connects |
 |---|---|
-| `auto` (default) | During streams, if something on the host reports them. Always, if nothing does. |
+| `always` | Whenever the relay is there. |
 | `session` | Only while a stream runs. |
-| `always` | All the time. |
+| `auto` (default) | Always, unless something on the host reports streams: then only during those. |
+
+In the window these are **Always** and **During streams**, under **Connects** in the device's
+details. Until you choose there, `auto` applies.
 
 ```sh
 plugover auto g29 on --mode always
 ```
 
 ## Which streams Plugover sees
+
+This part matters only if you stream games from the host.
 
 - **punktfunk** reports streams through its plugin, which setup installs. From 0.14 the
   plugin renews a stream every 10 seconds. If it stops reporting for 40 seconds, its stream
@@ -58,6 +63,6 @@ relay has more than one of the model, or when the rule is already for one device
 serial number, Plugover pauses the serial rule. Choose a port to tell the devices apart.
 
 If the same model is on two relays, use `--relay` to pick one. When a port rule and a serial
-rule both apply, Plugover connects whenever either rule calls for it. **Always** takes priority,
-then **Auto**, then **Only during streams**. The window edits the rule that takes priority.
+rule both apply, Plugover connects whenever either rule calls for it. `always` takes priority,
+then `auto`, then `session`. The window edits the rule that takes priority.
 For a tie it edits the serial rule. The other rule stays in place if you remove this one.

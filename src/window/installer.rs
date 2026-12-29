@@ -212,13 +212,13 @@ fn choose(s: &Installer, l: &Look) -> El {
             .child(text(what).key("what").font(look::BODY).color(l.dim).wrap())
     };
     let cards = row().key("cards").w_full().gap(14.0)
-        .child(card("host", Role::Host, &icons::MONITOR_PLAY, "Games run here", "This computer becomes the host. Wheels, controllers and other devices come to it from another computer.", &found.host, streams && found.relay.is_none()))
-        .child(card("relay", Role::Relay, &icons::USB, "Devices are plugged in here", "This computer becomes the relay. What is plugged into it can be used on the computer you play on.", &found.relay, !streams && found.host.is_none()));
+        .child(card("host", Role::Host, &icons::MONITOR, "Use devices here", "This computer becomes the host. Devices plugged into another computer work as if they were plugged in here.", &found.host, streams && found.relay.is_none()))
+        .child(card("relay", Role::Relay, &icons::USB, "Share devices from here", "This computer becomes the relay. Computers you pair with it can use what is plugged in here.", &found.relay, !streams && found.host.is_none()));
     let remove = (found.relay.is_some() || found.host.is_some()).then(|| look::ghost(l, "remove", "Uninstall Plugover", &icons::TRASH_2).on_press(|s: &mut Installer| s.plan(Role::Uninstall)));
     let guide = look::ghost(l, "guide", "Which one do I need?", &icons::CIRCLE_QUESTION_MARK).on_press(|_: &mut Installer, tx: &mut Tx| {
         let _ = tx.open_url(&format!("{}how-it-works.html", crate::DOCS));
     });
-    col().w_full().gap(20.0).child(title(l, "What is this computer for?", "Set up Plugover on both computers: the one you play on, and the one your devices are plugged into.")).child(cards).child(foot(remove, [guide]))
+    col().w_full().gap(20.0).child(title(l, "What is this computer for?", "Set up Plugover on both computers: the one your devices are plugged into, and the one you want to use them on.")).child(cards).child(foot(remove, [guide]))
 }
 
 fn ready(s: &Installer, l: &Look, plan: &setup::Plan) -> El {
@@ -408,7 +408,7 @@ const SCENES: &[Scene] = &[
     }),
     ("relay-paired", |s| {
         s.role = Role::Relay;
-        s.stage = Stage::Done(Ending { code: Some(Code { paired: Some("Gaming PC".into()), ..sample_code(500) }), notes: Vec::new() });
+        s.stage = Stage::Done(Ending { code: Some(Code { paired: Some("Desktop PC".into()), ..sample_code(500) }), notes: Vec::new() });
     }),
     ("host-done", |s| s.stage = Stage::Done(Ending::default())),
     ("failed", |s| s.stage = Stage::Failed("the installer of usbip-win2 failed (exit code: 5)\nPlugover 0.13.0 is back and runs again".into())),

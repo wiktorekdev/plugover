@@ -54,7 +54,7 @@ use cli::{ask, choose_relay, print_code, print_discovered, print_share, print_st
 use term::{ACCENT, BAD, BOLD, DIM, GOOD, cmd, paint};
 
 const SYS: &str = "/sys";
-const ABOUT: &str = "Use USB wheels, pedals and controllers on the PC you stream games from";
+const ABOUT: &str = "Use USB devices plugged into another computer, over the network";
 const DOCS: &str = "https://wiktorekdev.github.io/plugover/";
 #[cfg(windows)]
 const SUDO: &str = "run it again as administrator";
@@ -76,7 +76,7 @@ enum Cmd {
     /// Install, change or remove Plugover on this computer.
     ///
     /// Asks whether this computer is the relay (the devices are plugged in here) or the host
-    /// (the games run here), unless --relay or --host says so.
+    /// (the devices are used here), unless --relay or --host says so.
     Setup(setup::Args),
     /// Show paired relays or hosts, and the devices.
     Status {
@@ -106,10 +106,10 @@ enum Cmd {
         #[arg(long, hide = true, default_value_os_t = relay_state())]
         state: PathBuf,
     },
-    /// Connect a device by itself, during streams or always.
+    /// Connect a device by itself, always or during streams.
     ///
-    /// With --mode auto (the default for a new rule) it connects only during streams if something
-    /// here reports them (punktfunk, Sunshine, `plugover session`), and always otherwise.
+    /// With --mode auto (the default for a new rule) it is always connected, unless something here
+    /// reports streams (punktfunk, Sunshine, `plugover session`): then only during those.
     Auto {
         /// A port on the relay (1-4), vendor:product, or a name, as `plugover status` shows them; asks
         /// which one when left out.
