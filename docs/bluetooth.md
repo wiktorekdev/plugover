@@ -4,7 +4,8 @@ Bluetooth controllers and keyboards can be paired with the relay, and hosts use 
 devices. Rumble, lights, motion sensors, touchpads and adaptive triggers work, because the host's
 own drivers handle the device.
 
-The relay needs to run Linux. The host can run Linux, or Windows from version 0.14.
+The relay needs to run Linux and to have a Bluetooth adapter; from version 0.14 the **Bluetooth**
+button shows only when it has one. The host can run Linux, or Windows from version 0.14.
 
 On the host, choose **Bluetooth** beside the relay. Put the device in pairing
 mode, select **Find devices**, then **Pair**. Once the device connects to the

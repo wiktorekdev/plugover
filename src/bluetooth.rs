@@ -19,6 +19,16 @@ pub struct Nearby {
     pub icon: String,
 }
 
+/// What a relay answers without Bluetooth; its window and hosts know these by their words.
+pub const NO_ADAPTER: &str = "this computer has no Bluetooth adapter";
+pub const NO_SERVICE: &str = "BlueZ is not running";
+
+/// Whether this computer has a Bluetooth adapter now.
+#[cfg(target_os = "linux")]
+pub fn adapter(sys: &std::path::Path) -> bool {
+    std::fs::read_dir(sys.join("class/bluetooth")).is_ok_and(|mut d| d.next().is_some())
+}
+
 /// Checks an address such as 8C:41:F2:97:4F:28 and puts it in BlueZ's form.
 pub fn address(input: &str) -> anyhow::Result<String> {
     let a = input.trim().to_uppercase();
@@ -47,14 +57,19 @@ mod linux {
     }
 
     async fn objects(c: &Connection) -> Result<Objects> {
-        let om = proxy(c, "/", "org.freedesktop.DBus.ObjectManager").await.context("BlueZ is not running (is the bluetooth service on?)")?;
-        om.call("GetManagedObjects", &()).await.context("BlueZ is not running (is the bluetooth service on?)")
+        // Without an adapter BlueZ often does not run either, and starting it would not help.
+        anyhow::ensure!(super::adapter(std::path::Path::new(crate::SYS)), super::NO_ADAPTER);
+        let asked = async { proxy(c, "/", "org.freedesktop.DBus.ObjectManager").await?.call("GetManagedObjects", &()).await.map_err(anyhow::Error::from) };
+        asked.await.map_err(|e| {
+            eprintln!("asking BlueZ: {e:#}");
+            anyhow::anyhow!("{}; install it or run systemctl enable --now bluetooth", super::NO_SERVICE)
+        })
     }
 
     fn adapter(objs: &Objects) -> Result<String> {
         let mut paths: Vec<String> = objs.iter().filter(|(_, i)| i.contains_key("org.bluez.Adapter1")).map(|(p, _)| p.to_string()).collect();
         paths.sort();
-        paths.into_iter().next().context("this computer has no Bluetooth adapter")
+        paths.into_iter().next().context(super::NO_ADAPTER)
     }
 
     /// Input devices BlueZ knows, with their object paths.

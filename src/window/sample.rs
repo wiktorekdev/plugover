@@ -54,6 +54,17 @@ pub const SCENES: &[Scene] = &[
         s.bluetooth.sample(RELAY, serde_json::from_value(nearby).unwrap());
         s.open(Sheet::Bluetooth { relay: RELAY.into() });
     }),
+    ("no-adapter", |s| {
+        devices(s);
+        s.bluetooth.sample_without(RELAY, crate::bluetooth::NO_ADAPTER);
+        s.open(Sheet::Bluetooth { relay: RELAY.into() });
+    }),
+    // As relays before 0.14 say it.
+    ("no-bluez", |s| {
+        devices(s);
+        s.bluetooth.sample_without(RELAY, "BlueZ is not running (is the bluetooth service on?): org.freedesktop.systemd1.NoSuchUnit: Unit dbus-org.bluez.service not found.");
+        s.open(Sheet::Bluetooth { relay: RELAY.into() });
+    }),
     ("relay", |s| {
         devices(s);
         s.updates.entry(Some(RELAY.into())).or_default().sample();

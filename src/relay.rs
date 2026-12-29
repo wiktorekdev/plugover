@@ -766,7 +766,10 @@ impl Relay {
             free_only: st.hosts.iter().any(|h| h.id == host.id && h.free_only),
             management: Some(true),
             relay_id: self.id.clone(), relay: self.name.clone(), devices, version: proto::VERSION.into(),
-            bluetooth: Some(cfg!(target_os = "linux")),
+            #[cfg(target_os = "linux")]
+            bluetooth: Some(crate::bluetooth::adapter(&self.sys)),
+            #[cfg(not(target_os = "linux"))]
+            bluetooth: Some(false),
         })
     }
 

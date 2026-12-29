@@ -1,7 +1,7 @@
 //! Bluetooth devices around a relay: finding, pairing, reconnecting and forgetting them.
 
 use super::{App, Sheet, devices::picture, icons, look::{self, Look, Tone, button, dialog, notice, quiet, when}};
-use crate::{api::{DeviceState, DeviceStatus, RelayStatus}, bluetooth::Nearby, catalog::Kind, hostd::Request};
+use crate::{api::{DeviceState, DeviceStatus, RelayStatus}, bluetooth::{NO_ADAPTER, NO_SERVICE, Nearby}, catalog::Kind, hostd::Request};
 use rune::{El, col, el, icon, row, text};
 use rune_kit::{Menu, MenuItem};
 use serde::Deserialize;
@@ -56,6 +56,11 @@ impl State {
     }
 
     #[cfg(any(test, debug_assertions))]
+    pub fn sample_without(&mut self, relay: &str, problem: &str) {
+        (self.relay, self.problem) = (relay.into(), Some(problem.into()));
+    }
+
+    #[cfg(any(test, debug_assertions))]
     pub fn sample(&mut self, relay: &str, nearby: Vec<Nearby>) {
         self.relay = relay.into();
         self.scanned = true;
@@ -94,7 +99,10 @@ impl App {
     fn bluetooth_do(&mut self, on: &str, req: Request, done: Option<String>) {
         self.bluetooth.stop();
         self.bluetooth.busy = Some(on.into());
-        self.bluetooth.problem = None;
+        // Looking again shows the last answer until there is a new one.
+        if on != "list" {
+            self.bluetooth.problem = None;
+        }
         self.bluetooth.scanned = false;
         self.menu = None;
         let epoch = self.bluetooth.epoch;
@@ -105,6 +113,7 @@ impl App {
             s.bluetooth.busy = None;
             match answer {
                 Ok(a) => {
+                    s.bluetooth.problem = None;
                     if let Some(mut nearby) = a.nearby {
                         // What the search found and is still new stays on screen.
                         let found = std::mem::take(&mut s.bluetooth.found);
@@ -150,6 +159,33 @@ impl App {
 
 pub fn sheet(s: &App, l: &Look, relay: &str, layer: &mut Vec<El>) {
     let (b, Some(r)) = (&s.bluetooth, s.relay(relay)) else { return };
+    let without = b.problem.as_ref().and_then(|p| {
+        if p.contains(NO_ADAPTER) {
+            Some((format!("{} has no Bluetooth", r.name), "Plug a Bluetooth adapter into it, then check again.", None))
+        } else if p.contains(NO_SERVICE) {
+            Some((format!("Bluetooth is off on {}", r.name), "Its Bluetooth service, BlueZ, does not run. Install it there, or start it with this command, then check again.", Some("sudo systemctl enable --now bluetooth")))
+        } else {
+            None
+        }
+    });
+    if let Some((title, how, command)) = without {
+        let mut body = col().key("without").w_full().gap(16.0)
+            .child(
+                row().key("what").w_full().gap(14.0).items_start()
+                    .child(icon(&icons::BLUETOOTH, 24.0).key("icon").color(l.dim).a11y_hidden())
+                    .child(col().key("words").grow(1.0).shrink().gap(4.0)
+                        .child(text(title).key("title").font(look::HEAD).color(l.ink).wrap())
+                        .child(text(how).key("how").font(look::BODY).color(l.dim).wrap())),
+            );
+        if let Some(command) = command {
+            body = body.child(look::copyable(l, "command", command, |s: &mut App| s.note("Command copied", None)));
+        }
+        let again = when(b.free(), button(l, "again", if b.free() { "Check again" } else { "Checking…" }, Some(&icons::REFRESH_CW), Tone::Plain), |s, _| s.list_bluetooth());
+        dialog("bluetooth-dialog", "Bluetooth", &format!("Manage wireless devices on {}", r.name), 560.0)
+            .child(look::inside(body.child(row().key("foot").w_full().justify_end().child(again))))
+            .build(&l.k, layer);
+        return;
+    }
     let mut over = Vec::new();
     let scanning = b.scanning.is_some();
     let nothing = b.scanned && !scanning && b.found.is_empty();
