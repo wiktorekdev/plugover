@@ -541,6 +541,8 @@ impl Relay {
         self.bump();
         #[cfg(target_os = "linux")]
         let result = crate::hid::lend(&dev, r, w, s.try_clone()?);
+        // The thread that waits for the device's next report holds the connection too.
+        let _ = s.shutdown(std::net::Shutdown::Both);
         #[cfg(not(target_os = "linux"))]
         let result: Result<()> = {
             let _ = (r, w);

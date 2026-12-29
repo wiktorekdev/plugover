@@ -390,7 +390,7 @@ pub fn serve(busid: &str, usb: TcpStream, info: &Info, mut from_relay: impl Read
     let usb = Arc::new(Mutex::new(Usb { stream: usb, waiting: VecDeque::new(), reports: VecDeque::new(), asked: HashMap::new(), latest: HashMap::new() }));
 
     let (to_driver, relay2) = (usb.clone(), relay.try_clone()?);
-    let back = thread::spawn(move || {
+    thread::spawn(move || {
         let mut input = Input { kind, guide: false, last: Vec::new() };
         let mut one = || -> io::Result<()> {
             let (what, p) = hid::recv(&mut from_relay)?;
@@ -505,9 +505,9 @@ pub fn serve(busid: &str, usb: TcpStream, info: &Info, mut from_relay: impl Read
         }
     };
     while one().is_ok() {}
+    // On Windows this does not wake the thread that waits for the relay; the relay hanging up does.
     let _ = relay.shutdown(Shutdown::Both);
     let _ = usb.lock().unwrap().stream.shutdown(Shutdown::Both);
-    let _ = back.join();
     Ok(())
 }
 
