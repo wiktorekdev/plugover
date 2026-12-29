@@ -307,7 +307,7 @@ fn curl() -> &'static str {
 /// This platform's file in a release.
 fn asset(version: &str) -> String {
     match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("windows", _) => format!("plugover-{version}-windows-x86_64.exe"),
+        ("windows", arch) => format!("plugover-{version}-windows-{arch}.exe"),
         (_, "arm") => format!("plugover-{version}-linux-armv7"),
         (_, arch) => format!("plugover-{version}-linux-{arch}"),
     }

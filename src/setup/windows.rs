@@ -6,12 +6,15 @@ use super::*;
 use crate::term::{GOOD, WARN, cmd};
 use anstream::println;
 
+const ARM: bool = cfg!(target_arch = "aarch64");
+/// What the drivers' release files call this processor.
+const ARCH: &str = if ARM { "arm64" } else { "x64" };
 /// usbipd-win serves the relay's devices.
 const USBIPD_VERSION: &str = "5.3.0";
-const USBIPD_SHA: &str = "1c984914aec944de19b64eff232421439629699f8138e3ddc29301175bc6d938";
+const USBIPD_SHA: &str = if ARM { "efd7c4eb99b144c1623e616064a7b262f83d0994b0d7fde16c95d4b07528b24d" } else { "1c984914aec944de19b64eff232421439629699f8138e3ddc29301175bc6d938" };
 /// usbip-win2 is the signed driver that plugs devices in on the host.
 const USBIP_VERSION: &str = "0.9.8.1";
-const USBIP_SHA: &str = "38cad6d4432b52d5bb9409d9ad03b72fdffc4ada4cd3a48fbeca1a2752a8518a";
+const USBIP_SHA: &str = if ARM { "cab7ff97f79275eeb5c5b8bb2eb3111ff6b6c4eead07d9bec9be5bd1e3a35800" } else { "38cad6d4432b52d5bb9409d9ad03b72fdffc4ada4cd3a48fbeca1a2752a8518a" };
 /// Once a device was plugged in through this version, Windows cannot remove it until it restarts:
 /// its installer, which the next one runs first, hangs (vadimgrn/usbip-win2#188).
 const USBIP_STUCK: &str = "0.9.8.0";
@@ -178,6 +181,7 @@ pub fn logs(role: Role, follow: bool, lines: usize) -> Result<()> {
 const DETECT: &str = r#"
 $v = [Environment]::OSVersion.Version
 "build=$($v.Build)"
+"arm=$((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment').PROCESSOR_ARCHITECTURE -eq 'ARM64')"
 "os=$((Get-CimInstance Win32_OperatingSystem).Caption)"
 $u = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
     Where-Object { $_.DisplayName -like 'USBip*' } | Select-Object -First 1
@@ -195,6 +199,8 @@ foreach ($t in 'Plugover relay', 'Plugover host') {
 
 struct Detected {
     build: u32,
+    /// An ARM64 Windows, which also runs programs for x64 but takes no such drivers.
+    arm: bool,
     os: String,
     usbip: Option<String>,
     usbipd: Option<String>,
@@ -210,6 +216,7 @@ fn detected() -> Result<Detected> {
     let usbipd = crate::usbipd::exe();
     Ok(Detected {
         build: get("build").and_then(|b| b.parse().ok()).unwrap_or(0),
+        arm: get("arm").is_some_and(|v| v.eq_ignore_ascii_case("true")),
         os: get("os").unwrap_or_else(|| "Windows".into()),
         usbip: get("usbip"),
         usbipd: usbipd.exists().then(|| probe(&usbipd, &["--version"])).flatten().map(|v| leading_version(&v)),
@@ -232,6 +239,7 @@ fn older(have: Option<&str>, want: &str) -> bool {
 pub fn detect() -> Result<Found> {
     let d = detected()?;
     anyhow::ensure!(d.build >= 18362, "Plugover needs 64-bit Windows 10 1903 or newer");
+    anyhow::ensure!(d.arm == ARM, "this plugover.exe is for the other kind of processor; get plugover-{}-windows-{}.exe", crate::proto::VERSION, if d.arm { "aarch64" } else { "x86_64" });
     let version = |task: bool| task.then(|| version_of(&installed_exe())).flatten().or(task.then(|| "?".into()));
     let (relay, host) = (version(d.relay_task), version(d.host_task));
     let mut lines = vec![line(Mark::Ok, d.os.clone(), format!("build {}", d.build))];
@@ -291,7 +299,7 @@ fn download(url: &str, sha: &str) -> Result<PathBuf> {
 static RESTART: AtomicBool = AtomicBool::new(false);
 
 fn install_usbipd() -> Result<()> {
-    let url = format!("https://github.com/dorssel/usbipd-win/releases/download/v{USBIPD_VERSION}/usbipd-win_{USBIPD_VERSION}_x64.msi");
+    let url = format!("https://github.com/dorssel/usbipd-win/releases/download/v{USBIPD_VERSION}/usbipd-win_{USBIPD_VERSION}_{ARCH}.msi");
     let msi = download(&url, USBIPD_SHA)?;
     let status = Command::new("msiexec.exe").arg("/i").arg(&msi).args(["/qn", "/norestart"]).status()?;
     match status.code() {
@@ -304,7 +312,7 @@ fn install_usbipd() -> Result<()> {
 }
 
 fn download_usbip() -> Result<PathBuf> {
-    download(&format!("https://github.com/vadimgrn/usbip-win2/releases/download/v.{USBIP_VERSION}/USBip-{USBIP_VERSION}-x64.exe"), USBIP_SHA)
+    download(&format!("https://github.com/vadimgrn/usbip-win2/releases/download/v.{USBIP_VERSION}/USBip-{USBIP_VERSION}-{ARCH}.exe"), USBIP_SHA)
 }
 
 fn install_usbip() -> Result<()> {
@@ -340,7 +348,7 @@ fn postponed() -> PathBuf {
 }
 
 fn kept_installer() -> PathBuf {
-    crate::program_data().join(format!("USBip-{USBIP_VERSION}-x64.exe"))
+    crate::program_data().join(format!("USBip-{USBIP_VERSION}-{ARCH}.exe"))
 }
 
 /// Seconds since Windows started; shutting down with fast startup does not end that, and does not

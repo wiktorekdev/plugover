@@ -264,20 +264,26 @@ fn controls_work(found: &[(Fake, vhci::Attachment)]) {
     let gaps = sony.0.controls.measure(sony.0.port, sony.1, 0).unwrap();
     println!("a report every {:.1} ms", gaps.iter().sum::<f64>() / gaps.len() as f64);
     assert!(gaps.len() > 5);
-    let n = read(xbox, |n| !n.pressed.is_empty());
-    assert_eq!([0, 1, 2, 3, 4, 5, 16, 17].map(|c| value(&n, c)), [32767, 0, 255, 0, 0, 0, 1, 0].map(Some));
-    assert_eq!(n.pressed, [0x134]);
+    // Windows Server has no driver for Xbox controllers, so only the run on Windows 11 asks for them.
+    let xbox = std::env::var_os("PLUGOVER_TEST_XBOX").filter(|v| !v.is_empty()).map(|_| xbox);
+    if let Some(xbox) = xbox {
+        let n = read(xbox, |n| !n.pressed.is_empty());
+        assert_eq!([0, 1, 2, 3, 4, 5, 16, 17].map(|c| value(&n, c)), [32767, 0, 255, 0, 0, 0, 1, 0].map(Some));
+        assert_eq!(n.pressed, [0x134]);
+    }
     let n = read(wheel, |_| true);
     assert_eq!((n.axes[0].code, n.axes[0].min, n.axes[0].max, n.feedback), (0, 0, 65535, None));
 
     WRITTEN.lock().unwrap().clear();
-    for (a, id) in [sony, xbox] {
+    for (a, id) in [Some(sony), xbox].into_iter().flatten() {
         a.controls.pulse(a.port, id, 0, 10).unwrap();
     }
     let written = WRITTEN.lock().unwrap().clone();
     let to = |vid| written.iter().filter(|w| w.0 == vid).map(|w| w.1[..6].to_vec()).collect::<Vec<_>>();
     assert_eq!(to(0x054c), [[2, 3, 0, 25, 25, 0], [2, 3, 0, 0, 0, 0]]);
-    assert_eq!(to(0x045e), [[0, 8, 0, 25, 25, 0], [0, 8, 0, 0, 0, 0]]);
+    if xbox.is_some() {
+        assert_eq!(to(0x045e), [[0, 8, 0, 25, 25, 0], [0, 8, 0, 0, 0, 0]]);
+    }
 }
 
 fn at<'a>(found: &'a [(Fake, vhci::Attachment)], busid: &str) -> (&'a vhci::Attachment, (u16, u16)) {

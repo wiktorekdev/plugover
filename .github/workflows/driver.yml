@@ -13,7 +13,11 @@ permissions:
 
 jobs:
   build:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,13 +36,14 @@ jobs:
           Copy-Item $test out/driver-test.exe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: driver-test
+          name: driver-test-${{ matrix.os }}
           path: out/
           if-no-files-found: error
 
   driver:
     needs: build
-    runs-on: windows-latest
+    if: ${{ !cancelled() }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     strategy:
       fail-fast: false
@@ -46,11 +51,15 @@ jobs:
         # The earlier driver cannot be replaced once it was used, only after a restart, so Plugover
         # waits for one; the last run pretends Windows did restart.
         from: [nothing, 0.9.8.0, 0.9.8.0 and a restart]
-    name: driver (over ${{ matrix.from }})
+        os: [windows-latest]
+        # Windows 11, on ARM64.
+        include:
+          - { from: nothing, os: windows-11-arm }
+    name: driver (${{ matrix.os }}, over ${{ matrix.from }})
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: driver-test
+          name: driver-test-${{ matrix.os }}
       - name: Install and use the earlier driver
         if: matrix.from != 'nothing'
         shell: pwsh
@@ -93,6 +102,8 @@ jobs:
       - name: Use a device
         shell: pwsh
         timeout-minutes: 6
+        env:
+          PLUGOVER_TEST_XBOX: ${{ matrix.os == 'windows-11-arm' && 'yes' || '' }}
         run: ./driver-test.exe --ignored --exact driver_test::a_device_works_through_the_real_driver --nocapture
       - name: What Windows says
         if: always()

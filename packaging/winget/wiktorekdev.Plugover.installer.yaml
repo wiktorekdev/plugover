@@ -9,5 +9,8 @@ Installers:
 - Architecture: x64
   InstallerUrl: https://github.com/wiktorekdev/plugover/releases/download/v__VERSION__/plugover-__VERSION__-windows-x86_64.exe
   InstallerSha256: __SHA_WINDOWS_UPPER__
+- Architecture: arm64
+  InstallerUrl: https://github.com/wiktorekdev/plugover/releases/download/v__VERSION__/plugover-__VERSION__-windows-aarch64.exe
+  InstallerSha256: __SHA_WINDOWS_ARM_UPPER__
 ManifestType: installer
 ManifestVersion: 1.28.0
