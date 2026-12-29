@@ -89,7 +89,6 @@ impl Daemon {
             alive
         });
         for slot in dropped {
-            self.record("error","Device disconnected unexpectedly",Some(&slot));
             eprintln!("{} dropped out", slot.1);
             self.manual.lock().unwrap().remove(&slot);
             let mut tracks = self.tracks.lock().unwrap();
@@ -173,7 +172,6 @@ impl Daemon {
             Ok(a) => {
                 eprintln!("plugged in {} from {} (port {})", slot.1, relay.name, a.port);
                 self.plugged(&slot, &id, serial, Some(kind), always);
-                self.record("device", "Connected automatically", Some(&slot));
                 self.manual.lock().unwrap().remove(&slot);
                 self.failed.lock().unwrap().remove(&slot);
                 self.attached.lock().unwrap().insert(slot, a);
@@ -183,7 +181,6 @@ impl Daemon {
                 let mut failed = self.failed.lock().unwrap();
                 // Said once, not on every retry.
                 if failed.get(&slot).is_none_or(|(old, _)| *old != why) {
-                    self.record("error", format!("Auto-connect failed · {why}"), Some(&slot));
                     eprintln!("could not plug in {} from {}: {why}", slot.1, relay.name);
                 }
                 let mut tracks = self.tracks.lock().unwrap();
@@ -203,12 +200,11 @@ impl Daemon {
             }
             match vhci::detach(&self.sys, a) {
                 Ok(()) => {
-                    self.record("device", "Returned automatically", Some(slot));
+                    eprintln!("unplugged {}", slot.1);
                     self.manual.lock().unwrap().remove(slot);
                     false
                 }
                 Err(e) => {
-                    self.record("error",format!("Could not return device: {e:#}"),Some(slot));
                     eprintln!("could not unplug {}: {e:#}", slot.1);
                     true
                 }

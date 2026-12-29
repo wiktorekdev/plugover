@@ -119,11 +119,6 @@ pub static ROTATE_CCW: Icon = Icon {
     view: 24.0,
     body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></g>"##,
 };
-pub static SEARCH: Icon = Icon {
-    name: "search",
-    view: 24.0,
-    body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></g>"##,
-};
 pub static SERVER: Icon = Icon {
     name: "server",
     view: 24.0,
@@ -244,11 +239,6 @@ pub static MONITOR_PLAY: Icon = Icon {
     name: "monitor-play",
     view: 24.0,
     body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15.033 9.44a.647.647 0 0 1 0 1.12l-4.065 2.352a.645.645 0 0 1-.968-.56V7.648a.645.645 0 0 1 .967-.56z"/><path d="M12 17v4"/><path d="M8 21h8"/><rect x="2" y="3" width="20" height="14" rx="2"/></g>"##,
-};
-pub static X: Icon = Icon {
-    name: "x",
-    view: 24.0,
-    body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></g>"##,
 };
 pub static SQUARE_ROUND_CORNER: Icon = Icon {
     name: "square-round-corner",

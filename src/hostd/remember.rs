@@ -89,7 +89,6 @@ impl Daemon {
             if let Some(t) = self.tracks.lock().unwrap().get_mut(&slot) {
                 t.origin = k.origin;
             }
-            self.record("device", "Restored after host restart", Some(&slot));
             if k.manual {
                 self.manual.lock().unwrap().insert(slot.clone());
             }

@@ -3,7 +3,6 @@
 //! device.
 #![allow(clippy::too_many_arguments)]
 
-mod activity;
 mod battery;
 mod bluetooth;
 mod controls;
@@ -19,6 +18,7 @@ mod settings;
 mod sharing;
 #[cfg(any(test, debug_assertions))]
 mod sample;
+mod time;
 mod updates;
 
 use crate::{
@@ -54,7 +54,6 @@ pub struct Args {
 enum Page {
     #[default]
     Devices,
-    Activity,
     /// The relay on this computer.
     Sharing,
     Settings,
@@ -143,7 +142,6 @@ pub struct App {
     relay: relay::State,
     controls: controls::State,
     sharing: sharing::State,
-    activity: activity::State,
     settings: settings::State,
     updates: HashMap<Option<String>, updates::State>,
 }
@@ -175,7 +173,6 @@ impl App {
             relay: Default::default(),
             controls: Default::default(),
             sharing: Default::default(),
-            activity: Default::default(),
             settings: Default::default(),
             updates: HashMap::new(),
         }
@@ -344,7 +341,7 @@ const HEADER: f32 = 54.0;
 fn header(s: &App, l: &Look, controls: (f32, f32)) -> El {
     let mut tabs = row().key("tabs").role("tablist").label("Pages").gap(4.0);
     let (host, relay) = s.roles;
-    for (page, name, there) in [(Page::Devices, "Devices", host || !relay), (Page::Activity, "Activity", host || !relay), (Page::Sharing, "Sharing", relay), (Page::Settings, "Settings", true)] {
+    for (page, name, there) in [(Page::Devices, "Devices", host || !relay), (Page::Sharing, "Sharing", relay), (Page::Settings, "Settings", true)] {
         if !there {
             continue;
         }
@@ -410,7 +407,6 @@ impl App {
         self.menu = None;
         self.page = page;
         match page {
-            Page::Activity => self.load_activity(),
             Page::Settings => self.load_settings(),
             Page::Devices | Page::Sharing => {}
         }
@@ -435,7 +431,6 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         (None, _) => waiting(s, l),
         (Some(status), Page::Devices) if status.relays.is_empty() => pairing::first(s, l),
         (Some(status), Page::Devices) => devices::page(s, l, status, &mut layer),
-        (Some(_), Page::Activity) => activity::page(s, l, &mut layer),
         (Some(status), Page::Settings) => settings::page(s, l, status, &mut layer),
     };
     // Rows of devices reach further out than their text, to light up under the pointer.
@@ -479,7 +474,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     }
     // Pages change on the pane, which stays.
     let page = col()
-        .key(match s.page { Page::Devices => "devices", Page::Activity => "activity", Page::Sharing => "sharing", Page::Settings => "settings" })
+        .key(match s.page { Page::Devices => "devices", Page::Sharing => "sharing", Page::Settings => "settings" })
         .w_full()
         .grow(1.0)
         .min_h(0.0)
@@ -638,36 +633,6 @@ mod tests {
         let mut tx = Tx::default();
         s.take_status(Ok(next), &mut tx);
         assert!(s.sheets == [Sheet::Report]);
-    }
-
-    #[test]
-    fn events_are_narrowed_by_words_and_by_what_is_pressed() {
-        let mut s = App::new(None, (true, false));
-        sample::scene(&mut s, "activity");
-        let mut rt = rune::Runtime::new(s, view, (1180.0, 800.0), rune::Env { system_dark: true, scale: 1.0 });
-        let frames = |rt: &mut rune::Runtime<App>| (0..5).for_each(|_| { rt.frame(0.1); });
-        let rows = |rt: &rune::Runtime<App>| rt.state.activity.events.iter().flatten().filter(|e| rt.find(&format!("{}-{}-{}-{}#0", e.at, e.kind, e.port().unwrap_or_default(), e.message)).is_some()).count();
-        frames(&mut rt);
-        assert_eq!(rows(&rt), 5);
-        rt.click("search");
-        rt.ime(rune::Ime::Commit("g29 connected".into()));
-        frames(&mut rt);
-        assert_eq!(rows(&rt), 1, "every word counts");
-        rt.update(|s, _| s.show_activity_of("Sim Rig", "1-4"));
-        frames(&mut rt);
-        assert_eq!(rows(&rt), 1, "a port's events, without what was searched for before");
-        rt.click("only-port");
-        frames(&mut rt);
-        assert_eq!(rows(&rt), 3);
-        // One kind takes the place of another.
-        rt.click("kinds/error");
-        rt.click("kinds/device");
-        frames(&mut rt);
-        assert_eq!(rows(&rt), 2);
-        rt.click("only-relay");
-        rt.click("kinds/device");
-        frames(&mut rt);
-        assert_eq!(rows(&rt), 5);
     }
 
     #[test]

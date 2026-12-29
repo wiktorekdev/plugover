@@ -71,7 +71,7 @@ impl Daemon {
         }
         self.commit(&mut current, next)?;
         drop(current);
-        self.record("stream", format!("{source} detection {}", if ignore { "disabled" } else { "enabled" }), None);
+        eprintln!("{} {source}'s streams", if ignore { "ignoring" } else { "following" });
         if ignore {
             self.heard.lock().unwrap().remove(source);
             self.leases.lock().unwrap().remove(source);
@@ -105,7 +105,7 @@ impl Daemon {
         drop(current);
         self.heard.lock().unwrap().insert(source.clone(), Instant::now());
         self.refresh_apps.store(true, Ordering::SeqCst);
-        self.record("stream",format!("{source} detection enabled"),None);
+        eprintln!("following {source}'s streams");
         Ok(changed && answers(port))
     }
 
@@ -203,7 +203,7 @@ impl Daemon {
         if self.session.swap(active, Ordering::SeqCst) == active {
             return;
         }
-        self.record("stream",if active { "Stream started" } else { "Stream ended" },None);
+        eprintln!("{}", if active { "a stream runs" } else { "no stream runs any more" });
         self.failed.lock().unwrap().clear();
         if active {
             self.held.lock().unwrap().clear();

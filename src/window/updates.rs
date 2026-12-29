@@ -1,6 +1,6 @@
 //! Updating Plugover, here and on relays.
 
-use super::{App, Sheet, activity::clock, icons, look::{self, Look, Tone, button, notice}};
+use super::{App, Sheet, time::clock, icons, look::{self, Look, Tone, button, notice}};
 use crate::{api::Status, relay::local::Ask, state};
 use rune::{El, Tx, col, el, icon, row, text};
 use serde::Deserialize;

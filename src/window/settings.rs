@@ -1,6 +1,6 @@
 //! Streaming apps, this computer's Plugover, and how the window looks.
 
-use super::{App, Sheet, Theme, activity::clock, icons, look::{self, Look, Tone, button, choice, dialog, line, notice, switch, when}, updates};
+use super::{App, Sheet, Theme, time::clock, icons, look::{self, Look, Tone, button, choice, dialog, line, notice, switch, when}, updates};
 use crate::{api::Status, relay::local::Ask, state::{self, Alerts}};
 use rune::{El, Tx, col, el, icon, row, text};
 use rune_kit::SegmentedControl;

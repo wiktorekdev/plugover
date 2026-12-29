@@ -92,7 +92,7 @@ pub fn graphs(s: &App, l: &Look, relay: &str) -> El {
         let values: Vec<f32> = samples.iter().filter_map(|p| p.latency).map(pick).collect();
         let line: Vec<f32> = samples.iter().map(|p| p.latency.map_or(f32::NAN, pick)).collect();
         let step = line.len().div_ceil(POINTS).max(1);
-        let times: Vec<String> = samples.chunks(step).map(|c| super::activity::clock(c[0].at)).collect();
+        let times: Vec<String> = samples.chunks(step).map(|c| super::time::clock(c[0].at)).collect();
         let now = values.last().map_or("Measuring…".into(), |v| format!("{v:.1} ms"));
         let stats = if values.is_empty() { String::new() } else { format!("P50 {:.1} · P95 {:.1} · Max {:.1} ms", percentile(&values, 0.5), percentile(&values, 0.95), percentile(&values, 1.0)) };
         let top = percentile(&values, 1.0).max(1.0) * 1.15;
@@ -120,7 +120,7 @@ pub fn graphs(s: &App, l: &Look, relay: &str) -> El {
                     .build(&l.k)
             })
     };
-    let when = drops.iter().rev().take(3).map(|(at, what)| format!("{what} at {}", super::activity::clock(*at))).collect::<Vec<_>>().join(" · ");
+    let when = drops.iter().rev().take(3).map(|(at, what)| format!("{what} at {}", super::time::clock(*at))).collect::<Vec<_>>().join(" · ");
     let out = col().key("network").w_full().gap(14.0).pt(14.0)
         .child(row().key("head").w_full().center_y().justify_between().child(title).child(range))
         .child(row().key("plots").w_full().gap(36.0).items_start().child(plot("Round trip", false)).child(plot("Jitter", true)));

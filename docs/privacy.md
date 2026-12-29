@@ -43,7 +43,7 @@ These stay on your computers:
 - window settings, and battery levels of wireless devices seen while the window was open
 - logs, with computer and device names, network addresses and errors
 
-The event list under **Activity** is kept in memory only and is gone when Plugover stops. The input
+The input
 test shows what a controller does live and does not save it.
 
 To notice streams, Plugover reads the logs of Sunshine and its forks, Parsec and Steam on the host.

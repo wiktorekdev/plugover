@@ -1,6 +1,6 @@
 //! Battery levels seen while the window was open, for up to a week, and how long one may last.
 
-use super::{activity::clock, look::{self, Look}};
+use super::{time::clock, look::{self, Look}};
 use crate::{api::{DeviceStatus, Status}, state};
 use rune::{El, LineCap, Shape, col, el, row, text};
 use serde::{Deserialize, Serialize};
@@ -107,7 +107,7 @@ pub fn history(s: &State, l: &Look, relay: &str, d: &DeviceStatus) -> Option<El>
     let small = |key: &str, what: String| text(what).key(key).font(look::SMALL).color(l.dim);
     out = out
         .child(el().key("graph").role("img").label("Battery level history").size(SIZE[0], SIZE[1]).shape(shape))
-        .child(row().key("times").w(SIZE[0]).justify_between().child(small("from", format!("{} {}", super::activity::day(first.at), clock(first.at)))).child(small("to", "Now".into())));
+        .child(row().key("times").w(SIZE[0]).justify_between().child(small("from", format!("{} {}", super::time::day(first.at), clock(first.at)))).child(small("to", "Now".into())));
     Some(out)
 }
 

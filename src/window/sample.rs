@@ -120,32 +120,6 @@ pub const SCENES: &[Scene] = &[
         s.controls.sample_rate();
         s.open(Sheet::Controls { relay: RELAY.into(), busid: "1-1".into() });
     }),
-    ("activity", |s| {
-        devices(s);
-        s.page = Page::Activity;
-        let now = crate::state::now();
-        let e = |ago: u64, kind: &str, message: &str, device: Option<(&str, &str)>| json!({"at":now - ago,"kind":kind,"message":message,"slot":device.map(|(_, port)| (RELAY, port)),"device":device.map(|d| d.0),"relay":device.map(|_| "Sim Rig"),"category":device.map(|(name, _)| match name.split(' ').next() { Some("Logitech") => "wheel", Some("Thrustmaster") => "pedals", _ => "audio" }),"sources":["punktfunk"],"latency":{"average":1.55,"jitter":0.28}});
-        let events = json!([
-            e(45, "device", "Connected automatically", Some(("Thrustmaster T-LCM", "1-2"))),
-            e(46, "device", "Connected automatically", Some(("Logitech G29 Driving Force", "1-1"))),
-            e(47, "stream", "punktfunk stream started", None),
-            e(300, "error", "Could not connect device: the relay refused", Some(("HyperX Cloud II", "1-4"))),
-            e(90_000, "relay", "Relay online", None),
-        ]);
-        s.activity.events = Some(serde_json::from_value(events).unwrap());
-    }),
-    ("activity-long", |s| {
-        scene(s, "activity");
-        let few = s.activity.events.take().unwrap();
-        s.activity.events = Some(few.iter().take(4).cycle().take(60).cloned().zip(0..).map(|(mut e, i)| {
-            e.at = few[0].at - 61 * i;
-            e
-        }).collect());
-    }),
-    ("filters", |s| {
-        scene(s, "activity");
-s.activity.sample_narrowed();
-    }),
     ("settings", |s| {
         devices(s);
         s.page = Page::Settings;

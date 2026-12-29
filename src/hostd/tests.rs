@@ -628,34 +628,6 @@ fn a_new_lease_can_end_after_the_probe_threshold() {
 }
 
 #[test]
-fn only_failed_bluetooth_changes_are_noted() {
-    let dir = std::env::temp_dir().join(format!("plugover-bt-events-{}", std::process::id()));
-    let d = Daemon::open(dir.join("sys"), dir.join("host.toml")).unwrap();
-    // Nothing listens on a port that was just given back.
-    let gone = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
-    d.cfg.lock().unwrap().relay.push(PairedRelay { id: "r".into(), name: "rig".into(), address: gone.to_string(), named: None, host_id: "00".repeat(16), key: "00".repeat(32) });
-    let address = "02:10:20:30:40:50".to_string();
-    assert!(d.handle(Request::BtScan { relay: None, seconds: 0 }).is_err());
-    assert!(d.activity.lock().unwrap().is_empty(), "the window that asked shows it");
-    assert!(d.handle(Request::BtForget { relay: None, address }).is_err());
-    assert_eq!(d.activity.lock().unwrap().len(), 1);
-}
-
-#[test]
-fn activity_is_bounded_and_newest_first() {
-    let dir = std::env::temp_dir().join(format!("plugover-events-{}",std::process::id()));
-    let d = Daemon::open(dir.join("sys"),dir.join("host.toml")).unwrap();
-    for i in 0..205 {
-        d.record("device",i.to_string(),None);
-    }
-    let log = d.handle_request(Request::Activity).unwrap();
-    let events = log["events"].as_array().unwrap();
-    assert_eq!(events.len(),200);
-    assert_eq!(events[0]["message"],"204");
-    assert_eq!(events[199]["message"],"5");
-}
-
-#[test]
 fn editing_a_hook_updates_stream_detection_and_rolls_back_on_failure() {
     let dir = std::env::temp_dir().join(format!("plugover-edit-hook-{}",std::process::id()));
     let _ = fs::remove_dir_all(&dir);
@@ -679,30 +651,6 @@ fn editing_a_hook_updates_stream_detection_and_rolls_back_on_failure() {
     assert!(d.sessions().is_empty(), "the app still runs its commands");
     assert!(!d.follow_hook(&host,&exe).unwrap() && !d.ignores("sunshine"), "its commands never left, so no restart");
     fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
-fn activity_keeps_the_device_name_after_unplugging() {
-    let dir = std::env::temp_dir().join(format!("plugover-history-{}", std::process::id()));
-    let d = Daemon::open(dir.join("sys"), dir.join("host.toml")).unwrap();
-    d.live.lock().unwrap().insert("r".into(), Snapshot { free_only: false, management: None,
-        bluetooth: None, relay_id: "r".into(), relay: "rig".into(),
-        devices: vec![device("1-2", "0001:0002")], version: proto::VERSION.into(),
-    });
-    d.rtt.lock().unwrap().insert("r".into(), [1, 2, 3].map(Duration::from_millis).into());
-    d.leases.lock().unwrap().insert("punktfunk".into(), None);
-    d.record("device", "Connected device", Some(&("r".into(), "1-2".into())));
-    d.live.lock().unwrap().clear();
-    d.rtt.lock().unwrap().clear();
-    d.leases.lock().unwrap().clear();
-    let log = d.handle_request(Request::Activity).unwrap();
-    let event = &log["events"][0];
-    assert_eq!(event["device"], "wheel");
-    assert_eq!(event["category"], "wheel");
-    assert_eq!(event["model"], "0001:0002");
-    assert_eq!(event["sources"][0], "punktfunk");
-    assert_eq!(event["latency"]["average"], 2.0);
-    assert_eq!(event["latency"]["jitter"], 2.0);
 }
 
 #[test]

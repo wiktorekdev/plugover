@@ -556,18 +556,11 @@ fn details(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus
     let h = &d.history;
     if h.drops > 0 {
         let times = if h.drops == 1 { "Once".into() } else { format!("{} times", h.drops) };
-        facts = facts.child(fact(l, "Dropped out", format!("{times}{}", h.last_drop.map(|t| format!(", last at {}", super::activity::clock(t))).unwrap_or_default())));
+        facts = facts.child(fact(l, "Dropped out", format!("{times}{}", h.last_drop.map(|t| format!(", last at {}", super::time::clock(t))).unwrap_or_default())));
     }
     if let Some(e) = &h.last_error {
-        facts = facts.child(fact(l, "Last error", format!("{}{e}", h.last_error_at.map(|t| format!("{}: ", super::activity::clock(t))).unwrap_or_default())));
+        facts = facts.child(fact(l, "Last error", format!("{}{e}", h.last_error_at.map(|t| format!("{}: ", super::time::clock(t))).unwrap_or_default())));
     }
-    let (relay_name, busid) = (r.name.clone(), info.busid.clone());
-    facts = facts.child(fact_el(
-        l,
-        "Activity",
-        text("View events on this port").key("value").role("link").focusable(true).cursor(Cursor::Pointer).font(look::BODY).color(l.violet).on_press(move |s: &mut App| s.show_activity_of(&relay_name, &busid)),
-    ));
-
     let mut fields = col().key("fields").w(376.0).gap(14.0);
     let k = info.identity.kind;
     if status.screens && (k == Kind::Keyboard || k == Kind::Mouse || d.desktop || d.routed.is_some() || d.route_error.is_some()) {

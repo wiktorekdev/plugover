@@ -41,7 +41,6 @@ impl Daemon {
 
     pub(super) fn handle_request(self: &Arc<Self>, req: Request) -> Result<Value> {
         Ok(match req {
-            Request::Activity => json!({"ok":true,"events":&*self.activity.lock().unwrap()}),
             Request::Status => reply(self.status())?,
             Request::Discover => {
                 let paired: HashSet<String> = self.cfg.lock().unwrap().relay.iter().map(|r| r.id.clone()).collect();
@@ -66,7 +65,7 @@ impl Daemon {
                 cfg.relay.push(relay.clone());
                 self.commit(&mut current, cfg)?;
                 drop(current);
-                self.relay_event("relay", &relay.name, "Paired relay");
+                eprintln!("paired with {}", relay.name);
                 self.watch(relay.id.clone());
                 json!({ "ok": true, "relay": { "id": relay.id, "name": relay.name } })
             }
@@ -80,7 +79,7 @@ impl Daemon {
                 let previous = std::mem::replace(&mut item.name, name.to_owned());
                 self.commit(&mut current, cfg)?;
                 drop(current);
-                self.relay_event("relay", name, format!("Renamed from {previous}"));
+                eprintln!("{previous} is now called {name}");
                 json!({"ok":true})
             }
             Request::Forget { relay } => {
@@ -98,7 +97,7 @@ impl Daemon {
                 cfg.device_name.retain(|n| n.relay != id);
                 self.commit(&mut current, cfg)?;
                 drop(current);
-                self.relay_event("relay", &forgotten.name, "Removed relay");
+                eprintln!("forgot {}", forgotten.name);
                 self.live.lock().unwrap().remove(&id);
                 self.errors.lock().unwrap().remove(&id);
                 self.held.lock().unwrap().retain(|(r, _, _)| *r != id);
@@ -144,12 +143,11 @@ impl Daemon {
                             .map(|a| a.mode)
                     })
                     .unwrap_or_default();
-                let event = json!({
-                    "relay":cfg.relay.iter().find(|r| r.id == relay).map(|r| &r.name),
-                    "slot": port.as_ref().map(|p| (&relay, p)), "model":device,"device":title,
-                    "scope":if serial.is_some() { "This device" } else if port.is_some() { "This port" } else { "All of this model" },
-                    "mode": if on { Some(mode) } else { None },
-                });
+                let named = match (&title, &port) {
+                    (Some(title), Some(port)) => format!("{title} on port {port}"),
+                    (Some(title), None) => title.clone(),
+                    (None, _) => device.clone(),
+                };
                 state::set_auto(&mut cfg.auto, AutoRule { title, mode, ..one }, on);
                 let lost_rule = |slot: &Slot, key: &DeviceKey, track: Option<&Track>| {
                     key.active_rule(slot, &current.auto, track).is_some()
@@ -176,7 +174,7 @@ impl Daemon {
                         if let Some(t) = tracks.get_mut(&slot) { t.dropped = None; }
                     }
                 }
-                self.push_event("device", if on { "Auto-connect configured" } else { "Auto-connect disabled" }, event);
+                eprintln!("auto-connect is {} for {named}", if on { "on" } else { "off" });
                 if on {
                     // An explicit enable retries these devices now, even after Return or a recent failure.
                     for (slot, key, _) in targets {
@@ -264,11 +262,11 @@ impl Daemon {
                 }
                 let (id, serial, kind) = dev.map(|d| (d.id, d.serial, Some(d.identity.kind))).unwrap_or_default();
                 let a = vhci::attach(&self.sys, &relay, &slot.1, vhci::vendor(&id))
-                    .inspect_err(|e| self.record("error", format!("Could not connect device: {e:#}"), Some(&slot)))?;
+                    .inspect_err(|e| eprintln!("could not plug in {} from {}: {e:#}", slot.1, relay.name))?;
                 let port = a.port;
                 self.release(&slot, &DeviceKey { model: id.clone(), serial: serial.clone() });
                 self.plugged(&slot, &id, serial, kind, false);
-                self.record("device", "Connected manually", Some(&slot));
+                eprintln!("plugged in {} from {} by hand (port {port})", slot.1, relay.name);
                 self.attached.lock().unwrap().insert(slot.clone(), a);
                 self.manual.lock().unwrap().insert(slot);
                 json!({ "ok": true, "port": port })
@@ -278,8 +276,8 @@ impl Daemon {
                 let _pass = self.reconciling.lock().unwrap();
                 let mut attached = self.attached.lock().unwrap();
                 let a = attached.get(&slot).context("that device is not plugged in here")?;
-                vhci::detach(&self.sys, a).inspect_err(|e| self.record("error", format!("Could not return device: {e:#}"), Some(&slot)))?;
-                self.record("device", "Returned manually", Some(&slot));
+                vhci::detach(&self.sys, a).inspect_err(|e| eprintln!("could not unplug {}: {e:#}", slot.1))?;
+                eprintln!("unplugged {} by hand", slot.1);
                 attached.remove(&slot);
                 drop(attached);
                 self.manual.lock().unwrap().remove(&slot);
