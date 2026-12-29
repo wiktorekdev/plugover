@@ -188,7 +188,7 @@ pub fn borrow(relay: &PairedRelay, busid: &str) -> Result<Borrowed<impl Read + S
     let info = match recv(&mut r)? {
         (CREATE, p) => serde_json::from_slice(&p)?,
         (ERROR, p) => bail!("{}", String::from_utf8_lossy(&p)),
-        (k, _) => bail!("the relay answered with frame {k} instead of the device"),
+        (k, _) => bail!("the sender answered with frame {k} instead of the device"),
     };
     s.set_read_timeout(None)?;
     Ok(Borrowed { info, from_relay: r, to_relay: w, stream })
@@ -260,7 +260,7 @@ mod linux {
         let file = match OpenOptions::new().read(true).write(true).open(&dev.hidraw) {
             Ok(f) => f,
             Err(e) => {
-                let why = format!("the relay cannot open {}: {e}", dev.hidraw.display());
+                let why = format!("the sender cannot open {}: {e}", dev.hidraw.display());
                 let _ = refuse(&mut w, &why);
                 bail!(why);
             }
@@ -319,7 +319,7 @@ mod linux {
                     reply.extend(errno.to_be_bytes());
                     send(&mut *w.lock().unwrap(), SET_REPLY, &reply)?;
                 }
-                _ => bail!("the host sent a frame this relay does not understand ({kind})"),
+                _ => bail!("the receiver sent a frame this sender does not understand ({kind})"),
             }
         }
     }
@@ -347,7 +347,7 @@ mod linux {
     }
 
     fn create2(info: &Info, desc: &[u8]) -> Result<Vec<u8>> {
-        anyhow::ensure!(!desc.is_empty() && desc.len() <= MAX_REPORT, "the relay sent no usable report descriptor");
+        anyhow::ensure!(!desc.is_empty() && desc.len() <= MAX_REPORT, "the sender sent no usable report descriptor");
         let mut e = event(UHID_CREATE2, EVENT - 4);
         let text = |e: &mut Vec<u8>, at: usize, max: usize, s: &str| {
             let b = s.as_bytes();
@@ -384,7 +384,7 @@ mod linux {
     /// Host side: asks the relay for the device and recreates it here with uhid.
     pub fn attach(relay: &PairedRelay, busid: &str) -> Result<Link> {
         let Borrowed { info, from_relay: mut r, to_relay: mut w, stream: s } = borrow(relay, busid)?;
-        let desc = hex::decode(&info.descriptor).context("the relay sent a malformed descriptor")?;
+        let desc = hex::decode(&info.descriptor).context("the sender sent a malformed descriptor")?;
         let uhid = OpenOptions::new().read(true).write(true).open("/dev/uhid").context("opening /dev/uhid (is it writable for you?)")?;
         (&uhid).write_all(&create2(&info, &desc)?).context("creating the device")?;
 

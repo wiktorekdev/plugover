@@ -214,12 +214,12 @@ pub fn page(s: &App, l: &Look, status: &Status, layer: &mut Vec<El>) -> El {
 pub fn relay_page(s: &App, l: &Look) -> El {
     let rows = match &s.sharing.here {
         Some(here) => vec![updates::panel(s, l, None, &here.name, Some(&here.version), None), diagnostics(s, l)],
-        None => vec![line(l, "locked", &icons::LOCK, "Updates and diagnostics", "Unlock this relay to use them.", button(l, "unlock", "Unlock", None, Tone::Plain).on_press(|s: &mut App| {
+        None => vec![line(l, "locked", &icons::LOCK, "Updates and diagnostics", "Unlock this sender to use them.", button(l, "unlock", "Unlock", None, Tone::Plain).on_press(|s: &mut App| {
             s.go(super::Page::Sharing);
             s.open_relay(true);
         }))],
     };
-    let name = s.sharing.here.as_ref().map_or("This relay", |h| &h.name);
+    let name = s.sharing.here.as_ref().map_or("This sender", |h| &h.name);
     let narrow = l.width < 1000.0;
     let side = |key: &str| if narrow { col().w_full() } else { col().grow(1.0).flex_basis(0.0).shrink() }.key(key);
     if narrow { col() } else { row() }.key("settings").w_full().gap(32.0).items_start()
@@ -514,7 +514,7 @@ impl State {
             punktfunk_on: true,
             apps: vec![StreamApp { id: "sunshine".into(), title: "Sunshine".into(), editable: true, enabled: true, automatic: false, flatpak: false }],
         });
-        self.diagnosis = Some((Diagnosis { healthy: false, report: "✓ The host service runs\n! Bluetooth devices a relay's Bluetooth devices cannot connect: /dev/uhid is not writable for you\n    → plugover setup --host adds a udev rule\n    ⇒ uhid\n! Logitech G29 Driving Force no force feedback on this computer\n    → Install new-lg4ff, the driver for this wheel.\n✓ Sunshine streams followed, through its log (/home/me/.config/sunshine.log); experimental\n✓ Sim Rig answers in 1.4 ms".into() }, state::now()));
+        self.diagnosis = Some((Diagnosis { healthy: false, report: "✓ The receiver service runs\n! Bluetooth devices a sender's Bluetooth devices cannot connect: /dev/uhid is not writable for you\n    → plugover setup --receiver adds a udev rule\n    ⇒ uhid\n! Logitech G29 Driving Force no force feedback on this computer\n    → Install new-lg4ff, the driver for this wheel.\n✓ Sunshine streams followed, through its log (/home/me/.config/sunshine.log); experimental\n✓ Sim Rig answers in 1.4 ms".into() }, state::now()));
     }
 }
 
@@ -531,6 +531,6 @@ mod tests {
         let fixable = super::checks("✗ one\n    → do it\n    ⇒ tls\n! two");
         assert_eq!((fixable[0].fix, fixable[1].fix, fixable.len()), (Some("tls"), None, 2));
         assert_eq!(super::briefly("Streams followed, through its log (/home/me/a.log); experimental"), "Streams followed, through its log; experimental");
-        assert_eq!(super::briefly("Relay home online (fast)"), "Relay home online (fast)");
+        assert_eq!(super::briefly("Sender home online (fast)"), "Sender home online (fast)");
     }
 }

@@ -1,35 +1,35 @@
 # How it works
 
-USB/IP, which is part of Linux, does the actual forwarding: the relay hands a device's USB traffic
-to the network and the host plugs in a virtual USB device that carries it. On Windows the same
-protocol runs through [usbipd-win](https://github.com/dorssel/usbipd-win) on a relay and
-[usbip-win2](https://github.com/vadimgrn/usbip-win2) on a host.
+USB/IP, which is part of Linux, does the actual forwarding: the sender hands a device's USB traffic
+to the network and the receiver plugs in a virtual USB device that carries it. On Windows the same
+protocol runs through [usbipd-win](https://github.com/dorssel/usbipd-win) on a sender and
+[usbip-win2](https://github.com/vadimgrn/usbip-win2) on a receiver.
 
 Plain USB/IP has no pairing, no encryption and no idea when you stream. Plugover adds those:
 
-- **The relay service** lists its devices, lends them only to paired hosts, and takes them back
-  when a host lets go or disappears.
-- **The host daemon** keeps a connection to every paired relay, follows streams, and plugs devices
+- **The sender service** lists its devices, lends them only to paired receivers, and takes them back
+  when a receiver lets go or disappears.
+- **The receiver daemon** keeps a connection to every paired sender, follows streams, and plugs devices
   in and out by your rules. It also shows the tray icon. The Plugover window is a separate process that talks to it, so closing the window, or a crash in it, never drops a device.
 - **Every connection** proves it holds the key from pairing and is encrypted. See
   [Security](security.md).
 
-Relays announce themselves on the local network over mDNS (`_plugover._tcp`) and listen on TCP
+Senders announce themselves on the local network over mDNS (`_plugover._tcp`) and listen on TCP
 port 7275.
 
 ## Bluetooth
 
-A Bluetooth device is not USB, so it takes a different path. The relay reads and writes the
-paired device through hidraw, and a Linux host recreates it with uhid, with the same ids and
-report descriptor. The host's driver then treats it like a controller paired with the host
+A Bluetooth device is not USB, so it takes a different path. The sender reads and writes the
+paired device through hidraw, and a Linux receiver recreates it with uhid, with the same ids and
+report descriptor. The receiver's driver then treats it like a controller paired with the receiver
 itself.
 
-A Windows host (from version 0.14) makes a USB device of it instead, because recreating a Bluetooth
+A Windows receiver (from version 0.14) makes a USB device of it instead, because recreating a Bluetooth
 one takes a driver signed by Microsoft. PlayStation controllers show up as if they were on a cable,
 with their reports translated both ways, and Xbox controllers as a wired Xbox 360 one.
 
 ## Keyboards and mice in gamescope
 
-A headless gamescope reads no input devices. While a stream runs on one, the host daemon takes
+A headless gamescope reads no input devices. While a stream runs on one, the receiver daemon takes
 the keyboard and mouse it plugged in for itself, so the desktop stops seeing them, and sends their
 events to gamescope through libei.

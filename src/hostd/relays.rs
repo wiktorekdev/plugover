@@ -55,7 +55,7 @@ impl Daemon {
                     .and_then(|e| e.downcast_ref::<std::io::Error>())
                     .and_then(|e| e.get_ref())
                     .is_some_and(|e| e.is::<proto::Unpaired>());
-                let why = result.err().map_or("the relay stopped answering".to_string(), |e| format!("{e:#}"));
+                let why = result.err().map_or("the sender stopped answering".to_string(), |e| format!("{e:#}"));
                 if was_online {
                     eprintln!("{} went offline: {why}", relay.name);
                     was_online = false;
@@ -114,7 +114,7 @@ impl Daemon {
                 eprintln!("{} moved to {addr}", r.name);
                 r.address = addr;
                 if let Err(e) = self.commit(&mut current, cfg) {
-                    eprintln!("could not save the new relay address: {e:#}");
+                    eprintln!("could not save the new sender address: {e:#}");
                     return false;
                 }
             }

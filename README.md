@@ -25,8 +25,8 @@ With Sunshine, Apollo or punktfunk, devices connect when a stream starts and ret
 
 ## Install
 
-Install on both computers. Choose **Relay** on the computer with the USB devices and
-**Host** on the computer that will use them.
+Install on both computers. Choose **Sender** on the computer with the USB devices and
+**Receiver** on the computer that will use them.
 
 **Linux** · x86-64, arm64, armv7
 

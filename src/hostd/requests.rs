@@ -17,13 +17,13 @@ impl Daemon {
 
     #[cfg(not(any(target_os = "linux", windows)))]
     pub(crate) fn pulse(&self, _: &str, _: &str, _: usize, _: u8) -> Result<()> {
-        bail!("the input test works on Linux and Windows hosts")
+        bail!("the input test works on Linux and Windows receivers")
     }
 
     /// The input test of a device plugged in here, its port and its vendor and product.
     #[cfg(windows)]
     fn controls(&self, slot: &(String, String)) -> Result<(crate::winpad::Controls, u32, (u16, u16))> {
-        let id = self.live.lock().unwrap().get(&slot.0).and_then(|s| s.devices.iter().find(|d| d.busid == slot.1).map(|d| d.id.clone())).context("the relay does not list that device")?;
+        let id = self.live.lock().unwrap().get(&slot.0).and_then(|s| s.devices.iter().find(|d| d.busid == slot.1).map(|d| d.id.clone())).context("the sender does not list that device")?;
         let (controls, port) = self.attached.lock().unwrap().get(slot).map(|a| (a.controls.clone(), a.port)).context("Connect the device first")?;
         Ok((controls, port, crate::winhid::numbers(&id).context("the device has no USB ids")?))
     }
@@ -74,8 +74,8 @@ impl Daemon {
                 anyhow::ensure!(!name.is_empty() && name.chars().count() <= 64 && !name.chars().any(char::is_control), "Choose a name of up to 64 characters");
                 let mut current = self.cfg.lock().unwrap();
                 let mut cfg = current.clone();
-                anyhow::ensure!(!cfg.relay.iter().any(|r| r.id != relay && (r.name.eq_ignore_ascii_case(name) || r.id == name)), "Another relay already uses that name");
-                let item = cfg.relay.iter_mut().find(|r| r.id == relay).context("Relay no longer paired")?;
+                anyhow::ensure!(!cfg.relay.iter().any(|r| r.id != relay && (r.name.eq_ignore_ascii_case(name) || r.id == name)), "Another sender already uses that name");
+                let item = cfg.relay.iter_mut().find(|r| r.id == relay).context("Sender no longer paired")?;
                 let previous = std::mem::replace(&mut item.name, name.to_owned());
                 self.commit(&mut current, cfg)?;
                 drop(current);
@@ -89,7 +89,7 @@ impl Daemon {
                 // Keep the pairing and its rules until every connection has actually been returned.
                 self.unplug(|(r, _)| *r == id);
                 anyhow::ensure!(!self.attached.lock().unwrap().keys().any(|(r, _)| *r == id),
-                    "Could not return all devices to {}. The relay is still paired. Try again.", forgotten.name);
+                    "Could not return all devices to {}. The sender is still paired. Try again.", forgotten.name);
                 let mut current = self.cfg.lock().unwrap();
                 let mut cfg = current.clone();
                 cfg.relay.retain(|r| r.id != id);
@@ -112,7 +112,7 @@ impl Daemon {
                 let pass = self.reconciling.lock().unwrap();
                 let mut current = self.cfg.lock().unwrap();
                 let mut cfg = current.clone();
-                anyhow::ensure!(cfg.relay.iter().any(|r| r.id == relay), "relay is no longer paired");
+                anyhow::ensure!(cfg.relay.iter().any(|r| r.id == relay), "sender is no longer paired");
                 let live = self.live.lock().unwrap();
                 let devices = live.get(&relay).map_or(&[][..], |s| &s.devices[..]);
                 let one = AutoRule { relay: relay.clone(), device: device.clone(), title: None, port: port.clone(), serial: serial.clone(), mode: state::Mode::Auto };
@@ -202,7 +202,7 @@ impl Daemon {
                 let name = state::checked_name(name)?;
                 let mut current = self.cfg.lock().unwrap();
                 let mut cfg = current.clone();
-                anyhow::ensure!(cfg.relay.iter().any(|r| r.id == relay), "no such relay");
+                anyhow::ensure!(cfg.relay.iter().any(|r| r.id == relay), "no such sender");
                 if name.is_some() {
                     let live = self.live.lock().unwrap();
                     let devices = live.get(&relay).map_or(&[][..], |s| &s.devices[..]);
@@ -226,7 +226,7 @@ impl Daemon {
             Request::Desktop { device, on } => {
                 anyhow::ensure!(
                     cfg!(target_os = "linux"),
-                    "only Linux hosts pass keyboards and mice into a stream's own screen; here they always reach the game"
+                    "only Linux receivers pass keyboards and mice into a stream's own screen; here they always reach the game"
                 );
                 let device = state::device_id(&device)?;
                 let mut current = self.cfg.lock().unwrap();
@@ -297,7 +297,7 @@ impl Daemon {
                     json!({ "ok": true, "gaps": controls.measure(port, id, node)? })
                 }
                 #[cfg(not(any(target_os = "linux", windows)))]
-                { let _ = (relay,busid,node); anyhow::bail!("the input test works on Linux and Windows hosts") }
+                { let _ = (relay,busid,node); anyhow::bail!("the input test works on Linux and Windows receivers") }
             }
             Request::Inputs { relay, busid } => {
                 let slot = (self.pick(relay.as_deref())?.id, busid);
@@ -314,7 +314,7 @@ impl Daemon {
                 #[cfg(not(any(target_os = "linux", windows)))]
                 {
                     let _ = slot;
-                    anyhow::bail!("the input test works on Linux and Windows hosts")
+                    anyhow::bail!("the input test works on Linux and Windows receivers")
                 }
             }
             Request::BtDisconnect { relay, address } => self.bluetooth(relay, proto::RelayRequest::BtDisconnect { address })?,

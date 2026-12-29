@@ -308,7 +308,7 @@ fn sources_that_report_streams_are_remembered() {
     let root = std::env::temp_dir().join(format!("plugover-hostd-watch-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let d = Daemon::open(root.join("sys"), root.join("host.toml")).unwrap();
-    assert!(!d.watching(), "a fresh host with nothing reporting streams");
+    assert!(!d.watching(), "a fresh receiver with nothing reporting streams");
     d.set_session("punktfunk", false, None);
     assert!(d.watching(), "a stop counts too: punktfunk is there, just not streaming");
     assert!(d.status().watching);
@@ -536,7 +536,7 @@ fn a_device_that_comes_back_with_another_id_is_followed() {
     assert!(t.follows(&with("046d:c24f", "A00SA5292S0K9Z")));
     assert!(!t.follows(&with("046d:c24f", "B11")), "another wheel of the same maker, plugged in there meanwhile");
     assert!(t.follows(&with("0eb7:0e04", "A00SA5292S0K9Z")), "the same device under another maker's id");
-    assert!(t.follows(&dev("046d:c24f")), "the relay sent no serial: as before");
+    assert!(t.follows(&dev("046d:c24f")), "the sender sent no serial: as before");
     t.dropped = Some(Instant::now() - FOLLOW);
     assert!(!t.follows(&dev("046d:c24f")), "too long ago");
 }
@@ -574,7 +574,7 @@ fn devices_that_will_not_unplug_stay_tracked_and_forget_unplugs() {
     fs::create_dir_all(&vhci).unwrap();
     fs::write(vhci.join("detach"), "").unwrap();
     d.handle(Request::Forget { relay: "rig".into() }).unwrap();
-    assert!(d.attached.lock().unwrap().is_empty(), "forgetting a relay unplugs its devices");
+    assert!(d.attached.lock().unwrap().is_empty(), "forgetting a sender unplugs its devices");
     assert_eq!(fs::read_to_string(vhci.join("detach")).unwrap(), "3");
     fs::remove_dir_all(root).unwrap();
 }

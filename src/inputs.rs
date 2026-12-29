@@ -19,7 +19,7 @@ pub fn read(sys: &Path, busid: &str, port: u32, devid: u32) -> Result<Vec<InputN
         .map(|(node, dev)| {
             let f = File::open(&node).with_context(|| match fs::metadata(&node) {
                 Ok(_) => format!(
-                    "cannot read {} (plugover setup --host lets you)",
+                    "cannot read {} (plugover setup --receiver lets you)",
                     node.display()
                 ),
                 Err(_) => format!("{} is gone", node.display()),

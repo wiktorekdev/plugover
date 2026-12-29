@@ -136,7 +136,7 @@ pub fn read_import_reply(r: &mut impl Read) -> io::Result<ExportedDevice> {
     let mut h = [0u8; HEADER_LEN];
     r.read_exact(&mut h)?;
     if check_header(&h, OP_REP_IMPORT)? != 0 {
-        return Err(io::Error::other("the relay refused the device"));
+        return Err(io::Error::other("the sender refused the device"));
     }
     let mut b = [0u8; DEVICE_LEN];
     r.read_exact(&mut b)?;

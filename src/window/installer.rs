@@ -112,6 +112,14 @@ impl Installer {
             Ok(Ending { code, notes: std::mem::take(&mut *crate::term::WARNED.lock().unwrap()) })
         };
         self.work(work, |s, ending| {
+            if let Some(found) = &mut s.found {
+                let now = Some(crate::proto::VERSION.to_string());
+                match s.role {
+                    Role::Host => found.host = now,
+                    Role::Relay => found.relay = now,
+                    Role::Uninstall => {}
+                }
+            }
             s.stage = Stage::Done(ending);
             s.count_down();
         });
@@ -212,8 +220,8 @@ fn choose(s: &Installer, l: &Look) -> El {
             .child(text(what).key("what").font(look::BODY).color(l.dim).wrap())
     };
     let cards = row().key("cards").w_full().gap(14.0)
-        .child(card("host", Role::Host, &icons::MONITOR, "Use devices here", "This computer becomes the host. Devices plugged into another computer work as if they were plugged in here.", &found.host, streams && found.relay.is_none()))
-        .child(card("relay", Role::Relay, &icons::USB, "Share devices from here", "This computer becomes the relay. Computers you pair with it can use what is plugged in here.", &found.relay, !streams && found.host.is_none()));
+        .child(card("host", Role::Host, &icons::MONITOR, "Receiver", "Use devices here that are plugged into another computer, as if they were plugged in here.", &found.host, streams && found.relay.is_none()))
+        .child(card("relay", Role::Relay, &icons::USB, "Sender", "Share the devices plugged in here with computers you pair. A computer can be both.", &found.relay, !streams && found.host.is_none()));
     let remove = (found.relay.is_some() || found.host.is_some()).then(|| look::ghost(l, "remove", "Uninstall Plugover", &icons::TRASH_2).on_press(|s: &mut Installer| s.plan(Role::Uninstall)));
     let guide = look::ghost(l, "guide", "Which one do I need?", &icons::CIRCLE_QUESTION_MARK).on_press(|_: &mut Installer, tx: &mut Tx| {
         let _ = tx.open_url(&format!("{}how-it-works.html", crate::DOCS));
@@ -234,8 +242,8 @@ fn ready(s: &Installer, l: &Look, plan: &setup::Plan) -> El {
         look::line(l, &format!("notice{i}"), glyph, what, why, el().key("none"))
     });
     let (what, more) = match s.role {
-        Role::Host => ("Set up the host", "Plugover will start with Windows and be in the Start menu. Setup also does this:"),
-        Role::Relay => ("Set up the relay", "Plugover will start with Windows and be in the Start menu. Setup also does this:"),
+        Role::Host => ("Set up the receiver", "Plugover will start with Windows and be in the Start menu. Setup also does this:"),
+        Role::Relay => ("Set up the sender", "Plugover will start with Windows and be in the Start menu. Setup also does this:"),
         Role::Uninstall => ("Uninstall Plugover?", "Devices in use go back to the computer they are plugged into."),
     };
     let more = if plan.notices.is_empty() { "Plugover will start with Windows and be in the Start menu." } else { more };
@@ -277,10 +285,10 @@ fn working(s: &Installer, l: &Look, steps: &[String], done: usize) -> El {
 fn done(s: &Installer, l: &Look, ending: &Ending) -> El {
     let paired = ending.code.as_ref().and_then(|c| c.paired.as_ref());
     let (what, more) = match s.role {
-        Role::Host => ("Plugover is ready", "Open it and pair the computer your devices are plugged into."),
-        Role::Relay if paired.is_some() => ("The relay is ready", "Your computers know each other. Open Plugover to choose what this one shares."),
-        Role::Relay if ending.code.is_some() => ("The relay is ready", "On the computer you play on, open Plugover, choose Pair relay and type this code."),
-        Role::Relay => ("The relay is up to date", "Its pairings are kept."),
+        Role::Host => ("Plugover is ready", "Open it and choose Add sender: the computer your devices are plugged into."),
+        Role::Relay if paired.is_some() => ("The sender is ready", "Your computers know each other. Open Plugover to choose what this one shares."),
+        Role::Relay if ending.code.is_some() => ("The sender is ready", "On the receiver, open Plugover, choose Add sender and type this code."),
+        Role::Relay => ("The sender is up to date", "Its pairings are kept."),
         Role::Uninstall => ("Plugover is gone", "usbipd-win and usbip-win2 stay installed. Remove them in Settings, under Apps, if nothing else uses them."),
     };
     let mut out = col().w_full().gap(16.0).child(title(l, what, more));
@@ -311,7 +319,13 @@ fn done(s: &Installer, l: &Look, ending: &Ending) -> El {
             Err(e) => s.unopened = Some(format!("{e:#}")),
         }));
     }
-    out.child(foot(None, right))
+    // The other role, for a computer that both shares and uses devices.
+    let other = match (s.role, &s.found) {
+        (Role::Host, Some(f)) if f.relay.is_none() => Some((Role::Relay, "Make it a sender too", &icons::USB)),
+        (Role::Relay, Some(f)) if f.host.is_none() && ending.code.as_ref().is_none_or(|c| c.paired.is_some()) => Some((Role::Host, "Make it a receiver too", &icons::MONITOR)),
+        _ => None,
+    };
+    out.child(foot(other.map(|(role, what, glyph)| look::ghost(l, "other", what, glyph).on_press(move |s: &mut Installer| s.plan(role))), right))
 }
 
 fn failed(l: &Look, why: &str) -> El {
@@ -410,7 +424,10 @@ const SCENES: &[Scene] = &[
         s.role = Role::Relay;
         s.stage = Stage::Done(Ending { code: Some(Code { paired: Some("Desktop PC".into()), ..sample_code(500) }), notes: Vec::new() });
     }),
-    ("host-done", |s| s.stage = Stage::Done(Ending::default())),
+    ("host-done", |s| {
+        s.found = Some(setup::Found { lines: Vec::new(), punktfunk: true, sunshine: Vec::new(), relay: None, host: None });
+        s.stage = Stage::Done(Ending::default());
+    }),
     ("failed", |s| s.stage = Stage::Failed("the installer of usbip-win2 failed (exit code: 5)\nPlugover 0.13.0 is back and runs again".into())),
 ];
 
@@ -427,7 +444,7 @@ fn sample_plan() -> setup::Plan {
             setup::notice(About::Program, "Installs the usbip-win2 driver", "With it, devices from the other computer work as if they were plugged in here."),
             setup::notice(About::Streams, "Adds a command to Sunshine's settings", "Devices then connect by themselves when a stream starts. Restart Sunshine afterwards."),
         ],
-        steps: ["Installing usbip-win2 0.9.8.1", "Installing plugover 0.14.0", "Letting mDNS through the firewall", "Starting the host daemon", "Checking that the host daemon answers"].map(|t| (t.to_string(), Box::new(|| Ok(())) as setup::Action)).into(),
+        steps: ["Installing usbip-win2 0.9.8.1", "Installing plugover 0.14.0", "Letting mDNS through the firewall", "Starting the receiver daemon", "Checking that the receiver daemon answers"].map(|t| (t.to_string(), Box::new(|| Ok(())) as setup::Action)).into(),
         root: true,
         after: Box::new(|| Ok(())),
     }

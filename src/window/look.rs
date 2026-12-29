@@ -333,7 +333,7 @@ pub fn copyable<S: 'static>(l: &Look, key: &str, value: &str, copied: impl Fn(&m
 /// computer, so there is nothing to copy it for here.
 pub fn relay_addresses(l: &Look, addresses: &[String]) -> El {
     col().key("addresses").w_full().gap(8.0).items_center()
-        .child(text(if addresses.len() > 1 { "Relay not on the list there? Type one of these addresses:" } else { "Relay not on the list there? Type this address:" }).key("how").font(BODY).color(l.dim).wrap())
+        .child(text(if addresses.len() > 1 { "Sender not on the list there? Type one of these addresses:" } else { "Sender not on the list there? Type this address:" }).key("how").font(BODY).color(l.dim).wrap())
         .children(addresses.iter().map(|a| text(a).key(a.as_str()).font(TextStyle::new(19.0, 600.0).mono()).color(l.ink).selectable(true)))
 }
 

@@ -12,9 +12,9 @@ plugover auto g29 off
 
 | Mode | Connects |
 |---|---|
-| `always` | Whenever the relay is there. |
+| `always` | Whenever the sender is there. |
 | `session` | Only while a stream runs. |
-| `auto` (default) | Always, unless something on the host reports streams: then only during those. |
+| `auto` (default) | Always, unless something on the receiver reports streams: then only during those. |
 
 In the window these are **Always** and **During streams**, under **Connects** in the device's
 details. Until you choose there, `auto` applies.
@@ -25,7 +25,7 @@ plugover auto g29 on --mode always
 
 ## Which streams Plugover sees
 
-This part matters only if you stream games from the host.
+This part matters only if you stream games from the receiver.
 
 - **punktfunk** reports streams through its plugin, which setup installs. From 0.14 the
   plugin renews a stream every 10 seconds. If it stops reporting for 40 seconds, its stream
@@ -36,7 +36,7 @@ This part matters only if you stream games from the host.
   back after a minute and come back when it reconnects.
 - **Parsec** and **Steam Remote Play**: from their logs. Experimental.
 
-For anything else, tell the host yourself, for example from your app's start and stop scripts:
+For anything else, tell the receiver yourself, for example from your app's start and stop scripts:
 
 ```sh
 plugover session start
@@ -48,7 +48,7 @@ say stop.
 
 ## One device or every one of a model
 
-A rule is for the model by default, so any G29 on that relay connects. If you have several of the
+A rule is for the model by default, so any G29 on that sender connects. If you have several of the
 same model:
 
 - `plugover auto 1-11 on --only-this` picks the device now on port 1-11. It follows the
@@ -59,10 +59,10 @@ same model:
   **Only this one**. It needs a device with its own serial number.
 
 In the window, expand a device with **Auto** on and choose **Auto covers**. It is there when the
-relay has more than one of the model, or when the rule is already for one device. If a second device turns up with the same
+sender has more than one of the model, or when the rule is already for one device. If a second device turns up with the same
 serial number, Plugover pauses the serial rule. Choose a port to tell the devices apart.
 
-If the same model is on two relays, use `--relay` to pick one. When a port rule and a serial
+If the same model is on two senders, use `--sender` to pick one. When a port rule and a serial
 rule both apply, Plugover connects whenever either rule calls for it. `always` takes priority,
 then `auto`, then `session`. The window edits the rule that takes priority.
 For a tie it edits the serial rule. The other rule stays in place if you remove this one.

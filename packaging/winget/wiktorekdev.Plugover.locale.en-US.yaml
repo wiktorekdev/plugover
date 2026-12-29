@@ -9,7 +9,7 @@ PackageUrl: https://github.com/wiktorekdev/plugover
 License: MIT
 LicenseUrl: https://github.com/wiktorekdev/plugover/blob/main/LICENSE
 ShortDescription: Use USB devices plugged into another computer, over the network.
-Description: Run `plugover setup` after installing to set this computer up as the relay or the host.
+Description: Run `plugover setup` after installing to set this computer up as the sender or the receiver.
 Tags:
 - usb
 - usbip

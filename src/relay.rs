@@ -147,7 +147,7 @@ struct UnknownHost(String);
 
 impl std::fmt::Display for UnknownHost {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        write!(f, "unknown host {}; pair it first", self.0)
+        write!(f, "unknown receiver {}; pair it first", self.0)
     }
 }
 
@@ -241,7 +241,7 @@ impl Relay {
         let _mdns = discovery::advertise(&self.name, &self.id, port)
             .map_err(|e| eprintln!("not announcing over mDNS: {e:#}"))
             .ok();
-        eprintln!("relay {} ({}) {} listening on port {port}", self.name, self.id, proto::VERSION);
+        eprintln!("sender {} ({}) {} listening on port {port}", self.name, self.id, proto::VERSION);
         #[cfg(target_os = "linux")]
         {
             let path = self.state_path.clone();
@@ -255,7 +255,7 @@ impl Relay {
             });
         }
         if let Err(e) = self.listen_here() {
-            eprintln!("the window on this computer cannot manage the relay: {e:#}");
+            eprintln!("the window on this computer cannot manage the sender: {e:#}");
         }
         self.accept(listener)
     }
@@ -329,7 +329,7 @@ impl Relay {
             return self.pair(s);
         }
         // Every other channel says `proto::BOUND` first, then which channel it is.
-        ensure!(&magic == proto::BOUND, "a host with a Plugover older than 0.10 tried to connect; update it");
+        ensure!(&magic == proto::BOUND, "a receiver with a Plugover older than 0.10 tried to connect; update it");
         s.read_exact(&mut magic)?;
         match &magic {
             proto::DATA_ENCRYPTED => self.lend(s, &magic, p),
@@ -337,7 +337,7 @@ impl Relay {
             proto::CONTROL_HID => self.control(s, true, &magic, p),
             proto::HID => self.lend_hid(s, &magic, p),
             proto::REQUEST => self.request(s, &magic, p),
-            _ => bail!("not a Plugover host"),
+            _ => bail!("not a Plugover receiver"),
         }
     }
 
@@ -600,7 +600,7 @@ impl Relay {
         #[cfg(not(target_os = "linux"))]
         let result: Result<()> = {
             let _ = (r, w);
-            Err(anyhow!("this relay cannot lend Bluetooth devices"))
+            Err(anyhow!("this sender cannot lend Bluetooth devices"))
         };
         self.lent.lock().unwrap().remove(&busid);
         self.bump();
@@ -622,7 +622,7 @@ impl Relay {
         let result = match req {
             proto::RelayRequest::Manage { action } => {
                 let paired = |st: &RelayState| {
-                    ensure!(st.hosts.iter().any(|h| h.id == host.id && h.key == host.key), "Host no longer paired");
+                    ensure!(st.hosts.iter().any(|h| h.id == host.id && h.key == host.key), "Receiver no longer paired");
                     Ok(())
                 };
                 self.manage(action, paired).map(|info| {
@@ -673,7 +673,7 @@ impl Relay {
     /// Refuses what `host` could not use anyway, before anyone loses it to it.
     fn may_have(&self, busid: &str, host: &PairedHost) -> Result<()> {
         let st = self.state()?;
-        let current = st.hosts.iter().find(|h| h.id == host.id).context("Host no longer paired")?;
+        let current = st.hosts.iter().find(|h| h.id == host.id).context("Receiver no longer paired")?;
         ensure!(!current.free_only, "This computer can only connect free devices. Wait for the other computer to return it.");
         let known = |d: &crate::sysfs::UsbDevice| {
             let known = self.known.lock().unwrap();
@@ -696,7 +696,7 @@ impl Relay {
     fn take(&self, busid: &str, host: &PairedHost, expected_owner: Option<&str>) -> Result<()> {
         {
             let mut lent = self.lent.lock().unwrap();
-            let l = lent.get_mut(busid).with_context(|| format!("no host has {busid} from {}", self.name))?;
+            let l = lent.get_mut(busid).with_context(|| format!("no receiver has {busid} from {}", self.name))?;
             ensure!(l.host_id != host.id, "{} has {busid} already", host.name);
             ensure!(expected_owner.is_none_or(|owner| owner == l.host), "{} now has {busid}; check the device before taking over", l.host);
             ensure!(!l.taken, "{busid} is already being taken over");
@@ -711,7 +711,7 @@ impl Relay {
             }
             thread::sleep(Duration::from_millis(100));
         }
-        bail!("{busid} did not come back from the host that had it")
+        bail!("{busid} did not come back from the receiver that had it")
     }
 
     /// `bluetooth`: the host can take Bluetooth devices, so its snapshots list them.
@@ -890,12 +890,12 @@ impl Relay {
         let window: PairingWindow = state::load(&window_path)?;
         if !window.is_open() {
             let _ = fs::remove_file(&window_path);
-            return Err(refuse(&mut w, format!("pairing is closed; {CODE_HINT} on the relay for a code")));
+            return Err(refuse(&mut w, format!("pairing is closed; {CODE_HINT} on the sender for a code")));
         }
         if !window.anywhere && !net::local(from) {
             return Err(refuse(
                 &mut w,
-                "the relay pairs only with hosts on its own network or a VPN; for one elsewhere, get the code with `plugover code --anywhere`".into(),
+                "the sender pairs only with receivers on its own network or a VPN; for one elsewhere, get the code with `plugover code --anywhere`".into(),
             ));
         }
         let host_id: auth::HostId =
@@ -968,7 +968,7 @@ impl Relay {
         let lent = self.lent.lock().unwrap();
         for busid in claimed.iter().filter(|b| !lent.contains_key(*b) && sysfs::export_holds(&self.sys, b)) {
             match sysfs::export_release(&self.sys, busid) {
-                Ok(()) => eprintln!("gave {busid} back to its local driver (usbip-host held it for no host)"),
+                Ok(()) => eprintln!("gave {busid} back to its local driver (usbip-host held it for no receiver)"),
                 Err(e) => eprintln!("could not give {busid} back: {e}"),
             }
         }
@@ -1025,7 +1025,7 @@ fn refuse(s: &TcpStream, crypt: Option<(&auth::Key, &[u8])>) -> std::io::Result<
 /// Removes a paired host by name or id; anything it has is taken back within a second.
 pub fn unpair(state_path: &Path, who: &str) -> Result<PairedHost> {
     state::update(state_path, |st: &mut RelayState| {
-        let host = st.host(who).cloned().with_context(|| format!("no paired host called {who} (see `plugover status`)"))?;
+        let host = st.host(who).cloned().with_context(|| format!("no paired receiver called {who} (see `plugover status`)"))?;
         st.hosts.retain(|h| h.id != host.id);
         Ok(host)
     })
@@ -1090,8 +1090,8 @@ pub fn share(state_path: &Path, with: Option<&str>, change: Option<Change>) -> R
 /// The paired host called `who`, or with that id.
 fn one_host<'a>(hosts: &'a mut [PairedHost], who: &str) -> Result<&'a mut PairedHost> {
     let mut found = hosts.iter_mut().filter(|h| h.id == who || h.name == who);
-    let host = found.next().with_context(|| format!("no paired host called {who} (see `plugover status`)"))?;
-    ensure!(found.next().is_none(), "several computers match; use the host id from plugover status");
+    let host = found.next().with_context(|| format!("no paired receiver called {who} (see `plugover status`)"))?;
+    ensure!(found.next().is_none(), "several computers match; use the receiver id from plugover status");
     Ok(host)
 }
 
@@ -1151,7 +1151,7 @@ fn bluetooth(req: proto::RelayRequest, host: &str, path: &Path) -> Result<Option
     #[cfg(not(target_os = "linux"))]
     {
         let _ = (req, host, path);
-        bail!("this relay cannot pair Bluetooth devices; only Linux relays can, so far")
+        bail!("this sender cannot pair Bluetooth devices; only Linux senders can, so far")
     }
 }
 
@@ -1263,7 +1263,7 @@ mod tests {
             |_| {},
         )
         .unwrap();
-        assert_eq!(seen.unwrap().devices[0].identity.blocked.as_deref(), Some("not shared by the relay"));
+        assert_eq!(seen.unwrap().devices[0].identity.blocked.as_deref(), Some("not shared by the sender"));
 
         let request = proto::RelayRequest::Manage { action: crate::maintenance::Action::Info };
         let details = host::request(&paired, &request).unwrap().details.unwrap();
@@ -1325,7 +1325,7 @@ mod tests {
 
         // Turning one model off leaves the others, also ones plugged in later.
         share(&rules, None, Some(Change { on: false, ..on("046d:c24f") })).unwrap();
-        assert_eq!(blocked(&desktop), [None, Some("not shared by the relay".into())]);
+        assert_eq!(blocked(&desktop), [None, Some("not shared by the sender".into())]);
         assert!(relay.state().unwrap().share.is_none());
         share(&rules, None, Some(on("046d:c24f"))).unwrap();
         assert_eq!(blocked(&desktop), [None, None], "turning it on again starts no list");
@@ -1399,7 +1399,7 @@ mod tests {
         set_takeover(&rules, "laptop", true).unwrap();
         take(&laptop, Some("desktop")).unwrap();
         assert!(relay.lent.lock().unwrap().is_empty(), "the desktop lost it");
-        assert!(format!("{:#}", take(&desktop, None).unwrap_err()).contains("no host has 1-2"), "nothing to take back now");
+        assert!(format!("{:#}", take(&desktop, None).unwrap_err()).contains("no receiver has 1-2"), "nothing to take back now");
 
         // Meanwhile it shows as the laptop's, and only the laptop may have it.
         let mut seen = None;
@@ -1438,7 +1438,7 @@ mod tests {
             strike(&strikes, lan);
         }
         assert!(banned(&strikes, scanner));
-        assert!(!banned(&strikes, lan), "a local host is never turned away");
+        assert!(!banned(&strikes, lan), "a local receiver is never turned away");
         // The wait ends. (An Instant cannot go back further than the machine has been up.)
         if let Some(earlier) = Instant::now().checked_sub(BAN) {
             strikes.lock().unwrap().get_mut(&scanner).unwrap().1 = earlier;
@@ -1515,7 +1515,7 @@ mod tests {
         relay.lent.lock().unwrap().insert("1-3".into(), Lend { host_id: "h".into(), host: "desktop".into(), live: false, conn: None, taken: false });
         relay.tend();
         assert_eq!(fs::read_to_string(stub.join("unbind")).unwrap(), "1-2");
-        assert_eq!(fs::read_to_string(stub.join("rebind")).unwrap(), "1-2", "only the one no host has");
+        assert_eq!(fs::read_to_string(stub.join("rebind")).unwrap(), "1-2", "only the one no receiver has");
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1544,7 +1544,7 @@ mod tests {
         assert_eq!(st.hosts.iter().map(|h| h.name.as_str()).collect::<Vec<_>>(), ["desktop"]);
 
         let err = host::pair(&address, "mallory", &code).unwrap_err().to_string();
-        assert!(err.contains("pairing is closed"), "a code pairs one host: {err}");
+        assert!(err.contains("pairing is closed"), "a code pairs one receiver: {err}");
 
         // A relay paired by name keeps the name, so it is found after its address changes.
         let code = open_pairing(&state_path, false).unwrap();

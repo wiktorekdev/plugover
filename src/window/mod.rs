@@ -375,7 +375,7 @@ fn header(s: &App, l: &Look, controls: (f32, f32)) -> El {
                 .child(look::words(stream_line(status)).font(look::BODY).color(if status.session { l.ink } else { l.dim }).max_w(if l.width < 1000.0 { 150.0 } else { 300.0 }).truncate())
         }));
         if !status.relays.is_empty() {
-            right = right.child(look::ghost(l, "pair", "Pair relay", &icons::PLUS).on_press(|s: &mut App| s.start_pairing()));
+            right = right.child(look::ghost(l, "pair", "Add sender", &icons::PLUS).on_press(|s: &mut App| s.start_pairing()));
         }
     }
     right = right.child(quiet(l, "docs", "Documentation", &icons::CIRCLE_QUESTION_MARK).on_press(|_: &mut App, tx: &mut Tx| {
@@ -682,7 +682,7 @@ mod tests {
             one.sharing.here.as_mut().unwrap().devices.retain(|d| d.info.busid == busid);
             let mut rt = rune::Runtime::new(one, view, SIZE, rune::Env { system_dark: true, scale: 1.0 });
             rt.frame(0.1);
-            assert!(rt.find("Devices").is_none(), "a relay has no tab for a host's devices");
+            assert!(rt.find("Devices").is_none(), "a sender has no tab for a receiver's devices");
             rt.click("shared/switch");
             rt.frame(0.1);
             assert_eq!(rt.state.sheets.contains(&Sheet::Careful), asks);

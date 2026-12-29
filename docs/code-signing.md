@@ -40,7 +40,7 @@ two-factor authentication for GitHub.
 ## Privacy
 
 This program will not transfer any information to other networked systems unless specifically
-requested by the user or the person installing or operating it, with one exception: the host asks
+requested by the user or the person installing or operating it, with one exception: the receiver asks
 GitHub twice a day whether a new version is out, which you can turn off from version
 0.14. See the [privacy policy](privacy.md).
 

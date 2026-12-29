@@ -6,4 +6,4 @@ Section: utils
 Priority: optional
 Homepage: https://github.com/wiktorekdev/plugover
 Description: Use USB devices plugged into another computer, over the network
- Run `plugover setup` after installing to set this computer up as the relay or the host.
+ Run `plugover setup` after installing to set this computer up as the sender or the receiver.

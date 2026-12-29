@@ -30,17 +30,17 @@ pub fn checks(endpoint: &Path, host_config: &Path, relay_state: &Path) -> bool {
     let host = endpoint.exists() || host_config.exists();
     let relay = relay_state.exists();
     if !host && !relay {
-        println!("\nPlugover is not set up here yet. Run {}, which asks whether this computer is the relay or", cmd("plugover setup"));
-        println!("the host.");
+        println!("\nPlugover is not set up here yet. Run {}, which asks whether this computer is the sender or", cmd("plugover setup"));
+        println!("the receiver.");
         return false;
     }
     let mut healthy = true;
     if relay {
-        println!("\n{}", paint(BOLD, "Relay"));
+        println!("\n{}", paint(BOLD, "Sender"));
         healthy &= check_relay(relay_state);
     }
     if host {
-        println!("\n{}", paint(BOLD, "Host"));
+        println!("\n{}", paint(BOLD, "Receiver"));
         healthy &= check_host(endpoint);
     }
     println!();
@@ -62,11 +62,11 @@ fn check_relay(state_path: &Path) -> bool {
     let port = state::load::<RelayState>(state_path).ok().and_then(|s| s.port).unwrap_or(proto::DEFAULT_PORT);
     let local = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     if TcpStream::connect_timeout(&local, Duration::from_secs(1)).is_ok() {
-        ok("Relay service", format!("listening on port {port}"));
+        ok("Sender service", format!("listening on port {port}"));
     } else {
         healthy = false;
         let hint = if cfg!(windows) { "Get-ScheduledTask 'Plugover relay' (or run the installer again)" } else { "systemctl status plugover-relay" };
-        fail("Relay service", format!("not listening on port {port}"), Some(hint));
+        fail("Sender service", format!("not listening on port {port}"), Some(hint));
         fixable("relay");
     }
 
@@ -93,9 +93,9 @@ fn check_relay(state_path: &Path) -> bool {
         Ok(st) => {
             let names: Vec<&str> = st.hosts.iter().map(|h| h.name.as_str()).collect();
             if names.is_empty() {
-                warn("Paired hosts", "none yet", Some(&format!("{} and type the code on the host", cmd(&sudo("plugover code")))));
+                warn("Paired receivers", "none yet", Some(&format!("{} and type the code on the receiver", cmd(&sudo("plugover code")))));
             } else {
-                ok("Paired hosts", names.join(", "));
+                ok("Paired receivers", names.join(", "));
             }
             match &st.share {
                 None if st.unshared.is_empty() => ok("Sharing", "every device except storage and network adapters"),
@@ -104,7 +104,7 @@ fn check_relay(state_path: &Path) -> bool {
                 Some(l) => ok("Sharing", format!("only {}", l.join(", "))),
             }
         }
-        Err(_) => warn("Paired hosts", "cannot read the relay's settings", Some(&format!("{} to see them", cmd(&sudo("plugover doctor"))))),
+        Err(_) => warn("Paired receivers", "cannot read the sender's settings", Some(&format!("{} to see them", cmd(&sudo("plugover doctor"))))),
     }
     if let Ok(w) = state::load::<PairingWindow>(&PairingWindow::path(state_path))
         && w.is_open()
@@ -112,7 +112,7 @@ fn check_relay(state_path: &Path) -> bool {
         let left = w.expires.saturating_sub(state::now()).div_ceil(60);
         let open = format!("open for {left} more min, {} tries left", w.attempts);
         if w.anywhere {
-            warn("Pairing", format!("{open}, also to hosts on the internet"), Some(&format!("{} closes it to them", cmd(&sudo("plugover code")))));
+            warn("Pairing", format!("{open}, also to receivers on the internet"), Some(&format!("{} closes it to them", cmd(&sudo("plugover code")))));
         } else {
             ok("Pairing", open);
         }
@@ -145,7 +145,7 @@ fn check_host(endpoint: &Path) -> bool {
         if std::fs::OpenOptions::new().write(true).open("/dev/uhid").is_ok() {
             ok("Bluetooth devices", "can be recreated here (/dev/uhid)");
         } else {
-            warn("Bluetooth devices", "a relay's Bluetooth devices cannot connect: /dev/uhid is not writable for you", Some(&format!("{} adds a udev rule", cmd("plugover setup --host"))));
+            warn("Bluetooth devices", "a sender's Bluetooth devices cannot connect: /dev/uhid is not writable for you", Some(&format!("{} adds a udev rule", cmd("plugover setup --receiver"))));
             fixable("uhid");
         }
         if crate::setup::input_readable() {
@@ -154,7 +154,7 @@ fn check_host(endpoint: &Path) -> bool {
             warn(
                 "Keyboards and mice",
                 "stay with the desktop when a stream runs the game on its own screen (gamescope)",
-                Some(&format!("{} adds a udev rule", cmd("plugover setup --host"))),
+                Some(&format!("{} adds a udev rule", cmd("plugover setup --receiver"))),
             );
             fixable("input");
         }
@@ -162,18 +162,18 @@ fn check_host(endpoint: &Path) -> bool {
             ok("Plugging devices in", "allowed for this user");
         } else {
             healthy = false;
-            fail("Plugging devices in", "not allowed for this user", Some(&format!("{} sets it up; then log in again", cmd("plugover setup --host"))));
+            fail("Plugging devices in", "not allowed for this user", Some(&format!("{} sets it up; then log in again", cmd("plugover setup --receiver"))));
             fixable("plug-in");
         }
         if crate::setup::punktfunk_lacks_plugin() {
-            warn("punktfunk", "has no Plugover plugin, so its streams go unseen", Some(&format!("{} adds it", cmd("plugover setup --host"))));
+            warn("punktfunk", "has no Plugover plugin, so its streams go unseen", Some(&format!("{} adds it", cmd("plugover setup --receiver"))));
             fixable("punktfunk");
         }
     }
     #[cfg(windows)]
     match crate::setup::usbip_version() {
         Some(v) if crate::setup::usbip_postponed() => warn("usbip-win2", format!("{v}, with an update waiting"), Some("restart Windows to finish it")),
-        Some(v) if crate::setup::usbip_outdated(&v) => warn("usbip-win2", format!("{v}, an older driver than this Plugover expects"), Some(&format!("{} updates it", cmd("plugover setup --host")))),
+        Some(v) if crate::setup::usbip_outdated(&v) => warn("usbip-win2", format!("{v}, an older driver than this Plugover expects"), Some(&format!("{} updates it", cmd("plugover setup --receiver")))),
         Some(v) => ok("usbip-win2", v),
         None => {
             healthy = false;
@@ -186,13 +186,13 @@ fn check_host(endpoint: &Path) -> bool {
         Ok(v) => v,
         Err(e) => {
             let hint = if cfg!(windows) { "Get-ScheduledTask 'Plugover host' (or run the installer again)" } else { "systemctl --user status plugover-host" };
-            fail("Host daemon", format!("{e:#}"), Some(hint));
+            fail("Receiver daemon", format!("{e:#}"), Some(hint));
             return false;
         }
     };
     let daemon = (!status.version.is_empty()).then_some(status.version.as_str());
     if let Some(v) = &status.update {
-        warn("Plugover", format!("{v} is out, this host runs {}", proto::VERSION), Some(&format!("{} here and on the relay", cmd("plugover update"))));
+        warn("Plugover", format!("{v} is out, this receiver runs {}", proto::VERSION), Some(&format!("{} here and on the sender", cmd("plugover update"))));
     }
     if daemon == Some(proto::VERSION) {
         let stream = match status.sessions.as_slice() {
@@ -200,14 +200,14 @@ fn check_host(endpoint: &Path) -> bool {
             [] => "running, no stream".to_string(),
             from => format!("running, a stream is on ({})", from.join(", ")),
         };
-        ok("Host daemon", stream);
+        ok("Receiver daemon", stream);
     } else {
         let hint = if cfg!(windows) {
             "run the installer again to update it (or restart the 'Plugover host' scheduled task)"
         } else {
             "run the installer again to update it (or systemctl --user restart plugover-host)"
         };
-        warn("Host daemon", format!("runs Plugover {}, this command {}", daemon.unwrap_or("an unknown version"), proto::VERSION), Some(hint));
+        warn("Receiver daemon", format!("runs Plugover {}, this command {}", daemon.unwrap_or("an unknown version"), proto::VERSION), Some(hint));
     }
     #[cfg(not(windows))]
     {
@@ -217,7 +217,7 @@ fn check_host(endpoint: &Path) -> bool {
         let what = format!("{} streams", h.title());
         match std::fs::read_to_string(&h.config) {
             Ok(conf) if crate::sunshine::hooked(&conf) => ok(&what, format!("followed, through its prep commands ({})", h.config.display())),
-            Ok(_) => warn(&what, "not followed: its prep commands do not tell Plugover", Some(&format!("{} adds it", cmd("plugover setup --host")))),
+            Ok(_) => warn(&what, "not followed: its prep commands do not tell Plugover", Some(&format!("{} adds it", cmd("plugover setup --receiver")))),
             Err(e) => warn(&what, format!("cannot read {}: {e}", h.config.display()), None),
         }
     }
@@ -229,7 +229,7 @@ fn check_host(endpoint: &Path) -> bool {
         }
     }
     if status.relays.is_empty() {
-        warn("Relays", "none paired", Some(&format!("{}, or Pair relay in Plugover", cmd("plugover pair"))));
+        warn("Senders", "none paired", Some(&format!("{}, or Add sender in Plugover", cmd("plugover pair"))));
     }
     for r in &status.relays {
         healthy &= check_paired(r, daemon);
@@ -265,11 +265,11 @@ fn vhci_others(sys: &Path, ours: &[u32]) -> bool {
 }
 
 fn check_paired(r: &RelayStatus, ours: Option<&str>) -> bool {
-    let name = format!("Relay {}", r.name);
+    let name = format!("Sender {}", r.name);
     if !r.online {
         let why = r.error.as_deref().unwrap_or("no answer yet");
         let hint = if r.pairing_required.unwrap_or_else(|| why.contains("pair again")) {
-            format!("{} on the relay, then {} here", cmd(&sudo("plugover code")), cmd("plugover pair"))
+            format!("{} on the sender, then {} here", cmd(&sudo("plugover code")), cmd("plugover pair"))
         } else {
             let port = crate::host::split(&r.address).1;
             format!("check that it runs ({} on it) and that TCP {port} is open to this machine", cmd("plugover doctor"))
@@ -284,7 +284,7 @@ fn check_paired(r: &RelayStatus, ours: Option<&str>) -> bool {
     match (r.version.as_deref(), ours) {
         (Some(theirs), Some(ours)) if theirs != ours => warn(
             &name,
-            format!("{at}, but runs Plugover {theirs} and this host {ours}"),
+            format!("{at}, but runs Plugover {theirs} and this receiver {ours}"),
             Some(&if crate::setup::newer(theirs, ours) {
                 format!("{} here", cmd("plugover update"))
             } else {
@@ -302,7 +302,7 @@ fn check_paired(r: &RelayStatus, ours: Option<&str>) -> bool {
     }
     let mut healthy = true;
     for d in r.devices.iter().filter(|d| d.history.drops > 0) {
-        warn(&d.info.identity.title, format!("dropped out {} since the host daemon started", times(d.history.drops)), Some("usually the network; see the latency above"));
+        warn(&d.info.identity.title, format!("dropped out {} since the receiver daemon started", times(d.history.drops)), Some("usually the network; see the latency above"));
     }
     for d in r.devices.iter() {
         if let Some(ff) = &d.no_force_feedback {
@@ -315,7 +315,7 @@ fn check_paired(r: &RelayStatus, ours: Option<&str>) -> bool {
     }
     let waiting: Vec<&str> = r.missing.iter().map(|m| m.title.as_str()).collect();
     if !waiting.is_empty() {
-        warn("Auto-connect", format!("not plugged into the relay: {}", waiting.join(", ")), None);
+        warn("Auto-connect", format!("not plugged into the sender: {}", waiting.join(", ")), None);
     }
     healthy
 }

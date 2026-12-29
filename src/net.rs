@@ -362,7 +362,7 @@ mod bench {
             report("kernel on both sides", Box::new(a), Box::new(b));
         }
         if let Some((a, b)) = through_plugover(true) {
-            report("Plugover on the host, kernel relay", a, b);
+            report("Plugover on the receiver, kernel sender", a, b);
         }
         let (a, b) = through_plugover(false).unwrap();
         report("Plugover on both sides", a, b);

@@ -27,7 +27,7 @@ bun run typecheck
 ## Pull requests
 
 - One change per pull request, with what it changes and why.
-- Say what you tested it on: which relay and host, which device. USB, kernels and drivers behave
+- Say what you tested it on: which sender and receiver, which device. USB, kernels and drivers behave
   differently on real hardware than in tests, so this matters more than usual.
 - When it changes something users see, update the page in `docs/` that describes it (`mdbook serve`
   shows the result).

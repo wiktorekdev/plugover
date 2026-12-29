@@ -262,7 +262,7 @@ fn device(s: &App, l: &Look, r: &RelayStatus, d: &Nearby, over: &mut Vec<El>) ->
     let mut state = if here {
         "On this PC".into()
     } else if in_use {
-        format!("In use by {}", linked.and_then(|x| x.info.lent_to.as_deref()).unwrap_or("another host"))
+        format!("In use by {}", linked.and_then(|x| x.info.lent_to.as_deref()).unwrap_or("another receiver"))
     } else if d.connected {
         blocked.clone().unwrap_or_else(|| format!("Connected to {}", r.name))
     } else if d.paired {

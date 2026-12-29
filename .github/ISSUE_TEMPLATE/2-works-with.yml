@@ -18,16 +18,16 @@ body:
     validations:
       required: true
   - type: dropdown
-    id: relay
+    id: sender
     attributes:
-      label: Relay
+      label: Sender
       options: [Linux PC, Steam Deck or SteamOS, Raspberry Pi or other ARM board, Windows]
     validations:
       required: true
   - type: dropdown
-    id: host
+    id: receiver
     attributes:
-      label: Host
+      label: Receiver
       options: [Linux, Windows]
     validations:
       required: true

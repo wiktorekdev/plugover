@@ -69,10 +69,10 @@ fn tailscale(ip: IpAddr) -> bool {
 
 /// Says what is wrong with an address before anyone is asked for a code.
 pub fn check(address: &str) -> Result<()> {
-    ensure!(plausible(address), "\u{201c}{address}\u{201d} is not an address. Enter an IP address like 192.168.1.20, or the relay's name.");
+    ensure!(plausible(address), "\u{201c}{address}\u{201d} is not an address. Enter an IP address like 192.168.1.20, or the sender's name.");
     let Ok(at) = resolve(address) else { bail!("No computer called \u{201c}{}\u{201d} was found.", split(address).0) };
     let vpn = if at.iter().any(|a| tailscale(a.ip())) { " It is a Tailscale address: Tailscale has to be connected on both computers." } else { "" };
-    ensure!(connect(address).is_ok(), "No relay answers at {address}. Check that Plugover runs there.{vpn}");
+    ensure!(connect(address).is_ok(), "No sender answers at {address}. Check that Plugover runs there.{vpn}");
     Ok(())
 }
 
@@ -100,7 +100,7 @@ pub fn connect(address: &str) -> Result<TcpStream> {
 }
 
 pub fn credentials(relay: &PairedRelay) -> Result<(auth::HostId, auth::Key)> {
-    let id = hex::decode(&relay.host_id).ok().and_then(|b| b.try_into().ok()).context("stored host id is malformed")?;
+    let id = hex::decode(&relay.host_id).ok().and_then(|b| b.try_into().ok()).context("stored receiver id is malformed")?;
     Ok((id, state::decode_key(&relay.key)?))
 }
 
@@ -116,17 +116,17 @@ pub fn pair(address: &str, our_name: &str, code: &str) -> Result<PairedRelay> {
     let mut r = BufReader::new(s.try_clone()?);
     let (relay_id, relay, relay_msg) = match proto::recv(&mut r)? {
         PairReply::Pake { relay_id, relay, pake, .. } => (relay_id, relay, pake),
-        PairReply::Refused { reason } => bail!("the relay refused: {reason}"),
+        PairReply::Refused { reason } => bail!("the sender refused: {reason}"),
         PairReply::Paired { .. } => bail!("unexpected pairing message"),
     };
-    let key = hex::decode(relay_msg).ok().and_then(|m| auth::pake_finish(pake, &m)).context("the relay sent a malformed key")?;
+    let key = hex::decode(relay_msg).ok().and_then(|m| auth::pake_finish(pake, &m)).context("the sender sent a malformed key")?;
     proto::send(&mut s, &PairConfirm { tag: hex::encode(auth::sign(&key, &host_id, auth::CONFIRM_HOST)) })?;
     match proto::recv(&mut r)? {
         PairReply::Paired { tag } => {
             let tag = hex::decode(tag).unwrap_or_default();
             // Whoever answered without the code is not the relay that printed it.
             if !auth::verify(&key, &host_id, auth::CONFIRM_RELAY, &tag) {
-                bail!("{relay} could not prove it knows the code; is that really your relay?");
+                bail!("{relay} could not prove it knows the code; is that really your sender?");
             }
             // A name stays a name, so the relay is found after its IP address changes (dynamic
             // DNS, Tailscale's MagicDNS). An IP address is kept with the port that answered.
@@ -144,7 +144,7 @@ pub fn pair(address: &str, our_name: &str, code: &str) -> Result<PairedRelay> {
                 key: hex::encode(key),
             })
         }
-        PairReply::Refused { reason } => bail!("the relay refused: {reason}"),
+        PairReply::Refused { reason } => bail!("the sender refused: {reason}"),
         PairReply::Pake { .. } => bail!("unexpected pairing message"),
     }
 }

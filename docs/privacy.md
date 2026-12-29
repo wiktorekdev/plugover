@@ -1,17 +1,17 @@
 # Privacy policy
 
 Plugover has no accounts, ads, analytics or telemetry. Its developer receives no data from it.
-Your USB traffic goes straight from the relay to the host, encrypted, and never through a server
+Your USB traffic goes straight from the sender to the receiver, encrypted, and never through a server
 of ours.
 
 *Last changed: 29 December 2026.*
 
 ## What leaves your computers
 
-**GitHub, for updates.** The host asks GitHub for the number of the latest release a minute after
+**GitHub, for updates.** The receiver asks GitHub for the number of the latest release a minute after
 it starts and then every 12 hours. From version 0.14 you can turn this off with **Look for updates**
 in Settings, or with `plugover update --notify off`. Plugover also contacts GitHub when you check
-for updates or install one, on the host or a relay. Setup on Windows downloads the USB/IP driver
+for updates or install one, on the receiver or a sender. Setup on Windows downloads the USB/IP driver
 from there too. The requests carry nothing about you, your devices or your settings, but GitHub sees
 your IP address, as any website does. See
 [GitHub's privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
@@ -24,15 +24,15 @@ Nothing else is sent over the internet unless you use Plugover that way yourself
 
 ## Between your own computers
 
-- **A relay announces itself** on the local network with its computer name, addresses, port and a
-  random ID, so hosts can find it. Any computer on that network can see this.
-- **A paired host** gets the relay's device list: names, USB IDs and ports, serial numbers, battery
-  levels, Bluetooth addresses and which host uses what. It can also read the relay's computer name,
+- **A sender announces itself** on the local network with its computer name, addresses, port and a
+  random ID, so receivers can find it. Any computer on that network can see this.
+- **A paired receiver** gets the sender's device list: names, USB IDs and ports, serial numbers, battery
+  levels, Bluetooth addresses and which receiver uses what. It can also read the sender's computer name,
   system, uptime and Plugover version.
-- **A connected device's traffic** goes to the host that uses it. For a keyboard this includes what
+- **A connected device's traffic** goes to the receiver that uses it. For a keyboard this includes what
   you type.
 
-Apart from the announcement, all of this is encrypted and goes only to hosts you paired. What an
+Apart from the announcement, all of this is encrypted and goes only to receivers you paired. What an
 outsider can still see is on the [Security](security.md) page.
 
 ## What is stored
@@ -46,7 +46,7 @@ These stay on your computers:
 The input
 test shows what a controller does live and does not save it.
 
-To notice streams, Plugover reads the logs of Sunshine and its forks, Parsec and Steam on the host.
+To notice streams, Plugover reads the logs of Sunshine and its forks, Parsec and Steam on the receiver.
 It looks only for streams starting and ending, and sends none of it anywhere.
 
 [Files and services](files.md) says where everything is. `plugover setup --uninstall --purge`

@@ -1,11 +1,11 @@
 # Wheels, pedals and shifters
 
 Plugover forwards the wheel itself, not its inputs, so force feedback is handled by the driver on
-the **host**, as if the wheel were plugged in there. The relay needs nothing.
+the **receiver**, as if the wheel were plugged in there. The sender needs nothing.
 
-That also means the host needs the wheel's driver, even if the wheel was never plugged into it.
+That also means the receiver needs the wheel's driver, even if the wheel was never plugged into it.
 
-## Linux hosts
+## Linux receivers
 
 | Wheel | Driver |
 |---|---|
@@ -19,12 +19,12 @@ When a connected wheel has no force feedback, `plugover status`, `plugover docto
 Plugover window say so and name the driver if Plugover knows it. After installing a driver, connect
 the wheel again: one click in the Plugover window, no need to touch the cable.
 
-[Oversteer](https://github.com/berarma/oversteer) works on the host for rotation range and other
+[Oversteer](https://github.com/berarma/oversteer) works on the receiver for rotation range and other
 settings.
 
-## Windows hosts
+## Windows receivers
 
-Install the maker's driver and app on the host, even though the wheel is plugged in elsewhere.
+Install the maker's driver and app on the receiver, even though the wheel is plugged in elsewhere.
 Logitech (G HUB), Fanatec and Thrustmaster wheels need the driver for force feedback; for most
 direct drive bases it is only the app for settings such as rotation range. From version 0.14,
 Plugover warns about a wheel without force feedback here too. No direct drive wheel has been tried with

@@ -2,8 +2,8 @@
 # Plugover for Linux:
 #   curl -fsSL https://github.com/wiktorekdev/plugover/releases/latest/download/installer.sh | sh
 # Downloads the plugover binary of this release, checks it, and runs `plugover setup`, which asks
-# whether this computer is the relay or the host. Options go to setup:
-#   ... | sh -s -- --relay --lan 192.168.1.0/24 --yes
+# whether this computer is the sender or the receiver. Options go to setup:
+#   ... | sh -s -- --sender --lan 192.168.1.0/24 --yes
 set -eu
 
 version=__VERSION__

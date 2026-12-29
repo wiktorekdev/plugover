@@ -363,7 +363,7 @@ fn forward(node: &Path, kind: Kind, screens: &[PathBuf], stop: &AtomicBool, into
         .read(true)
         .custom_flags(libc::O_NONBLOCK)
         .open(node)
-        .with_context(|| format!("cannot read {} (join the input group, or run `plugover setup --host` again)", node.display()))?;
+        .with_context(|| format!("cannot read {} (join the input group, or run `plugover setup --receiver` again)", node.display()))?;
     let (ctx, mut conv, name) = connect(screens, stop)?;
     let mut em = Emulated::default();
     let mut grabbed = false;

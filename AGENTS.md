@@ -1,6 +1,6 @@
 # Plugover for coding agents
 
-Plugover forwards USB devices from a **relay** (where they are plugged in) to a **host** (the
+Plugover forwards USB devices from a **sender** (where they are plugged in) to a **receiver** (the
 computer that uses them) over USB/IP, pairs and encrypts the connection, and connects devices by
 themselves, always or while a stream runs. One Rust binary does both roles and the CLI; `plugin/` is the optional punktfunk plugin,
 which only reports streams. Users and contributors read [docs/](docs/) and
@@ -53,6 +53,10 @@ cd plugin && bun test && bun run typecheck && bun run build
 - Hosts and relays are often on different versions for a while. Fields added to the wire or the
   API get `#[serde(default)]`; `doctor` warns about version mismatches.
 - Settings files (`host.toml`, `relay.toml`) from older versions must keep loading.
+- Everything people read says **sender** and **receiver**. The code, the wire format, the API, the
+  settings files and the installed services still say `relay` (the sender) and `host` (the receiver),
+  from before 0.14. Keep it that way: updates from older versions look for those services by name,
+  and the pairing and encryption labels in `auth.rs` and `tls.rs` must match on both sides.
 - Plugover is for any USB device and for anyone who would otherwise use VirtualHere. Never write a
   text (window, installer, help, docs, package and repository descriptions) as if it were an app for
   game streaming. Say first what it does for everyone: "computer" or "this PC", not "gaming PC";

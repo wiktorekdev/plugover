@@ -228,7 +228,7 @@ fn relay(s: &App, l: &Look, status: &Status, r: &RelayStatus, layer: &mut Vec<El
 
     if !r.online {
         let (title, detail) = if unpaired {
-            (format!("{} no longer knows this computer.", r.name), "Use Pair relay with a new code to restore access.".to_string())
+            (format!("{} no longer knows this computer.", r.name), "Use Add sender with a new code to restore access.".to_string())
         } else {
             (
                 format!("{} is not responding at {}.", r.name, r.address),
@@ -377,7 +377,7 @@ fn device(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus,
     // The heading above says whether it is connected; a row only adds what differs from that.
     let state = match d.state {
         DeviceState::Here => None,
-        DeviceState::Elsewhere => Some(format!("{} {}", if info.reserved { "Reserved for" } else { "In use by" }, info.lent_to.as_deref().unwrap_or("another host"))),
+        DeviceState::Elsewhere => Some(format!("{} {}", if info.reserved { "Reserved for" } else { "In use by" }, info.lent_to.as_deref().unwrap_or("another receiver"))),
         _ if d.auto && !status.session && !d.always => Some("Waiting for a stream".into()),
         _ if d.auto && d.error.is_some() => Some("Retrying…".into()),
         _ => None,
@@ -428,8 +428,8 @@ fn device(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus,
         let (port, serial) = scope(d, twin, on);
         let doing = if on && d.state == DeviceState::Free && (status.session || !status.watching) { "Connecting…" } else if !on && here { "Returning…" } else { SAVING };
         let why = match info.risk.filter(|_| on) {
-            Some(Risk::Storage) => Some("It goes back to the relay when the stream ends, which is like pulling the drive out. Files still being written then can be damaged."),
-            Some(Risk::Network) => Some("The relay loses this adapter's connection while this computer uses it."),
+            Some(Risk::Storage) => Some("It goes back to the sender when the stream ends, which is like pulling the drive out. Files still being written then can be damaged."),
+            Some(Risk::Network) => Some("The sender loses this adapter's connection while this computer uses it."),
             None if !on && here && drive => Some(PULLED),
             None => None,
         };
@@ -606,7 +606,7 @@ fn details(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus
             let mut only = col().key("only").gap(10.0).items_start().child(which);
             if s.devices.widening.as_deref() == Some(key) {
                 only = only
-                    .child(text(format!("Use this timing for every {title} on this relay? It replaces the rules for each of them.")).key("sure").font(look::SMALL).color(l.ink).wrap().w(240.0))
+                    .child(text(format!("Use this timing for every {title} on this sender? It replaces the rules for each of them.")).key("sure").font(look::SMALL).color(l.ink).wrap().w(240.0))
                     .child(
                         row().key("answer").gap(8.0)
                             .child(button(l, "all", "Apply to all", None, Tone::Main).on_press(move |s: &mut App| change(s, false)))
@@ -696,7 +696,7 @@ fn naming(s: &App, l: &Look, r: &RelayStatus, d: &DeviceStatus, key: &str, layer
 /// A device with a rule that is not plugged into the relay now.
 fn missing(s: &App, l: &Look, r: &RelayStatus, m: &Missing) -> El {
     let key = format!("{}/missing/{}/{}/{}", r.id, m.id, m.port.as_deref().unwrap_or_default(), m.serial.as_deref().unwrap_or_default());
-    let mut where_ = if m.ambiguous { "Shared serial number. Choose a port for Auto".into() } else if r.online { format!("Not plugged into {}", r.name) } else { "Waiting for the relay".into() };
+    let mut where_ = if m.ambiguous { "Shared serial number. Choose a port for Auto".into() } else if r.online { format!("Not plugged into {}", r.name) } else { "Waiting for the sender".into() };
     if let Some(p) = m.port.as_ref().filter(|_| r.online) {
         where_ += &format!(" at port {p}");
     }

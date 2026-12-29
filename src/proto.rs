@@ -42,7 +42,7 @@ pub struct Unpaired;
 
 impl std::fmt::Display for Unpaired {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("the relay does not know this host anymore; pair again")
+        f.write_str("the sender does not know this receiver anymore; pair again")
     }
 }
 

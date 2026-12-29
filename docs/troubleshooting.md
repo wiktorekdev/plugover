@@ -12,18 +12,18 @@ attach `plugover doctor --report` from both computers.
 Logs:
 
 ```sh
-plugover logs            # the host daemon, or the relay if only that runs here
-plugover logs --relay -f # follow the relay's log
+plugover logs            # the receiver daemon, or the sender if only that runs here
+plugover logs --sender -f # follow the sender's log
 ```
 
 ## Common problems
 
-**The host does not find the relay.** Discovery works only on the same local network. Pair by
-address: `plugover pair 192.168.1.20`. If that fails too, the relay's firewall may not let your
-network in; run `plugover setup --relay --lan <your network>` on the relay. Over a VPN or the
+**The receiver does not find the sender.** Discovery works only on the same local network. Pair by
+address: `plugover pair 192.168.1.20`. If that fails too, the sender's firewall may not let your
+network in; run `plugover setup --sender --lan <your network>` on the sender. Over a VPN or the
 internet, see [Playing away from home](remote.md).
 
-**"The relay pairs only with hosts on its own network or a VPN".** The host reached the relay from
+**"The sender pairs only with receivers on its own network or a VPN".** The receiver reached the sender from
 an internet address. Get the code with `sudo plugover code --anywhere`, or pair over a VPN.
 
 **"Every vhci port is in use".** Other programs, such as a streaming app's virtual controllers, can
@@ -32,11 +32,11 @@ hold all the virtual USB ports. `plugover doctor` lists what holds them.
 **A device keeps dropping out.** Almost always the network. Use a cable for both computers;
 `plugover doctor` shows the latency and how much it varies.
 
-**"Hung up on the handshake".** The relay runs a Plugover older than 0.10, which this host can no
+**"Hung up on the handshake".** The sender runs a Plugover older than 0.10, which this receiver can no
 longer talk to. Run `plugover update` on it.
 
-**The wheel works but has no force feedback.** The host is missing its driver; see
+**The wheel works but has no force feedback.** The receiver is missing its driver; see
 [Wheels](wheels.md).
 
-**A Bluetooth controller does not show up on the host.** The relay needs Linux. A
-Linux host needs `/dev/uhid`, and a Windows host version 0.14; see [Bluetooth](bluetooth.md).
+**A Bluetooth controller does not show up on the receiver.** The sender needs Linux. A
+Linux receiver needs `/dev/uhid`, and a Windows receiver version 0.14; see [Bluetooth](bluetooth.md).

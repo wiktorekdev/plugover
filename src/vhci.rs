@@ -217,10 +217,10 @@ mod imp {
 /// maker's device was there when it was chosen, still that maker's. Another device may have been
 /// plugged into the port since; a wheel switching modes keeps its maker.
 fn same_device(dev: &crate::usbip::ExportedDevice, busid: &str, vid: Option<u16>) -> Result<()> {
-    anyhow::ensure!(dev.busid == busid, "the relay answered for {} instead of {busid}", dev.busid);
+    anyhow::ensure!(dev.busid == busid, "the sender answered for {} instead of {busid}", dev.busid);
     anyhow::ensure!(
         vid.is_none_or(|v| v == dev.vid),
-        "another device ({:04x}:{:04x}) is at {busid} on the relay now",
+        "another device ({:04x}:{:04x}) is at {busid} on the sender now",
         dev.vid,
         dev.pid
     );

@@ -35,7 +35,7 @@ impl Daemon {
         }
         let _ = fs::remove_file(socket);
         let listener = UnixListener::bind(socket).with_context(|| format!("listening on {}", socket.display()))?;
-        eprintln!("host daemon listening on {}", socket.display());
+        eprintln!("receiver daemon listening on {}", socket.display());
         for conn in listener.incoming() {
             let Ok(conn) = conn else { continue };
             let me = self.clone();
@@ -66,7 +66,7 @@ impl Daemon {
             })
         });
         let listener = TcpListener::bind(("127.0.0.1", API_PORT)).with_context(|| format!("listening on 127.0.0.1:{API_PORT}"))?;
-        eprintln!("host daemon listening on 127.0.0.1:{API_PORT}");
+        eprintln!("receiver daemon listening on 127.0.0.1:{API_PORT}");
         for conn in listener.incoming() {
             let Ok(conn) = conn else { continue };
             let (me, token) = (self.clone(), token.clone());
@@ -167,7 +167,7 @@ pub fn reply(value: impl Serialize) -> Result<Value> {
 
 /// One request to a running daemon, read back as `T`.
 pub fn ask<T: serde::de::DeserializeOwned>(endpoint: &Path, req: &Request) -> Result<T> {
-    serde_json::from_value(call(endpoint, req)?).context("the host daemon answered something this version does not understand")
+    serde_json::from_value(call(endpoint, req)?).context("the receiver daemon answered something this version does not understand")
 }
 
 /// One request to a running daemon.
@@ -176,15 +176,15 @@ pub fn call(endpoint: &Path, req: &Request) -> Result<Value> {
     let mut msg = serde_json::to_value(req)?;
     #[cfg(unix)]
     let s = std::os::unix::net::UnixStream::connect(endpoint)
-        .with_context(|| format!("the host daemon is not running ({}); start `plugover host`", endpoint.display()))?;
+        .with_context(|| format!("the receiver daemon is not running ({}); start `plugover host`", endpoint.display()))?;
     #[cfg(windows)]
     let s = {
         let token = fs::read_to_string(endpoint).map_err(|e| match e.kind() {
-            std::io::ErrorKind::PermissionDenied => anyhow::anyhow!("only administrators may talk to the host daemon; run this in an administrator terminal"),
-            _ => anyhow::anyhow!("the host daemon is not running (no token file)"),
+            std::io::ErrorKind::PermissionDenied => anyhow::anyhow!("only administrators may talk to the receiver daemon; run this in an administrator terminal"),
+            _ => anyhow::anyhow!("the receiver daemon is not running (no token file)"),
         })?;
         msg["token"] = json!(token.trim());
-        std::net::TcpStream::connect(("127.0.0.1", API_PORT)).context("the host daemon is not running")?
+        std::net::TcpStream::connect(("127.0.0.1", API_PORT)).context("the receiver daemon is not running")?
     };
     // The window asks for this all the time and has to notice a daemon that hangs.
     if matches!(req, Request::Status) {

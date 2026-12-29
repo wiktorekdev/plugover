@@ -19,7 +19,7 @@ pub fn menu(s: &App, l: &Look, r: &RelayStatus, layer: &mut Vec<El>) -> El {
         .open(s.menu.as_ref() == Some(&id))
         .on_toggle(move |s: &mut App| s.menu = if s.menu.as_ref() == Some(&toggle) { None } else { Some(toggle.clone()) })
         .on_close(|s: &mut App| s.menu = None)
-        .item(MenuItem::new("Manage relay").icon(&icons::SERVER).on_select(move |s: &mut App| {
+        .item(MenuItem::new("Manage sender").icon(&icons::SERVER).on_select(move |s: &mut App| {
             s.open(Sheet::Relay { id: manage.clone() });
             if s.relay(&manage).is_some_and(|r| r.online && r.management == Some(true)) {
                 s.look_up(Some(manage.clone()));
@@ -41,14 +41,14 @@ pub fn sheet(s: &App, l: &Look, id: &str, layer: &mut Vec<El>) {
     let key = Some(r.id.clone());
     let state = s.updates.get(&key);
     let mut facts = col().key("facts").w_full().gap(10.0)
-        .child(fact(l, "Relay ID", r.id.clone()))
+        .child(fact(l, "Sender ID", r.id.clone()))
         .child(fact(l, "Connection", if r.online { "Online · Encrypted" } else { "Offline" }));
     if let Some(i) = state.and_then(|u| u.info.as_ref()) {
         let up = i.uptime;
         facts = facts
             .child(fact(l, "System", format!("{} · {} {}", i.hostname, i.platform, i.arch)))
             .child(fact(l, "Service uptime", format!("{}h {}m", up / 3600, up / 60 % 60)))
-            .child(fact(l, "Paired hosts", i.hosts.to_string()))
+            .child(fact(l, "Paired receivers", i.hosts.to_string()))
             .child(fact(l, "Listening port", i.port.to_string()));
         if let Some(now) = i.reconnect_seconds.filter(|_| r.online) {
             let times: Vec<(String, String)> = [15, 30, 60, 120].iter().map(|t| (t.to_string(), format!("Every {t} s"))).collect();
@@ -72,7 +72,7 @@ pub fn sheet(s: &App, l: &Look, id: &str, layer: &mut Vec<El>) {
     let end = if r.management == Some(true) || state.is_some_and(|u| u.running()) {
         l.panel("updates").child(updates::panel(s, l, key, &r.name, r.version.as_deref(), None))
     } else {
-        let how = if r.online { "Update Plugover on the relay itself once; later updates work from here." } else { "Reconnect to manage updates." };
+        let how = if r.online { "Update Plugover on the sender itself once; later updates work from here." } else { "Reconnect to manage updates." };
         let version = r.version.as_ref().map(|v| format!("Plugover {v} · ")).unwrap_or_default();
         text(format!("{version}{how}")).key("how").font(look::SMALL).color(l.dim).wrap()
     };
@@ -94,9 +94,9 @@ pub fn rename(s: &App, l: &Look, id: &str, layer: &mut Vec<El>) {
         s.act(format!("rename/{id}"), "Renaming…", Request::RenameRelay { relay: id.clone(), name: name.clone() }, Some(format!("Renamed to {name}")));
     };
     let body = row().key("rename").w_full().gap(10.0).center_y()
-        .child(el().key("field").grow(1.0).child(input(l, "relay-name", "Relay name", "Relay name", &s.relay.name, None, |s| &mut s.relay.name, save.clone())))
+        .child(el().key("field").grow(1.0).child(input(l, "relay-name", "Sender name", "Sender name", &s.relay.name, None, |s| &mut s.relay.name, save.clone())))
         .child(when(ready, button(l, "save", "Rename", None, Tone::Main), save));
-    dialog("rename-dialog", "Rename relay", "Display name on this host", 440.0).child(look::inside(body)).build(&l.k, layer);
+    dialog("rename-dialog", "Rename sender", "Display name on this receiver", 440.0).child(look::inside(body)).build(&l.k, layer);
 }
 
 pub fn forget(s: &App, l: &Look, id: &str, layer: &mut Vec<El>) {
@@ -106,7 +106,7 @@ pub fn forget(s: &App, l: &Look, id: &str, layer: &mut Vec<El>) {
         l,
         "forget-dialog",
         &format!("Forget {name}?"),
-        "Connected devices will return to the relay. Their names and connection rules on this host will be removed.",
+        "Connected devices will return to the sender. Their names and connection rules on this receiver will be removed.",
         "Forget",
         Tone::Danger,
         layer,

@@ -42,11 +42,11 @@ pub fn run(
                 && let Some(id) = body.get("relay")
             {
                 let paired = daemon
-                    .relay(id.as_str().context("Choose a relay")?)
-                    .context("Relay no longer paired")?;
+                    .relay(id.as_str().context("Choose a sender")?)
+                    .context("Sender no longer paired")?;
                 return crate::host::request(&paired, &proto::RelayRequest::Manage { action })?
                     .details
-                    .context("Update the relay to enable management");
+                    .context("Update the sender to enable management");
             }
             let info = maintenance::run(action, false)?;
             if let Some(v) = info["latest"].as_str() {
@@ -57,7 +57,7 @@ pub fn run(
         "pulse" => {
             ensure!(body["confirm"] == true, "Confirm the feedback test first");
             daemon.pulse(
-                body["relay"].as_str().context("Choose a relay")?,
+                body["relay"].as_str().context("Choose a sender")?,
                 body["busid"].as_str().context("Choose a device")?,
                 serde_json::from_value(body["node"].clone())?,
                 serde_json::from_value(body["level"].clone())?,

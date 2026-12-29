@@ -230,7 +230,7 @@ pub fn blocked_reason(dev: &UsbDevice) -> Option<&'static str> {
     }
     // Borrowed from another relay, on a computer that is a host too: usbip-host cannot lend it on.
     if dev.path.contains("/vhci_hcd.") {
-        return Some("plugged in from another relay");
+        return Some("plugged in from another sender");
     }
     None
 }
@@ -460,7 +460,7 @@ mod tests {
     #[test]
     fn identifies_devices() {
         let borrowed = UsbDevice { path: "/sys/devices/platform/vhci_hcd.0/usb8/8-1".into(), ..device(0x054c, 0x09cc, 0, vec![iface(3, Some(GAMEPAD))]) };
-        assert_eq!(blocked_reason(&borrowed), Some("plugged in from another relay"));
+        assert_eq!(blocked_reason(&borrowed), Some("plugged in from another sender"));
         let g29 = identify(&device(0x046d, 0xc24f, 0, vec![iface(3, Some(GAMEPAD))]), None);
         assert_eq!((g29.title.as_str(), g29.kind, g29.source), ("Logitech G29 Driving Force", Kind::Wheel, Source::Catalog));
 

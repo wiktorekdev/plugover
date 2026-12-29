@@ -5,11 +5,11 @@ real device, so the other computer sees it as if it were plugged in there, and t
 and software should work with it too. It is a free, open-source alternative to VirtualHere for
 Windows and Linux, built on USB/IP.
 
-- The **relay** is the computer the devices are plugged into: a laptop, a mini PC, a Raspberry Pi,
+- The **sender** is the computer the devices are plugged into: a laptop, a mini PC, a Raspberry Pi,
   a Steam Deck.
-- The **host** is the computer that uses them.
+- The **receiver** is the computer that uses them.
 
-A relay can lend to several hosts, and a host can use several relays. Connect a device when you need
+A sender can lend to several receivers, and a receiver can use several senders. Connect a device when you need
 it, or turn on [Auto](auto-connect.md) and it is there whenever both computers are on. You choose
 [what each computer may use](sharing.md), and every connection is encrypted.
 
@@ -24,8 +24,8 @@ when a stream starts in Sunshine, Apollo or punktfunk and go back when it ends
 - **Devices:** USB devices in general. [What has been tested](compatibility.md) is mostly wheels and
   controllers so far. Drives and network adapters work once you
   [turn them on](sharing.md#drives-and-network-adapters), from version 0.14.
-- **Systems:** Linux and Windows, on both the relay and the host. A phone, TV box or Shield can't be
-  the relay yet; an [Android relay](https://github.com/wiktorekdev/plugover/issues/13) is being
+- **Systems:** Linux and Windows, on both the sender and the receiver. A phone, TV box or Shield can't be
+  the sender yet; an [Android sender](https://github.com/wiktorekdev/plugover/issues/13) is being
   looked into.
 - **Game streaming, if you use it:** Sunshine and its forks (Apollo, Vibeshine, Vibepollo, Polaris)
   and punktfunk, with Moonlight or any other client. Parsec and Steam Remote Play are experimental.

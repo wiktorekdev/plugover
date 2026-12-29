@@ -104,7 +104,7 @@ struct Device {
 
 impl Device {
     fn new(info: &Info) -> io::Result<Self> {
-        let malformed = |what| io::Error::new(io::ErrorKind::InvalidData, format!("the relay sent no usable {what}"));
+        let malformed = |what| io::Error::new(io::ErrorKind::InvalidData, format!("the sender sent no usable {what}"));
         let descriptor = hex::decode(&info.descriptor).ok().filter(|d| !d.is_empty() && d.len() <= 4096).ok_or_else(|| malformed("report descriptor"))?;
         let address = hex::decode(info.uniq.replace(':', "")).ok().and_then(|a| a.try_into().ok()).ok_or_else(|| malformed("Bluetooth address"))?;
         let kind = Kind::of(info, &descriptor);

@@ -183,10 +183,10 @@ pub fn page(s: &App, l: &Look, layer: &mut Vec<El>) -> El {
                 .child(text(here.name.clone()).key("title").font(look::HEAD).color(l.ink).max_w(360.0).truncate())
                 .child(text(here.addresses.join(", ")).key("at").font(look::BODY).color(l.dim).max_w(360.0).truncate().selectable(true)),
         )
-        .children((!here.computers.is_empty()).then(|| ghost(l, "invite", "Pair a computer", &icons::PLUS).on_press(|s: &mut App| s.invite())));
+        .children((!here.computers.is_empty()).then(|| ghost(l, "invite", "Add receiver", &icons::PLUS).on_press(|s: &mut App| s.invite())));
     let mut out = col().key("sharing").w_full().gap(28.0);
     if let Some(e) = &s.sharing.error {
-        out = out.child(notice(l, "error", &format!("The relay does not answer: {e}")));
+        out = out.child(notice(l, "error", &format!("The sender does not answer: {e}")));
     }
 
     let mut devices: Vec<&Shared> = here.devices.iter().filter(|d| d.info.identity.blocked.as_deref() != Some("USB hub")).collect();
@@ -209,9 +209,9 @@ pub fn page(s: &App, l: &Look, layer: &mut Vec<El>) -> El {
     let new = look::line(l, "new", &icons::USB, "Share new devices", "Ones plugged in later are shared by themselves. Drives and network adapters never are.", switch(l, "switch", "Share new devices", on, true, move |s, _| {
         s.tell_relay(Some(("new".into(), !on)), Ask::NewDevices { shared: !on }, None);
     }));
-    let mut people = col().key("computers").w_full().gap(12.0).child(el().key("head").px(PAD).child(text("Paired computers").key("title").font(look::HEAD).color(l.ink)));
+    let mut people = col().key("computers").w_full().gap(12.0).child(el().key("head").px(PAD).child(text("Paired receivers").key("title").font(look::HEAD).color(l.ink)));
     people = people.child(match here.computers.is_empty() {
-        true => l.panel("panel").child(look::line(l, "nobody", &icons::MONITOR, "No computer is paired yet", "Pair the one you play on, so it can use these devices.", button(l, "invite", "Pair a computer", None, Tone::Main).on_press(|s: &mut App| s.invite()))),
+        true => l.panel("panel").child(look::line(l, "nobody", &icons::MONITOR, "No receiver yet", "Add the one that should use these devices.", button(l, "invite", "Add receiver", None, Tone::Main).on_press(|s: &mut App| s.invite()))),
         false => look::rows(l, l.panel("panel"), here.computers.iter().map(|c| computer(s, l, here, c, layer))),
     });
     out = out.child(devices_part).child(l.panel("rules").child(new));
@@ -223,12 +223,12 @@ fn locked(s: &App, l: &Look) -> El {
     let at = &s.sharing;
     let mut card = l.panel("card").w(480.0).padding(32.0).gap(10.0)
         .child(row().key("graphic").w_full().pb(8.0).child(icon(&icons::LOCK, 26.0).key("icon").color(l.violet).a11y_hidden()))
-        .child(text("This computer is a relay").key("title").font(look::TITLE).color(l.ink))
+        .child(text("This computer is a sender").key("title").font(look::TITLE).color(l.ink))
         .child(text("It shares its devices with paired computers. Unlock it to choose which ones and to pair a computer. Your system asks for an administrator's password.").key("why").font(look::BODY).color(l.dim).wrap());
     if let Some(e) = &at.error {
         card = card.child(notice(l, "error", e));
     }
-    card = card.child(row().key("foot").w_full().justify_end().pt(8.0).child(when(!at.opening, button(l, "unlock", if at.opening { "Waiting for the password…" } else if at.stopped { "Start the relay" } else { "Unlock" }, None, Tone::Main), |s, _| if s.sharing.stopped { s.start_relay() } else { s.open_relay(true) })));
+    card = card.child(row().key("foot").w_full().justify_end().pt(8.0).child(when(!at.opening, button(l, "unlock", if at.opening { "Waiting for the password…" } else if at.stopped { "Start the sender" } else { "Unlock" }, None, Tone::Main), |s, _| if s.sharing.stopped { s.start_relay() } else { s.open_relay(true) })));
     row().key("locked").w_full().justify_center().pt(24.0).child(card)
 }
 
@@ -314,7 +314,7 @@ fn details(s: &App, l: &Look, here: &Here, d: &Shared, shared: bool) -> El {
     let narrow = l.width < 1000.0;
     let mut who = col().key("who").w(376.0).gap(10.0);
     if here.computers.is_empty() {
-        who = who.child(text("Paired computers show here, each with a switch of its own.").key("nobody").font(look::SMALL).color(l.dim).wrap());
+        who = who.child(text("Paired receivers show here, each with a switch of its own.").key("nobody").font(look::SMALL).color(l.dim).wrap());
     } else {
         who = who.child(text("Who may use it").key("title").font(look::SMALL).color(l.dim));
     }
@@ -381,7 +381,7 @@ fn computer(s: &App, l: &Look, here: &Here, c: &Computer, layer: &mut Vec<El>) -
 pub fn unpair(s: &App, l: &Look, id: &str, layer: &mut Vec<El>) {
     let Some(c) = s.sharing.here.as_ref().and_then(|h| h.computers.iter().find(|c| c.id == id)) else { return };
     let (host, name) = (c.id.clone(), c.name.clone());
-    look::ask(l, "unpair-dialog", &format!("Unpair {name}?"), "Devices it uses come back at once. It needs a new code to use this relay again.", "Unpair", Tone::Danger, layer, move |s, _| {
+    look::ask(l, "unpair-dialog", &format!("Unpair {name}?"), "Devices it uses come back at once. It needs a new code to use this sender again.", "Unpair", Tone::Danger, layer, move |s, _| {
         s.tell_relay(None, Ask::Unpair { host: host.clone() }, Some(format!("Unpaired {name}")));
     });
 }
@@ -407,7 +407,7 @@ pub fn invite(s: &App, l: &Look, layer: &mut Vec<El>) {
     let foot = row().key("foot").w_full().gap(10.0).justify_end()
         .child(button(l, "new", "New code", Some(&icons::REFRESH_CW), Tone::Plain).on_press(move |s: &mut App| s.tell_relay(None, Ask::Code { anywhere }, None)))
         .child(button(l, "done", "Done", None, Tone::Main).on_press(|s: &mut App| s.close()));
-    dialog("invite-dialog", "Pair a computer", "Open Plugover on the computer you play on, choose Pair relay and type this code.", 480.0).child(look::inside(body.child(foot))).build(&l.k, layer);
+    dialog("invite-dialog", "Add receiver", "Open Plugover on the receiver, choose Add sender and type this code.", 480.0).child(look::inside(body.child(foot))).build(&l.k, layer);
 }
 
 #[cfg(any(test, debug_assertions))]

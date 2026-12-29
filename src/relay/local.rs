@@ -243,8 +243,8 @@ impl Link {
         #[cfg(windows)]
         {
             let _ = bridge;
-            let token = fs::read_to_string(&at).context("the relay is not running")?;
-            let s = TcpStream::connect(("127.0.0.1", PORT)).context("the relay is not running")?;
+            let token = fs::read_to_string(&at).context("the sender is not running")?;
+            let s = TcpStream::connect(("127.0.0.1", PORT)).context("the sender is not running")?;
             Ok(Self { r: BufReader::new(Box::new(s.try_clone()?)), w: Box::new(s), token: Some(token), bridge: None })
         }
         #[cfg(unix)]
@@ -265,7 +265,7 @@ impl Link {
                 let (r, w) = (child.stdout.take().context("no way to read")?, child.stdin.take().context("no way to write")?);
                 Ok(Self { r: BufReader::new(Box::new(r)), w: Box::new(w), token: None, bridge: Some(child) })
             }
-            Err(e) => Err(anyhow!(e).context("the relay on this computer does not answer; it may be stopped, or older than 0.14")),
+            Err(e) => Err(anyhow!(e).context("the sender on this computer does not answer; it may be stopped, or older than 0.14")),
         }
     }
 
@@ -280,10 +280,10 @@ impl Link {
             // What pkexec says when the question was closed, or nobody could be asked.
             Some(126) => anyhow!("The password was not given."),
             Some(127) => anyhow!("This desktop did not allow it. The plugover commands on this computer do the same with sudo."),
-            _ => e.context("the relay on this computer stopped answering"),
+            _ => e.context("the sender on this computer stopped answering"),
         })?;
         Ok(match answer["ok"] == true {
-            true => Ok(serde_json::from_value(answer).context("the relay answered something this version does not understand")?),
+            true => Ok(serde_json::from_value(answer).context("the sender answered something this version does not understand")?),
             false => Err(answer["error"].as_str().unwrap_or("request failed").into()),
         })
     }
@@ -299,11 +299,11 @@ pub fn bridge(state_path: &Path) -> Result<()> {
     while let Some(line) = proto::read_line(&mut asked)? {
         let mut pass = || -> Result<String> {
             if open.is_none() {
-                open = Some(BufReader::new(UnixStream::connect(endpoint(state_path)).context("the relay is not running")?));
+                open = Some(BufReader::new(UnixStream::connect(endpoint(state_path)).context("the sender is not running")?));
             }
             let s = open.as_mut().unwrap();
             s.get_mut().write_all(line.as_bytes())?;
-            proto::read_line(s)?.context("the relay is restarting")
+            proto::read_line(s)?.context("the sender is restarting")
         };
         let answer = pass().unwrap_or_else(|e| {
             open = None;

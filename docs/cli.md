@@ -3,28 +3,28 @@
 `plugover <command> --help` explains each command. `plugover --help` lists only the commands for
 the roles installed on that computer; the others still work.
 
-**On the host**
+**On the receiver**
 
 | Command | Does |
 |---|---|
-| `status` | Paired relays, their devices and battery levels |
-| `pair`, `unpair`, `discover` | Pair with a relay, remove one, find them on the network |
+| `status` | Paired senders, their devices and battery levels |
+| `pair`, `unpair`, `discover` | Pair with a sender, remove one, find them on the network |
 | `attach`, `detach` | Connect a device now, or give it back |
 | `auto` | Connect a device by itself, always or during streams |
 | `label` | Fix a model's name or kind |
 | `desktop` | Keep a keyboard or mouse on the desktop during gamescope streams |
 | `session` | Tell Plugover a stream started or stopped |
 | `games` | List the games installed here and which of them run, from version 0.14 on Linux |
-| `open` | Open the Plugover window, and start Plugover if it is not running; on a relay from version 0.14 |
+| `open` | Open the Plugover window, and start Plugover if it is not running; on a sender from version 0.14 |
 | `quit` | Return every device and stop Plugover |
 
-**On the relay**
+**On the sender**
 
 | Command | Does |
 |---|---|
-| `status` | Whether the relay runs, paired hosts, and which devices it lends |
+| `status` | Whether the sender runs, paired receivers, and which devices it lends |
 | `code` | Show a pairing code |
-| `unpair` | Remove a paired host |
+| `unpair` | Remove a paired receiver |
 | `share` | Choose which devices it lends |
 | `devices` | List the USB devices plugged in |
 | `bluetooth` | Pair Bluetooth controllers and keyboards |
@@ -42,7 +42,7 @@ Commands that take a device accept its port, its vendor:product id or its name; 
 they ask which one.
 
 Setup installs tab completion for bash, zsh and fish, and from version 0.14 for PowerShell. It
-completes commands and options, and the names of the devices and relays paired at that moment.
+completes commands and options, and the names of the devices and senders paired at that moment.
 
 The Windows PowerShell that comes with Windows runs no scripts until you allow it, so setup leaves it
 alone then. PowerShell 7 does, and so does Windows PowerShell after

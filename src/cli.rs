@@ -123,10 +123,10 @@ pub fn print_status(st: &Status) {
         }
     );
     if let Some(v) = &st.update {
-        println!("{} {}", paint(ACCENT.bold(), format!("Plugover {v} is out.")), paint(DIM, format!("Update with {} here and on the relay.", cmd("plugover update"))));
+        println!("{} {}", paint(ACCENT.bold(), format!("Plugover {v} is out.")), paint(DIM, format!("Update with {} here and on the sender.", cmd("plugover update"))));
     }
     if st.relays.is_empty() {
-        println!("\nNo relay paired yet. Run {} here, or open Plugover from the app menu.", cmd("plugover pair"));
+        println!("\nNo sender paired yet. Run {} here, or open Plugover from the app menu.", cmd("plugover pair"));
     }
     for r in &st.relays {
         print_relay(r, &st.version);
@@ -181,7 +181,7 @@ fn print_relay(r: &RelayStatus, ours: &str) {
     for (d, title) in shown.iter().zip(&titles) {
         let (dot, state) = match d.state {
             DeviceState::Here => (paint(GOOD, "●"), paint(GOOD, "connected")),
-            DeviceState::Elsewhere if d.info.reserved => (paint(WARN, "◐"), paint(WARN, format!("reserved for {}", d.info.lent_to.as_deref().unwrap_or("another host")))),
+            DeviceState::Elsewhere if d.info.reserved => (paint(WARN, "◐"), paint(WARN, format!("reserved for {}", d.info.lent_to.as_deref().unwrap_or("another receiver")))),
             DeviceState::Elsewhere => (paint(WARN, "◐"), paint(WARN, format!("in use by {}", d.info.lent_to.as_deref().unwrap_or("someone")))),
             DeviceState::Free => (paint(DIM, "○"), paint(DIM, "free")),
         };
@@ -241,7 +241,7 @@ fn print_relay(r: &RelayStatus, ours: &str) {
             cell(DIM, title, wt),
             cell(DIM, m.port.as_deref().unwrap_or_default(), wb),
             cell(ACCENT, &m.id, 9),
-            paint(DIM, if m.ambiguous { "duplicate serial number, choose --port" } else if r.online { "not plugged in" } else { "waiting for the relay" })
+            paint(DIM, if m.ambiguous { "duplicate serial number, choose --port" } else if r.online { "not plugged in" } else { "waiting for the sender" })
         );
     }
     if r.online && shown.is_empty() && r.missing.is_empty() {
@@ -260,7 +260,7 @@ fn print_relay(r: &RelayStatus, ours: &str) {
 
 pub fn print_discovered(found: &Discovered) {
     if found.relays.is_empty() {
-        println!("No relays found. Is the relay running, and does its firewall allow TCP 7275 and UDP 5353?");
+        println!("No senders found. Is the sender running, and does its firewall allow TCP 7275 and UDP 5353?");
         return;
     }
     let wn = widest(found.relays.iter().map(|f| f.name.as_str()));
@@ -274,7 +274,7 @@ pub fn print_discovered(found: &Discovered) {
 
 /// Finds the relay to pair with; asks which one when there are several.
 pub fn choose_relay() -> Result<String> {
-    print!("{}", paint(DIM, "Looking for relays… "));
+    print!("{}", paint(DIM, "Looking for senders… "));
     std::io::stdout().flush()?;
     let found: Vec<_> = discovery::browse(Duration::from_secs(3))?
         .into_iter()
@@ -282,18 +282,18 @@ pub fn choose_relay() -> Result<String> {
         .collect();
     println!();
     match found.as_slice() {
-        [] => bail!("no relay answered; check that it runs and its firewall allows TCP 7275 and UDP 5353, or pass its address"),
+        [] => bail!("no sender answered; check that it runs and its firewall allows TCP 7275 and UDP 5353, or pass its address"),
         [(addr, name)] => {
             println!("Found {} at {}.", paint(BOLD, name), paint(ACCENT, addr));
             Ok(addr.to_string())
         }
-        _ if !std::io::stdin().is_terminal() => bail!("found {} relays; pass an address (see `plugover discover`)", found.len()),
+        _ if !std::io::stdin().is_terminal() => bail!("found {} senders; pass an address (see `plugover discover`)", found.len()),
         _ => {
             for (i, (addr, name)) in found.iter().enumerate() {
                 println!("  {}  {}  {}", paint(ACCENT.bold(), i + 1), paint(BOLD, name), paint(DIM, addr));
             }
             let pick = ask(&format!("Which one? [1-{}] ", found.len()))?;
-            let i: usize = pick.trim().parse().ok().filter(|i| (1..=found.len()).contains(i)).context("no such relay")?;
+            let i: usize = pick.trim().parse().ok().filter(|i| (1..=found.len()).contains(i)).context("no such sender")?;
             Ok(found[i - 1].0.to_string())
         }
     }
@@ -313,10 +313,10 @@ pub fn print_code(code: &str, anywhere: bool) {
     println!();
     println!("      {}", paint(ACCENT.bold(), format!("{} {}", &code[..3], &code[3..])));
     println!();
-    println!("  Type it in {} on the host, or run {} there.", paint(BOLD, "Plugover"), cmd("plugover pair"));
+    println!("  Type it in {} on the receiver, or run {} there.", paint(BOLD, "Plugover"), cmd("plugover pair"));
     println!("  {}", paint(DIM, format!("It works once, for {} minutes.", relay::PAIR_MINUTES)));
     if anywhere {
-        println!("  {}", paint(DIM, "A host on the internet may use it too."));
+        println!("  {}", paint(DIM, "A receiver on the internet may use it too."));
     }
 }
 
@@ -328,14 +328,14 @@ pub fn print_relay_status(st: Option<&state::RelayState>) {
     println!(
         "{} {} {}",
         paint(BOLD, state::hostname()),
-        paint(DIM, format!("· Plugover relay {} ·", crate::proto::VERSION)),
+        paint(DIM, format!("· Plugover sender {} ·", crate::proto::VERSION)),
         if running { paint(GOOD, "● running") } else { paint(BAD, "● not running") }
     );
     match st {
-        None => println!("\n{} {}", paint(DIM, "Paired hosts and the share list need"), cmd("sudo plugover status")),
-        Some(st) if st.hosts.is_empty() => println!("\nNo hosts paired yet. Run {} and type the code on the host.", cmd(if cfg!(windows) { "plugover code" } else { "sudo plugover code" })),
+        None => println!("\n{} {}", paint(DIM, "Paired receivers and the share list need"), cmd("sudo plugover status")),
+        Some(st) if st.hosts.is_empty() => println!("\nNo receivers paired yet. Run {} and type the code on the receiver.", cmd(if cfg!(windows) { "plugover code" } else { "sudo plugover code" })),
         Some(st) => {
-            println!("\n{}", paint(DIM, "Paired hosts"));
+            println!("\n{}", paint(DIM, "Paired receivers"));
             let wn = widest(st.hosts.iter().map(|h| h.name.as_str()));
             for h in &st.hosts {
                 let may = match &h.share {
@@ -353,7 +353,7 @@ pub fn print_relay_status(st: Option<&state::RelayState>) {
     let state = |v: &DeviceView| {
         #[cfg(target_os = "linux")]
         if crate::sysfs::export_status(crate::SYS.as_ref(), &v.busid) == Some(2) {
-            return (GOOD, "in use by a host");
+            return (GOOD, "in use by a receiver");
         }
         match (&v.identity.blocked, st.map(|s| s.shares(&v.id, v.risk))) {
             (Some(_), _) => (DIM, "never shared"),
@@ -497,7 +497,7 @@ pub fn find_device(st: &Status, relay: Option<&str>, query: Option<&str>, models
         },
         [only, ..] if found.len() == 1 || same_model => Ok(one(*only)),
         _ if models && !std::io::stdin().is_terminal() && found.iter().any(|(r, _)| r.id != found[0].0.id) =>
-            bail!("several relays match; choose one with --relay"),
+            bail!("several senders match; choose one with --sender"),
         _ if !std::io::stdin().is_terminal() => bail!("{} devices match; name one by its port (see {})", found.len(), cmd("plugover status")),
         _ => {
             for (i, (r, d)) in found.iter().enumerate() {
@@ -625,7 +625,7 @@ pub mod complete {
     /// Relays paired with this host, and hosts paired with this relay where its state may be read.
     pub fn pairings() -> Vec<CompletionCandidate> {
         let hosts = crate::state::load::<crate::state::RelayState>(&crate::relay_state()).map(|s| s.hosts).unwrap_or_default();
-        relays().into_iter().chain(hosts.into_iter().map(|h| word(&h.name).help(Some("host".into())))).collect()
+        relays().into_iter().chain(hosts.into_iter().map(|h| word(&h.name).help(Some("receiver".into())))).collect()
     }
 
     /// Hosts paired with this relay, where its state may be read.

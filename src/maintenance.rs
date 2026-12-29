@@ -35,7 +35,7 @@ pub fn run(action: Action, relay: bool) -> Result<Value> {
     let mut result = json!({"ok":true,"current":VERSION,"platform":std::env::consts::OS,"arch":std::env::consts::ARCH,"packaged":setup::packaged_install(),"installable":bin.is_some()});
     match action {
         Action::Info => (),
-        Action::ReconnectInterval { .. } => anyhow::bail!("Choose a paired Linux relay"),
+        Action::ReconnectInterval { .. } => anyhow::bail!("Choose a paired Linux sender"),
         Action::Check => {
             let latest = setup::latest_release()?;
             ensure!(version(&latest), "Unexpected release version");
@@ -149,7 +149,7 @@ pub fn relay_job() -> Result<()> {
         "No pending release"
     );
     let result = (|| -> Result<()> {
-        let bin = setup::service_binary(true).context("Relay is not installed")?;
+        let bin = setup::service_binary(true).context("Sender is not installed")?;
         ensure!(version(&job.target), "Invalid release");
         ensure!(
             setup::newer(&job.target, VERSION),
@@ -202,7 +202,7 @@ fn apply(bin: PathBuf, relay: bool, target: &str) -> Result<()> {
         {
             // The installed binary is locked until the scheduled tasks stop.
             let child = Command::new(&file)
-                .args(["setup", if relay { "--relay" } else { "--host" }, "--yes"])
+                .args(["setup", if relay { "--sender" } else { "--receiver" }, "--yes"])
                 .spawn()?;
             stage(relay, "restarting");
             ensure!(

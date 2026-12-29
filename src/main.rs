@@ -64,7 +64,7 @@ const SUDO: &str = "run it again with sudo";
 #[derive(Parser)]
 #[command(version = proto::VERSION, styles = term::CLAP, about = ABOUT)]
 struct Cli {
-    /// Where the host daemon listens: its socket on Linux, its token file on Windows.
+    /// Where the receiver daemon listens: its socket on Linux, its token file on Windows.
     #[arg(long, global = true, hide = true, default_value_os_t = endpoint())]
     socket: PathBuf,
     #[command(subcommand)]
@@ -75,30 +75,30 @@ struct Cli {
 enum Cmd {
     /// Install, change or remove Plugover on this computer.
     ///
-    /// Asks whether this computer is the relay (the devices are plugged in here) or the host
-    /// (the devices are used here), unless --relay or --host says so.
+    /// Asks whether this computer is the sender (the devices are plugged in here) or the receiver
+    /// (the devices are used here), unless --sender or --receiver says so.
     Setup(setup::Args),
-    /// Show paired relays or hosts, and the devices.
+    /// Show paired senders or receivers, and the devices.
     Status {
         #[arg(long)]
         json: bool,
     },
-    /// Find relays on the network.
+    /// Find senders on the network.
     Discover,
-    /// Pair with a relay, using the code it shows.
+    /// Pair with a sender, using the code it shows.
     ///
-    /// Without an address, finds the relay on the network; without --code, asks for the code
-    /// that `plugover code` prints on the relay.
+    /// Without an address, finds the sender on the network; without --code, asks for the code
+    /// that `plugover code` prints on the sender.
     Pair {
-        /// The relay's IP address or name; port 7275 unless you add one.
+        /// The sender's IP address or name; port 7275 unless you add one.
         address: Option<String>,
-        /// The six digits `plugover code` printed on the relay.
+        /// The six digits `plugover code` printed on the sender.
         #[arg(long)]
         code: Option<String>,
     },
-    /// Remove a paired relay or host.
+    /// Remove a paired sender or receiver.
     ///
-    /// A host loses the relay's devices within a second.
+    /// A receiver loses the sender's devices within a second.
     Unpair {
         /// Its name or id, as `plugover status` shows it.
         #[arg(add = ArgValueCandidates::new(cli::complete::pairings))]
@@ -111,14 +111,14 @@ enum Cmd {
     /// With --mode auto (the default for a new rule) it is always connected, unless something here
     /// reports streams (punktfunk, Sunshine, `plugover session`): then only during those.
     Auto {
-        /// A port on the relay (1-4), vendor:product, or a name, as `plugover status` shows them; asks
+        /// A port on the sender (1-4), vendor:product, or a name, as `plugover status` shows them; asks
         /// which one when left out.
         #[arg(add = ArgValueCandidates::new(cli::complete::devices))]
         device: Option<String>,
         #[arg(value_name = "on|off", value_parser = ["on", "off"])]
         state: Option<String>,
-        /// Which relay, by name or id; needed only when several are paired.
-        #[arg(long, add = ArgValueCandidates::new(cli::complete::relays))]
+        /// Which sender, by name or id; needed only when several are paired.
+        #[arg(long = "sender", value_name = "SENDER", alias = "relay", add = ArgValueCandidates::new(cli::complete::relays))]
         relay: Option<String>,
         /// Only the one on this port (busid, see `plugover status`), when several of the same
         /// model are plugged in.
@@ -137,7 +137,7 @@ enum Cmd {
     },
     /// Fix a device model's name or kind.
     Label {
-        /// A port on the relay (1-4), vendor:product, or a name, as `plugover status` shows them.
+        /// A port on the sender (1-4), vendor:product, or a name, as `plugover status` shows them.
         #[arg(add = ArgValueCandidates::new(cli::complete::devices))]
         device: String,
         /// What the window and `plugover status` call it.
@@ -150,36 +150,36 @@ enum Cmd {
         #[arg(long, conflicts_with_all = ["name", "kind"])]
         reset: bool,
     },
-    /// Connect a device from the relay now.
+    /// Connect a device from the sender now.
     Attach {
-        /// A port on the relay (1-4), vendor:product, or a name, as `plugover status` shows them; asks
+        /// A port on the sender (1-4), vendor:product, or a name, as `plugover status` shows them; asks
         /// which one when left out.
         #[arg(add = ArgValueCandidates::new(cli::complete::devices))]
         device: Option<String>,
-        /// Take it over from another host that has it (it goes back there when you let go,
-        /// if that host wants it).
+        /// Take it over from another receiver that has it (it goes back there when you let go,
+        /// if that receiver wants it).
         #[arg(long)]
         take: bool,
-        /// Which relay, by name or id; needed only when several are paired.
-        #[arg(long, add = ArgValueCandidates::new(cli::complete::relays))]
+        /// Which sender, by name or id; needed only when several are paired.
+        #[arg(long = "sender", value_name = "SENDER", alias = "relay", add = ArgValueCandidates::new(cli::complete::relays))]
         relay: Option<String>,
     },
-    /// Give a connected device back to the relay.
+    /// Give a connected device back to the sender.
     Detach {
-        /// A port on the relay (1-4), vendor:product, or a name, as `plugover status` shows them; asks
+        /// A port on the sender (1-4), vendor:product, or a name, as `plugover status` shows them; asks
         /// which one when left out.
         #[arg(add = ArgValueCandidates::new(cli::complete::devices))]
         device: Option<String>,
-        /// Which relay, by name or id; needed only when several are paired.
-        #[arg(long, add = ArgValueCandidates::new(cli::complete::relays))]
+        /// Which sender, by name or id; needed only when several are paired.
+        #[arg(long = "sender", value_name = "SENDER", alias = "relay", add = ArgValueCandidates::new(cli::complete::relays))]
         relay: Option<String>,
     },
     /// Keep a keyboard or mouse on the desktop during gamescope streams.
     ///
-    /// When a stream runs the game on a screen of its own, Plugover passes the relay's keyboards and
+    /// When a stream runs the game on a screen of its own, Plugover passes the sender's keyboards and
     /// mice into it. `on` keeps this one with the desktop instead; `off` passes it on again.
     Desktop {
-        /// A port on the relay (1-4), vendor:product, or a name, as `plugover status` shows them.
+        /// A port on the sender (1-4), vendor:product, or a name, as `plugover status` shows them.
         #[arg(add = ArgValueCandidates::new(cli::complete::devices))]
         device: String,
         #[arg(value_parser = ["on", "off"])]
@@ -229,13 +229,13 @@ enum Cmd {
         #[arg(long, short)]
         watch: bool,
     },
-    /// Show the log of the relay or the host daemon.
+    /// Show the log of the sender or the receiver daemon.
     Logs {
-        /// The relay's log.
-        #[arg(long, conflicts_with = "host")]
+        /// The sender's log.
+        #[arg(long = "sender", alias = "relay", conflicts_with = "host")]
         relay: bool,
-        /// The host daemon's log (the default when both run here).
-        #[arg(long)]
+        /// The receiver daemon's log (the default when both run here).
+        #[arg(long = "receiver", alias = "host")]
         host: bool,
         /// Keep showing new lines.
         #[arg(long, short)]
@@ -258,7 +258,7 @@ enum Cmd {
         /// Do not ask for confirmation.
         #[arg(long, short)]
         yes: bool,
-        /// Whether this host looks for new releases by itself, twice a day.
+        /// Whether this receiver looks for new releases by itself, twice a day.
         #[arg(long, value_name = "on|off", value_parser = ["on", "off"], conflicts_with_all = ["check", "yes"])]
         notify: Option<String>,
     },
@@ -267,15 +267,15 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Show a code that pairs one host with this relay.
+    /// Show a code that pairs one receiver with this sender.
     Code {
-        /// Let a host on the internet pair with it too, not only one on this network or a VPN.
+        /// Let a receiver on the internet pair with it too, not only one on this network or a VPN.
         #[arg(long)]
         anywhere: bool,
         #[arg(long, default_value_os_t = relay_state())]
         state: PathBuf,
     },
-    /// Choose which devices this relay lends out.
+    /// Choose which devices this sender lends out.
     ///
     /// A port or name selects every device of that model. Once a model is on the list, only listed
     /// models are shared. With --with, the list is for one paired computer.
@@ -292,18 +292,18 @@ enum Cmd {
         /// Only for this paired computer: its name or id, as `plugover status` shows it.
         #[arg(long, value_name = "COMPUTER", add = ArgValueCandidates::new(cli::complete::hosts))]
         with: Option<String>,
-        /// Allow this computer to take devices from another host (on by default).
+        /// Allow this computer to take devices from another receiver (on by default).
         #[arg(long, value_name = "on|off", value_parser = ["on", "off"], requires = "with", conflicts_with_all = ["device", "all"])]
         takeover: Option<String>,
         #[arg(long, default_value_os_t = relay_state())]
         state: PathBuf,
     },
-    /// Pair Bluetooth controllers and keyboards with this relay.
+    /// Pair Bluetooth controllers and keyboards with this sender.
     ///
-    /// Hosts use them like USB devices. Hosts can also pair them in Plugover.
+    /// Receivers use them like USB devices. Receivers can also pair them in Plugover.
     #[command(subcommand)]
     Bluetooth(BluetoothCmd),
-    /// Lend devices to paired hosts (the relay service runs this).
+    /// Lend devices to paired receivers (the sender service runs this).
     #[command(hide = true)]
     Relay {
         #[arg(long, default_value_t = proto::DEFAULT_PORT)]
@@ -314,11 +314,11 @@ enum Cmd {
     /// One thing the window's Fix button does.
     #[command(hide = true)]
     Fix { what: String },
-    /// Join the window to the relay here, with the rights the window lacks.
+    /// Join the window to the sender here, with the rights the window lacks.
     #[cfg(unix)]
     #[command(hide = true)]
     RelayBridge,
-    /// Run the host daemon (the host service runs this).
+    /// Run the receiver daemon (the receiver service runs this).
     #[command(hide = true)]
     Host {
         #[arg(long, default_value_os_t = config_dir().join("host.toml"))]
@@ -473,7 +473,7 @@ fn run(cli: Cli) -> Result<()> {
                 (None, false) if takeover.is_some() => relay::set_takeover(&state, with.expect("clap requires --with"), takeover.as_deref() == Some("on"))?,
                 (None, false) => {
                     let st: state::RelayState = state::load(&state)?;
-                    anyhow::ensure!(with.is_none_or(|w| st.host(w).is_some()), "no paired host called {} (see `plugover status`)", with.unwrap_or_default());
+                    anyhow::ensure!(with.is_none_or(|w| st.host(w).is_some()), "no paired receiver called {} (see `plugover status`)", with.unwrap_or_default());
                     st
                 }
             };
@@ -522,7 +522,7 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Status { json } => {
             let (host, relay) = roles();
             if json {
-                anyhow::ensure!(host || !relay, "on a relay, use plugover devices --json");
+                anyhow::ensure!(host || !relay, "on a sender, use plugover devices --json");
                 println!("{}", serde_json::to_string_pretty(&call(Request::Status)?)?)
             } else {
                 if host || !relay {
@@ -545,10 +545,10 @@ fn run(cli: Cli) -> Result<()> {
             };
             let code = match code {
                 Some(c) => c,
-                None => ask(&format!("Code from {} on the relay: ", cmd(if cfg!(windows) { "plugover code" } else { "sudo plugover code" })))?,
+                None => ask(&format!("Code from {} on the sender: ", cmd(if cfg!(windows) { "plugover code" } else { "sudo plugover code" })))?,
             };
             let v = call(Request::Pair { address, code })?;
-            done(format!("Paired with {}.", paint(BOLD, v["relay"]["name"].as_str().unwrap_or("the relay"))));
+            done(format!("Paired with {}.", paint(BOLD, v["relay"]["name"].as_str().unwrap_or("the sender"))));
             println!("{} {}", paint(DIM, "Next, pick devices:"), cmd("plugover status"));
         }
         Cmd::Label { device, name, kind, reset } => {
@@ -595,7 +595,7 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Open => setup::open(&cli.socket)?,
         Cmd::Quit => {
             call(Request::Quit)?;
-            done("Plugover stopped. Its devices are back with the relay.".into());
+            done("Plugover stopped. Its devices are back with the sender.".into());
         }
         #[cfg(feature = "window")]
         Cmd::Window { args } => {
@@ -620,7 +620,7 @@ fn run(cli: Cli) -> Result<()> {
             }
             BluetoothCmd::Pair { address } => {
                 bluetooth::pair(&bluetooth::address(&address)?)?;
-                done(format!("Paired {}. Hosts see it while it is connected.", paint(BOLD, &address)));
+                done(format!("Paired {}. Receivers see it while it is connected.", paint(BOLD, &address)));
             }
             BluetoothCmd::Forget { address } => {
                 bluetooth::forget(&bluetooth::address(&address)?)?;
@@ -628,7 +628,7 @@ fn run(cli: Cli) -> Result<()> {
             }
         },
         #[cfg(not(target_os = "linux"))]
-        Cmd::Bluetooth(_) => anyhow::bail!("pairing Bluetooth devices with a relay works on Linux relays only, so far"),
+        Cmd::Bluetooth(_) => anyhow::bail!("pairing Bluetooth devices with a sender works on Linux senders only, so far"),
         Cmd::Session { state, source, ttl, port, hook } => {
             if let Err(e) = call(Request::Session { active: state == "start", source, ttl, port }) {
                 anyhow::ensure!(hook, e);
@@ -699,7 +699,7 @@ fn welcome() {
     let paired = || state::load::<state::HostConfig>(&config_dir().join("host.toml")).is_ok_and(|c| !c.relay.is_empty());
     let next = match (host, relay) {
         (false, false) => format!("Start with {}", cmd("plugover setup")),
-        (true, _) if !paired() => format!("Next, pair a relay: {}", cmd("plugover pair")),
+        (true, _) if !paired() => format!("Next, pair a sender: {}", cmd("plugover pair")),
         _ => String::new(),
     };
     term::logo([String::new(), format!("{} {}", paint(BOLD, "plugover"), paint(DIM, proto::VERSION)), paint(DIM, ABOUT), next]);
@@ -725,13 +725,13 @@ fn command() -> clap::Command {
     let cli = Cli::command();
     let heading = clap::builder::styling::Style::new().bold().underline();
     let mut listing = String::new();
-    for (title, names, shown) in [("Host", HOST_COMMANDS, host || !relay), ("Relay", &RELAY_COMMANDS[..], relay || !host), ("Setup and help", &SHARED_COMMANDS[..], true)] {
+    for (title, names, shown) in [("Receiver", HOST_COMMANDS, host || !relay), ("Sender", &RELAY_COMMANDS[..], relay || !host), ("Setup and help", &SHARED_COMMANDS[..], true)] {
         if !shown {
             continue;
         }
         listing += &format!("{heading}{title}:{heading:#}\n");
         // status and unpair serve both roles; listed once when both are.
-        let again = |n: &&&str| title == "Relay" && (host || !relay) && HOST_COMMANDS.contains(n);
+        let again = |n: &&&str| title == "Sender" && (host || !relay) && HOST_COMMANDS.contains(n);
         for name in names.iter().filter(|n| !again(n)) {
             let about = cli.find_subcommand(name).and_then(|c| c.get_about()).map(|a| a.to_string()).unwrap_or_default();
             listing += &format!("  {}{name:<12}{:#} {}\n", term::ACCENT.bold(), term::ACCENT.bold(), about.trim_end_matches('.'));
@@ -771,6 +771,14 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod completion_tests {
+    #[test]
+    fn the_role_names_from_before_0_14_still_work() {
+        use clap::Parser;
+        for args in [&["setup", "--relay", "--yes"][..], &["setup", "--host", "--yes"], &["logs", "--relay"], &["auto", "g29", "on", "--relay", "rig"], &["setup", "--sender"], &["setup", "--sender", "--receiver"]] {
+            crate::Cli::try_parse_from([&["plugover"], args].concat()).unwrap_or_else(|e| panic!("{args:?}: {e}"));
+        }
+    }
+
     #[test]
     fn every_shell_gets_a_script() {
         use clap_complete::Shell;

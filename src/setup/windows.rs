@@ -336,12 +336,12 @@ pub fn detect() -> Result<Found> {
         lines.push(line(Mark::Ok, h.title(), h.config.display().to_string()));
     }
     if let Some(v) = &d.usbipd {
-        lines.push(line(Mark::Ok, format!("usbipd-win {v}"), "for the relay"));
+        lines.push(line(Mark::Ok, format!("usbipd-win {v}"), "for the sender"));
     }
     if let Some(v) = &d.usbip {
-        lines.push(line(Mark::Ok, format!("usbip-win2 {v}"), "for the host"));
+        lines.push(line(Mark::Ok, format!("usbip-win2 {v}"), "for the receiver"));
     }
-    for (role, v) in [("relay", &relay), ("host", &host)] {
+    for (role, v) in [("sender", &relay), ("receiver", &host)] {
         if let Some(v) = v {
             lines.push(line(Mark::Ok, format!("Plugover {role} {v}"), "installed"));
         }
@@ -718,7 +718,7 @@ pub fn fix(what: &str) -> Result<&'static str> {
     match what {
         "relay" => {
             exec(Command::new("schtasks").args(["/Run", "/TN", RELAY_TASK]))?;
-            wait_for("the relay", relay_answers)?;
+            wait_for("the sender", relay_answers)?;
         }
         "usbipd" => install_usbipd()?,
         "usbip" => install_usbip()?,
@@ -751,7 +751,7 @@ fn plan_relay(found: &Found, d: &Detected, ctx: &Ctx) -> Result<Plan> {
     } else {
         line(Mark::Ok, "usbipd-win", "up to date")
     });
-    lines.push(install_line(&found.relay, "relay"));
+    lines.push(install_line(&found.relay, "sender"));
     // Windows knows the local network by itself; --lan narrows or widens it.
     let lan = ctx.args.lan.as_deref().map(networks).transpose()?;
     let further = remote_networks(ctx)?;
@@ -760,11 +760,11 @@ fn plan_relay(found: &Found, d: &Detected, ctx: &Ctx) -> Result<Plan> {
     let remote = all.iter().map(|n| format!("'{n}'")).collect::<Vec<_>>().join(",");
     lines.push(line(Mark::Todo, "Set up the firewall", format!("Plugover on TCP 7275 from {from}; usbipd's own port 3240 blocked")));
     if open_to_all(&further) {
-        lines.push(line(Mark::Warn, "Any address on the internet can reach the relay", "it still pairs only with hosts that have the code"));
+        lines.push(line(Mark::Warn, "Any address on the internet can reach the sender", "it still pairs only with receivers that have the code"));
     }
     let new_code = found.relay.is_none() || (ctx.interactive && !ctx.args.yes && ctx.confirm("Print a new pairing code at the end?", false)?);
     if new_code {
-        lines.push(line(Mark::Todo, "Print a pairing code", "you type it on the host"));
+        lines.push(line(Mark::Todo, "Print a pairing code", "you type it on the receiver"));
     }
 
     let mut notices: Vec<Notice> = update_notice(&found.relay).into_iter().collect();
@@ -780,9 +780,9 @@ fn plan_relay(found: &Found, d: &Detected, ctx: &Ctx) -> Result<Plan> {
     }
     steps.push((format!("Installing plugover {VERSION}"), Box::new(install_self)));
     steps.push(("Setting up the firewall".into(), Box::new(move || relay_firewall(&remote))));
-    steps.push(("Starting the relay".into(), Box::new(|| register_task(RELAY_TASK, "relay", "relay.log"))));
+    steps.push(("Starting the sender".into(), Box::new(|| register_task(RELAY_TASK, "relay", "relay.log"))));
     if found.host.is_none() {
-        lines.push(line(Mark::Todo, "Add Plugover to the Start menu", "its window chooses what this relay shares"));
+        lines.push(line(Mark::Todo, "Add Plugover to the Start menu", "its window chooses what this sender shares"));
         steps.push(("Adding Plugover to the Start menu".into(), Box::new(|| {
             let user = administrator_here();
             if user.is_empty() {
@@ -792,16 +792,16 @@ fn plan_relay(found: &Found, d: &Detected, ctx: &Ctx) -> Result<Plan> {
             register_window(&user)
         })));
     }
-    steps.push(("Checking that the relay answers".into(), Box::new(|| wait_for("the relay", relay_answers))));
+    steps.push(("Checking that the sender answers".into(), Box::new(|| wait_for("the sender", relay_answers))));
     let after: Action = Box::new(move || {
         restart_note("usbipd-win starts");
         if new_code {
             crate::cli::print_code(&crate::relay::open_pairing(&crate::relay_state(), false)?, false);
             println!("\n  {}", paint(DIM, "For a new code later, run \"plugover code\" in an administrator terminal."));
         } else {
-            ok("The relay is up to date", "pairings are kept");
+            ok("The sender is up to date", "pairings are kept");
         }
-        println!("\n  {} on the host, open Plugover, or run {}.", paint(DIM, "Next:"), cmd("plugover pair"));
+        println!("\n  {} on the receiver, open Plugover, or run {}.", paint(DIM, "Next:"), cmd("plugover pair"));
         Ok(())
     });
     Ok(Plan { lines, notices, steps, root: true, after })
@@ -847,7 +847,7 @@ fn plan_host(found: &Found, d: &Detected) -> Result<Plan> {
     } else {
         line(Mark::Ok, "usbip-win2", "up to date")
     });
-    lines.push(install_line(&found.host, "host"));
+    lines.push(install_line(&found.host, "receiver"));
     let punktfunk = d.punktfunk.clone();
     lines.push(match (&punktfunk, PLUGIN.is_empty()) {
         (Some(_), false) => line(Mark::Todo, "Add the Plugover plugin to punktfunk", "it tells Plugover when a stream runs"),
@@ -885,13 +885,13 @@ fn plan_host(found: &Found, d: &Detected) -> Result<Plan> {
         "Letting mDNS through the firewall".into(),
         Box::new(|| ps(&firewall_rule("Plugover (mDNS)", &format!("-Program {} -Protocol UDP -LocalPort 5353 -Action Allow", q(installed_exe())))).map(drop)),
     ));
-    steps.push(("Starting the host daemon".into(), Box::new(register_host)));
+    steps.push(("Starting the receiver daemon".into(), Box::new(register_host)));
     if let Some(pf) = punktfunk.filter(|_| !PLUGIN.is_empty()) {
         steps.push(("Adding the punktfunk plugin".into(), Box::new(move || add_plugin(&pf))));
     }
     steps.push((
-        "Checking that the host daemon answers".into(),
-        Box::new(|| wait_for("the host daemon", || crate::hostd::call(&crate::endpoint(), &crate::hostd::Request::Status).is_ok())),
+        "Checking that the receiver daemon answers".into(),
+        Box::new(|| wait_for("the receiver daemon", || crate::hostd::call(&crate::endpoint(), &crate::hostd::Request::Status).is_ok())),
     ));
     super::hook_streaming_hosts(found, &installed_exe(), &mut lines, &mut steps);
     let after: Action = Box::new(|| {
@@ -922,7 +922,7 @@ fn plan_uninstall(found: &Found, ctx: &Ctx) -> Result<Plan> {
     // Both roles share one plugover.exe; it goes only with the last of them.
     let everything = relay == found.relay.is_some() && host == found.host.is_some();
     let mut lines = Vec::new();
-    for (role, removed, there) in [("relay", relay, found.relay.is_some()), ("host", host, found.host.is_some())] {
+    for (role, removed, there) in [("sender", relay, found.relay.is_some()), ("receiver", host, found.host.is_some())] {
         if removed {
             lines.push(line(Mark::Todo, format!("Remove the {role}"), "its task and firewall rules"));
         } else if there {
@@ -939,7 +939,7 @@ fn plan_uninstall(found: &Found, ctx: &Ctx) -> Result<Plan> {
     let notices = vec![notice(About::Removal, "Removes Plugover", "With its service, Start menu entry and firewall rules. The USB drivers it installed stay.")];
     let steps: Vec<(String, Action)> = vec![("Removing Plugover".into(), Box::new(move || remove(relay, host, everything, purge)))];
     let after: Action = Box::new(move || {
-        let done = if everything { "Plugover is gone." } else if relay { "The relay is gone." } else { "The host is gone." };
+        let done = if everything { "Plugover is gone." } else if relay { "The sender is gone." } else { "The receiver is gone." };
         println!("  {}", paint(GOOD.bold(), done));
         println!("  {}", paint(DIM, "usbipd-win and usbip-win2 stay installed; remove them in Settings > Apps if nothing else uses them."));
         Ok(())

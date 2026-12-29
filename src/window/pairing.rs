@@ -5,7 +5,7 @@ use crate::{api::{Discovered, Found}, host, hostd::Request};
 use rune::{El, TextEdit, TextStyle, Tx, col, el, icon, row, text};
 use serde_json::Value;
 
-const TITLE: &str = "Pair a relay";
+const TITLE: &str = "Add a sender";
 const SUBTITLE: &str = "Choose the computer with your USB or Bluetooth devices.";
 
 #[derive(Default)]
@@ -139,9 +139,9 @@ fn list(s: &App, l: &Look) -> El {
     }
     let found = p.found.as_deref().unwrap_or_default();
     if p.found.is_none() && p.error.is_none() {
-        out = out.child(row().key("looking").w_full().h(64.0).center().gap(10.0).child(look::spinner(l)).child(text("Looking for relays…").key("text").font(look::BODY).color(l.dim)));
+        out = out.child(row().key("looking").w_full().h(64.0).center().gap(10.0).child(look::spinner(l)).child(text("Looking for senders…").key("text").font(look::BODY).color(l.dim)));
     } else if found.is_empty() && p.error.is_none() {
-        out = out.child(text("No relays found. Start Plugover on the other computer or enter its address below.").key("none").font(look::BODY).color(l.dim).wrap());
+        out = out.child(text("No senders found. Start Plugover on the other computer or enter its address below.").key("none").font(look::BODY).color(l.dim).wrap());
     } else if !found.is_empty() {
         let rows = found.iter().map(|f| {
             // Without an answering address there is still one to show.
@@ -159,7 +159,7 @@ fn list(s: &App, l: &Look) -> El {
         out = out.child(look::rows(l, l.panel("found"), rows));
     }
     let field = rune_kit::TextInput::new(&p.address)
-        .label("Relay address")
+        .label("Sender address")
         .placeholder("IP address, computer name or Tailscale name")
         .large()
         .width(None)
@@ -212,11 +212,11 @@ pub fn sheet(s: &App, l: &Look, which: &Sheet, layer: &mut Vec<El>) {
         body = body.child(notice(l, "failure", e));
     }
     body = body
-        .child(text("To get a code, open Plugover on the relay and choose Pair a computer. Without a window there, run \u{201c}plugover code\u{201d} as an administrator.").key("how").font(look::BODY).color(l.dim).wrap());
+        .child(text("To get a code, open Plugover on the sender and choose Add receiver. Without a window there, run \u{201c}plugover code\u{201d} as an administrator.").key("how").font(look::BODY).color(l.dim).wrap());
     let foot = row().key("foot").w_full().justify_between().center_y()
         .child(when(!p.pairing, button(l, "back", "Back", Some(&icons::ARROW_LEFT), Tone::Plain), |s, _| s.close()))
-        .child(when(!p.pairing && p.code.text.len() == 6, button(l, "pair", if p.pairing { "Pairing…" } else { "Pair relay" }, Some(&icons::KEY_ROUND), Tone::Main), |s, _| s.pair()));
-    dialog("code-dialog", &format!("Pair with {name}"), "Enter the six-digit code from the relay. It expires in 15 minutes.", 480.0)
+        .child(when(!p.pairing && p.code.text.len() == 6, button(l, "pair", if p.pairing { "Pairing…" } else { "Add sender" }, Some(&icons::KEY_ROUND), Tone::Main), |s, _| s.pair()));
+    dialog("code-dialog", &format!("Pair with {name}"), "Enter the six-digit code from the sender. It expires in 15 minutes.", 480.0)
         .close_disabled(p.pairing)
         .child(look::inside(body.child(foot)))
         .build(&l.k, layer);

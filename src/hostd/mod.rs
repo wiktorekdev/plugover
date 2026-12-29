@@ -473,11 +473,11 @@ impl Daemon {
     fn pick(&self, relay: Option<&str>) -> Result<PairedRelay> {
         let cfg = self.cfg.lock().unwrap();
         match relay {
-            Some(want) => cfg.relay.iter().find(|r| r.id == want || r.name == want).cloned().context("no such relay"),
+            Some(want) => cfg.relay.iter().find(|r| r.id == want || r.name == want).cloned().context("no such sender"),
             None => match cfg.relay.as_slice() {
                 [only] => Ok(only.clone()),
-                [] => bail!("no relay is paired yet"),
-                _ => bail!("several relays are paired; say which one"),
+                [] => bail!("no sender is paired yet"),
+                _ => bail!("several senders are paired; say which one"),
             },
         }
     }

@@ -143,9 +143,9 @@ pub const SCENES: &[Scene] = &[
     ("notes", |s| {
         devices(s);
         s.note("Connected Logitech G29 Driving Force", None);
-        s.problem("That did not work", "the relay refused: Desktop PC has 1-1");
+        s.problem("That did not work", "the sender refused: Desktop PC has 1-1");
     }),
-    ("down", |s| s.down = Some("the host daemon is not running".into())),
+    ("down", |s| s.down = Some("the receiver daemon is not running".into())),
 ];
 
 pub fn scene(s: &mut App, name: &str) {
@@ -194,8 +194,8 @@ pub fn status() -> Status {
         device("Thrustmaster T-LCM", Kind::Pedals, "044f:b371", "1-2", true, json!({})),
         device("DualSense Wireless Controller", Kind::Gamepad, "054c:0ce6", PAD, true, json!({"auto":false,"battery":{"percent":78,"charging":false},"pad":"playstation"})),
         device("HyperX Cloud II", Kind::Audio, "0951:16a4", "1-4", false, json!({"state":"elsewhere","lent_to":"Laptop"})),
-        device("Logitech MX Keys", Kind::Keyboard, "046d:b35b", "1-5", false, json!({"battery":{"percent":9,"charging":false},"error":"the relay refused"})),
-        device("SanDisk Ultra", Kind::Other, "0781:5581", "1-6", false, json!({"blocked":"not shared by the relay"})),
+        device("Logitech MX Keys", Kind::Keyboard, "046d:b35b", "1-5", false, json!({"battery":{"percent":9,"charging":false},"error":"the sender refused"})),
+        device("SanDisk Ultra", Kind::Other, "0781:5581", "1-6", false, json!({"blocked":"not shared by the sender"})),
         device("USB Hub", Kind::Other, "2109:2817", "1-7", false, json!({"blocked":"USB hub"})),
     ];
     serde_json::from_value(json!({

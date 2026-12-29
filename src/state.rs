@@ -44,7 +44,7 @@ impl RelayState {
     /// Why `host` may not have a device even though it could be lent.
     pub fn withheld(&self, host: &str, device: &str, risk: Option<Risk>) -> Option<&'static str> {
         if !self.shares(device, risk) {
-            return Some(risk.map_or("not shared by the relay", Risk::label));
+            return Some(risk.map_or("not shared by the sender", Risk::label));
         }
         self.hosts.iter().any(|h| h.id == host && !h.may_use(device)).then_some("not shared with this computer")
     }
@@ -559,7 +559,7 @@ mod tests {
         assert!(st.withheld("a", "045e:028e", None).is_some());
         // One host may use less, and never more than the relay shares.
         st.hosts.push(PairedHost { id: "a".into(), share: Some(vec!["054c:0ce6".into(), "045e:028e".into()]), ..Default::default() });
-        assert_eq!(["046d:c24f", "054c:0ce6", "045e:028e"].map(|d| st.withheld("a", d, None)), [Some("not shared with this computer"), None, Some("not shared by the relay")]);
+        assert_eq!(["046d:c24f", "054c:0ce6", "045e:028e"].map(|d| st.withheld("a", d, None)), [Some("not shared with this computer"), None, Some("not shared by the sender")]);
         assert_eq!(st.withheld("b", "046d:c24f", None), None);
         let back: RelayState = toml::from_str(&toml::to_string_pretty(&st).unwrap()).unwrap();
         assert_eq!((back.share, &back.hosts[0].share), (st.share, &st.hosts[0].share));

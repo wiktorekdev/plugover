@@ -1,7 +1,7 @@
 # Plugover for Windows, in PowerShell:
 #   irm https://github.com/wiktorekdev/plugover/releases/latest/download/installer.ps1 | iex
 # Downloads plugover.exe of this release, checks it, and runs `plugover setup`, which asks whether
-# this computer is the relay or the host and asks Windows for administrator rights.
+# this computer is the sender or the receiver and asks Windows for administrator rights.
 # Keep this file ASCII: `irm | iex` does not always decode anything else correctly.
 
 $ErrorActionPreference = 'Stop'

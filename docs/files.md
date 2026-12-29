@@ -3,7 +3,9 @@
 Everything setup puts on a computer. `plugover setup --uninstall` takes it all away again, except
 the kernel modules, which come with the kernel.
 
-## Linux relay
+The names here come from before version 0.14, when the sender was called relay and the receiver host.
+
+## Linux sender
 
 | What | Where |
 |---|---|
@@ -15,10 +17,10 @@ the kernel modules, which come with the kernel.
 | Kernel modules at boot | `/etc/modules-load.d/plugover-usbip-host.conf` |
 | Firewall | Rules for TCP 7275 and mDNS in firewalld, ufw (comment `plugover`) or `/etc/nftables.conf` (the original kept as `nftables.conf.plugover-backup`); networks given with `--remote` get TCP 7275 only. `/var/lib/plugover/firewall` records which, for uninstall |
 | Window's way in (from 0.14) | `/var/lib/plugover/relay.sock`, for root only |
-| App menu entry and icon (from 0.14) | As on a host below, when the relay has a desktop; under `/usr/local/share` when root runs setup |
+| App menu entry and icon (from 0.14) | As on a receiver below, when the sender has a desktop; under `/usr/local/share` when root runs setup |
 | Tab completion | `/usr/local/share/{bash-completion/completions,zsh/site-functions,fish/vendor_completions.d}/` |
 
-## Linux host
+## Linux receiver
 
 | What | Where |
 |---|---|
@@ -42,19 +44,19 @@ go to the journal; `plugover logs` shows them.
 | What | Where |
 |---|---|
 | Binary | `C:\Program Files\Plugover\`, added to `PATH` |
-| Relay | Scheduled task **Plugover relay**, run as SYSTEM at startup |
-| Host | Scheduled tasks **Plugover host**, started when you log in, and **Plugover window**, which the Start menu entry runs. Set up with no administrator logged in, the host runs as SYSTEM at startup instead and has no tray icon |
-| Start menu entry | **Plugover**; from version 0.14 on a relay too, with the **Plugover window** task |
+| Sender | Scheduled task **Plugover relay**, run as SYSTEM at startup |
+| Receiver | Scheduled tasks **Plugover host**, started when you log in, and **Plugover window**, which the Start menu entry runs. Set up with no administrator logged in, the receiver runs as SYSTEM at startup instead and has no tray icon |
+| Start menu entry | **Plugover**; from version 0.14 on a sender too, with the **Plugover window** task |
 | Tab completion | `completion.ps1` beside the binary, and a line that reads it in the `profile.ps1` of each PowerShell for all users |
 | Settings, pairings and logs | `C:\ProgramData\Plugover\` |
-| USB/IP | usbipd-win on a relay, the usbip-win2 driver on a host. A driver update that has to wait for a restart leaves its installer and `driver-update` in `C:\ProgramData\Plugover\` until then |
-| Firewall, on a relay | Rules **Plugover relay** (TCP 7275), **Plugover (mDNS)** and **Plugover (block usbipd)** |
+| USB/IP | usbipd-win on a sender, the usbip-win2 driver on a receiver. A driver update that has to wait for a restart leaves its installer and `driver-update` in `C:\ProgramData\Plugover\` until then |
+| Firewall, on a sender | Rules **Plugover relay** (TCP 7275), **Plugover (mDNS)** and **Plugover (block usbipd)** |
 
 ## Network
 
 | Port | What |
 |---|---|
-| TCP 7275 | The relay, over IPv4 and IPv6. Setup opens it for the networks you name. |
-| UDP 5353 | mDNS, so hosts find relays by themselves. Only for the local network. |
-| TCP 7276 and 7277 | On Windows, how the window and the commands reach the host and, from 0.14, the relay. Only from the computer itself, with a token that administrators can read. |
-| TCP 3240 | usbipd-win on a Windows relay. Setup blocks it, because it has no authentication. |
+| TCP 7275 | The sender, over IPv4 and IPv6. Setup opens it for the networks you name. |
+| UDP 5353 | mDNS, so receivers find senders by themselves. Only for the local network. |
+| TCP 7276 and 7277 | On Windows, how the window and the commands reach the receiver and, from 0.14, the sender. Only from the computer itself, with a token that administrators can read. |
+| TCP 3240 | usbipd-win on a Windows sender. Setup blocks it, because it has no authentication. |

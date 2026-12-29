@@ -15,7 +15,7 @@
 - [Names and identical devices](names.md)
 - [Keyboards and mice in games](keyboards.md)
 - [Bluetooth](bluetooth.md)
-- [Choosing what the relay shares](sharing.md)
+- [Choosing what the sender shares](sharing.md)
 - [Playing away from home](remote.md)
 
 # Devices
