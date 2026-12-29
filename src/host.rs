@@ -7,10 +7,10 @@ use crate::{
     proto::{self, FromRelay, PairConfirm, PairHello, PairReply, Ping, Snapshot},
     state::{self, PairedRelay},
 };
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use std::{
     io::{self, BufReader, Write},
-    net::{IpAddr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs},
+    net::{IpAddr, Ipv6Addr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs},
     sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
@@ -34,6 +34,37 @@ pub fn split(address: &str) -> (&str, u16) {
         Some((name, port)) if let Ok(port) = port.parse() => (name, port),
         _ => (address, proto::DEFAULT_PORT),
     }
+}
+
+/// Whether this can be an address at all. A bare number such as `32` cannot, although the system
+/// would read it as 0.0.0.32.
+fn plausible(address: &str) -> bool {
+    if address.parse::<IpAddr>().is_ok() {
+        return true;
+    }
+    let port = |p: &str| p.parse::<u16>().is_ok_and(|p| p > 0);
+    if let Some(rest) = address.strip_prefix('[') {
+        return rest.split_once(']').is_some_and(|(ip, end)| ip.parse::<Ipv6Addr>().is_ok() && (end.is_empty() || end.strip_prefix(':').is_some_and(port)));
+    }
+    let name = match address.split_once(':') {
+        Some((name, p)) if port(p) => name,
+        Some(_) => return false,
+        None => address,
+    };
+    if name.parse::<IpAddr>().is_ok() {
+        return true;
+    }
+    let name = name.strip_suffix('.').unwrap_or(name);
+    let part = |p: &str| (1..=63).contains(&p.len()) && !p.starts_with('-') && p.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_');
+    name.len() <= 253 && name.split('.').all(part) && !name.rsplit('.').next().is_some_and(|last| last.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Says what is wrong with an address before anyone is asked for a code.
+pub fn check(address: &str) -> Result<()> {
+    ensure!(plausible(address), "\u{201c}{address}\u{201d} is not an address. Enter an IP address like 192.168.1.20, or the relay's name.");
+    ensure!(resolve(address).is_ok(), "No computer called \u{201c}{}\u{201d} was found.", split(address).0);
+    ensure!(connect(address).is_ok(), "No relay answers at {address}. Check the address, and that Plugover runs there.");
+    Ok(())
 }
 
 /// Every address a name stands for. A name can have IPv4 and IPv6 ones, and not all of them
@@ -67,6 +98,7 @@ pub fn credentials(relay: &PairedRelay) -> Result<(auth::HostId, auth::Key)> {
 /// Pairs with the relay at `address` using the code it printed.
 pub fn pair(address: &str, our_name: &str, code: &str) -> Result<PairedRelay> {
     let code = auth::normalize_code(code).context("the code has six digits")?;
+    check(address)?;
     let mut s = connect(address)?;
     let host_id: auth::HostId = auth::random();
     let (pake, msg) = auth::pake_start(&code, true);
@@ -188,6 +220,16 @@ pub fn watch(relay: &PairedRelay, mut on_snapshot: impl FnMut(Snapshot) -> bool,
 }
 
 #[cfg(test)]
+#[test]
+fn what_cannot_be_an_address_is_told_apart() {
+    for good in ["192.168.1.20", "192.168.1.20:7300", "sim-rig", "rig.tail1234.ts.net", "home.example.org.", "home.example.org:7300", "my_pc", "fd7a::1", "[fd7a::1]", "[fd7a::1]:7300"] {
+        assert!(plausible(good), "{good}");
+    }
+    for bad in ["", "32", "192.168.1", "192.168.1.300", "192.168.1.20:", "192.168.1.20:99999", "rig:x", "my pc", "http://rig", "a..b", "[fd7a::1", "[fd7a::1]x", "-rig"] {
+        assert!(!plausible(bad), "{bad}");
+    }
+}
+
 #[test]
 fn addresses_split_as_typed() {
     for (typed, host, port) in [

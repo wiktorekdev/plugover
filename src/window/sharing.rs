@@ -2,12 +2,12 @@
 
 use super::{
     App, Sheet,
-    devices::{PAD, battery, picture, port_label},
+    devices::{PAD, battery, picture, port_label, unnamed_maker},
     icons,
     look::{self, Look, Tone, button, dialog, fact, ghost, notice, quiet, switch, when},
 };
 use crate::{
-    catalog::{Kind, Risk},
+    catalog::Risk,
     relay::{self, local::{Ask, Computer, Here, LOCKED, Link, Shared}},
 };
 use rune::{Cursor, El, Tx, col, el, icon, row, text};
@@ -330,13 +330,13 @@ fn details(s: &App, l: &Look, here: &Here, d: &Shared, shared: bool) -> El {
                 })),
         );
     }
-    let mut facts = if narrow { col().w_full() } else { col().grow(1.0).shrink() }.key("facts").gap(9.0).child(fact(l, "Kind", info.identity.kind.label()));
-    if !info.identity.maker.is_empty() {
-        facts = facts.child(fact(l, "Maker", info.identity.maker.clone()));
+    let mut facts = if narrow { col().w_full() } else { col().grow(1.0).shrink() }.key("facts").gap(9.0);
+    if let Some(maker) = unnamed_maker(info) {
+        facts = facts.child(fact(l, "Maker", maker));
     }
     facts = facts.child(fact(l, "USB ID", info.id.clone()));
     if !info.busid.starts_with("bt-") {
-        facts = facts.child(fact(l, "Location", format!("{} ({})", port_label(&info.busid), info.busid)));
+        facts = facts.child(fact(l, "Location", port_label(&info.busid)));
     }
     if let Some(serial) = &info.serial {
         facts = facts.child(fact(l, "Serial number", serial.clone()));
@@ -399,7 +399,7 @@ pub fn invite(s: &App, l: &Look, layer: &mut Vec<El>) {
             .child(text("The last one was used, or it expired.").key("why").font(look::BODY).color(l.dim)),
     });
     if !here.addresses.is_empty() && open.is_some() {
-        body = body.child(look::relay_addresses(l, &here.addresses, |s: &mut App| s.note("Address copied", None)));
+        body = body.child(look::relay_addresses(l, &here.addresses));
     }
     body = body.child(l.panel("reach").child(look::line(l, "anywhere", &icons::RADIO, "From the internet too", "For a computer outside this network and your VPN.", switch(l, "switch", "Pair from the internet too", anywhere, open.is_some(), move |s, _| {
         s.tell_relay(Some(("anywhere".into(), !anywhere)), Ask::Code { anywhere: !anywhere }, None);
@@ -413,6 +413,7 @@ pub fn invite(s: &App, l: &Look, layer: &mut Vec<El>) {
 #[cfg(any(test, debug_assertions))]
 impl State {
     pub fn sample(&mut self) {
+        use crate::catalog::Kind;
         let device = |title: &str, kind: Kind, id: &str, busid: &str, extra: Value| {
             let mut d = serde_json::json!({
                 "title":title,"name":title,"maker":title.split(' ').next(),"kind":format!("{kind:?}").to_lowercase(),"source":"catalog","blocked":null,

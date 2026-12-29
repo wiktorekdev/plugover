@@ -291,7 +291,7 @@ fn done(s: &Installer, l: &Look, ending: &Ending) -> El {
         if state::now() >= code.expires {
             out = out.child(row().key("renew").w_full().justify_center().child(button(l, "new", "New code", Some(&icons::REFRESH_CW), Tone::Tint).on_press(|s: &mut Installer| s.renew())));
         } else if !code.addresses.is_empty() {
-            out = out.child(look::relay_addresses(l, &code.addresses, |_: &mut Installer| {}));
+            out = out.child(look::relay_addresses(l, &code.addresses));
         }
     }
     for (i, n) in ending.notes.iter().enumerate() {

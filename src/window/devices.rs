@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     api::{DeviceNaming, DeviceState, DeviceStatus, Missing, RelayStatus, Status},
-    catalog::{Kind, Risk, Source},
+    catalog::{Kind, Risk},
     hostd::Request,
     state::Mode,
 };
@@ -168,6 +168,12 @@ pub fn careful(s: &App, l: &Look, layer: &mut Vec<El>) {
 /// A device's row, across refreshes.
 fn key_of(relay: &RelayStatus, d: &DeviceStatus) -> String {
     format!("{}/{}/{}", relay.id, d.info.busid, d.info.id)
+}
+
+/// Who made a device, when its name does not say so already.
+pub fn unnamed_maker(info: &crate::proto::DeviceInfo) -> Option<&str> {
+    let i = &info.identity;
+    (!i.maker.is_empty() && !i.title.to_lowercase().contains(&i.maker.to_lowercase())).then_some(&i.maker)
 }
 
 pub fn port_label(busid: &str) -> String {
@@ -537,28 +543,16 @@ fn details(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus
     if let Some(history) = super::battery::history(&s.battery, l, &r.id, d) {
         facts = facts.child(fact_el(l, "Battery", history));
     }
-    facts = facts.child(fact(l, "Kind", info.identity.kind.label()));
-    if !info.identity.maker.is_empty() {
-        facts = facts.child(fact(l, "Maker", info.identity.maker.clone()));
+    if let Some(maker) = unnamed_maker(info) {
+        facts = facts.child(fact(l, "Maker", maker));
     }
     facts = facts.child(fact(l, if wireless { "Device ID" } else { "USB ID" }, info.id.clone()));
     facts = facts.child(if wireless {
         let hex = info.busid.trim_start_matches("bt-").to_uppercase();
         fact(l, "Address", hex.as_bytes().chunks(2).map(String::from_utf8_lossy).collect::<Vec<_>>().join(":"))
     } else {
-        fact(l, "Location", format!("{} ({})", port_label(&info.busid), info.busid))
+        fact(l, "Location", port_label(&info.busid))
     });
-    facts = facts.child(fact(
-        l,
-        "Name from",
-        match info.identity.source {
-            Source::Catalog => "Plugover catalog",
-            Source::UsbIds => "usb.ids",
-            Source::Device => "The device itself",
-            Source::Unknown => "Unknown",
-            Source::User => "You",
-        },
-    ));
     let h = &d.history;
     if h.drops > 0 {
         let times = if h.drops == 1 { "Once".into() } else { format!("{} times", h.drops) };

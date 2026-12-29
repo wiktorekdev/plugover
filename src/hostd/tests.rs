@@ -628,6 +628,20 @@ fn a_new_lease_can_end_after_the_probe_threshold() {
 }
 
 #[test]
+fn only_failed_bluetooth_changes_are_noted() {
+    let dir = std::env::temp_dir().join(format!("plugover-bt-events-{}", std::process::id()));
+    let d = Daemon::open(dir.join("sys"), dir.join("host.toml")).unwrap();
+    // Nothing listens on a port that was just given back.
+    let gone = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    d.cfg.lock().unwrap().relay.push(PairedRelay { id: "r".into(), name: "rig".into(), address: gone.to_string(), named: None, host_id: "00".repeat(16), key: "00".repeat(32) });
+    let address = "02:10:20:30:40:50".to_string();
+    assert!(d.handle(Request::BtScan { relay: None, seconds: 0 }).is_err());
+    assert!(d.activity.lock().unwrap().is_empty(), "the window that asked shows it");
+    assert!(d.handle(Request::BtForget { relay: None, address }).is_err());
+    assert_eq!(d.activity.lock().unwrap().len(), 1);
+}
+
+#[test]
 fn activity_is_bounded_and_newest_first() {
     let dir = std::env::temp_dir().join(format!("plugover-events-{}",std::process::id()));
     let d = Daemon::open(dir.join("sys"),dir.join("host.toml")).unwrap();

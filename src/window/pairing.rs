@@ -1,13 +1,12 @@
 //! Finding a relay on the network and pairing with it.
 
-use super::{App, Sheet, icons, look::{self, Look, Tone, button, dialog, input, notice, when}};
-use crate::{api::{Discovered, Found}, hostd::Request};
+use super::{App, Sheet, icons, look::{self, Look, Tone, button, dialog, notice, when}};
+use crate::{api::{Discovered, Found}, host, hostd::Request};
 use rune::{El, TextEdit, TextStyle, Tx, col, el, icon, row, text};
 use serde_json::Value;
 
 const TITLE: &str = "Pair a relay";
 const SUBTITLE: &str = "Choose the computer with your USB or Bluetooth devices.";
-const COMMAND: &str = "plugover code";
 
 #[derive(Default)]
 pub struct State {
@@ -17,6 +16,10 @@ pub struct State {
     pub found: Option<Vec<Found>>,
     error: Option<String>,
     address: TextEdit,
+    /// The typed address is being tried.
+    trying: bool,
+    /// What is wrong with it.
+    refused: Option<String>,
     /// Name and address of the relay being paired.
     pub target: Option<(String, String)>,
     code: TextEdit,
@@ -58,6 +61,30 @@ impl App {
         self.pairing.failure = None;
         self.open(Sheet::Code);
         tx.focus_when_shown("code", false);
+    }
+
+    /// Asks for a code only once a relay answers at the typed address.
+    fn try_address(&mut self) {
+        let at = self.pairing.address.text.trim().to_string();
+        if at.is_empty() || self.pairing.trying {
+            return;
+        }
+        (self.pairing.trying, self.pairing.refused) = (true, None);
+        let (tried, sheets) = (at.clone(), self.sheets.clone());
+        self.aside(move || host::check(&tried), move |s, answer, tx| {
+            s.pairing.trying = false;
+            // Someone who typed on or went elsewhere does not want this one any more.
+            if s.pairing.address.text.trim() != at || s.sheets != sheets {
+                return;
+            }
+            match answer {
+                Ok(()) => s.choose_relay(at.clone(), at, tx),
+                Err(e) => {
+                    s.pairing.refused = Some(e);
+                    tx.focus("address", false);
+                }
+            }
+        });
     }
 
     fn pair(&mut self) {
@@ -131,17 +158,27 @@ fn list(s: &App, l: &Look) -> El {
         });
         out = out.child(look::rows(l, l.panel("found"), rows));
     }
-    let by_address = |s: &mut App, tx: &mut Tx| {
-        let at = s.pairing.address.text.trim().to_string();
-        if !at.is_empty() {
-            s.choose_relay(at.clone(), at, tx);
-        }
-    };
-    out.child(text("Connect by address").key("by-address").font(look::STRONG).color(l.ink).pt(6.0)).child(
+    let field = rune_kit::TextInput::new(&p.address)
+        .label("Relay address")
+        .placeholder("Hostname or IP, optionally with port")
+        .large()
+        .width(None)
+        .invalid(p.refused.is_some())
+        .on_edit(|s: &mut App| &mut s.pairing.address)
+        .on_change(|s: &mut App, _: &mut Tx| s.pairing.refused = None)
+        .on_submit(|s: &mut App, _: &mut Tx| s.try_address())
+        .build(&l.k)
+        .key("address")
+        .border(1.0, if p.refused.is_some() { l.danger } else { l.edge() });
+    out = out.child(text("Connect by address").key("by-address").font(look::STRONG).color(l.ink).pt(6.0)).child(
         row().key("entry").w_full().gap(10.0).center_y()
-            .child(el().key("field").grow(1.0).child(input(l, "address", "Relay address", "Hostname or IP, optionally with port", &p.address, None, |s| &mut s.pairing.address, by_address)))
-            .child(when(!p.address.text.trim().is_empty(), button(l, "go", "Continue", None, Tone::Main), by_address)),
-    )
+            .child(el().key("field").grow(1.0).child(field))
+            .child(when(!p.trying && !p.address.text.trim().is_empty(), button(l, "go", if p.trying { "Checking…" } else { "Continue" }, None, Tone::Main), |s, _| s.try_address())),
+    );
+    match &p.refused {
+        Some(e) => out.child(text(e.clone()).key("refused").role("alert").font(look::BODY).color(l.danger).wrap()),
+        None => out,
+    }
 }
 
 pub fn sheet(s: &App, l: &Look, which: &Sheet, layer: &mut Vec<El>) {
@@ -150,7 +187,7 @@ pub fn sheet(s: &App, l: &Look, which: &Sheet, layer: &mut Vec<El>) {
         return;
     }
     let p = &s.pairing;
-    let Some((name, address)) = &p.target else { return };
+    let Some((name, _)) = &p.target else { return };
     let code = rune_kit::TextInput::new(&p.code)
         .label("Pairing code")
         .placeholder("000000")
@@ -170,19 +207,12 @@ pub fn sheet(s: &App, l: &Look, which: &Sheet, layer: &mut Vec<El>) {
         .build(&l.k)
         .key("code")
         .border(1.0, if p.failure.is_some() { l.danger } else { l.edge() });
-    let mut body = col().key("body").w_full().gap(14.0)
-        .child(row().key("route").gap(8.0).center_y()
-            .child(icon(&icons::SERVER, 17.0).key("icon").color(l.dim))
-            .child(text(address.clone()).key("address").font(look::BODY).color(l.dim).selectable(true)))
-        .child(code);
+    let mut body = col().key("body").w_full().gap(14.0).child(code);
     if let Some(e) = &p.failure {
         body = body.child(notice(l, "failure", e));
     }
     body = body
-        .child(text("To get a code, open Plugover on the relay and choose Pair a computer. Without a window there, run this as an administrator:").key("how").font(look::BODY).color(l.dim).wrap())
-        .child(
-            look::copyable(l, "command", COMMAND, |s: &mut App| s.note("Command copied", None)),
-        );
+        .child(text("To get a code, open Plugover on the relay and choose Pair a computer. Without a window there, run \u{201c}plugover code\u{201d} as an administrator.").key("how").font(look::BODY).color(l.dim).wrap());
     let foot = row().key("foot").w_full().justify_between().center_y()
         .child(when(!p.pairing, button(l, "back", "Back", Some(&icons::ARROW_LEFT), Tone::Plain), |s, _| s.close()))
         .child(when(!p.pairing && p.code.text.len() == 6, button(l, "pair", if p.pairing { "Pairing…" } else { "Pair relay" }, Some(&icons::KEY_ROUND), Tone::Main), |s, _| s.pair()));
@@ -193,6 +223,12 @@ pub fn sheet(s: &App, l: &Look, which: &Sheet, layer: &mut Vec<El>) {
 }
 
 impl State {
+    #[cfg(any(test, debug_assertions))]
+    pub fn sample_refused(&mut self, address: &str) {
+        self.address = TextEdit::new(address);
+        self.refused = host::check(address).err().map(|e| e.to_string());
+    }
+
     #[cfg(any(test, debug_assertions))]
     pub fn sample(&mut self) {
         self.looked = true;

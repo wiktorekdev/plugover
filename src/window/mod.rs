@@ -78,7 +78,6 @@ enum Sheet {
     Invite,
     /// A computer the relay here is paired with.
     Unpair { id: String },
-    Event,
     Report,
     Change { relay: Option<String>, name: String, version: String },
 }
@@ -457,7 +456,6 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             Sheet::Careful => devices::careful(s, l, &mut layer),
             Sheet::Invite => sharing::invite(s, l, &mut layer),
             Sheet::Unpair { id } => sharing::unpair(s, l, id, &mut layer),
-            Sheet::Event => activity::details(s, l, &mut layer),
             Sheet::Report => settings::report(s, l, &mut layer),
             Sheet::Change { relay, name, version } => updates::confirm(l, relay, name, version, &mut layer),
         }
@@ -488,6 +486,8 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .items_center()
         .transition(look::through())
         .scroll(ScrollSpec::default())
+        // What goes on under an edge fades out before it, so nothing looks cut or stuck to it.
+        .scroll_edge_fade(28.0)
         .child(page);
     let pane = col()
         .key("pane")
@@ -653,6 +653,21 @@ mod tests {
         assert!(rt.state.activity.query().ends_with("type:error"));
         rt.click("error");
         assert!(!rt.state.activity.query().contains("type:"));
+    }
+
+    #[test]
+    fn the_same_thing_over_and_over_is_one_row() {
+        let mut s = App::new(None, (true, false));
+        sample::scene(&mut s, "activity");
+        let events = s.activity.events.as_mut().unwrap();
+        let again = vec![events[3].clone(); 40];
+        events.splice(3..3, again);
+        let mut rt = rune::Runtime::new(s, view, (1180.0, 800.0), rune::Env { system_dark: true, scale: 1.0 });
+        rt.frame(0.1);
+        // Counted from the oldest, so a row keeps its key when newer events come.
+        for (key, there) in [("event44", true), ("event42", true), ("event41", false), ("event2", false), ("event1", true), ("event0", true)] {
+            assert_eq!(rt.find(key).is_some(), there, "{key}");
+        }
     }
 
     #[test]

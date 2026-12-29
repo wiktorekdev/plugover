@@ -512,8 +512,11 @@ impl Daemon {
             proto::RelayRequest::BtPair { address } => Some(("Connected Bluetooth device", address)),
             _ => None,
         };
+        // Listing and scanning change nothing, and the window that asked shows what went wrong.
         let reply = host::request(&paired, &req).inspect_err(|error| {
-            self.relay_event("error", &paired.name, format!("Bluetooth: {error:#}"));
+            if action.is_some() {
+                self.relay_event("error", &paired.name, format!("Bluetooth: {error:#}"));
+            }
         })?;
         if let Some((action, address)) = action {
             let name = reply.nearby.iter().flatten().find(|d| d.address.eq_ignore_ascii_case(address)).map(|d| &d.name);

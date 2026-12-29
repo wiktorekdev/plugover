@@ -42,6 +42,10 @@ pub const SCENES: &[Scene] = &[
         s.pairing.sample();
         s.open(Sheet::Pair);
     }),
+    ("bad-address", |s| {
+        scene(s, "pair");
+        s.pairing.sample_refused("32");
+    }),
     ("code", |s| {
         devices(s);
         s.pairing.target = Some(("Living Room".into(), "192.168.1.64:7275".into()));

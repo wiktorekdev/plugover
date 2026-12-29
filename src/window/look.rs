@@ -317,7 +317,7 @@ pub fn pairing_code(l: &Look, code: &str, expires: u64) -> El {
         .child(text(if left == 0 { "This code expired".into() } else { format!("Expires in {}:{:02}", left / 60, left % 60) }).key("left").font(BODY).color(ink))
 }
 
-/// Something to type elsewhere, in a field of its own with a button that copies it. `copied` hears
+/// A command to run in a terminal, in a field of its own with a button that copies it. `copied` hears
 /// of that.
 pub fn copyable<S: 'static>(l: &Look, key: &str, value: &str, copied: impl Fn(&mut S) + 'static) -> El {
     let text_ = value.to_string();
@@ -329,11 +329,12 @@ pub fn copyable<S: 'static>(l: &Look, key: &str, value: &str, copied: impl Fn(&m
         }))
 }
 
-/// Where this relay is, for a computer that does not find it by itself.
-pub fn relay_addresses<S: 'static>(l: &Look, addresses: &[String], copied: impl Fn(&mut S) + Clone + 'static) -> El {
-    col().key("addresses").w_full().gap(8.0)
+/// Where this relay is, for a computer that does not find it by itself. It is typed on that
+/// computer, so there is nothing to copy it for here.
+pub fn relay_addresses(l: &Look, addresses: &[String]) -> El {
+    col().key("addresses").w_full().gap(8.0).items_center()
         .child(text(if addresses.len() > 1 { "Relay not on the list there? Type one of these addresses:" } else { "Relay not on the list there? Type this address:" }).key("how").font(BODY).color(l.dim).wrap())
-        .children(addresses.iter().map(|a| copyable(l, a, a, copied.clone())))
+        .children(addresses.iter().map(|a| text(a).key(a.as_str()).font(TextStyle::new(19.0, 600.0).mono()).color(l.ink).selectable(true)))
 }
 
 /// A tick and what is done. The tick's shape sits high in its box, so it is let down to the

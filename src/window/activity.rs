@@ -1,7 +1,7 @@
 //! What happened since the host daemon started, and narrowing it down.
 
-use super::{App, Page, Sheet, filter::{self, Field, Suggestions}, devices::port_label, icons, look::{self, Look, Tone, button, choice, dialog, fact, fact_el, notice, when}};
-use crate::{api::Latency, catalog::Kind, hostd::Request, state::{self, Mode}};
+use super::{App, Page, filter::{self, Field, Suggestions}, icons, look::{self, Look, Tone, button, choice, notice}};
+use crate::{catalog::Kind, hostd::Request, state};
 use rune::{Cursor, El, Icon, Key, KeyEvent, Span, TextEdit, Tx, col, el, icon, row, text};
 use rune_kit::{Placement, popover};
 use serde::Deserialize;
@@ -27,24 +27,23 @@ pub struct Event {
     #[serde(default)]
     total: Option<u32>,
     #[serde(default)]
-    available: Option<u32>,
-    #[serde(default)]
     pub model: Option<String>,
     #[serde(default)]
     category: Option<Kind>,
     #[serde(default)]
     pub sources: Vec<String>,
     #[serde(default)]
-    latency: Option<Latency>,
-    #[serde(default)]
     scope: Option<String>,
-    #[serde(default)]
-    mode: Option<Mode>,
 }
 
 impl Event {
     pub fn port(&self) -> Option<&str> {
         self.slot.as_ref().map(|(_, p)| p.as_str())
+    }
+
+    /// The same thing happening again.
+    fn repeats(&self, o: &Event) -> bool {
+        (&self.kind, &self.message, &self.slot, &self.device, &self.relay) == (&o.kind, &o.message, &o.slot, &o.device, &o.relay)
     }
 
     /// Everything a plain word is looked for in.
@@ -71,7 +70,6 @@ pub struct State {
     /// Suggestions under the search field are open, with this one marked.
     suggesting: bool,
     marked: usize,
-    shown: Option<Event>,
 }
 
 impl State {
@@ -275,9 +273,15 @@ pub fn page(s: &App, l: &Look, layer: &mut Vec<El>) -> El {
     while start < shown.len() {
         let today = day(shown[start].at);
         let n = shown[start..].iter().take_while(|e| day(e.at) == today).count();
+        // Newest first: the same thing over and over is one row with the newest time.
+        let of_day = &shown[start..start + n];
+        let runs = of_day.chunk_by(|a, b| a.repeats(b)).scan(0, |at, run| {
+            *at += run.len();
+            Some((shown.len() - start - *at, run))
+        });
         out = out
             .child(text(today.clone()).key(format!("day-{today}")).font(look::HEAD).color(l.ink).pt(6.0))
-            .child(look::rows(l, l.panel(&format!("list-{today}")), shown[start..start + n].iter().enumerate().map(|(i, e)| event(l, shown.len() - start - i, e))));
+            .child(look::rows(l, l.panel(&format!("list-{today}")), runs.map(|(id, run)| event(l, id, run[0], run.len()))));
         start += n;
     }
     out
@@ -312,7 +316,8 @@ fn suggestions(l: &Look, a: &State, layer: &mut Vec<El>) {
     layer.push(popover::anchored(&l.k, popover::raised(&l.k, list, 10.0), "search-box", Placement::BottomStart, 6.0));
 }
 
-fn event(l: &Look, n: usize, e: &Event) -> El {
+/// One row; `n` tells it from the others, and `times` is how often it happened in a row.
+fn event(l: &Look, n: usize, e: &Event, times: usize) -> El {
     // The device itself says more than that it is one.
     let device = e.category.filter(|_| e.kind == "device");
     let glyph = KINDS.iter().find(|k| k.0 == e.kind).map_or(&icons::USB, |k| k.2);
@@ -323,8 +328,10 @@ fn event(l: &Look, n: usize, e: &Event) -> El {
         about.push(e.message.clone());
     }
     about.extend(e.total.map(|t| format!("{t} devices")));
-    let item = e.clone();
-    let mut names = col().key("text").grow(1.0).shrink().gap(2.0).child(text(title.clone()).key("title").font(look::STRONG).color(if e.kind == "error" { l.danger } else { l.ink }).wrap());
+    if times > 1 {
+        about.push(format!("{times} times"));
+    }
+    let mut names = col().key("text").grow(1.0).shrink().gap(2.0).child(text(title).key("title").selectable(e.kind == "error").font(look::STRONG).color(if e.kind == "error" { l.danger } else { l.ink }).wrap());
     if !about.is_empty() {
         names = names.child(text(about.join(" · ")).key("about").font(look::SMALL).color(l.dim).truncate());
     }
@@ -346,53 +353,4 @@ fn event(l: &Look, n: usize, e: &Event) -> El {
         }))
         .child(names)
         .child(tags)
-        .child(look::quiet(l, "details", &format!("Details of {title}"), &icons::CHEVRON_RIGHT).on_press(move |s: &mut App| {
-            s.activity.shown = Some(item.clone());
-            s.open(Sheet::Event);
-        }))
-}
-
-pub fn details(s: &App, l: &Look, layer: &mut Vec<El>) {
-    let Some(e) = &s.activity.shown else { return };
-    let at = format!("{} {}", day(e.at), clock(e.at));
-    let facts: Vec<(&str, Option<String>, Option<Field>)> = vec![
-        ("Device", e.device.clone(), Some(Field::Device)),
-        ("Category", e.category.map(|k| k.label().to_string()), None),
-        ("Model ID", e.model.clone(), Some(Field::Model)),
-        ("Relay", e.relay.clone(), Some(Field::Relay)),
-        ("Relay address", e.address.clone(), None),
-        ("Relay version", e.version.clone(), None),
-        ("Devices", e.total.zip(e.available).map(|(t, a)| format!("{a} of {t} shared")), None),
-        ("Connection", e.port().map(port_label), None),
-        ("Port ID", e.port().map(str::to_string), Some(Field::Port)),
-        ("Stream source", Some(e.sources.join(", ")).filter(|s| !s.is_empty()), (e.sources.len() == 1).then_some(Field::Source)),
-        ("Applies to", e.scope.clone(), None),
-        ("Timing", e.mode.map(|m| match m { Mode::Always => "Always", Mode::Session => "During streams", Mode::Auto => "Automatic" }.to_string()), None),
-        ("Round trip", e.latency.map(|x| format!("{:.2} ms", x.average)), None),
-        ("Jitter", e.latency.map(|x| format!("{:.2} ms", x.jitter)), None),
-    ];
-    let mut copy = format!("{at}\n{}", e.message);
-    let mut list = col().key("facts").w_full().gap(9.0);
-    for (name, value, field) in facts {
-        let Some(value) = value else { continue };
-        copy += &format!("\n{name} · {value}");
-        list = list.child(match field {
-            None => fact(l, name, value),
-            Some(f) => {
-                let v = value.clone();
-                fact_el(l, name, text(value).key("value").role("link").help("Show only these events").focusable(true).cursor(Cursor::Pointer).font(look::BODY).color(l.violet).wrap_anywhere().on_press(move |s: &mut App| {
-                    s.activity.narrow(f, Some(&v));
-                    s.close();
-                }))
-            }
-        });
-    }
-    let body = col().key("body").w_full().gap(18.0).items_start()
-        .child(text(e.message.clone()).key("message").font(look::HEAD).color(l.ink).wrap_anywhere().selectable(true))
-        .child(list)
-        .child(when(true, button(l, "copy", "Copy event", Some(&icons::COPY), Tone::Plain), move |s, tx| {
-            tx.copy(copy.clone());
-            s.note("Event copied", None);
-        }));
-    dialog("event-dialog", "Event details", &at, 480.0).child(look::inside(body)).build(&l.k, layer);
 }
