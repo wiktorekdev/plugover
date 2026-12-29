@@ -744,7 +744,7 @@ fn auto_during_a_stream_attaches_before_the_next_poll() {
     for (name, value) in [("busnum","1"), ("devnum","5"), ("speed","12"), ("idVendor","046d"), ("idProduct","c24f")] {
         fs::write(device_dir.join(name),value).unwrap();
     }
-    let pc = state::PairedHost {id: "01".repeat(8), key: "09".repeat(32), name: "PC".into()};
+    let pc = state::PairedHost {id: "01".repeat(8), key: "09".repeat(32), name: "PC".into(), share: None};
     let path = dir.join("relay.toml");
     state::save(&path, &state::RelayState { id: "r".into(), hosts: vec![pc.clone()], ..Default::default() }).unwrap();
     let relay = crate::relay::Relay::open(sys.clone(), path).unwrap();

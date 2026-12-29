@@ -479,8 +479,8 @@ impl Relay {
             bail!("{busid} is a {why}, which is never shared");
         }
         let id = format!("{:04x}:{:04x}", dev.dev.vid, dev.dev.pid);
-        if st.withheld(&id).is_some() {
-            bail!("{busid} ({id}) is not on the share list of {}", self.name);
+        if let Some(why) = st.withheld(&host.id, &id) {
+            bail!("{busid} ({id}) is {why} ({})", self.name);
         }
         ensure!(!dev.attached, "{busid} is already in use");
         let windows = cfg!(windows);
@@ -521,7 +521,9 @@ impl Relay {
         let dev = (|| {
             let dev = crate::hid::list(&self.sys).into_iter().find(|d| d.busid == busid).with_context(|| format!("no Bluetooth device {busid} is connected"))?;
             let id = format!("{:04x}:{:04x}", dev.info.vid, dev.info.pid);
-            ensure!(self.state()?.withheld(&id).is_none(), "{busid} ({id}) is not on the share list of {}", self.name);
+            if let Some(why) = self.state()?.withheld(&host.id, &id) {
+                bail!("{busid} ({id}) is {why} ({})", self.name);
+            }
             self.claim(&busid, &host, Some(s.try_clone()?), true)?;
             Ok(dev)
         })();
@@ -587,7 +589,7 @@ impl Relay {
                     Ok(None)
                 })
             }
-            proto::RelayRequest::Take { busid, expected_owner } => self.take(&busid, &host, expected_owner.as_deref()).map(|()| None),
+            proto::RelayRequest::Take { busid, expected_owner } => self.may_have(&busid, &host).and_then(|()| self.take(&busid, &host, expected_owner.as_deref())).map(|()| None),
             other => bluetooth(other, &host.name, &self.state_path),
         };
         let reply = match &result {
@@ -596,6 +598,21 @@ impl Relay {
         };
         proto::send(&mut w, &reply)?;
         result.map(drop)
+    }
+
+    /// Refuses what `host` could not use anyway, before anyone loses it to it.
+    fn may_have(&self, busid: &str, host: &PairedHost) -> Result<()> {
+        let id = if crate::hid::is_bluetooth(busid) {
+            crate::hid::list(&self.sys).iter().find(|d| d.busid == busid).map(|d| (d.info.vid, d.info.pid))
+        } else {
+            self.devices()?.iter().find(|d| d.dev.busid == busid).map(|d| (d.dev.vid, d.dev.pid))
+        };
+        if let Some((vid, pid)) = id
+            && let Some(why) = self.state()?.withheld(&host.id, &format!("{vid:04x}:{pid:04x}"))
+        {
+            bail!("{busid} is {why} ({})", self.name);
+        }
+        Ok(())
     }
 
     /// Takes a device back from the host that has it, for `host`, and waits until it is back.
@@ -647,7 +664,7 @@ impl Relay {
             loop {
                 let st = self.state()?;
                 ensure!(st.hosts.iter().any(|h| h.id == host.id), "{} was unpaired", host.name);
-                let snap = self.snapshot(&st, bluetooth)?;
+                let snap = self.snapshot(&st, &host, bluetooth)?;
                 if last.as_ref() != Some(&snap) || sent_at.elapsed() >= HEARTBEAT {
                     proto::send(&mut *w.lock().unwrap(), &snap)?;
                     (last, sent_at) = (Some(snap), Instant::now());
@@ -660,7 +677,7 @@ impl Relay {
         result
     }
 
-    fn snapshot(&self, st: &RelayState, bluetooth: bool) -> Result<Snapshot> {
+    fn snapshot(&self, st: &RelayState, host: &PairedHost, bluetooth: bool) -> Result<Snapshot> {
         let loans = self.lent.lock().unwrap();
         let mut lent: HashMap<String, (String, bool)> = loans.iter().map(|(b, l)| (b.clone(), (l.host.clone(), false))).collect();
         // A device taken over shows as the new host's while it waits for it, so others leave it.
@@ -685,7 +702,7 @@ impl Relay {
                 };
                 let id = format!("{:04x}:{:04x}", d.vid, d.pid);
                 if identity.blocked.is_none() {
-                    identity.blocked = st.withheld(&id).map(str::to_string);
+                    identity.blocked = st.withheld(&host.id, &id).map(str::to_string);
                 }
                 DeviceInfo {
                     busid: d.busid.clone(),
@@ -722,7 +739,7 @@ impl Relay {
                         maker: String::new(),
                         kind: catalog::hid_kind(&d.descriptor()).unwrap_or(catalog::Kind::Other),
                         source: catalog::Source::Device,
-                        blocked: st.withheld(&id).map(str::to_string),
+                        blocked: st.withheld(&host.id, &id).map(str::to_string),
                     },
                     busid: d.busid,
                     id,
@@ -808,7 +825,7 @@ impl Relay {
             return Err(refuse(&mut w, reason));
         }
 
-        let host = PairedHost { id: hex::encode(host_id), name: hello.name.clone(), key: hex::encode(key) };
+        let host = PairedHost { id: hex::encode(host_id), name: hello.name.clone(), key: hex::encode(key), share: None };
         state::update(&self.state_path, |st: &mut RelayState| {
             st.hosts.retain(|h| h.id != host.id);
             st.hosts.push(host);
@@ -918,15 +935,23 @@ pub fn unpair(state_path: &Path, who: &str) -> Result<PairedHost> {
     })
 }
 
-/// Adds or removes a device on the share list; `None` shares everything again.
-pub fn share(state_path: &Path, change: Option<(&str, bool)>) -> Result<RelayState> {
+/// Adds or removes a device on the share list, or on what one paired host (`with`) may use of it;
+/// `None` lifts the list.
+pub fn share(state_path: &Path, with: Option<&str>, change: Option<(&str, bool)>) -> Result<RelayState> {
     state::update(state_path, |st: &mut RelayState| {
+        let (share, whose) = match with {
+            None => (&mut st.share, format!("{} shares every device", state::hostname())),
+            Some(who) => {
+                let h = st.hosts.iter_mut().find(|h| h.id == who || h.name == who).with_context(|| format!("no paired host called {who} (see `plugover status`)"))?;
+                (&mut h.share, format!("{} may use every device", h.name))
+            }
+        };
         match change {
-            None => st.share = None,
+            None => *share = None,
             Some((device, on)) => {
                 let device = state::device_id(device)?;
-                ensure!(on || st.share.is_some(), "{} shares every device; turn on the ones it should share instead", state::hostname());
-                let list = st.share.get_or_insert_default();
+                ensure!(on || share.is_some(), "{whose}; turn on the ones it should {} instead", if with.is_some() { "use" } else { "share" });
+                let list = share.get_or_insert_default();
                 list.retain(|d| *d != device);
                 if on {
                     list.push(device);
@@ -1029,7 +1054,7 @@ mod tests {
             id: "r1".into(),
             share: None,
             port: None,
-            hosts: vec![PairedHost { id: hex::encode([1u8; 8]), name: "desktop".into(), key: key.clone() }],
+            hosts: vec![PairedHost { id: hex::encode([1u8; 8]), name: "desktop".into(), key: key.clone(), share: None }],
         };
         state::save(&root.join("relay.toml"), &st).unwrap();
 
@@ -1096,7 +1121,7 @@ mod tests {
         }
 
         // The share list applies to a running relay right away.
-        share(&root.join("relay.toml"), Some(("045e:028e", true))).unwrap();
+        share(&root.join("relay.toml"), None, Some(("045e:028e", true))).unwrap();
         let mut seen = None;
         host::watch(
             &paired,
@@ -1140,7 +1165,7 @@ mod tests {
         for (f, v) in [("busnum", "1"), ("devnum", "5"), ("speed", "12"), ("idVendor", "046d"), ("idProduct", "c24f")] {
             fs::write(dev.join(f), v).unwrap();
         }
-        let host = |n: u8, name: &str| PairedHost { id: hex::encode([n; 8]), name: name.into(), key: hex::encode([n; 32]) };
+        let host = |n: u8, name: &str| PairedHost { id: hex::encode([n; 8]), name: name.into(), key: hex::encode([n; 32]), share: None };
         let (desktop, laptop) = (host(1, "desktop"), host(2, "laptop"));
         let st = RelayState { reconnect_seconds: None, reconnect: vec![], id: "r1".into(), share: None, port: None, hosts: vec![desktop.clone(), laptop.clone()] };
         state::save(&root.join("relay.toml"), &st).unwrap();
@@ -1170,6 +1195,22 @@ mod tests {
         assert!(format!("{:#}", take(&laptop, Some("previous owner")).unwrap_err()).contains("desktop now has 1-2"));
         assert!(!relay.lent.lock().unwrap()["1-2"].taken, "a stale confirmation leaves the loan in place");
         assert!(relay.promised.lock().unwrap().is_empty());
+        // A host that may not use it cannot take it away from another either.
+        let rules = root.join("relay.toml");
+        assert!(share(&rules, Some("laptop"), Some(("046d:c24f", false))).unwrap_err().to_string().contains("laptop may use every device"));
+        assert!(share(&rules, Some("nobody"), None).is_err());
+        share(&rules, Some("laptop"), Some(("054c:0ce6", true))).unwrap();
+        assert!(format!("{:#}", take(&laptop, Some("desktop")).unwrap_err()).contains("not shared with this computer"));
+        let (a, _b) = net::loopback().unwrap();
+        assert!(relay.lent.lock().unwrap().contains_key("1-2"), "the desktop keeps it");
+        let Err(err) = relay.reserve("1-2", &laptop, &a) else { panic!("the laptop got it") };
+        assert!(format!("{err:#}").contains("not shared with this computer"), "{err:#}");
+        for (h, why) in [(&laptop, Some("not shared with this computer")), (&desktop, None)] {
+            let mut seen = None;
+            host::watch(&paired(h), |snap| { seen = Some(snap); false }, |_| {}).unwrap();
+            assert_eq!(seen.unwrap().devices[0].identity.blocked.as_deref(), why, "{}", h.name);
+        }
+        share(&rules, Some("laptop"), None).unwrap();
         take(&laptop, Some("desktop")).unwrap();
         assert!(relay.lent.lock().unwrap().is_empty(), "the desktop lost it");
         assert!(format!("{:#}", take(&desktop, None).unwrap_err()).contains("no host has 1-2"), "nothing to take back now");

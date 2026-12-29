@@ -251,7 +251,8 @@ enum Cmd {
     },
     /// Choose which devices this relay lends out.
     ///
-    /// Once a device is on the list, only listed devices are shared.
+    /// Once a device is on the list, only listed devices are shared. With --with, the list is for
+    /// one paired computer.
     Share {
         /// vendor:product, a port or a name, as `plugover status` shows them.
         #[arg(requires = "toggle")]
@@ -262,6 +263,9 @@ enum Cmd {
         /// Share every device again (except hubs and storage, which never are).
         #[arg(long, conflicts_with = "device")]
         all: bool,
+        /// Only for this paired computer: its name or id, as `plugover status` shows it.
+        #[arg(long, value_name = "COMPUTER", add = ArgValueCandidates::new(cli::complete::hosts))]
+        with: Option<String>,
         #[arg(long, default_value_os_t = relay_state())]
         state: PathBuf,
     },
@@ -408,17 +412,22 @@ fn run(cli: Cli) -> Result<()> {
                 done(format!("Unpaired {}. Devices it had come back within a second.", paint(BOLD, &h.name)));
             }
         }
-        Cmd::Share { device, toggle, all, state } => {
+        Cmd::Share { device, toggle, all, with, state } => {
+            let with = with.as_deref();
             let st = match (device, all) {
                 // A device that is not plugged in can still be named by its id.
                 (Some(d), _) => {
                     let id = if is_id(&d) { d } else { cli::local_id(&d)? };
-                    relay::share(&state, Some((&id, toggle.as_deref() == Some("on"))))?
+                    relay::share(&state, with, Some((&id, toggle.as_deref() == Some("on"))))?
                 }
-                (None, true) => relay::share(&state, None)?,
-                (None, false) => state::load(&state)?,
+                (None, true) => relay::share(&state, with, None)?,
+                (None, false) => {
+                    let st: state::RelayState = state::load(&state)?;
+                    anyhow::ensure!(with.is_none_or(|w| st.host(w).is_some()), "no paired host called {} (see `plugover status`)", with.unwrap_or_default());
+                    st
+                }
             };
-            print_share(&st);
+            print_share(&st, with);
         }
         #[cfg(windows)]
         Cmd::Host { supervise: true, .. } => setup::supervise()?,

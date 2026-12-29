@@ -319,7 +319,12 @@ pub fn print_relay_status(st: Option<&state::RelayState>) {
             println!("\n{}", paint(DIM, "Paired hosts"));
             let wn = widest(st.hosts.iter().map(|h| h.name.as_str()));
             for h in &st.hosts {
-                println!("  {}  {}", cell(BOLD, &h.name, wn), paint(DIM, &h.id));
+                let may = match &h.share {
+                    None => String::new(),
+                    Some(l) if l.is_empty() => format!("  {}", paint(WARN, "may use no devices")),
+                    Some(l) => format!("  may use only {}", l.join(", ")),
+                };
+                println!("  {}  {}{may}", cell(BOLD, &h.name, wn), paint(DIM, &h.id));
             }
         }
     }
@@ -329,7 +334,7 @@ pub fn print_relay_status(st: Option<&state::RelayState>) {
         if crate::sysfs::export_status(crate::SYS.as_ref(), &v.busid) == Some(2) {
             return (GOOD, "in use by a host");
         }
-        match (&v.identity.blocked, st.map(|s| s.withheld(&v.id).is_none())) {
+        match (&v.identity.blocked, st.map(|s| s.shares(&v.id))) {
             (Some(_), _) => (DIM, "never shared"),
             (None, Some(false)) => (DIM, "not shared"),
             (None, Some(true)) => (ACCENT, "shared"),
@@ -355,25 +360,48 @@ pub fn print_relay_status(st: Option<&state::RelayState>) {
     }
 }
 
-pub fn print_share(st: &state::RelayState) {
+/// The share list, and those of single hosts; with `only`, just that host's.
+pub fn print_share(st: &state::RelayState, only: Option<&str>) {
     let me = state::hostname();
-    let Some(list) = &st.share else {
-        println!("{} shares all eligible devices.", paint(BOLD, &me));
-        println!("{} {}", paint(DIM, "To share only some, run"), cmd("plugover share <id> on"));
-        return;
-    };
-    if list.is_empty() {
-        println!("{} shares {}.", paint(BOLD, &me), paint(WARN, "no devices"));
-    } else {
-        println!("{} shares only:", paint(BOLD, &me));
-    }
     let plugged = local_views(&[]).unwrap_or_default();
-    for id in list {
-        let here = plugged.iter().find(|v| v.id == *id);
-        let what = here.map_or(paint(DIM, "not plugged in"), |v| format!("{} {}", paint(BOLD, &v.identity.title), paint(DIM, format!("at {}", v.busid))));
-        println!("  {}  {what}", paint(ACCENT, id));
+    let list = |ids: &[String]| {
+        for id in ids {
+            let here = plugged.iter().find(|v| v.id == *id);
+            let what = here.map_or(paint(DIM, "not plugged in"), |v| format!("{} {}", paint(BOLD, &v.identity.title), paint(DIM, format!("at {}", v.busid))));
+            println!("  {}  {what}", paint(ACCENT, id));
+        }
+    };
+    if only.is_none() {
+        match &st.share {
+            None => {
+                println!("{} shares all eligible devices.", paint(BOLD, &me));
+                println!("{} {}", paint(DIM, "To share only some, run"), cmd("plugover share <id> on"));
+            }
+            Some(ids) => {
+                if ids.is_empty() {
+                    println!("{} shares {}.", paint(BOLD, &me), paint(WARN, "no devices"));
+                } else {
+                    println!("{} shares only:", paint(BOLD, &me));
+                }
+                list(ids);
+                println!("{} {}", paint(DIM, "Share everything again with"), cmd("plugover share --all"));
+            }
+        }
     }
-    println!("{} {}", paint(DIM, "Share everything again with"), cmd("plugover share --all"));
+    for h in st.hosts.iter().filter(|h| only.map_or(h.share.is_some(), |o| h.name == o || h.id == o)) {
+        match &h.share {
+            None => println!("{} may use everything {me} shares.", paint(BOLD, &h.name)),
+            Some(ids) => {
+                if ids.is_empty() {
+                    println!("{} may use {}.", paint(BOLD, &h.name), paint(WARN, "no devices"));
+                } else {
+                    println!("{} may use only:", paint(BOLD, &h.name));
+                }
+                list(ids);
+                println!("{} {}", paint(DIM, "Allow everything again with"), cmd(&format!("plugover share --all --with \"{}\"", h.name)));
+            }
+        }
+    }
 }
 
 /// A device of a paired relay, found by `find_device`.
@@ -510,6 +538,11 @@ pub mod complete {
     pub fn pairings() -> Vec<CompletionCandidate> {
         let hosts = crate::state::load::<crate::state::RelayState>(&crate::relay_state()).map(|s| s.hosts).unwrap_or_default();
         relays().into_iter().chain(hosts.into_iter().map(|h| word(&h.name).help(Some("host".into())))).collect()
+    }
+
+    /// Hosts paired with this relay, where its state may be read.
+    pub fn hosts() -> Vec<CompletionCandidate> {
+        crate::state::load::<crate::state::RelayState>(&crate::relay_state()).map(|s| s.hosts).unwrap_or_default().iter().map(|h| word(&h.name)).collect()
     }
 
     /// Devices plugged in here, by vendor:product, for `share`.

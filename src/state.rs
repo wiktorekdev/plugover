@@ -27,9 +27,17 @@ pub struct RelayState {
 }
 
 impl RelayState {
-    /// Why a device stays on the relay even though it could be lent.
-    pub fn withheld(&self, id: &str) -> Option<&'static str> {
-        self.share.as_ref().is_some_and(|s| !s.iter().any(|d| d == id)).then_some("not shared by the relay")
+    /// Whether the relay lends this model at all.
+    pub fn shares(&self, device: &str) -> bool {
+        listed(&self.share, device)
+    }
+
+    /// Why `host` may not have a device even though it could be lent.
+    pub fn withheld(&self, host: &str, device: &str) -> Option<&'static str> {
+        if !self.shares(device) {
+            return Some("not shared by the relay");
+        }
+        self.hosts.iter().any(|h| h.id == host && !listed(&h.share, device)).then_some("not shared with this computer")
     }
 
     /// One paired host by id or name.
@@ -38,11 +46,19 @@ impl RelayState {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// A share list allows what is on it; without one, everything.
+fn listed(share: &Option<Vec<String>>, device: &str) -> bool {
+    share.as_ref().is_none_or(|s| s.iter().any(|d| d == device))
+}
+
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct PairedHost {
     pub id: String,
     pub name: String,
     pub key: String,
+    /// vendor:product ids this host may use of those the relay shares. Unset allows all of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub share: Option<Vec<String>>,
 }
 
 /// Open while a pairing code is valid; written by `plugover code`, read by the relay service.
@@ -456,7 +472,7 @@ mod tests {
                 let path = path.clone();
                 std::thread::spawn(move || {
                     update(&path, |st: &mut RelayState| {
-                        st.hosts.push(PairedHost { id: format!("{n:02}"), name: format!("host{n}"), key: String::new() });
+                        st.hosts.push(PairedHost { id: format!("{n:02}"), name: format!("host{n}"), ..Default::default() });
                         Ok(())
                     })
                     .unwrap()
@@ -480,11 +496,15 @@ mod tests {
     #[test]
     fn share_list_withholds_the_rest() {
         let mut st = RelayState::default();
-        assert_eq!(st.withheld("046d:c24f"), None, "no list shares everything");
-        st.share = Some(vec!["046d:c24f".into()]);
-        assert_eq!(st.withheld("046d:c24f"), None);
-        assert!(st.withheld("045e:028e").is_some());
+        assert_eq!(st.withheld("a", "046d:c24f"), None, "no list shares everything");
+        st.share = Some(vec!["046d:c24f".into(), "054c:0ce6".into()]);
+        assert_eq!(st.withheld("a", "046d:c24f"), None);
+        assert!(st.withheld("a", "045e:028e").is_some());
+        // One host may use less, and never more than the relay shares.
+        st.hosts.push(PairedHost { id: "a".into(), share: Some(vec!["054c:0ce6".into(), "045e:028e".into()]), ..Default::default() });
+        assert_eq!(["046d:c24f", "054c:0ce6", "045e:028e"].map(|d| st.withheld("a", d)), [Some("not shared with this computer"), None, Some("not shared by the relay")]);
+        assert_eq!(st.withheld("b", "046d:c24f"), None);
         let back: RelayState = toml::from_str(&toml::to_string_pretty(&st).unwrap()).unwrap();
-        assert_eq!(back.share, st.share);
+        assert_eq!((back.share, &back.hosts[0].share), (st.share, &st.hosts[0].share));
     }
 }

@@ -15,5 +15,15 @@ sudo plugover share --all        # share everything again
 A device is named like everywhere else: by its vendor:product id, its port or its name. One that
 is not plugged in right now can still be put on the list by its id.
 
-The list applies to every paired host, and only the relay can change it. A device already in
-use stays connected until it is returned. To take away a host's access, unpair it on the relay.
+The list applies to every paired host. From version 0.14, one computer can be allowed less:
+
+```sh
+sudo plugover share dualsense on --with laptop   # laptop may use only the devices you turn on for it
+sudo plugover share --with laptop                # what laptop may use
+sudo plugover share --all --with laptop          # everything the relay shares again
+```
+
+That computer sees the other devices but cannot connect them or take them over.
+
+Only the relay can change these lists. A device already in use stays connected until it is
+returned. To take away a host's access, unpair it on the relay.
