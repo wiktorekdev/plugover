@@ -5,11 +5,14 @@ use anstream::println;
 use anstyle::{Ansi256Color, AnsiColor, Color, RgbColor, Style};
 use std::{
     fmt::Display,
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{Mutex, atomic::{AtomicUsize, Ordering}},
 };
 
 /// How many `warn` lines were printed.
 pub static WARNINGS: AtomicUsize = AtomicUsize::new(0);
+
+/// The same warnings as plain text, for the installer's window.
+pub static WARNED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 pub const BOLD: Style = Style::new().bold();
 pub const DIM: Style = Style::new().dimmed();
@@ -78,6 +81,9 @@ pub fn after(style: Style, detail: impl Display) -> String {
 
 pub fn warn(what: &str, detail: impl Display, hint: Option<&str>) {
     WARNINGS.fetch_add(1, Ordering::Relaxed);
+    let detail = detail.to_string();
+    let said: Vec<&str> = [what, &detail, hint.unwrap_or_default()].into_iter().filter(|t| !t.is_empty()).collect();
+    WARNED.lock().unwrap().push(anstream::adapter::strip_str(&said.join(". ")).to_string());
     println!("  {} {what}{}", paint(WARN.bold(), "!"), after(WARN, detail));
     hint_line(hint);
 }

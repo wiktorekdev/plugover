@@ -204,6 +204,10 @@ pub fn prepare(_args: &Args) -> Result<()> {
     Ok(())
 }
 
+/// Nothing here waits for a restart.
+#[cfg(all(feature = "window", any(test, debug_assertions)))]
+pub fn remind() {}
+
 pub fn get_root() -> Result<()> {
     if is_root() {
         return Ok(());

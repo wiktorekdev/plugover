@@ -10,6 +10,8 @@ mod controls;
 mod devices;
 mod filter;
 mod icons;
+#[cfg(any(windows, test, debug_assertions))]
+pub mod installer;
 mod look;
 mod network;
 mod pairing;
@@ -545,6 +547,10 @@ pub fn run(socket: PathBuf, roles: (bool, bool), _args: Args) {
     // Run from memory on Linux, the process would be named after a number.
     #[cfg(target_os = "linux")]
     let _ = std::fs::write("/proc/self/comm", "plugover");
+    #[cfg(debug_assertions)]
+    if !_args._tool.is_empty() && std::env::var_os("PLUGOVER_INSTALLER").is_some() {
+        return installer::show_samples();
+    }
     #[cfg(debug_assertions)]
     if !_args._tool.is_empty() {
         return rune::run(spec());

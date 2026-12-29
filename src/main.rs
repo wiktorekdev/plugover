@@ -722,6 +722,9 @@ fn main() -> ExitCode {
     clap_complete::CompleteEnv::with_factory(Cli::command).complete();
     #[cfg(windows)]
     if env::args_os().len() == 1 && double_clicked() {
+        #[cfg(feature = "window")]
+        let args = setup::Args { window: true, ..Default::default() };
+        #[cfg(not(feature = "window"))]
         let args = setup::Args { pause: true, ..Default::default() };
         return if setup::run(args).is_ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
     }

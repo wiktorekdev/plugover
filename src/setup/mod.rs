@@ -71,6 +71,10 @@ pub struct Args {
     /// Wait for Enter before exiting (for a window that would close at once).
     #[arg(long, hide = true)]
     pub pause: bool,
+    /// Ask and show progress in a window.
+    #[cfg(all(windows, feature = "window"))]
+    #[arg(long, hide = true)]
+    pub window: bool,
     /// Set on the copy of setup that Windows started elevated.
     #[arg(long, hide = true)]
     pub elevated: bool,
@@ -118,7 +122,7 @@ pub struct Found {
     pub host: Option<String>,
 }
 
-pub type Action = Box<dyn FnOnce() -> Result<()>>;
+pub type Action = Box<dyn FnOnce() -> Result<()> + Send>;
 
 pub struct Plan {
     pub lines: Vec<Line>,
@@ -178,6 +182,20 @@ fn prompt(text: &str) -> Result<String> {
 }
 
 pub fn run(args: Args) -> Result<()> {
+    #[cfg(all(windows, feature = "window"))]
+    if args.window && args.elevated {
+        crate::window::installer::run();
+        return Ok(());
+    }
+    #[cfg(all(windows, feature = "window"))]
+    if args.window {
+        let opened = os::open_installer();
+        if let Err(e) = &opened {
+            anstream::eprintln!("\n{} {e:#}", paint(BAD.bold(), "error:"));
+            let _ = prompt(&paint(DIM, "Press Enter to close this window."));
+        }
+        return opened.map_err(|_| anyhow::anyhow!(Reported));
+    }
     let pause = args.pause;
     let result = setup(args);
     if let Err(e) = &result {
@@ -232,8 +250,15 @@ fn setup(args: Args) -> Result<()> {
         os::get_root()?;
     }
     heading(if role == Role::Uninstall { "Removing" } else { "Installing" });
+    carry_out(role, plan.steps, step)?;
+    heading("Done");
+    (plan.after)()
+}
+
+/// Runs the steps, each with `step`. After a failed one the version from before comes back.
+fn carry_out(role: Role, steps: Vec<(String, Action)>, mut step: impl FnMut(&str, Action) -> Result<()>) -> Result<()> {
     let installed = os::binary(role);
-    let result = plan.steps.into_iter().try_for_each(|(title, action)| step(&title, action));
+    let result = steps.into_iter().try_for_each(|(title, action)| step(&title, action));
     if let (Err(e), Some(flag)) = (&result, role.flag())
         && let Some(back) = go_back(&installed, flag)
     {
@@ -241,8 +266,39 @@ fn setup(args: Args) -> Result<()> {
     }
     result?;
     os::delete(&previous(&installed));
-    heading("Done");
-    (plan.after)()
+    Ok(())
+}
+
+/// The same setup for its window, which asks and shows by itself.
+#[cfg(all(feature = "window", any(windows, test, debug_assertions)))]
+pub mod guided {
+    use super::*;
+
+    pub fn look() -> Result<Found> {
+        start_log();
+        os::detect()
+    }
+
+    /// As `plugover setup --yes` would do it.
+    pub fn plan(role: Role, purge: bool) -> Result<Plan> {
+        let args = Args { host: role == Role::Host, relay: role == Role::Relay, uninstall: role == Role::Uninstall, purge, yes: true, ..Default::default() };
+        os::plan(role, &os::detect()?, &Ctx { interactive: false, args })
+    }
+
+    /// Does what the plan says; `told` hears how many steps are done.
+    pub fn carry_out(role: Role, plan: Plan, told: impl Fn(usize)) -> Result<()> {
+        crate::term::WARNED.lock().unwrap().clear();
+        let mut done = 0;
+        super::carry_out(role, plan.steps, |title, action| {
+            log(&format!("== {title}"));
+            action().inspect_err(|e| log(&format!("failed: {e:#}"))).with_context(|| format!("{title} did not work"))?;
+            done += 1;
+            told(done);
+            Ok(())
+        })?;
+        os::remind();
+        Ok(())
+    }
 }
 
 /// Where the version that ran before waits, beside the new one, until that has shown it works.

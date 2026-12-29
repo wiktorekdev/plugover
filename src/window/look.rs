@@ -158,6 +158,11 @@ pub fn when(on: bool, b: El, f: impl Fn(&mut App, &mut Tx) + 'static) -> El {
 }
 
 pub fn switch(l: &Look, key: &str, label: &str, on: bool, enabled: bool, f: impl Fn(&mut App, &mut Tx) + 'static) -> El {
+    switch_in(l, key, label, on, enabled, f)
+}
+
+/// [`switch`] in a window of another kind, like the installer's.
+pub fn switch_in<S: 'static>(l: &Look, key: &str, label: &str, on: bool, enabled: bool, f: impl Fn(&mut S, &mut Tx) + 'static) -> El {
     let (w, h, k) = (34.0, 20.0, 14.0);
     let s = el()
         .key(key)
@@ -210,6 +215,11 @@ pub fn input(l: &Look, key: &str, label: &str, hint: &str, edit: &TextEdit, widt
 }
 
 pub fn notice(l: &Look, key: &str, what: &str) -> El {
+    notice_in(l, key, what, l.danger)
+}
+
+/// [`notice`] in another colour, for what is not an error.
+pub fn notice_in(l: &Look, key: &str, what: &str, ink: Color) -> El {
     row()
         .key(key)
         .role("alert")
@@ -217,9 +227,9 @@ pub fn notice(l: &Look, key: &str, what: &str) -> El {
         .padding(14.0)
         .gap(10.0)
         .radius(10.0)
-        .fill(l.danger.alpha(0.08))
-        .border(1.0, l.danger.alpha(0.35))
-        .child(icon(&icons::CIRCLE_ALERT, 17.0).key("icon").color(l.danger))
+        .fill(ink.alpha(0.08))
+        .border(1.0, ink.alpha(0.35))
+        .child(icon(&icons::CIRCLE_ALERT, 17.0).key("icon").color(ink))
         .child(text(what).key("text").font(BODY).color(l.ink).grow(1.0).wrap_anywhere().selectable(true))
 }
 

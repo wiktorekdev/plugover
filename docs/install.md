@@ -13,7 +13,9 @@ curl -fsSL https://github.com/wiktorekdev/plugover/releases/latest/download/inst
 
 Download the `.exe` from the [latest release](https://github.com/wiktorekdev/plugover/releases/latest)
 and open it. It is not signed with a Windows certificate, so SmartScreen may stop it: choose
-**More info**, then **Run anyway**. Or, in PowerShell:
+**More info**, then **Run anyway**. From version 0.14 setup runs in a window: it asks what the
+computer is for, shows its plan, and shows the pairing code at the end. Opened again, it updates or
+uninstalls. Or, in PowerShell, setup in the terminal:
 
 ```powershell
 irm https://github.com/wiktorekdev/plugover/releases/latest/download/installer.ps1 | iex

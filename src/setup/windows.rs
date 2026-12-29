@@ -185,6 +185,30 @@ pub fn prepare(args: &Args) -> Result<()> {
     std::process::exit(0);
 }
 
+/// Starts the installer's window: first with administrator rights, which Windows asks for, then
+/// with a console nobody sees, for the programs it runs.
+#[cfg(feature = "window")]
+pub fn open_installer() -> Result<()> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let me = std::env::current_exe()?;
+    if !is_admin() {
+        println!("\n  {}", paint(DIM, "Setup needs administrator rights; Windows asks for them now."));
+        return ps(&format!("Start-Process -Verb RunAs -FilePath {} -ArgumentList 'setup','--window'", q(&me))).map(drop).context("Windows did not give administrator rights");
+    }
+    let quiet = Stdio::null;
+    Command::new(me).args(["setup", "--window", "--elevated"]).stdin(quiet()).stdout(quiet()).stderr(quiet()).creation_flags(CREATE_NO_WINDOW).spawn().context("opening the window")?;
+    Ok(())
+}
+
+/// Warns when Windows has to restart before what was installed works.
+#[cfg(feature = "window")]
+pub fn remind() {
+    if RESTART.load(Ordering::SeqCst) {
+        warn("Restart Windows once", "the USB drivers start working after that", None);
+    }
+}
+
 pub fn get_root() -> Result<()> {
     Ok(())
 }

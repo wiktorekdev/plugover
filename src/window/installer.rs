@@ -1,0 +1,387 @@
+//! `plugover setup` in a window, for someone who double-clicked the program on Windows: what this
+//! computer is for, what will change, how it goes, and what comes next.
+
+use super::{icons, look::{self, Look, Tone, button, notice, switch_in}};
+use crate::setup::{self, Mark, Role, guided};
+use rune::{AppHandle, AppSpec, Cursor, Cx, El, Icon, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
+use std::{sync::Mutex, thread, thread::JoinHandle};
+
+const SIZE: (f32, f32) = (760.0, 540.0);
+
+/// What runs now. Closing the window does not stop it halfway.
+static WORK: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
+
+enum Stage {
+    /// Looking at this computer, or working out what to do.
+    Waiting(&'static str),
+    Choose,
+    Ready(setup::Plan),
+    /// The steps, and how many are done.
+    Working(Vec<String>, usize),
+    Done(Ending),
+    Failed(String),
+}
+
+#[derive(Default)]
+struct Ending {
+    /// The code that pairs the first computer, and where this relay is.
+    code: Option<(String, Vec<String>)>,
+    /// What setup warned about on its way.
+    notes: Vec<String>,
+}
+
+pub struct Installer {
+    /// None for the sample screens, which change nothing.
+    handle: Option<AppHandle<Installer>>,
+    stage: Stage,
+    found: Option<setup::Found>,
+    role: Role,
+    purge: bool,
+    /// Why the button at the end did nothing.
+    unopened: Option<String>,
+}
+
+impl Installer {
+    fn new(handle: Option<AppHandle<Installer>>) -> Self {
+        Self { handle, stage: Stage::Waiting("Looking at this computer…"), found: None, role: Role::Host, purge: false, unopened: None }
+    }
+
+    /// Does `work` on a thread of its own and shows what comes of it.
+    fn work<T: Send + 'static>(&self, work: impl FnOnce(&AppHandle<Installer>) -> anyhow::Result<T> + Send + 'static, then: impl FnOnce(&mut Installer, T) + Send + 'static) {
+        let Some(handle) = self.handle.clone() else { return };
+        *WORK.lock().unwrap() = Some(thread::spawn(move || {
+            let answer = work(&handle);
+            handle.update(move |s, tx| {
+                tx.animated();
+                match answer {
+                    Ok(v) => then(s, v),
+                    Err(e) => s.stage = Stage::Failed(format!("{e:#}")),
+                }
+            });
+        }));
+    }
+
+    fn look(&mut self) {
+        self.stage = Stage::Waiting("Looking at this computer…");
+        self.work(|_| guided::look(), |s, found| {
+            s.found = Some(found);
+            s.stage = Stage::Choose;
+        });
+    }
+
+    fn plan(&mut self, role: Role) {
+        self.role = role;
+        self.stage = Stage::Waiting("Working out what to do…");
+        let purge = self.purge;
+        // Looked at again: something may have been installed meanwhile.
+        self.work(move |_| guided::plan(role, purge), |s, plan| s.stage = Stage::Ready(plan));
+    }
+
+    fn go(&mut self) {
+        let Stage::Ready(plan) = std::mem::replace(&mut self.stage, Stage::Choose) else { return };
+        self.stage = Stage::Working(plan.steps.iter().map(|(title, _)| title.clone()).collect(), 0);
+        let role = self.role;
+        let fresh = self.found.as_ref().is_some_and(|f| f.relay.is_none());
+        let work = move |handle: &AppHandle<Installer>| {
+            let handle = handle.clone();
+            guided::carry_out(role, plan, move |n| {
+                handle.update(move |s, tx| {
+                    tx.animated();
+                    if let Stage::Working(_, done) = &mut s.stage {
+                        *done = n;
+                    }
+                });
+            })?;
+            let code = match role == Role::Relay && fresh {
+                true => Some((crate::relay::open_pairing(&crate::relay_state(), false)?, crate::net::addresses().iter().map(ToString::to_string).collect())),
+                false => None,
+            };
+            Ok(Ending { code, notes: std::mem::take(&mut *crate::term::WARNED.lock().unwrap()) })
+        };
+        self.work(work, |s, ending| s.stage = Stage::Done(ending));
+    }
+}
+
+fn view(s: &Installer, cx: &mut Cx<Installer>) -> El {
+    let dark = cx.system_dark();
+    let l = &Look::new(dark, SIZE.0);
+    cx.focus_ring(2.0, 1.0, l.violet);
+    let (key, body) = match &s.stage {
+        Stage::Waiting(what) => ("waiting", col().w_full().h(340.0).center().gap(14.0).child(rune_kit::Spinner::new().size(22.0).build(&l.k)).child(text(*what).key("what").font(look::BODY).color(l.dim))),
+        Stage::Choose => ("choose", choose(s, l)),
+        Stage::Ready(plan) => ("ready", ready(s, l, plan)),
+        Stage::Working(steps, done) => ("working", working(s, l, steps, *done)),
+        Stage::Done(ending) => ("done", done(s, l, ending)),
+        Stage::Failed(why) => ("failed", failed(l, why)),
+    };
+    let page = col().key(key).w_full().grow(1.0).min_h(0.0).items_center().transition(look::through()).scroll(ScrollSpec::default())
+        .child(col().key("inner").w_full().px(28.0).pt(24.0).pb(24.0).gap(18.0).child(body.key("body")));
+    let bar = cx.chrome_insets();
+    let on_bar = Look::new(true, SIZE.0);
+    cx.caption_color(on_bar.ink);
+    let header = row().key("header").w_full().h(super::HEADER).pl(18.0 + bar.leading).pr(12.0 + bar.trailing).gap(12.0).center_y().window_drag()
+        .child(icon(&icons::MARK_WHITE, 24.0).key("mark").a11y_hidden())
+        .child(text("Plugover setup").key("name").font(look::STRONG).color(on_bar.ink))
+        .child(text(crate::proto::VERSION).key("version").font(look::BODY).color(on_bar.ink.alpha(0.6)));
+    let [frame, light] = l.frame;
+    let glow = el().key("glow").w_full().h(260.0).absolute(0.0, 0.0).a11y_hidden().radial_gradient([0.5, 0.0], [SIZE.0 * 0.6, 260.0], [(0.0, light), (1.0, light.alpha(0.0))]).opacity(0.7);
+    let pane = col().key("pane").w_full().grow(1.0).min_h(0.0).radius(10.0).fill(l.base).child(page);
+    rune_kit::root(col().w_full().h_full().fill(frame).child(glow).child(header).child(col().key("below").w_full().grow(1.0).min_h(0.0).px(8.0).pb(8.0).child(pane)), Vec::new())
+}
+
+fn title(l: &Look, what: &str, more: &str) -> El {
+    col().key("title").w_full().gap(6.0)
+        .child(text(what).key("what").font(look::TITLE).color(l.ink).wrap())
+        .child(text(more).key("more").font(look::BODY).color(l.dim).wrap())
+}
+
+fn foot(left: Option<El>, right: impl IntoIterator<Item = El>) -> El {
+    row().key("foot").w_full().pt(6.0).gap(10.0).center_y().justify_between()
+        .child(left.unwrap_or_else(|| el().key("none")))
+        .child(row().key("right").gap(10.0).children(right))
+}
+
+fn choose(s: &Installer, l: &Look) -> El {
+    let Some(found) = &s.found else { return el() };
+    let streams = found.punktfunk || !found.sunshine.is_empty();
+    let card = |key: &str, role: Role, glyph: &'static Icon, name: &str, what: &str, installed: &Option<String>, suggested: bool| {
+        let badge = match installed {
+            Some(v) => Some(format!("Installed, {v}")),
+            None => suggested.then(|| "Suggested".to_string()),
+        };
+        l.panel(key).role("button").label(format!("{name}. {what}")).focusable(true).cursor(Cursor::Pointer).grow(1.0).flex_basis(0.0).min_h(170.0).padding(22.0).gap(8.0).hover(l.hover).press(l.press)
+            .on_press(move |s: &mut Installer| s.plan(role))
+            .child(row().key("top").w_full().h(34.0).pb(6.0).center_y().justify_between()
+                .child(icon(glyph, 28.0).key("icon").color(l.violet).a11y_hidden())
+                .children(badge.map(|b| row().key("badge").h(24.0).px(10.0).center().radius(12.0).fill(l.violet.alpha(0.14)).child(text(b).key("text").font(look::SMALL).color(l.violet)))))
+            .child(text(name).key("name").font(look::HEAD).color(l.ink))
+            .child(text(what).key("what").font(look::BODY).color(l.dim).wrap())
+    };
+    let cards = row().key("cards").w_full().gap(14.0)
+        .child(card("host", Role::Host, &icons::MONITOR_PLAY, "Games run here", "This computer becomes the host. Wheels, controllers and other devices come to it from another computer.", &found.host, streams && found.relay.is_none()))
+        .child(card("relay", Role::Relay, &icons::USB, "Devices are plugged in here", "This computer becomes the relay. What is plugged into it can be used on the computer you play on.", &found.relay, !streams && found.host.is_none()));
+    let remove = (found.relay.is_some() || found.host.is_some()).then(|| look::ghost(l, "remove", "Uninstall Plugover", &icons::TRASH_2).on_press(|s: &mut Installer| s.plan(Role::Uninstall)));
+    let guide = look::ghost(l, "guide", "Which one do I need?", &icons::CIRCLE_QUESTION_MARK).on_press(|_: &mut Installer, tx: &mut Tx| {
+        let _ = tx.open_url(&format!("{}how-it-works.html", crate::DOCS));
+    });
+    col().w_full().gap(20.0).child(title(l, "What is this computer for?", "Set up Plugover on both computers: the one you play on, and the one your devices are plugged into.")).child(cards).child(foot(remove, [guide]))
+}
+
+fn ready(s: &Installer, l: &Look, plan: &setup::Plan) -> El {
+    let removing = s.role == Role::Uninstall;
+    let rows = plan.lines.iter().enumerate().map(|(i, setup::Line(mark, what, detail))| {
+        let (glyph, ink) = match mark {
+            Mark::Ok => (&icons::CHECK, l.good),
+            Mark::Todo => (&icons::CHEVRON_RIGHT, l.violet),
+            Mark::Warn => (&icons::CIRCLE_ALERT, l.amber),
+        };
+        let mut words = col().key("words").grow(1.0).shrink().gap(2.0).child(text(what.clone()).key("what").font(look::STRONG).color(l.ink).wrap_anywhere());
+        if !detail.is_empty() {
+            words = words.child(text(detail.clone()).key("detail").font(look::SMALL).color(l.dim).wrap_anywhere());
+        }
+        row().key(format!("line{i}")).w_full().px(16.0).py(11.0).gap(12.0).items_start().child(icon(glyph, 18.0).key("icon").color(ink)).child(words)
+    });
+    let (what, more) = match s.role {
+        Role::Host => ("Set up the host", "This is what changes on this computer."),
+        Role::Relay => ("Set up the relay", "This is what changes on this computer."),
+        Role::Uninstall => ("Uninstall Plugover", "This is what goes from this computer."),
+    };
+    let mut out = col().w_full().gap(16.0).child(title(l, what, more)).child(look::rows(l, l.panel("plan"), rows));
+    if removing {
+        let purge = s.purge;
+        out = out.child(l.panel("purge").child(look::line(l, "purge", &icons::TRASH_2, "Delete pairings and settings too", "Without this they are there again after you reinstall.", switch_in(l, "switch", "Delete pairings and settings too", purge, true, move |s: &mut Installer, _| {
+            s.purge = !purge;
+            s.plan(Role::Uninstall);
+        }))));
+    }
+    let back = button(l, "back", "Back", Some(&icons::ARROW_LEFT), Tone::Plain).on_press(|s: &mut Installer| (s.stage, s.purge) = (Stage::Choose, false));
+    let go = button(l, "go", if removing { "Uninstall" } else { "Install" }, None, if removing { Tone::Danger } else { Tone::Main }).on_press(|s: &mut Installer| s.go());
+    out.child(foot(Some(back), [go]))
+}
+
+fn working(s: &Installer, l: &Look, steps: &[String], done: usize) -> El {
+    let rows = steps.iter().enumerate().map(|(i, step)| {
+        let mark = match i.cmp(&done) {
+            std::cmp::Ordering::Less => icon(&icons::CHECK, 18.0).key("done").color(l.good),
+            std::cmp::Ordering::Equal => look::spinner(l),
+            std::cmp::Ordering::Greater => el().key("next").size(6.0, 6.0).radius(3.0).fill(l.dim.alpha(0.5)),
+        };
+        row().key(format!("step{i}")).w_full().min_h(42.0).px(16.0).gap(12.0).center_y()
+            .child(row().key("mark").size(18.0, 18.0).center().child(mark.transition(look::through())))
+            .child(text(step.clone()).key("what").font(look::BODY).color(if i <= done { l.ink } else { l.dim }).grow(1.0).wrap())
+    });
+    let what = if s.role == Role::Uninstall { "Removing Plugover" } else { "Installing Plugover" };
+    col().w_full().gap(16.0).child(title(l, what, "Windows may show a driver being installed. This can take a few minutes.")).child(look::rows(l, l.panel("steps"), rows))
+}
+
+fn done(s: &Installer, l: &Look, ending: &Ending) -> El {
+    let (what, more) = match s.role {
+        Role::Host => ("Plugover is ready", "Open it and pair the computer your devices are plugged into."),
+        Role::Relay if ending.code.is_some() => ("The relay is ready", "On the computer you play on, open Plugover, choose Pair relay and type this code."),
+        Role::Relay => ("The relay is up to date", "Its pairings are kept."),
+        Role::Uninstall => ("Plugover is gone", "usbipd-win and usbip-win2 stay installed. Remove them in Settings, under Apps, if nothing else uses them."),
+    };
+    let mut out = col().w_full().gap(16.0).child(title(l, what, more));
+    if let Some((code, addresses)) = &ending.code {
+        out = out.child(
+            col().key("box").w_full().py(26.0).gap(8.0).items_center().radius(12.0).fill(l.surface).border(1.0, l.line)
+                .child(text(code.clone()).key("code").font(TextStyle::new(48.0, 600.0).mono().tracking(12.0)).color(l.ink).selectable(true))
+                .child(text(format!("Works once, for {} minutes", crate::relay::PAIR_MINUTES)).key("left").font(look::SMALL).color(l.dim)),
+        );
+        if !addresses.is_empty() {
+            out = out.child(look::fact(l, "If it is not found", format!("Type the address there: {}", addresses.join(" or "))));
+        }
+    }
+    for (i, n) in ending.notes.iter().enumerate() {
+        out = out.child(look::notice_in(l, &format!("note{i}"), n, l.amber));
+    }
+    if let Some(e) = &s.unopened {
+        out = out.child(notice(l, "unopened", e));
+    }
+    let close = |tone| button(l, "close", "Close", None, tone).on_press(|_: &mut Installer, tx: &mut Tx| tx.quit());
+    let mut right = Vec::new();
+    if s.role == Role::Uninstall {
+        right.push(close(Tone::Main));
+    } else {
+        right.push(close(Tone::Plain));
+        right.push(button(l, "open", "Open Plugover", None, Tone::Main).on_press(|s: &mut Installer, tx: &mut Tx| match setup::open_window() {
+            Ok(()) => tx.quit(),
+            Err(e) => s.unopened = Some(format!("{e:#}")),
+        }));
+    }
+    out.child(foot(None, right))
+}
+
+fn failed(l: &Look, why: &str) -> El {
+    let log = setup::log_path().display().to_string();
+    let copied = log.clone();
+    col().w_full().gap(16.0)
+        .child(title(l, "Setup did not finish", "Nothing else was changed after this."))
+        .child(notice(l, "why", why))
+        .child(look::fact(l, "Full log", log))
+        .child(foot(
+            Some(look::ghost(l, "copy", "Copy the log", &icons::COPY).on_press(move |_: &mut Installer, tx: &mut Tx| tx.copy(std::fs::read_to_string(&copied).unwrap_or_default()))),
+            [button(l, "again", "Start over", None, Tone::Main).on_press(|s: &mut Installer| s.look())],
+        ))
+}
+
+fn spec() -> AppSpec<Installer> {
+    AppSpec {
+        fonts: &[include_bytes!("../../data/fonts/geist.ttf")],
+        families: ("Geist", "ui-monospace"),
+        min_size: Some((SIZE.0, 480.0)),
+        #[cfg(debug_assertions)]
+        scenes: SCENES,
+        ..AppSpec::new("Plugover setup", SIZE, || Installer::new(None), view)
+    }
+}
+
+/// Runs the installer's window. This process has administrator rights already.
+#[cfg(windows)]
+pub fn run() {
+    rune::set_app_id("plugover-setup");
+    rune::set_app_icon_resource(1);
+    if !rune::single_instance("plugover-setup") {
+        return;
+    }
+    let app = rune::App::new(spec());
+    let handle = app.handle();
+    app.centered()
+        .titlebar(rune::Titlebar::new(super::HEADER).own_frame(true))
+        .args([])
+        .init(move || {
+            let mut s = Installer::new(Some(handle));
+            s.look();
+            s
+        })
+        .run();
+    // Closed while it worked: it still finishes.
+    let work = WORK.lock().unwrap().take();
+    if let Some(work) = work {
+        let _ = work.join();
+    }
+}
+
+/// The sample screens, for pictures of them (`PLUGOVER_INSTALLER=1 plugover window --snap …`).
+#[cfg(debug_assertions)]
+pub fn show_samples() {
+    rune::run(spec());
+}
+
+#[cfg(any(test, debug_assertions))]
+type Scene = (&'static str, fn(&mut Installer));
+
+#[cfg(any(test, debug_assertions))]
+const SCENES: &[Scene] = &[
+    ("choose", |s| {
+        s.found = Some(setup::Found { lines: Vec::new(), punktfunk: true, sunshine: Vec::new(), relay: None, host: None });
+        s.stage = Stage::Choose;
+    }),
+    ("again", |s| {
+        s.found = Some(setup::Found { lines: Vec::new(), punktfunk: true, sunshine: Vec::new(), relay: None, host: Some("0.13.0".into()) });
+        s.stage = Stage::Choose;
+    }),
+    ("ready", |s| s.stage = Stage::Ready(sample_plan())),
+    ("remove", |s| {
+        (s.role, s.purge) = (Role::Uninstall, true);
+        let lines = vec![setup::line(Mark::Todo, "Remove the host", "its task and firewall rules"), setup::line(Mark::Todo, "Remove plugover.exe", r"C:\Program Files\Plugover")];
+        s.stage = Stage::Ready(setup::Plan { lines, ..sample_plan() });
+    }),
+    ("working", |s| s.stage = Stage::Working(sample_plan().steps.into_iter().map(|(t, _)| t).collect(), 1)),
+    ("relay-done", |s| {
+        s.role = Role::Relay;
+        s.stage = Stage::Done(Ending { code: Some(("482915".into(), vec!["192.168.1.42".into()])), notes: vec!["Restart Windows once so usbipd-win starts.".into()] });
+    }),
+    ("host-done", |s| s.stage = Stage::Done(Ending::default())),
+    ("failed", |s| s.stage = Stage::Failed("the installer of usbip-win2 failed (exit code: 5)\nPlugover 0.13.0 is back and runs again".into())),
+];
+
+#[cfg(any(test, debug_assertions))]
+fn sample_plan() -> setup::Plan {
+    setup::Plan {
+        lines: vec![
+            setup::line(Mark::Todo, "Install usbip-win2 0.9.8.1", "the USB/IP driver; from its GitHub release, checksum pinned"),
+            setup::line(Mark::Todo, "Install the host 0.14.0", r"C:\Program Files\Plugover, starts with Windows"),
+            setup::line(Mark::Ok, "Plugover in the Start menu", "with an icon in the notification area while it runs"),
+        ],
+        steps: ["Installing usbip-win2 0.9.8.1", "Installing plugover 0.14.0", "Letting mDNS through the firewall", "Starting the host daemon", "Checking that the host daemon answers"].map(|t| (t.to_string(), Box::new(|| Ok(())) as setup::Action)).into(),
+        root: true,
+        after: Box::new(|| Ok(())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_screen_of_the_installer_draws() {
+        for (name, scene) in SCENES {
+            for dark in [true, false] {
+                let mut s = Installer::new(None);
+                scene(&mut s);
+                let mut rt = rune::Runtime::new(s, view, SIZE, rune::Env { system_dark: dark, scale: 1.0 });
+                rt.frame(0.0);
+                rt.frame(0.1);
+                assert!(rt.find("title").is_some(), "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn going_ahead_shows_the_steps_and_back_forgets_the_choice() {
+        let start = |scene: &str| {
+            let mut s = Installer::new(None);
+            SCENES.iter().find(|(n, _)| *n == scene).unwrap().1(&mut s);
+            let mut rt = rune::Runtime::new(s, view, SIZE, rune::Env { system_dark: true, scale: 1.0 });
+            rt.frame(0.1);
+            rt
+        };
+        let mut rt = start("ready");
+        rt.click("go");
+        assert!(matches!(&rt.state.stage, Stage::Working(steps, 0) if steps.len() == 5));
+        let mut rt = start("remove");
+        rt.click("back");
+        assert!(matches!(rt.state.stage, Stage::Choose) && !rt.state.purge);
+    }
+}
