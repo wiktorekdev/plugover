@@ -122,6 +122,25 @@ pub struct HostConfig {
     /// Never ask GitHub for new releases unless told to.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_update_checks: bool,
+    /// What the desktop's notifications tell. None until someone changes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alerts: Option<Alerts>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Alerts {
+    /// A battery at `battery_at` percent or less.
+    pub battery: bool,
+    pub battery_at: u8,
+    /// A device that goes away while a stream runs.
+    pub dropouts: bool,
+}
+
+impl Default for Alerts {
+    fn default() -> Self {
+        Self { battery: true, battery_at: 15, dropouts: true }
+    }
 }
 
 impl HostConfig {
@@ -386,6 +405,7 @@ mod tests {
             watch: [("sunshine".to_string(), 47989)].into(),
             ignored: vec!["steam".into()],
             no_update_checks: true,
+            alerts: Some(Alerts { battery_at: 25, ..Default::default() }),
         };
         let mut cfg = cfg;
         set_label(&mut cfg.label, "0fd9:0080".into(), Some(" Stream Deck ".into()), None).unwrap();

@@ -94,6 +94,10 @@ saves a copy of its configuration next to the original.
 The host looks for a new release twice a day. From version 0.14, turn off **Look for updates** to
 check only when you ask; `plugover update --notify off` does the same from a terminal.
 
+Under **Notifications** (from version 0.14), choose what this computer tells you through its own
+notifications, also while the window is closed: a battery that runs low, and a device that
+disconnects while a stream runs, with what happens next.
+
 Use **Check for updates** and **Install update** in Settings for this computer
 or in **Manage relay** for a relay. End active streams first. Older relays need a local setup
 upgrade before remote updates are available. Package installations use their package manager.

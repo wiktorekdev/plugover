@@ -1,6 +1,7 @@
 // Linux-only code is compiled on Windows for the shared types and left unused.
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
+mod alerts;
 mod api;
 mod auth;
 mod bluetooth;

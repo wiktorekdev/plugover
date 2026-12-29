@@ -103,6 +103,24 @@ fn ps(script: &str) -> Result<String> {
     exec(Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", &script]))
 }
 
+const APP_ID: &str = r"HKLM:\SOFTWARE\Classes\AppUserModelId\Plugover";
+
+/// Shows a notification to whoever is logged in and runs this. Windows PowerShell can, with
+/// nothing more than what comes with Windows.
+pub fn notify(title: &str, body: &str) -> Result<()> {
+    ps(&format!(
+        "$null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
+         $xml = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent('ToastText02')
+         $lines = $xml.GetElementsByTagName('text')
+         $null = $lines.Item(0).AppendChild($xml.CreateTextNode({}))
+         $null = $lines.Item(1).AppendChild($xml.CreateTextNode({}))
+         [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Plugover').Show([Windows.UI.Notifications.ToastNotification]::new($xml))",
+        q(title),
+        q(body)
+    ))
+    .map(drop)
+}
+
 /// A script for `powershell -EncodedCommand`.
 fn encode(script: &str) -> String {
     base64(&script.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>())
@@ -571,12 +589,15 @@ fn register_host() -> Result<()> {
          $link.IconLocation = {exe}
          $link.Description = 'Plugover'
          $link.Save()
+         $null = New-Item -Force {app}
+         $null = New-ItemProperty -Force {app} -Name DisplayName -Value 'Plugover'
          Start-ScheduledTask -TaskName {host}",
         host = q(HOST_TASK),
         window = q(WINDOW_TASK),
         user = q(user),
         exe = q(installed_exe()),
         shortcut = q(shortcut),
+        app = q(APP_ID),
     ))
     .map(drop)
 }
@@ -840,12 +861,13 @@ fn remove(relay: bool, host: bool, everything: bool, purge: bool) -> Result<()> 
         let shortcut = std::env::var_os("ProgramData").map(PathBuf::from).unwrap_or_else(|| r"C:\ProgramData".into()).join(START_MENU);
         script += &format!(
             "Unregister-ScheduledTask -TaskName {} -Confirm:$false -ErrorAction SilentlyContinue
-             Remove-Item {} -ErrorAction SilentlyContinue
+             Remove-Item {}, {} -ErrorAction SilentlyContinue
              Get-CimInstance Win32_Process -Filter \"Name='plugover.exe'\" |
                  Where-Object {{ $_.ProcessId -ne {} -and $_.CommandLine -match 'plugover\\.exe\"? +(host|window)\\b' }} |
                  ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}\n",
             q(WINDOW_TASK),
             q(shortcut),
+            q(APP_ID),
             std::process::id()
         );
     }
@@ -900,6 +922,16 @@ fn remove(relay: bool, host: bool, everything: bool, purge: bool) -> Result<()> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "shows a notification, and needs Plugover set up here"]
+    fn windows_takes_a_notification() {
+        notify("It's a test", "Two words & <three>").unwrap();
+        let kept = ps("$null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
+             [Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory('Plugover') | ForEach-Object { $_.Content.GetXml() }").unwrap();
+        std::println!("{kept}");
+        assert!(kept.contains("It's a test") && kept.contains("Two words &amp; &lt;three&gt;"));
+    }
 
     #[test]
     fn encodes_base64() {

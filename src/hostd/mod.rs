@@ -330,6 +330,7 @@ impl Daemon {
             self.watch(id);
         }
         crate::tray::start(self.clone());
+        crate::alerts::start(self.clone());
         let probe = self.clone();
         thread::spawn(move || probe.probe_hosts());
         let releases = self.clone();
@@ -423,6 +424,22 @@ impl Daemon {
             *self.update.lock().unwrap() = None;
         }
         Ok(())
+    }
+
+    pub(crate) fn alerts(&self) -> state::Alerts {
+        self.cfg.lock().unwrap().alerts.clone().unwrap_or_default()
+    }
+
+    /// None when nobody chose yet.
+    pub(crate) fn chosen_alerts(&self) -> Option<state::Alerts> {
+        self.cfg.lock().unwrap().alerts.clone()
+    }
+
+    pub(crate) fn set_alerts(&self, alerts: state::Alerts) -> Result<()> {
+        let mut current = self.cfg.lock().unwrap();
+        let mut next = current.clone();
+        next.alerts = Some(alerts);
+        self.commit(&mut current, next)
     }
 
     pub(crate) fn heard_recently(&self, source: &str) -> bool {

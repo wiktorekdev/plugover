@@ -10,7 +10,7 @@ use linux as os;
 pub use linux::{add_launcher, firewall_networks, input_readable, punktfunk_lacks_plugin};
 pub use os::{autostart, open, open_window, set_autostart};
 #[cfg(windows)]
-pub use windows::{finish_usbip, supervise, usbip_outdated, usbip_postponed, usbip_version};
+pub use windows::{finish_usbip, notify, supervise, usbip_outdated, usbip_postponed, usbip_version};
 #[cfg(all(windows, feature = "window"))]
 pub use windows::start_if_stopped;
 #[cfg(windows)]

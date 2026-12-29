@@ -123,6 +123,12 @@ jobs:
             }
           }
           if (Test-Path ran) { 'A Tab ran what was typed'; exit 1 }
+      - name: Notifications
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          ./driver-test.exe --ignored --exact setup::windows::tests::windows_takes_a_notification --nocapture
+          if ($LASTEXITCODE) { exit 1 }
       - name: The host replaces the driver after a restart
         if: contains(matrix.from, 'restart')
         shell: pwsh

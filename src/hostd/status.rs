@@ -3,7 +3,7 @@
 use super::*;
 
 impl Daemon {
-    pub(super) fn status(&self) -> api::Status {
+    pub(crate) fn status(&self) -> api::Status {
         let (watching, sessions) = (self.watching(), self.sessions());
         let (cfg, live) = (self.cfg.lock().unwrap(), self.live.lock().unwrap());
         let (attached, errors) = (self.attached.lock().unwrap(), self.errors.lock().unwrap());

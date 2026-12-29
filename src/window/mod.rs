@@ -28,7 +28,7 @@ use rune_kit::{Toast, ToastRegion};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     path::PathBuf,
     thread,
     time::Duration,
@@ -86,6 +86,7 @@ struct Prefs {
     theme: Theme,
     compact: bool,
     graphs: bool,
+    /// Kept by the host since 0.14, which takes them over from here once.
     battery_alerts: bool,
     battery_at: u8,
 }
@@ -129,7 +130,6 @@ pub struct App {
     activity: activity::State,
     settings: settings::State,
     updates: HashMap<Option<String>, updates::State>,
-    warned: HashSet<String>,
 }
 
 fn prefs_file() -> PathBuf {
@@ -160,7 +160,6 @@ impl App {
             activity: Default::default(),
             settings: Default::default(),
             updates: HashMap::new(),
-            warned: HashSet::new(),
         }
     }
 
@@ -225,7 +224,6 @@ impl App {
                 if self.battery.record(&status, crate::state::now()) && self.api.is_some() {
                     self.battery.save();
                 }
-                self.warn_batteries(&status);
                 self.updates_seen(&status);
                 self.down = None;
                 // Plugover was updated under this window; the new one comes with its own.
@@ -256,27 +254,6 @@ impl App {
 
     fn relay(&self, id: &str) -> Option<&RelayStatus> {
         self.status.as_ref()?.relays.iter().find(|r| r.id == id)
-    }
-
-    fn warn_batteries(&mut self, status: &Status) {
-        if !self.prefs.battery_alerts {
-            return;
-        }
-        let mut low = Vec::new();
-        for r in &status.relays {
-            for d in &r.devices {
-                let Some(b) = d.info.battery.as_ref().filter(|_| d.info.identity.blocked.is_none()) else { continue };
-                let key = format!("{}/{}/{}", r.id, d.info.busid, d.info.id);
-                if b.charging || b.percent > self.prefs.battery_at {
-                    self.warned.remove(&key);
-                } else if self.warned.insert(key) {
-                    low.push((format!("{} · {}% battery", d.info.identity.title, b.percent), r.name.clone()));
-                }
-            }
-        }
-        for (title, relay) in low {
-            self.note(title, Some(relay));
-        }
     }
 
     fn note(&mut self, title: impl Into<String>, detail: Option<String>) {

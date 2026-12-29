@@ -1,7 +1,7 @@
 //! Streaming apps, this computer's Plugover, and how the window looks.
 
 use super::{App, Sheet, Theme, activity::clock, icons, look::{self, Look, Tone, button, choice, dialog, line, notice, switch, when}, updates};
-use crate::{api::Status, state};
+use crate::{api::Status, state::{self, Alerts}};
 use rune::{El, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::SegmentedControl;
 use serde::Deserialize;
@@ -51,6 +51,7 @@ pub struct State {
     changing: bool,
     pub autostart: Option<bool>,
     pub update_checks: Option<bool>,
+    pub alerts: Option<Alerts>,
     diagnosis: Option<(Diagnosis, u64)>,
     diagnosing: bool,
     undiagnosed: Option<String>,
@@ -61,6 +62,12 @@ struct Setting {
     on: bool,
 }
 
+#[derive(Deserialize)]
+struct Chosen {
+    set: Alerts,
+    chosen: bool,
+}
+
 impl App {
     pub fn load_settings(&mut self) {
         self.scan_apps();
@@ -69,6 +76,26 @@ impl App {
         }
         self.app_action::<Setting>("autostart", json!({}), |s, answer, _| s.settings.autostart = answer.ok().map(|a| a.on));
         self.app_action::<Setting>("update-checks", json!({}), |s, answer, _| s.settings.update_checks = answer.ok().map(|a| a.on));
+        self.app_action::<Chosen>("alerts", json!({}), |s, answer, _| {
+            let Ok(a) = answer else { return };
+            let before = Alerts { battery: s.prefs.battery_alerts, battery_at: s.prefs.battery_at, ..Alerts::default() };
+            if !a.chosen && before != a.set {
+                s.set_alerts(before);
+            } else {
+                s.settings.alerts = Some(a.set);
+            }
+        });
+    }
+
+    fn set_alerts(&mut self, set: Alerts) {
+        let before = self.settings.alerts.replace(set.clone());
+        self.app_action::<Chosen>("alerts", json!({ "set": set }), move |s, answer, _| match answer {
+            Ok(a) => s.settings.alerts = Some(a.set),
+            Err(e) => {
+                s.settings.alerts = before;
+                s.problem("The setting was not changed", e);
+            }
+        });
     }
 
     fn scan_apps(&mut self) {
@@ -268,19 +295,28 @@ fn appearance(s: &App, l: &Look) -> El {
 }
 
 fn alerts(s: &App, l: &Look, layer: &mut Vec<El>) -> El {
-    let on = s.prefs.battery_alerts;
+    let known = s.settings.alerts.is_some();
+    let set = s.settings.alerts.clone().unwrap_or_default();
     let mut end = row().key("end").gap(12.0).center_y();
-    if on {
+    if known && set.battery {
         let levels: Vec<(String, String)> = (5..=30).step_by(5).map(|n| (n.to_string(), format!("{n}%"))).collect();
         let options: Vec<(&str, &str)> = levels.iter().map(|(v, n)| (v.as_str(), n.as_str())).collect();
-        end = end.child(choice(s, l, "battery-at", "Battery warning threshold", &options, &s.prefs.battery_at.to_string(), 92.0, layer, |s, v, _| {
-            if let Ok(n) = v.parse() {
-                s.set_prefs(|p| p.battery_at = n);
+        let set = set.clone();
+        end = end.child(choice(s, l, "battery-at", "Battery warning threshold", &options, &set.battery_at.to_string(), 92.0, layer, move |s, v, _| {
+            if let Ok(battery_at) = v.parse() {
+                s.set_alerts(Alerts { battery_at, ..set.clone() });
             }
         }));
     }
-    end = end.child(switch(l, "switch", "Low battery alerts", on, true, move |s, _| s.set_prefs(|p| p.battery_alerts = !on)));
-    section(l, "alerts", "Alerts", el().key("end"), l.panel("panel").child(line(l, "battery", &icons::BATTERY_LOW, "Low battery alerts", "While this window is open", end)))
+    let (battery, dropouts) = (set.clone(), set.clone());
+    end = end.child(switch(l, "switch", "Low battery alerts", known && set.battery, known, move |s, _| s.set_alerts(Alerts { battery: !battery.battery, ..battery.clone() })));
+    let rows = [
+        line(l, "battery", &icons::BATTERY_LOW, "Low battery", "A notification when a device needs charging.", end),
+        line(l, "dropouts", &icons::CABLE, "Lost devices", "A notification when a device disconnects during a stream.", switch(l, "switch", "Lost device alerts", known && set.dropouts, known, move |s, _| {
+            s.set_alerts(Alerts { dropouts: !dropouts.dropouts, ..dropouts.clone() });
+        })),
+    ];
+    section(l, "alerts", "Notifications", el().key("end"), look::rows(l, l.panel("panel"), rows))
 }
 
 /// Doctor's one-line findings, without the details under them.
@@ -345,6 +381,7 @@ impl State {
     pub fn sample(&mut self) {
         self.autostart = Some(true);
         self.update_checks = Some(true);
+        self.alerts = Some(Alerts::default());
         self.scanned = state::now();
         self.found = Some(Integrations {
             punktfunk: true,

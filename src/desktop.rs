@@ -91,6 +91,14 @@ pub fn run(
             }
             Ok(json!({"ok":true,"on":daemon.update_checks()}))
         }
+        "alerts" => {
+            if !body["set"].is_null() {
+                let set: crate::state::Alerts = serde_json::from_value(body["set"].clone())?;
+                ensure!((1..=99).contains(&set.battery_at), "Choose a battery level from 1 to 99 percent");
+                daemon.set_alerts(set)?;
+            }
+            Ok(json!({"ok":true,"set":daemon.alerts(),"chosen":daemon.chosen_alerts().is_some()}))
+        }
         // Asked by a window older than this daemon, which closes once another is on its way.
         "window" => {
             crate::setup::open_window()?;
