@@ -180,8 +180,7 @@ fn view(s: &Installer, cx: &mut Cx<Installer>) -> El {
     let [frame, light] = l.frame;
     let glow = el().key("glow").w_full().h(260.0).absolute(0.0, 0.0).a11y_hidden().radial_gradient([0.5, 0.0], [SIZE.0 * 0.6, 260.0], [(0.0, light), (1.0, light.alpha(0.0))]).opacity(0.7);
     let pane = col().key("pane").w_full().grow(1.0).min_h(0.0).fill(l.base).child(page);
-    let content = rune_kit::root(col().w_full().h_full().fill(frame).child(glow).child(header).child(col().key("below").w_full().grow(1.0).min_h(0.0).child(pane)), Vec::new());
-    super::shaped(cx, content)
+    rune_kit::root(col().w_full().h_full().fill(frame).child(glow).child(header).child(col().key("below").w_full().grow(1.0).min_h(0.0).child(pane)), Vec::new())
 }
 
 fn title(l: &Look, what: &str, more: &str) -> El {

@@ -250,6 +250,11 @@ pub static X: Icon = Icon {
     view: 24.0,
     body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></g>"##,
 };
+pub static SQUARE_ROUND_CORNER: Icon = Icon {
+    name: "square-round-corner",
+    view: 24.0,
+    body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11a8 8 0 0 0-8-8"/><path d="M21 16v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3"/></g>"##,
+};
 /// https://github.com/LizardByte/Sunshine
 pub static SUNSHINE: Icon = Icon {
     name: "sunshine",

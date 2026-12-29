@@ -95,6 +95,8 @@ enum Theme {
 struct Prefs {
     theme: Theme,
     compact: bool,
+    /// Whether the window has round corners, where it draws them itself.
+    round_corners: bool,
     /// The network graphs under each relay's name.
     graphs: bool,
     /// Kept by the host since 0.14, which takes them over from here once.
@@ -104,7 +106,7 @@ struct Prefs {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { theme: Theme::System, compact: false, graphs: false, battery_alerts: true, battery_at: 15 }
+        Self { theme: Theme::System, compact: false, round_corners: true, graphs: false, battery_alerts: true, battery_at: 15 }
     }
 }
 
@@ -516,15 +518,15 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .child(glow)
         .child(header(s, on_bar, (bar.leading, bar.trailing)))
         .child(col().key("below").w_full().grow(1.0).min_h(0.0).child(pane));
-    shaped(cx, rune_kit::root(content, layer))
+    shaped(cx, s.prefs.round_corners, rune_kit::root(content, layer))
 }
 
-/// Rounds the corners of the window itself, with everything in it. Windows does that by its own;
+/// Rounds the corners of the window itself, with everything in it. Windows does that by itself;
 /// on Linux a window that draws its own title bar has to. One that touches the screen's edges or
 /// another window keeps them square, or what is behind would show there.
-fn shaped<S: 'static>(cx: &mut Cx<S>, content: El) -> El {
+fn shaped(cx: &mut Cx<App>, round: bool, content: El) -> El {
     let snug = cx.is_maximized() || cx.is_full_screen() || cx.tiled_edges().is_some_and(|e| e.any());
-    let radius = if cfg!(target_os = "linux") && !snug { 12.0 } else { 0.0 };
+    let radius = if cfg!(target_os = "linux") && round && !snug { 12.0 } else { 0.0 };
     el().key("window").w_full().h_full().clip_corners([radius; 4]).child(content)
 }
 
@@ -734,6 +736,19 @@ mod tests {
         assert_eq!(rt.state.settings.autostart, Some(false));
         assert_eq!(rt.state.settings.update_checks, Some(false));
         assert!(!rt.state.settings.follows("punktfunk"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn corners_are_round_until_turned_off() {
+        let prefs: Prefs = serde_json::from_str(r#"{"theme":"dark","compact":true}"#).unwrap();
+        assert!(prefs.round_corners, "also with settings saved before there was a choice");
+        let mut s = App::new(None, (true, false));
+        sample::scene(&mut s, "settings");
+        let mut rt = rune::Runtime::new(s, view, (1180.0, 1000.0), rune::Env { system_dark: true, scale: 1.0 });
+        rt.frame(0.1);
+        rt.click("corners/switch");
+        assert!(!rt.state.prefs.round_corners);
     }
 
     #[test]

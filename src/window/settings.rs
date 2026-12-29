@@ -350,11 +350,15 @@ fn streams(s: &App, l: &Look, status: &Status) -> El {
 fn appearance(s: &App, l: &Look) -> El {
     let themes = [Theme::System, Theme::Light, Theme::Dark];
     let now = themes.iter().position(|t| *t == s.prefs.theme);
-    let compact = s.prefs.compact;
-    let rows = [
+    let (compact, round) = (s.prefs.compact, s.prefs.round_corners);
+    let mut rows = vec![
         line(l, "theme", &icons::SUN, "Theme", "The colors of this window.", SegmentedControl::new(&["System", "Light", "Dark"], now).label("Theme").on_pick(move |s: &mut App, i, _| s.set_prefs(|p| p.theme = themes[i])).build(&l.k)),
         line(l, "compact", &icons::LIST, "Compact device rows", "Fit more devices on screen.", switch(l, "switch", "Compact device rows", compact, true, move |s, _| s.set_prefs(|p| p.compact = !compact))),
     ];
+    // Windows decides that for every window by itself.
+    if cfg!(target_os = "linux") {
+        rows.push(line(l, "corners", &icons::SQUARE_ROUND_CORNER, "Round window corners", "Turn this off to match a theme with square ones.", switch(l, "switch", "Round window corners", round, true, move |s, _| s.set_prefs(|p| p.round_corners = !round))));
+    }
     section(l, "appearance", "Appearance", el().key("end"), look::rows(l, l.panel("panel"), rows))
 }
 

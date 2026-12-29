@@ -99,6 +99,9 @@ Under **Notifications** (from version 0.14), choose what this computer tells you
 notifications, also while the window is closed: a battery that runs low, and a device that
 disconnects while a stream runs, with what happens next.
 
+On Linux, turn off **Round window corners** (from version 0.14) to give the window square ones, like
+a theme that has them. A maximized window always does.
+
 Use **Check for updates** and **Install update** in Settings for this computer
 or in **Manage relay** for a relay. End active streams first. Older relays need a local setup
 upgrade before remote updates are available. Package installations use their package manager.
