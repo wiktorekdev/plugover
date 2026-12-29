@@ -33,6 +33,8 @@
 
 - [How it works](how-it-works.md)
 - [Security](security.md)
+- [Privacy policy](privacy.md)
+- [Code signing policy](code-signing.md)
 - [Files and services](files.md)
 - [Command line](cli.md)
 - [Building](building.md)

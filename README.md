@@ -43,3 +43,9 @@ and open it. It is not signed with a Windows certificate, so SmartScreen may sto
 ```powershell
 irm https://github.com/wiktorekdev/plugover/releases/latest/download/installer.ps1 | iex
 ```
+
+## Code signing policy
+
+Windows builds are not signed yet; we are applying to the [SignPath Foundation](https://signpath.org/)
+for free code signing. See the [code signing policy](https://wiktorekdev.github.io/plugover/code-signing.html)
+and the [privacy policy](https://wiktorekdev.github.io/plugover/privacy.html).

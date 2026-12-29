@@ -47,3 +47,9 @@ A [server licence](https://www.virtualhere.com/purchase) unlocks multiple device
 [Android](https://www.virtualhere.com/android) and [macOS](https://www.virtualhere.com/osx_server_software).
 
 Start with [Install](install.md).
+
+## Code signing policy
+
+Windows builds are not signed yet; we are applying to the [SignPath Foundation](https://signpath.org/)
+for free code signing. The [code signing policy](code-signing.md) says what will be signed and who
+approves it, and the [privacy policy](privacy.md) what Plugover sends and stores.

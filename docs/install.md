@@ -21,6 +21,9 @@ irm https://github.com/wiktorekdev/plugover/releases/latest/download/installer.p
 
 There are also `.deb` packages on the [releases page](https://github.com/wiktorekdev/plugover/releases/latest).
 
+**Code signing policy:** we are applying to the [SignPath Foundation](https://signpath.org/) for free
+code signing of the Windows builds. [How it will work](code-signing.md) · [Privacy policy](privacy.md)
+
 ## What setup does
 
 It shows its plan first and changes nothing until you agree.
@@ -58,7 +61,8 @@ plugover update
 ```
 
 Run it on the host and on every relay. Pairings and settings stay. It only installs a release with
-a valid signature.
+a valid signature. The host also looks for new releases twice a day and tells you, but installs
+nothing by itself; from version 0.14, `plugover update --notify off` stops that.
 
 ## Removing
 
