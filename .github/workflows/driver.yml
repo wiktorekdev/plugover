@@ -56,6 +56,7 @@ jobs:
       - name: Install a relay in the window and open Plugover
         shell: powershell
         run: |
+          $ErrorActionPreference = 'Continue'
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           New-Item -ItemType Directory shots | Out-Null
           function Shot($name) {

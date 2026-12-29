@@ -184,7 +184,7 @@ pub fn page(s: &App, l: &Look, layer: &mut Vec<El>) -> El {
                 .child(text(here.name.clone()).key("title").font(look::HEAD).color(l.ink).max_w(360.0).truncate())
                 .child(text(here.addresses.join(", ")).key("at").font(look::BODY).color(l.dim).max_w(360.0).truncate().selectable(true)),
         )
-        .child(ghost(l, "invite", "Pair a computer", &icons::PLUS).on_press(|s: &mut App| s.invite()));
+        .children((!here.computers.is_empty()).then(|| ghost(l, "invite", "Pair a computer", &icons::PLUS).on_press(|s: &mut App| s.invite())));
     let mut out = col().key("sharing").w_full().gap(28.0);
     if let Some(e) = &s.sharing.error {
         out = out.child(notice(l, "error", &format!("The relay does not answer: {e}")));

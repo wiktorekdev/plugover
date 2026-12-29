@@ -106,6 +106,7 @@ fn view(s: &Installer, cx: &mut Cx<Installer>) -> El {
     let dark = cx.system_dark();
     let l = &Look::new(dark, SIZE.0);
     cx.focus_ring(2.0, 1.0, l.violet);
+    cx.press_on_return();
     let (key, body) = match &s.stage {
         Stage::Waiting(what) => ("waiting", col().w_full().h(340.0).center().gap(14.0).child(rune_kit::Spinner::new().size(22.0).build(&l.k)).child(text(*what).key("what").font(look::BODY).color(l.dim))),
         Stage::Choose => ("choose", choose(s, l)),
@@ -378,7 +379,11 @@ mod tests {
             rt
         };
         let mut rt = start("ready");
-        rt.click("go");
+        // With the keyboard alone, as Windows' own installers can be used.
+        for key in [rune::Key::Tab, rune::Key::Tab, rune::Key::Enter] {
+            rt.key(rune::KeyEvent { key, mods: Default::default() });
+            rt.frame(0.1);
+        }
         assert!(matches!(&rt.state.stage, Stage::Working(steps, 0) if steps.len() == 5));
         let mut rt = start("remove");
         rt.click("back");
