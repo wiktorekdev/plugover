@@ -75,11 +75,10 @@ Close the test to stop reading inputs. Keyboards and mice are excluded.
 
 ## Activity
 
-**Activity** keeps the last 200 events until Plugover stops. Search them, pick a kind or a time
-range, or choose a relay, device or port in a row to see only its events.
-**View events on this port** in a device's details does the same for that device.
-From version 0.14, the same thing happening several times in a row is one row with a count.
-**Pause** stops refreshing the list while Plugover keeps recording.
+**Activity** keeps the last 200 events until Plugover stops: what connected, disconnected or
+failed. Search them, pick a kind or a time range, or choose a relay, device or port in a row to
+see only its events. **View events on this port** in a device's details does the same for that
+device. From version 0.14, the same thing happening several times in a row is one row with a count.
 
 ## Settings
 

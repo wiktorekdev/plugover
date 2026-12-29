@@ -1,14 +1,16 @@
 //! What happened since the host daemon started, and narrowing it down.
 
-use super::{App, Page, filter::{self, Field, Suggestions}, icons, look::{self, Look, Tone, button, choice, notice}};
+use super::{App, Page, devices::port_label, icons, look::{self, Look, Tone, button, choice, notice}};
 use crate::{catalog::Kind, hostd::Request, state};
-use rune::{Cursor, El, Icon, Key, KeyEvent, Span, TextEdit, Tx, col, el, icon, row, text};
-use rune_kit::{Placement, popover};
+use rune::{Cursor, El, Icon, TextEdit, Tx, col, el, icon, row, text};
 use serde::Deserialize;
 use std::time::Duration;
 
 const POLL: Duration = Duration::from_secs(2);
 const KINDS: [(&str, &str, &Icon); 4] = [("device", "Devices", &icons::USB), ("relay", "Relays", &icons::SERVER), ("stream", "Streams", &icons::RADIO), ("error", "Errors", &icons::CIRCLE_ALERT)];
+/// Time ranges: what they are called and how many seconds they are.
+const PERIODS: [(&str, &str, u64); 4] = [("15m", "Last 15 minutes", 900), ("1h", "Last hour", 3600), ("24h", "Last 24 hours", 86_400), ("7d", "Last 7 days", 604_800)];
+
 #[derive(Clone, PartialEq, Deserialize)]
 pub struct Event {
     pub at: u64,
@@ -63,67 +65,53 @@ struct Log {
 pub struct State {
     pub events: Option<Vec<Event>>,
     error: Option<String>,
-    paused: bool,
     /// Only the newest round of asking goes on.
     round: u64,
     search: TextEdit,
-    /// Suggestions under the search field are open, with this one marked.
-    suggesting: bool,
-    marked: usize,
+    only: Only,
+}
+
+/// What the list is narrowed to besides the words searched for. Each holds one value, so two can
+/// never contradict each other.
+#[derive(Clone, Default, PartialEq)]
+struct Only {
+    kind: Option<&'static str>,
+    since: Option<&'static str>,
+    relay: Option<String>,
+    device: Option<String>,
+    port: Option<String>,
+}
+
+impl Only {
+    fn covers(&self, e: &Event, now: u64) -> bool {
+        self.kind.is_none_or(|k| e.kind == k)
+            && self.since.is_none_or(|p| PERIODS.iter().find(|(v, ..)| *v == p).is_none_or(|(.., secs)| now.saturating_sub(e.at) <= *secs))
+            && self.relay.as_ref().is_none_or(|r| e.relay.as_ref() == Some(r))
+            && self.device.as_ref().is_none_or(|d| e.device.as_ref() == Some(d))
+            && self.port.as_deref().is_none_or(|p| e.port() == Some(p))
+    }
 }
 
 impl State {
-    fn set(&mut self, query: String) {
-        self.search = TextEdit::new(query);
-        self.search.set_caret(self.search.text.len());
-        self.suggesting = false;
-    }
-
-    fn narrow(&mut self, field: Field, value: Option<&str>) {
-        self.set(filter::with(&self.search.text, field, value));
-    }
-
-    fn suggestions(&self) -> Suggestions {
-        filter::suggest(&self.search.text, self.search.focus, self.events.as_deref().unwrap_or_default())
-    }
-
-    fn complete(&mut self, option: &str) {
-        let s = self.suggestions();
-        let (query, caret) = filter::complete(&self.search.text, &s, option);
-        self.search = TextEdit::new(query);
-        self.search.set_caret(caret);
-        // A chosen field goes on to its values.
-        (self.suggesting, self.marked) = (s.field.is_none(), 0);
-    }
-
-    /// Arrows and Enter choose a suggestion, Escape closes them.
-    fn key(&mut self, key: &Key) -> bool {
-        let n = self.suggestions().options.len();
-        match key {
-            Key::Down | Key::Up if n > 0 => {
-                let step = if *key == Key::Down { 1 } else { n - 1 };
-                self.marked = if self.suggesting { (self.marked + step) % n } else { 0 };
-                self.suggesting = true;
+    /// The events that fit both the filters and every word searched for.
+    fn shown(&self, now: u64) -> Vec<&Event> {
+        let words: Vec<String> = self.search.text.split_whitespace().map(str::to_lowercase).collect();
+        let fits = |e: &&Event| {
+            self.only.covers(e, now) && {
+                let all = e.words();
+                words.iter().all(|w| all.contains(w))
             }
-            Key::Enter if self.suggesting && n > 0 => {
-                let option = self.suggestions().options.swap_remove(self.marked.min(n - 1));
-                self.complete(&option);
-            }
-            Key::Escape if self.suggesting => self.suggesting = false,
-            _ => return false,
-        }
-        true
+        };
+        self.events.iter().flatten().filter(fits).collect()
     }
 
-    #[cfg(test)]
-    pub fn query(&self) -> &str {
-        &self.search.text
+    fn clear(&mut self) {
+        (self.search, self.only) = Default::default();
     }
 
     #[cfg(any(test, debug_assertions))]
-    pub fn type_in(&mut self, query: &str) {
-        self.set(query.into());
-        self.suggesting = true;
+    pub fn sample_narrowed(&mut self) {
+        self.only = Only { kind: Some("device"), relay: Some("Sim Rig".into()), port: Some("1-1".into()), ..Default::default() };
     }
 }
 
@@ -140,7 +128,7 @@ impl App {
                 Err(e) => s.activity.error = Some(e),
             }
             s.later(POLL, move |s, _| {
-                if s.page == Page::Activity && !s.activity.paused && s.activity.round == round {
+                if s.page == Page::Activity && s.activity.round == round {
                     s.load_activity();
                 }
             });
@@ -148,7 +136,8 @@ impl App {
     }
 
     pub fn show_activity_of(&mut self, relay: &str, busid: &str) {
-        self.activity.set(format!("{} {}", filter::pair(Field::Relay, relay), filter::pair(Field::Port, busid)));
+        self.activity.clear();
+        (self.activity.only.relay, self.activity.only.port) = (Some(relay.into()), Some(busid.into()));
         self.go(Page::Activity);
     }
 }
@@ -180,79 +169,67 @@ pub fn day(at: u64) -> String {
 }
 
 /// Something in a row that narrows the list to itself.
-fn narrower(l: &Look, key: &str, field: Field, value: &str, shown: &str) -> El {
+fn narrower(l: &Look, key: &str, value: &str, shown: &str, set: impl Fn(&mut Only, String) + 'static) -> El {
     let v = value.to_string();
     el().key(key).role("button").label(format!("Show only {value}")).focusable(true).cursor(Cursor::Pointer).h(24.0).px(9.0).center().radius(6.0).fill(l.raised).hover(l.hover).press(l.press)
-        .on_press(move |s: &mut App| s.activity.narrow(field, Some(&v)))
+        .on_press(move |s: &mut App| set(&mut s.activity.only, v.clone()))
         .child(text(shown).key("text").font(look::SMALL).color(l.dim).max_w(220.0).truncate().a11y_hidden())
+}
+
+/// A filter that is on. Pressing it takes it off.
+fn narrowed(l: &Look, key: &str, shown: &str, off: impl Fn(&mut Only) + 'static) -> El {
+    row().key(key).transition(look::leaving()).role("button").label(format!("Stop showing only {shown}")).focusable(true).cursor(Cursor::Pointer).h(32.0).pl(12.0).pr(9.0).gap(7.0).center().radius(8.0)
+        .fill(l.violet.alpha(0.14)).border(1.0, l.violet.alpha(0.5)).hover(l.hover)
+        .on_press(move |s: &mut App| off(&mut s.activity.only))
+        .child(text(shown).key("text").font(look::STRONG).color(l.ink).max_w(200.0).truncate().a11y_hidden())
+        .child(icon(&icons::X, 13.0).key("off").color(l.dim))
 }
 
 pub fn page(s: &App, l: &Look, layer: &mut Vec<El>) -> El {
     let a = &s.activity;
     let now = state::now();
-    let parts = filter::tokens(&a.search.text);
     let all = a.events.as_deref().unwrap_or_default();
-    let shown: Vec<&Event> = all.iter().filter(|e| filter::matches(&parts, e, now)).collect();
+    let shown = a.shown(now);
+    let any = !a.search.text.trim().is_empty() || a.only != Only::default();
 
-    // Filters stand out from plain words; one that cannot match yet is amber.
-    let spans: Vec<Span> = parts.iter().filter(|t| t.field.is_some()).map(|t| Span::new(t.start, t.end).color(if t.valid { l.violet } else { l.amber })).collect();
     let search = rune_kit::TextInput::new(&a.search)
         .label("Search activity")
-        .placeholder("Search events or add a filter…")
+        .placeholder("Search")
         .large()
         .width(None)
         .leading_icon(&icons::SEARCH)
-        .spans(spans)
         .on_edit(|s: &mut App| &mut s.activity.search)
-        .on_change(|s: &mut App, _: &mut Tx| (s.activity.suggesting, s.activity.marked) = (true, 0))
-        .on_focus_change(|s: &mut App, on, _: &mut Tx| {
-            s.activity.marked = 0;
-            if on {
-                s.activity.suggesting = true;
-            } else {
-                // A press on a suggestion takes the focus first, and gives it back.
-                s.later(Duration::from_millis(250), |s, tx| {
-                    if !tx.focus_within("search-box") {
-                        s.activity.suggesting = false;
-                    }
-                });
-            }
-        })
-        .on_key_preview(|s: &mut App, e: &KeyEvent, _: &mut Tx| s.activity.key(&e.key))
-        .on_action(|s: &mut App, _: &mut Tx| s.activity.set(String::new()));
-    let search = if a.search.text.is_empty() { search } else { search.clear_button() }.build(&l.k).key("search");
-    if a.suggesting {
-        suggestions(l, a, layer);
-    }
+        .on_action(|s: &mut App, _: &mut Tx| s.activity.search = TextEdit::default());
+    let search = if a.search.text.is_empty() { search } else { search.clear_button() }.build(&l.k).key("search").border(1.0, l.edge());
     let mut periods = vec![("all", "All time")];
-    periods.extend(filter::PERIODS.iter().map(|(v, n, _)| (*v, *n)));
-    let period = filter::value(&a.search.text, Field::Since).unwrap_or("all".into());
-    let paused = a.paused;
+    periods.extend(PERIODS.iter().map(|(v, n, _)| (*v, *n)));
     let tools = row().key("tools").w_full().gap(10.0).center_y()
         .child(el().key("search-box").grow(1.0).child(search))
-        .child(choice(s, l, "period", "Time range", &periods, &period, 170.0, layer, |s, v, _| s.activity.narrow(Field::Since, Some(v).filter(|v| *v != "all"))))
-        .child(button(l, "pause", if paused { "Resume" } else { "Pause" }, Some(if paused { &icons::PLAY } else { &icons::PAUSE }), Tone::Plain).on_press(move |s: &mut App| {
-            s.activity.paused = !paused;
-            if paused {
-                s.load_activity();
-            }
-        }));
+        .child(choice(s, l, "period", "Time range", &periods, a.only.since.unwrap_or("all"), 170.0, layer, |s, v, _| s.activity.only.since = PERIODS.iter().map(|p| p.0).find(|p| *p == v)));
 
     let mut kinds = row().key("kinds").w_full().gap(8.0).center_y();
-    let kind_now = filter::value(&a.search.text, Field::Type);
     for (kind, title, glyph) in KINDS {
-        let on = kind_now.as_deref() == Some(kind);
+        let on = a.only.kind == Some(kind);
         let n = all.iter().filter(|e| e.kind == kind).count();
         kinds = kinds.child(
             row().key(kind).role("button").label(format!("{title}, {n}")).checked(on).focusable(true).cursor(Cursor::Pointer).h(32.0).px(12.0).gap(8.0).center().radius(8.0)
                 .fill(if on { l.violet.alpha(0.14) } else { l.surface }).border(1.0, if on { l.violet.alpha(0.5) } else { l.line }).hover(l.hover)
-                .on_press(move |s: &mut App| s.activity.narrow(Field::Type, (!on).then_some(kind)))
+                .on_press(move |s: &mut App| s.activity.only.kind = (!on).then_some(kind))
                 .child(icon(glyph, 15.0).key("icon").color(if on { l.violet } else { l.dim }))
                 .child(text(title).key("title").font(look::STRONG).color(l.ink).a11y_hidden())
                 .child(text(n.to_string()).key("count").font(look::SMALL).color(l.dim).a11y_hidden()),
         );
     }
-    let count = if a.events.is_none() { String::new() } else { format!("{} · {} of {}", if paused { "Paused" } else { "Live" }, shown.len(), all.len()) };
+    let count = if any { format!("{} of {}", shown.len(), all.len()) } else { String::new() };
+    if let Some(r) = &a.only.relay {
+        kinds = kinds.child(narrowed(l, "only-relay", r, |o| o.relay = None));
+    }
+    if let Some(d) = &a.only.device {
+        kinds = kinds.child(narrowed(l, "only-device", d, |o| o.device = None));
+    }
+    if let Some(p) = &a.only.port {
+        kinds = kinds.child(narrowed(l, "only-port", &port_label(p), |o| o.port = None));
+    }
     kinds = kinds.child(el().key("gap").grow(1.0)).child(text(count).key("count").font(look::SMALL).color(l.dim));
 
     let mut out = col().key("log").w_full().gap(16.0).child(tools).child(kinds);
@@ -263,9 +240,9 @@ pub fn page(s: &App, l: &Look, layer: &mut Vec<El>) -> El {
         return if a.error.is_none() { out.child(row().key("loading").w_full().h(120.0).center().child(look::spinner(l))) } else { out };
     }
     if shown.is_empty() {
-        let mut none = col().key("none").w_full().h(160.0).center().gap(12.0).child(text(if !parts.is_empty() { "No events match these filters." } else { "No activity since Plugover started." }).key("text").font(look::BODY).color(l.dim));
-        if !parts.is_empty() {
-            none = none.child(button(l, "clear", "Clear filters", None, Tone::Tint).on_press(|s: &mut App| s.activity.set(String::new())));
+        let mut none = col().key("none").w_full().h(160.0).center().gap(12.0).child(text(if any { "No events match these filters." } else { "No activity since Plugover started." }).key("text").font(look::BODY).color(l.dim));
+        if any {
+            none = none.child(button(l, "clear", "Clear filters", None, Tone::Tint).on_press(|s: &mut App| s.activity.clear()));
         }
         return out.child(none);
     }
@@ -285,35 +262,6 @@ pub fn page(s: &App, l: &Look, layer: &mut Vec<El>) -> El {
         start += n;
     }
     out
-}
-
-fn suggestions(l: &Look, a: &State, layer: &mut Vec<El>) {
-    let s = a.suggestions();
-    if s.options.is_empty() {
-        return;
-    }
-    let marked = a.marked.min(s.options.len() - 1);
-    let mut list = col().key("suggestions").role("listbox").label("Search suggestions").w(340.0).padding(6.0).gap(1.0)
-        .child(text(s.field.map_or("Filter by", Field::title)).key("what").font(look::SMALL).color(l.dim).px(10.0).py(5.0));
-    for (i, option) in s.options.iter().enumerate() {
-        let (value, hint) = match s.field {
-            Some(Field::Since) => (option.clone(), filter::PERIODS.iter().find(|p| p.0 == option).map_or("", |p| p.1)),
-            Some(_) => (option.clone(), ""),
-            None => (format!("{option}:"), filter::FIELDS.iter().find(|f| f.1 == option).map_or("", |f| f.2)),
-        };
-        let choose = option.clone();
-        list = list.child(
-            row().key(format!("option{i}")).role("option").label(value.clone()).checked(i == marked).w_full().h(32.0).px(10.0).gap(12.0).center_y().radius(7.0).cursor(Cursor::Pointer)
-                .fill(if i == marked { l.violet.alpha(0.14) } else { rune::Color::TRANSPARENT }).hover(l.hover)
-                .on_press(move |s: &mut App, tx: &mut Tx| {
-                    s.activity.complete(&choose);
-                    tx.focus("search", false);
-                })
-                .child(text(value).key("value").font(look::STRONG).color(if i == marked { l.violet } else { l.ink }).shrink().truncate().a11y_hidden())
-                .child(text(hint).key("hint").font(look::SMALL).color(l.dim).a11y_hidden()),
-        );
-    }
-    layer.push(popover::anchored(&l.k, popover::raised(&l.k, list, 10.0), "search-box", Placement::BottomStart, 6.0));
 }
 
 /// One row; `n` tells it from the others, and `times` is how often it happened in a row.
@@ -337,13 +285,13 @@ fn event(l: &Look, n: usize, e: &Event, times: usize) -> El {
     }
     let mut tags = row().key("tags").gap(6.0).center_y();
     if let Some(d) = e.device.as_ref().filter(|d| !named && !e.message.contains(*d)) {
-        tags = tags.child(narrower(l, "device", Field::Device, d, d));
+        tags = tags.child(narrower(l, "device", d, d, |o, v| o.device = Some(v)));
     }
     if let Some(r) = &e.relay {
-        tags = tags.child(narrower(l, "relay", Field::Relay, r, r));
+        tags = tags.child(narrower(l, "relay", r, r, |o, v| o.relay = Some(v)));
     }
     if let Some(p) = e.port() {
-        tags = tags.child(narrower(l, "port", Field::Port, p, if p.starts_with("bt-") { "Bluetooth" } else { p }));
+        tags = tags.child(narrower(l, "port", p, if p.starts_with("bt-") { "Bluetooth" } else { p }, |o, v| o.port = Some(v)));
     }
     row().key(format!("event{n}")).transition(look::leaving()).w_full().min_h(56.0).px(18.0).py(9.0).gap(16.0).center_y()
         .child(text(clock(e.at)).key("time").font(look::SMALL).color(l.dim).w(64.0))

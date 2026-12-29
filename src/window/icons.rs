@@ -94,16 +94,6 @@ pub static MONITOR: Icon = Icon {
     view: 24.0,
     body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></g>"##,
 };
-pub static PAUSE: Icon = Icon {
-    name: "pause",
-    view: 24.0,
-    body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="14" y="3" width="5" height="18" rx="1"/><rect x="5" y="3" width="5" height="18" rx="1"/></g>"##,
-};
-pub static PLAY: Icon = Icon {
-    name: "play",
-    view: 24.0,
-    body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></g>"##,
-};
 pub static PLUS: Icon = Icon {
     name: "plus",
     view: 24.0,
@@ -254,6 +244,11 @@ pub static MONITOR_PLAY: Icon = Icon {
     name: "monitor-play",
     view: 24.0,
     body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15.033 9.44a.647.647 0 0 1 0 1.12l-4.065 2.352a.645.645 0 0 1-.968-.56V7.648a.645.645 0 0 1 .967-.56z"/><path d="M12 17v4"/><path d="M8 21h8"/><rect x="2" y="3" width="20" height="14" rx="2"/></g>"##,
+};
+pub static X: Icon = Icon {
+    name: "x",
+    view: 24.0,
+    body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></g>"##,
 };
 /// https://github.com/LizardByte/Sunshine
 pub static SUNSHINE: Icon = Icon {

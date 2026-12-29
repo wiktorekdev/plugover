@@ -160,7 +160,7 @@ fn list(s: &App, l: &Look) -> El {
     }
     let field = rune_kit::TextInput::new(&p.address)
         .label("Relay address")
-        .placeholder("Hostname or IP, optionally with port")
+        .placeholder("IP address, computer name or Tailscale name")
         .large()
         .width(None)
         .invalid(p.refused.is_some())

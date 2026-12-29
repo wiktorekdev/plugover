@@ -59,11 +59,20 @@ fn plausible(address: &str) -> bool {
     name.len() <= 253 && name.split('.').all(part) && !name.rsplit('.').next().is_some_and(|last| last.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// Whether Tailscale gave this address out (100.64.0.0/10, fd7a:115c:a1e0::/48).
+fn tailscale(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => ip.octets()[0] == 100 && ip.octets()[1] & 0xc0 == 64,
+        IpAddr::V6(ip) => ip.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0],
+    }
+}
+
 /// Says what is wrong with an address before anyone is asked for a code.
 pub fn check(address: &str) -> Result<()> {
     ensure!(plausible(address), "\u{201c}{address}\u{201d} is not an address. Enter an IP address like 192.168.1.20, or the relay's name.");
-    ensure!(resolve(address).is_ok(), "No computer called \u{201c}{}\u{201d} was found.", split(address).0);
-    ensure!(connect(address).is_ok(), "No relay answers at {address}. Check the address, and that Plugover runs there.");
+    let Ok(at) = resolve(address) else { bail!("No computer called \u{201c}{}\u{201d} was found.", split(address).0) };
+    let vpn = if at.iter().any(|a| tailscale(a.ip())) { " It is a Tailscale address: Tailscale has to be connected on both computers." } else { "" };
+    ensure!(connect(address).is_ok(), "No relay answers at {address}. Check that Plugover runs there.{vpn}");
     Ok(())
 }
 
@@ -220,6 +229,13 @@ pub fn watch(relay: &PairedRelay, mut on_snapshot: impl FnMut(Snapshot) -> bool,
 }
 
 #[cfg(test)]
+#[test]
+fn tailscale_addresses_are_known() {
+    for (ip, there) in [("100.101.110.1", true), ("100.64.0.1", true), ("100.128.0.1", false), ("192.168.1.20", false), ("fd7a:115c:a1e0::1", true), ("fd00::1", false)] {
+        assert_eq!(tailscale(ip.parse().unwrap()), there, "{ip}");
+    }
+}
+
 #[test]
 fn what_cannot_be_an_address_is_told_apart() {
     for good in ["192.168.1.20", "192.168.1.20:7300", "sim-rig", "rig.tail1234.ts.net", "home.example.org.", "home.example.org:7300", "my_pc", "fd7a::1", "[fd7a::1]", "[fd7a::1]:7300"] {

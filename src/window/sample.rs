@@ -136,7 +136,7 @@ pub const SCENES: &[Scene] = &[
     }),
     ("filters", |s| {
         scene(s, "activity");
-        s.activity.type_in("type:device relay:\"Sim Rig\" device:");
+s.activity.sample_narrowed();
     }),
     ("settings", |s| {
         devices(s);

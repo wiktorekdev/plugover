@@ -8,7 +8,6 @@ mod battery;
 mod bluetooth;
 mod controls;
 mod devices;
-mod filter;
 mod icons;
 #[cfg(any(windows, test, debug_assertions))]
 pub mod installer;
@@ -630,29 +629,34 @@ mod tests {
         assert!(s.sheets == [Sheet::Report]);
     }
 
-    /// Typing, choosing and going on typing, through the window's real input handling.
     #[test]
-    fn a_filter_is_typed_chosen_and_taken_off() {
+    fn events_are_narrowed_by_words_and_by_what_is_pressed() {
         let mut s = App::new(None, (true, false));
         sample::scene(&mut s, "activity");
         let mut rt = rune::Runtime::new(s, view, (1180.0, 800.0), rune::Env { system_dark: true, scale: 1.0 });
         let frames = |rt: &mut rune::Runtime<App>| (0..5).for_each(|_| { rt.frame(0.1); });
+        let rows = |rt: &rune::Runtime<App>| (0..5).filter(|n| rt.find(&format!("event{n}")).is_some()).count();
         frames(&mut rt);
+        assert_eq!(rows(&rt), 5);
         rt.click("search");
-        rt.ime(rune::Ime::Commit("dev".into()));
+        rt.ime(rune::Ime::Commit("g29 connected".into()));
         frames(&mut rt);
-        rt.click("option0");
+        assert_eq!(rows(&rt), 1, "every word counts");
+        rt.update(|s, _| s.show_activity_of("Sim Rig", "1-4"));
         frames(&mut rt);
-        assert_eq!(rt.state.activity.query(), "device:");
-        // The field has the focus back, so the keyboard goes on from here.
-        rt.ime(rune::Ime::Commit("g29".into()));
-        rt.key(rune::KeyEvent { key: rune::Key::Enter, mods: Default::default() });
+        assert_eq!(rows(&rt), 1, "a port's events, without what was searched for before");
+        rt.click("only-port");
         frames(&mut rt);
-        assert_eq!(rt.state.activity.query(), "device:\"Logitech G29 Driving Force\" ");
-        rt.click("error");
-        assert!(rt.state.activity.query().ends_with("type:error"));
-        rt.click("error");
-        assert!(!rt.state.activity.query().contains("type:"));
+        assert_eq!(rows(&rt), 3);
+        // One kind takes the place of another.
+        rt.click("kinds/error");
+        rt.click("kinds/device");
+        frames(&mut rt);
+        assert_eq!(rows(&rt), 2);
+        rt.click("only-relay");
+        rt.click("kinds/device");
+        frames(&mut rt);
+        assert_eq!(rows(&rt), 5);
     }
 
     #[test]
