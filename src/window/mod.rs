@@ -368,8 +368,10 @@ fn header(s: &App, l: &Look) -> El {
             right = right.child(button(l, "pair", "Pair relay", Some(&icons::PLUS), look::Tone::Plain).on_press(|s: &mut App| s.start_pairing()));
         }
     }
+    // Placed by its icon, not by the larger area that takes clicks: as far from its neighbor as the
+    // others, and in line with the right edge of the page.
     right = right.child(
-        quiet(l, "docs", "Documentation", &icons::CIRCLE_QUESTION_MARK).on_press(|_: &mut App, tx: &mut Tx| {
+        quiet(l, "docs", "Documentation", &icons::CIRCLE_QUESTION_MARK).mx(-8.5).on_press(|_: &mut App, tx: &mut Tx| {
             let _ = tx.open_url(crate::DOCS);
         }),
     );
