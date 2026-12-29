@@ -124,7 +124,7 @@ fn list(s: &App, l: &Look) -> El {
                 None => text("Unreachable").key("gone").font(look::SMALL).color(l.dim),
                 Some(at) => {
                     let (name, at) = (f.name.clone(), at.clone());
-                    button(l, "select", "Select", None, Tone::Tint).label(format!("Select {name}")).on_press(move |s: &mut App, tx: &mut Tx| s.choose_relay(name.clone(), at.clone(), tx))
+                    button(l, "select", "Select", None, Tone::Main).label(format!("Select {name}")).on_press(move |s: &mut App, tx: &mut Tx| s.choose_relay(name.clone(), at.clone(), tx))
                 }
             };
             look::line(l, &f.id, &icons::SERVER, &f.name, &shown, end)

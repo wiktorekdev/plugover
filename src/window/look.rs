@@ -5,11 +5,9 @@ use std::rc::Rc;
 use rune::{Color, Cursor, El, Icon, Spring, TextEdit, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::{Dialog, Kit, PaletteSeed, Select, SelectAppearance, TextInput};
 
-const GROTESK: rune::Family = rune::Family::Named("Space Grotesk");
-pub const LOGO: TextStyle = TextStyle::new(22.0, 600.0).family(GROTESK).tracking(-0.6);
-pub const TITLE: TextStyle = TextStyle::new(28.0, 650.0).family(GROTESK).tracking(-0.8);
-pub const HEAD: TextStyle = TextStyle::new(16.0, 600.0);
-pub const NAME: TextStyle = TextStyle::new(15.0, 570.0);
+pub const TITLE: TextStyle = TextStyle::new(21.0, 600.0).tracking(-0.3);
+pub const HEAD: TextStyle = TextStyle::new(15.5, 600.0);
+pub const NAME: TextStyle = TextStyle::new(14.0, 520.0);
 pub const BODY: TextStyle = TextStyle::new(13.5, 400.0);
 pub const STRONG: TextStyle = TextStyle::new(13.5, 570.0);
 pub const SMALL: TextStyle = TextStyle::new(12.5, 450.0);
@@ -26,7 +24,12 @@ pub struct Look {
     pub line: Color,
     pub ink: Color,
     pub dim: Color,
+    /// Violet to write with.
     pub violet: Color,
+    /// Violet to fill with, under white.
+    pub accent: Color,
+    /// The window's frame, from its left edge to its right.
+    pub frame: [Color; 3],
     pub good: Color,
     pub danger: Color,
     pub amber: Color,
@@ -37,24 +40,27 @@ pub struct Look {
 impl Look {
     pub fn new(dark: bool, width: f32) -> Self {
         let c = Color::srgb;
-        let [base, surface, raised, line, ink, dim, violet, good, danger, amber] = if dark {
-            [0x101116, 0x191a22, 0x23252f, 0x30313e, 0xf4f3fc, 0xa1a3b6, 0xb59aff, 0x5bd9b2, 0xff9494, 0xefbe79]
+        let [base, ink, dim, violet, accent, good, danger, amber] = if dark {
+            [0x131216, 0xededf0, 0xa29eab, 0xb596ff, 0x7c3aed, 0x48cf8f, 0xff8a8a, 0xefbe79]
         } else {
-            [0xf8f9fc, 0xffffff, 0xf0f1f6, 0xdfe2ea, 0x191c2b, 0x606778, 0x633bce, 0x08745f, 0xaa3333, 0x915607]
+            [0xffffff, 0x1b1922, 0x67636f, 0x6a35d6, 0x7434e6, 0x0b7a55, 0xb3303a, 0x915607]
         }
         .map(c);
+        let frame = if dark { [0x17151b, 0x221440, 0x45209a] } else { [0xf0edf7, 0xe5dbfa, 0xcdb7fa] }.map(c);
         let wash = if dark { Color::WHITE } else { Color::BLACK };
+        // Lighter or darker than whatever they lie on, the page or a dialog.
+        let [surface, raised, line] = if dark { [0.045, 0.11, 0.09] } else { [0.035, 0.075, 0.09] }.map(|a| wash.alpha(a));
         let k = Kit::from_palette(PaletteSeed { bg: base, fg: ink, accent: violet });
-        Self { k, dark, width, base, surface, raised, line, ink, dim, violet, good, danger, amber, hover: wash.alpha(0.05), press: wash.alpha(0.1) }
+        Self { k, dark, width, base, surface, raised, line, ink, dim, violet, accent, frame, good, danger, amber, hover: wash.alpha(0.05), press: wash.alpha(0.1) }
     }
 
     pub fn rule(&self, key: &str) -> El {
         el().key(key).w_full().h(1.0).fill(self.line).a11y_hidden()
     }
 
-    /// A bordered box for rows.
+    /// A box for rows.
     pub fn panel(&self, key: &str) -> El {
-        col().key(key).w_full().radius(12.0).fill(self.surface).border(1.0, self.line)
+        col().key(key).w_full().radius(12.0).fill(self.surface)
     }
 }
 
@@ -62,18 +68,18 @@ impl Look {
 pub enum Tone {
     /// The one thing to do here.
     Main,
-    /// Connects something.
+    /// A choice that is on, or one of several things to do.
     Tint,
     Plain,
     Danger,
 }
 
 pub fn button(l: &Look, key: &str, label: &str, lead: Option<&'static Icon>, tone: Tone) -> El {
-    let (fill, ink, edge) = match tone {
-        Tone::Main => (Color::srgb(0x7445dd), Color::WHITE, Color::TRANSPARENT),
-        Tone::Tint => (l.violet.alpha(0.14), l.violet, Color::TRANSPARENT),
-        Tone::Plain => (Color::TRANSPARENT, l.ink, l.line),
-        Tone::Danger => (l.danger.alpha(0.14), l.danger, Color::TRANSPARENT),
+    let (fill, ink) = match tone {
+        Tone::Main => (l.accent, Color::WHITE),
+        Tone::Tint => (l.violet.alpha(0.14), l.violet),
+        Tone::Plain => (l.raised, l.ink),
+        Tone::Danger => (l.danger.alpha(0.14), l.danger),
     };
     let mut b = row()
         .key(key)
@@ -81,19 +87,25 @@ pub fn button(l: &Look, key: &str, label: &str, lead: Option<&'static Icon>, ton
         .label(label)
         .focusable(true)
         .cursor(Cursor::Pointer)
-        .h(34.0)
+        .h(32.0)
         .px(14.0)
         .gap(7.0)
         .center()
         .radius(8.0)
         .fill(fill)
-        .border(1.0, edge)
         .hover(l.hover)
         .press(l.press);
     if let Some(i) = lead {
         b = b.child(icon(i, 16.0).key("icon").color(ink));
     }
     b.child(text(label).key("text").font(STRONG).color(ink).a11y_hidden())
+}
+
+/// A button without a box, for what is needed less often.
+pub fn ghost(l: &Look, key: &str, label: &str, lead: &'static Icon) -> El {
+    row().key(key).role("button").label(label).focusable(true).cursor(Cursor::Pointer).h(32.0).px(10.0).gap(7.0).center().radius(8.0).hover(l.hover).press(l.press)
+        .child(icon(lead, 16.0).key("icon").color(l.dim))
+        .child(text(label).key("text").font(STRONG).color(l.dim).a11y_hidden())
 }
 
 /// A button that only shows an icon.
@@ -132,10 +144,9 @@ pub fn switch(l: &Look, key: &str, label: &str, on: bool, enabled: bool, f: impl
         .focusable(true)
         .size(w, h)
         .radius(h / 2.0)
-        .fill(if on { l.violet } else { l.raised })
-        .border(1.0, if on { l.violet } else { l.dim.alpha(0.5) })
+        .fill(if on { l.accent } else { l.dim.alpha(0.32) })
         .motion(SNAP)
-        .child(el().key("knob").size(k, k).radius(k / 2.0).fill(if on { l.base } else { l.dim }).absolute(if on { w - k - 3.0 } else { 3.0 }, 3.0));
+        .child(el().key("knob").size(k, k).radius(k / 2.0).fill(if on || !l.dark { Color::WHITE } else { Color::srgb(0xd9d7de) }).absolute(if on { w - k - 3.0 } else { 3.0 }, 3.0));
     if enabled { s.cursor(Cursor::Pointer).on_press(f) } else { off(s) }
 }
 

@@ -23,10 +23,10 @@ from the app menu, and stop it with `plugover quit`.
 Choose a relay from the local network or enter its address, then enter its
 six-digit code. To add another computer, choose **Pair relay** in the top bar.
 
-Each relay has one list for USB and Bluetooth devices. Choose **Connect** for a
-one-time connection. **Return** gives the device back until the next stream or
+Each relay has one list for USB and Bluetooth devices: those connected to this computer first,
+then those still on the relay. Choose **Connect** for a one-time connection. **Return** gives the device back until the next stream or
 until you connect it again. Turn on **Auto** to use it automatically.
-Expand a row to change the timing or rename a device. With **Auto** on, choose **Only this one**
+Choose a row to change the timing or rename a device. With **Auto** on, choose **Only this one**
 to follow a single device. Where there is no unique serial number, **Only this port** picks the
 USB port instead. A computer limited to free devices can see who is using a device but cannot
 take it over. If sharing changes while you use a device, **Return** still works. Choose **This device** for an individual
@@ -44,13 +44,14 @@ This identifies the connection, not the USB speed.
   Choose **Auto-reconnect** in a saved device's menu to have the relay retry every 30 seconds
   by default. Change the interval under **Manage relay**. Disconnecting or forgetting the
   device cancels these retries. BlueZ may also connect on its own.
-- **On relay only** lists what the relay does not lend, and why. Hubs, storage and
+- The line under the list, such as **2 devices stay on Sim Rig**, opens what the relay does not
+  lend, and why. Hubs, storage and
   network adapters always stay there. The rest is decided on the relay: see
   [Choosing what the relay shares](sharing.md).
 - Use the relay's **...** menu to rename it on this host, forget it or open **Manage relay**,
   which shows its system, uptime, listening port, paired host count and release.
-- The graphs show up to an hour of round-trip and jitter samples while the window
-  stays open. P50 shows the median and P95 the 95th percentile of the displayed samples. Unexpected dropouts are listed below.
+- The number beside the relay's name is the current round trip. Choose it for graphs of up to an hour of
+  round-trip and jitter samples, kept while the window stays open. P50 shows the median and P95 the 95th percentile of the displayed samples. Unexpected dropouts are listed below.
 - The details of a wireless device show up to seven days of battery levels seen while the window
   was open. The time left needs a drop of three points over ten minutes without charging.
 

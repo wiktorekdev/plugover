@@ -105,7 +105,7 @@ pub fn graphs(s: &App, l: &Look, relay: &str) -> El {
                     .child(text(stats).key("stats").font(look::SMALL).color(l.dim)),
             )
             .child(if values.is_empty() {
-                el().key("empty").w_full().h(110.0)
+                el().key("empty").w_full().h(84.0)
             } else {
                 LineChart::new(format!("chart-{jitter}-{relay}"))
                     .label(format!("{name} in milliseconds"))
@@ -113,7 +113,7 @@ pub fn graphs(s: &App, l: &Look, relay: &str) -> El {
                     .max_x_labels(3)
                     .series_colored(name, thin(&line), l.violet)
                     .range(0.0, top)
-                    .height(110.0)
+                    .height(84.0)
                     .format(|v| format!("{v:.1}"))
                     .hovered(hover)
                     .on_hover(move |s: &mut App, i| s.network.hover = i.map(|i| (id.clone(), i)))

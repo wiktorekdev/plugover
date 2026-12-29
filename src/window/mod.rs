@@ -22,7 +22,7 @@ use crate::{
     api::{RelayStatus, Status},
     hostd::{self, Request},
 };
-use look::{Look, button, quiet};
+use look::{Look, quiet};
 use rune::{App as RuneApp, AppHandle, AppSpec, Cx, El, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::{Toast, ToastRegion};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -85,6 +85,7 @@ enum Theme {
 struct Prefs {
     theme: Theme,
     compact: bool,
+    /// The network graphs under each relay's name.
     graphs: bool,
     /// Kept by the host since 0.14, which takes them over from here once.
     battery_alerts: bool,
@@ -93,7 +94,7 @@ struct Prefs {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { theme: Theme::System, compact: false, graphs: true, battery_alerts: true, battery_at: 15 }
+        Self { theme: Theme::System, compact: false, graphs: false, battery_alerts: true, battery_at: 15 }
     }
 }
 
@@ -298,11 +299,13 @@ impl App {
     }
 }
 
-fn header(s: &App, l: &Look) -> El {
-    // All as wide as each other, and wider the more room there is.
-    let wide = 106.0 + ((l.width - 860.0) * 0.2).clamp(0.0, 38.0);
-    let mut tabs = row().key("tabs").role("tablist").label("Pages").gap(4.0).padding(4.0).radius(11.0).fill(l.base).border(1.0, l.line).motion(look::SNAP);
-    for (page, name, lead) in [(Page::Devices, "Devices", &icons::CABLE), (Page::Activity, "Activity", &icons::HISTORY), (Page::Settings, "Settings", &icons::SLIDERS_HORIZONTAL)] {
+/// How tall the header is, which is the window's title bar too.
+const HEADER: f32 = 54.0;
+
+/// `controls` is the room the window's own buttons take at each side.
+fn header(s: &App, l: &Look, controls: (f32, f32)) -> El {
+    let mut tabs = row().key("tabs").role("tablist").label("Pages").gap(4.0);
+    for (page, name) in [(Page::Devices, "Devices"), (Page::Activity, "Activity"), (Page::Settings, "Settings")] {
         let on = s.page == page;
         let mut tab = row()
             .key(name)
@@ -310,53 +313,45 @@ fn header(s: &App, l: &Look) -> El {
             .label(name)
             .checked(on)
             .focusable(true)
-            .size(wide, 32.0)
+            .h(32.0)
+            .px(12.0)
             .gap(7.0)
             .center()
             .radius(8.0)
-            .fill(if on { l.raised } else { rune::Color::TRANSPARENT })
-            .border(1.0, if on { l.line } else { rune::Color::TRANSPARENT })
+            .fill(if on { l.press } else { rune::Color::TRANSPARENT })
             .hover(l.hover)
             .on_press(move |s: &mut App| s.go(page))
-            .child(icon(lead, 16.0).key("icon").color(if on { l.violet } else { l.dim }))
             .child(text(name).key("name").font(look::STRONG).color(if on { l.ink } else { l.dim }).a11y_hidden());
         if page == Page::Settings && s.status.as_ref().is_some_and(|s| s.update.is_some()) {
             tab = tab.child(el().key("update").size(7.0, 7.0).radius(3.5).fill(l.violet).help("Update available"));
         }
         tabs = tabs.child(tab);
     }
-    let brand = row()
-        .key("brand")
-        .gap(10.0)
-        .center_y()
-        .child(icon(&icons::MARK, 32.0).key("mark"))
-        .child(text("Plugover").key("name").font(look::LOGO).color(l.ink));
-    let mut right = row().key("right").gap(if l.width < 1000.0 { 12.0 } else { 16.0 }).center_y();
+    let mut right = row().key("right").gap(6.0).center_y();
     if let Some(status) = &s.status {
-        if l.width >= 1120.0 {
-            right = right.child(
-                row().key("host").gap(8.0).center_y()
-                    .child(icon(&icons::MONITOR, 17.0).key("icon").color(l.ink))
-                    .child(text(status.host.clone()).key("name").font(look::STRONG).color(l.ink).max_w(140.0).truncate()),
-            );
-        }
-        right = right.child(text(stream_line(status)).key("stream").font(look::BODY).color(if status.session { l.good } else { l.dim }).max_w(if l.width < 1000.0 { 140.0 } else { 320.0 }).truncate());
+        right = right.child(
+            row().key("stream").gap(8.0).center_y().px(8.0)
+                .child(el().key("dot").size(7.0, 7.0).radius(3.5).fill(if status.session { l.good } else { l.dim.alpha(0.6) }))
+                .child(text(stream_line(status)).key("text").font(look::BODY).color(if status.session { l.ink } else { l.dim }).max_w(if l.width < 1000.0 { 150.0 } else { 300.0 }).truncate()),
+        );
         if !status.relays.is_empty() {
-            right = right.child(button(l, "pair", "Pair relay", Some(&icons::PLUS), look::Tone::Plain).on_press(|s: &mut App| s.start_pairing()));
+            right = right.child(look::ghost(l, "pair", "Pair relay", &icons::PLUS).on_press(|s: &mut App| s.start_pairing()));
         }
     }
-    // Placed by its icon, not by the larger area that takes clicks: as far from its neighbor as the
-    // others, and in line with the right edge of the page.
-    right = right.child(
-        quiet(l, "docs", "Documentation", &icons::CIRCLE_QUESTION_MARK).mx(-8.5).on_press(|_: &mut App, tx: &mut Tx| {
-            let _ = tx.open_url(crate::DOCS);
-        }),
-    );
-    col()
+    right = right.child(quiet(l, "docs", "Documentation", &icons::CIRCLE_QUESTION_MARK).on_press(|_: &mut App, tx: &mut Tx| {
+        let _ = tx.open_url(crate::DOCS);
+    }));
+    row()
         .key("header")
         .w_full()
-        .child(row().key("top").w_full().h(70.0).center().fill(l.surface).child(row().key("bar").w_full().max_w(1280.0).px(28.0).center_y().justify_between().child(row().key("left").gap(if l.width < 1000.0 { 20.0 } else { 28.0 }).center_y().child(brand).child(tabs)).child(right)))
-        .child(l.rule("line"))
+        .h(HEADER)
+        .pl(18.0 + controls.0)
+        .pr(12.0 + controls.1)
+        .center_y()
+        .justify_between()
+        .window_drag()
+        .child(row().key("left").gap(18.0).center_y().child(icon(if l.dark { &icons::MARK_WHITE } else { &icons::MARK_DARK }, 24.0).key("mark").a11y_hidden()).child(tabs))
+        .child(right)
 }
 
 fn stream_line(s: &Status) -> String {
@@ -380,7 +375,7 @@ impl App {
     }
 }
 
-const SIZE: (f32, f32) = (1180.0, 800.0);
+const SIZE: (f32, f32) = (1040.0, 700.0);
 
 fn view(s: &App, cx: &mut Cx<App>) -> El {
     let dark = match s.prefs.theme {
@@ -397,7 +392,9 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         (Some(_), Page::Activity) => activity::page(s, l, &mut layer),
         (Some(status), Page::Settings) => settings::page(s, l, status, &mut layer),
     };
-    let mut page = col().key("inner").w_full().max_w(1280.0).px(28.0).py(28.0).gap(20.0);
+    // Rows of devices reach further out than their text, to light up under the pointer.
+    let side = if s.page == Page::Devices { 12.0 } else { 24.0 };
+    let mut page = col().key("inner").w_full().max_w(1180.0).px(side).pt(14.0).pb(24.0).gap(16.0);
     if let Some(why) = s.down.as_ref().filter(|_| s.status.is_some()) {
         page = page.child(look::notice(l, "down", &format!("Plugover does not answer: {why}")));
     }
@@ -432,13 +429,27 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         }
         layer.push(region.build(&l.k));
     }
+    let pane = col()
+        .key(match s.page { Page::Devices => "devices", Page::Activity => "activity", Page::Settings => "settings" })
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .radius(10.0)
+        .fill(l.base)
+        .linear_gradient(std::f32::consts::PI, [(0.0, l.base), (1.0, if l.dark { rune::Color::srgb(0x191328) } else { l.base })])
+        .items_center()
+        .scroll(ScrollSpec::default())
+        .child(page);
+    let [from, middle, to] = l.frame;
+    let bar = cx.chrome_insets();
     let content = col()
         .w_full()
         .h_full()
-        .fill(l.base)
+        .fill(middle)
+        .linear_gradient(1.75, [(0.0, from), (0.6, middle), (1.0, to)])
         .on_layout(|s: &mut App, [_, _, w, _]| s.width = w)
-        .child(header(s, l))
-        .child(col().key(match s.page { Page::Devices => "devices", Page::Activity => "activity", Page::Settings => "settings" }).w_full().grow(1.0).items_center().scroll(ScrollSpec::default()).child(page));
+        .child(header(s, l, (bar.leading, bar.trailing)))
+        .child(col().key("below").w_full().grow(1.0).min_h(0.0).px(8.0).pb(8.0).child(pane));
     rune_kit::root(content, layer)
 }
 
@@ -455,7 +466,7 @@ fn waiting(s: &App, l: &Look) -> El {
 
 fn spec() -> AppSpec<App> {
     AppSpec {
-        fonts: &[include_bytes!("../../data/fonts/geist.ttf"), include_bytes!("../../data/fonts/grotesk.ttf")],
+        fonts: &[include_bytes!("../../data/fonts/geist.ttf")],
         families: ("Geist", "ui-monospace"),
         min_size: Some((860.0, 520.0)),
         #[cfg(debug_assertions)]
@@ -485,6 +496,7 @@ pub fn run(socket: PathBuf, _args: Args) {
     let polling = (socket.clone(), handle.clone());
     let mut started = false;
     app.centered()
+        .titlebar(rune::Titlebar::new(HEADER).own_frame(true))
         .init(move || App::new(Some((socket, handle))))
         .on_ready(move |_| {
             if std::mem::replace(&mut started, true) {
@@ -562,6 +574,27 @@ mod tests {
         assert!(rt.state.activity.query().ends_with("type:error"));
         rt.click("error");
         assert!(!rt.state.activity.query().contains("type:"));
+    }
+
+    #[test]
+    fn a_row_opens_its_details_and_its_buttons_only_do_their_own_thing() {
+        let mut s = App::new(None);
+        sample::scene(&mut s, "devices");
+        s.status.as_mut().unwrap().relays[0].devices.retain(|d| d.info.busid.starts_with("bt-"));
+        let mut rt = rune::Runtime::new(s, view, SIZE, rune::Env { system_dark: true, scale: 1.0 });
+        rt.frame(0.1);
+        let field = format!("name-{}", sample::PAD_ROW);
+        rt.click("connect");
+        rt.frame(0.1);
+        assert!(rt.find(&field).is_none(), "Return does not open the details");
+        for open in [true, false] {
+            rt.click("names");
+            rt.frame(0.1);
+            assert_eq!(rt.find(&field).is_some(), open);
+        }
+        rt.click("speed");
+        rt.frame(0.1);
+        assert!(rt.find("network").is_some(), "the round trip shows the graphs");
     }
 
     #[test]

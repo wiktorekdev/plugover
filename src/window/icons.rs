@@ -34,11 +34,6 @@ pub static CABLE: Icon = Icon {
     view: 24.0,
     body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 19a1 1 0 0 1-1-1v-2a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2a1 1 0 0 1-1 1z"/><path d="M17 21v-2"/><path d="M19 14V6.5a1 1 0 0 0-7 0v11a1 1 0 0 1-7 0V10"/><path d="M21 21v-2"/><path d="M3 5V3"/><path d="M4 10a2 2 0 0 1-2-2V6a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2a2 2 0 0 1-2 2z"/><path d="M7 5V3"/></g>"##,
 };
-pub static CHART_NO_AXES_COMBINED: Icon = Icon {
-    name: "chart-no-axes-combined",
-    view: 24.0,
-    body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16v5"/><path d="M16 14.639V21"/><path d="M20 10.656V21"/><path d="m22 3-8.646 8.646a.5.5 0 0 1-.708 0L9.354 8.354a.5.5 0 0 0-.707 0L2 15"/><path d="M4 18.463V21"/><path d="M8 14.656V21"/></g>"##,
-};
 pub static CHECK: Icon = Icon {
     name: "check",
     view: 24.0,
@@ -79,11 +74,6 @@ pub static ELLIPSIS: Icon = Icon {
     view: 24.0,
     body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></g>"##,
 };
-pub static HISTORY: Icon = Icon {
-    name: "history",
-    view: 24.0,
-    body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></g>"##,
-};
 pub static JOYSTICK: Icon = Icon {
     name: "joystick",
     view: 24.0,
@@ -98,11 +88,6 @@ pub static LIST: Icon = Icon {
     name: "list",
     view: 24.0,
     body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h.01"/><path d="M3 12h.01"/><path d="M3 19h.01"/><path d="M8 5h13"/><path d="M8 12h13"/><path d="M8 19h13"/></g>"##,
-};
-pub static LOCK: Icon = Icon {
-    name: "lock",
-    view: 24.0,
-    body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></g>"##,
 };
 pub static MONITOR: Icon = Icon {
     name: "monitor",
@@ -153,11 +138,6 @@ pub static SERVER: Icon = Icon {
     name: "server",
     view: 24.0,
     body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></g>"##,
-};
-pub static SLIDERS_HORIZONTAL: Icon = Icon {
-    name: "sliders-horizontal",
-    view: 24.0,
-    body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/></g>"##,
 };
 pub static STETHOSCOPE: Icon = Icon {
     name: "stethoscope",
@@ -247,6 +227,9 @@ static PEDALS_LIGHT: Icon = Icon::svg(
     "pedals-light",
     r##"<svg viewBox="0 0 48 48" fill="none" stroke="#191c2b" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M6 36h36l2 5H4zM11 35l1-12m12 12 1-12m11 12 2-12" fill="#191c2b" stroke-width="3" /><g transform="translate(6 12) skewX(-5)"><rect x="1" width="10" height="17" rx="2.5" fill="#191c2b" stroke="none"/><path d="M4 5h4M4 9h4M4 13h4" stroke="#ffffff" stroke-width="1.5"/></g><g transform="translate(19 12) skewX(-5)"><rect x="1" width="10" height="17" rx="2.5" fill="#191c2b" stroke="none"/><path d="M4 5h4M4 9h4M4 13h4" stroke="#ffffff" stroke-width="1.5"/></g><g transform="translate(32 5) skewX(-5)"><rect x="1" width="10" height="24" rx="2.5" fill="#633bce" stroke="none"/><path d="M4 5h4M4 9h4M4 13h4" stroke="#ffffff" stroke-width="1.5"/></g></svg>"##,
 );
+/// The mark without its tile, for the header.
+pub static MARK_WHITE: Icon = Icon::svg("mark-white", include_str!("../../data/mark-white.svg"));
+pub static MARK_DARK: Icon = Icon::svg("mark-dark", include_str!("../../data/mark-dark.svg"));
 pub static MARK: Icon = Icon::svg("mark", include_str!("../../data/plugover.svg"));
 
 /// The picture of a kind of device.

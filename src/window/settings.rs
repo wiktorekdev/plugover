@@ -285,11 +285,10 @@ fn streams(s: &App, l: &Look, status: &Status) -> El {
 fn appearance(s: &App, l: &Look) -> El {
     let themes = [Theme::System, Theme::Light, Theme::Dark];
     let now = themes.iter().position(|t| *t == s.prefs.theme);
-    let (compact, graphs) = (s.prefs.compact, s.prefs.graphs);
+    let compact = s.prefs.compact;
     let rows = [
-        line(l, "theme", &icons::SUN, "Theme", "Follow the system or pick one.", SegmentedControl::new(&["System", "Light", "Dark"], now).label("Theme").on_pick(move |s: &mut App, i, _| s.set_prefs(|p| p.theme = themes[i])).build(&l.k)),
+        line(l, "theme", &icons::SUN, "Theme", "The colors of this window.", SegmentedControl::new(&["System", "Light", "Dark"], now).label("Theme").on_pick(move |s: &mut App, i, _| s.set_prefs(|p| p.theme = themes[i])).build(&l.k)),
         line(l, "compact", &icons::LIST, "Compact device rows", "Fit more devices on screen.", switch(l, "switch", "Compact device rows", compact, true, move |s, _| s.set_prefs(|p| p.compact = !compact))),
-        line(l, "graphs", &icons::CHART_NO_AXES_COMBINED, "Network graphs", "Show round trip and jitter under each relay.", switch(l, "switch", "Network graphs", graphs, true, move |s, _| s.set_prefs(|p| p.graphs = !graphs))),
     ];
     section(l, "appearance", "Appearance", el().key("end"), look::rows(l, l.panel("panel"), rows))
 }

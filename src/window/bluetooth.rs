@@ -245,13 +245,13 @@ fn device(s: &App, l: &Look, r: &RelayStatus, d: &Nearby, over: &mut Vec<El>) ->
     if !d.connected {
         let (paired, name) = (d.paired, name.clone());
         let (relay, address) = (relay.clone(), address.clone());
-        let b = button(l, "pair", if paired { "Reconnect" } else { "Pair" }, None, if paired { Tone::Plain } else { Tone::Tint }).label(format!("{} {name}", if paired { "Reconnect" } else { "Pair" }));
+        let b = button(l, "pair", if paired { "Reconnect" } else { "Pair" }, None, if paired { Tone::Plain } else { Tone::Main }).label(format!("{} {name}", if paired { "Reconnect" } else { "Pair" }));
         out = out.child(when(free, b, move |s, _| {
             s.bluetooth_do(&address, Request::BtPair { relay: Some(relay.clone()), address: address.clone() }, Some(format!("{name} {}", if paired { "reconnected" } else { "paired" })));
         }));
     } else if linked.is_some() && (blocked.is_none() || here) && !in_use {
         let (relay, address, name, busid) = (relay.clone(), address.clone(), name.clone(), busid.clone());
-        out = out.child(when(free, button(l, "use", if here { "Return" } else { "Use on PC" }, None, if here { Tone::Plain } else { Tone::Tint }), move |s, _| {
+        out = out.child(when(free, button(l, "use", if here { "Return" } else { "Use on PC" }, None, if here { Tone::Plain } else { Tone::Main }), move |s, _| {
             let (relay, busid) = (Some(relay.clone()), busid.clone());
             let (req, said) = if here {
                 (Request::Detach { relay, busid }, format!("Returned {name}"))
