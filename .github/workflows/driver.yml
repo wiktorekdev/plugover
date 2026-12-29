@@ -5,7 +5,7 @@ name: Driver
 on:
   push:
     branches: [main, "usbip-*", "windows-*"]
-    paths: [src/driver_test.rs, src/vhci.rs, src/usbip.rs, src/usbipd.rs, src/winhid.rs, src/winpad.rs, src/tls.rs, src/setup/windows.rs, .github/workflows/driver.yml]
+    paths: [src/driver_test.rs, src/completion.ps1, src/hid.rs, src/relay.rs, src/usbhid.rs, src/vhci.rs, src/usbip.rs, src/usbipd.rs, src/winhid.rs, src/winpad.rs, src/tls.rs, src/setup/windows.rs, .github/workflows/driver.yml]
   workflow_dispatch:
 
 permissions:
