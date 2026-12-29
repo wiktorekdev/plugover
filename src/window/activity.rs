@@ -338,7 +338,7 @@ fn event(l: &Look, n: usize, e: &Event) -> El {
     if let Some(p) = e.port() {
         tags = tags.child(narrower(l, "port", Field::Port, p, if p.starts_with("bt-") { "Bluetooth" } else { p }));
     }
-    row().key(format!("event{n}")).w_full().min_h(56.0).px(18.0).py(9.0).gap(16.0).center_y()
+    row().key(format!("event{n}")).transition(look::leaving()).w_full().min_h(56.0).px(18.0).py(9.0).gap(16.0).center_y()
         .child(text(clock(e.at)).key("time").font(look::SMALL).color(l.dim).w(64.0))
         .child(el().key("lead").size(28.0, 28.0).center().child(match device {
             Some(kind) => super::devices::picture(l, kind, 26.0),

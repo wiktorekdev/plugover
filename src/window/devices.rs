@@ -28,7 +28,12 @@ pub struct State {
     widening: Option<String>,
     /// Names being edited, by row.
     names: HashMap<String, Naming>,
+    /// Switches pressed in a row that is still being saved: which one, and where it was put.
+    pub turned: HashMap<String, (&'static str, bool)>,
 }
+
+/// What a row does when it only saves a choice. That is quick, so nothing is said about it.
+const SAVING: &str = "Saving…";
 
 /// A name field. It saves by itself a moment after the last key.
 #[derive(Clone)]
@@ -62,6 +67,24 @@ impl State {
 }
 
 impl App {
+    /// Moves a row's switch at once and has the daemon do it. The switch goes back if that failed.
+    fn turn(&mut self, key: &str, which: &'static str, on: bool, doing: &'static str, req: Request, done: Option<String>) {
+        if !self.busy.contains_key(key) {
+            self.devices.turned.insert(key.into(), (which, on));
+            self.act(key, doing, req, done);
+        }
+    }
+
+    /// Where a row's switch is, `saved` being what the daemon has.
+    pub fn turned(&self, key: &str, which: &str, saved: bool) -> bool {
+        self.devices.turned.get(key).filter(|t| t.0 == which).map_or(saved, |t| t.1)
+    }
+
+    /// What a row is taking its time to do.
+    pub fn doing(&self, key: &str) -> Option<&'static str> {
+        self.busy.get(key).copied().filter(|what| *what != SAVING)
+    }
+
     fn name_changed(&mut self, key: &str, device: &DeviceStatus, relay: &str) {
         let Some(n) = self.devices.names.get_mut(key) else { return };
         n.edits += 1;
@@ -160,12 +183,13 @@ fn relay(s: &App, l: &Look, status: &Status, r: &RelayStatus, layer: &mut Vec<El
         .child(text(r.name.clone()).key("title").font(look::HEAD).color(l.ink).max_w(460.0).truncate())
         .child(el().key("dot").size(7.0, 7.0).radius(3.5).fill(if r.online { l.good } else { l.dim }).label(state));
     if !r.online {
-        name = name.child(text(state).key("state").font(look::BODY).color(l.dim));
+        name = name.child(look::words(state).font(look::BODY).color(l.dim));
     } else if let Some(latency) = &r.latency {
         name = name.child(speed(s, l, &network::ms(latency.average)));
     }
     let head = row().key("head").w_full().h(36.0).pl(PAD).pr(4.0).center_y().justify_between().child(name).child(actions);
-    let mut out = col().key(format!("relay-{id}")).w_full().gap(10.0).child(head);
+    // What opens here slides out from under the name, over nothing below it.
+    let mut out = col().key("top").w_full().gap(10.0).clip_y().child(head);
     if s.prefs.graphs && r.online {
         out = out.child(el().key("graphs").w_full().px(PAD).child(network::graphs(s, l, &r.id)));
     }
@@ -198,6 +222,7 @@ fn relay(s: &App, l: &Look, status: &Status, r: &RelayStatus, layer: &mut Vec<El
         ));
     }
 
+    let mut out = col().key(format!("relay-{id}")).w_full().gap(10.0).child(out);
     let mut devices: Vec<&DeviceStatus> = r.devices.iter().filter(|d| d.available_or_connected()).collect();
     // Game devices first, in a fixed order, so rows do not jump around when turned on or off.
     devices.sort_by(|a, b| (a.info.identity.kind, &a.info.identity.title, &a.info.busid).cmp(&(b.info.identity.kind, &b.info.identity.title, &b.info.busid)));
@@ -232,7 +257,7 @@ fn relay(s: &App, l: &Look, status: &Status, r: &RelayStatus, layer: &mut Vec<El
 /// The round trip next to the relay's name, which shows and hides the network graphs.
 fn speed(s: &App, l: &Look, now: &str) -> El {
     let open = s.prefs.graphs;
-    row().key("speed").role("button").label(format!("Round trip {now}, network graphs")).help(if open { "Hide network graphs" } else { "Show network graphs" }).expanded(open)
+    row().key("speed").transition(look::through()).role("button").label(format!("Round trip {now}, network graphs")).help(if open { "Hide network graphs" } else { "Show network graphs" }).expanded(open)
         .focusable(true).cursor(Cursor::Pointer).h(26.0).px(8.0).gap(4.0).center().radius(7.0).hover(l.hover).press(l.press)
         .on_press(move |s: &mut App| s.set_prefs(|p| p.graphs = !open))
         .child(text(now).key("text").font(look::BODY).color(l.dim).a11y_hidden())
@@ -302,7 +327,7 @@ fn device(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus,
     let info = &d.info;
     let title = &info.identity.title;
     let here = d.state == DeviceState::Here;
-    let busy = s.busy.get(&key).copied();
+    let busy = s.doing(&key);
     let open = s.devices.open.contains(&key);
     let twin = has_twin(d, r);
     let wireless = info.busid.starts_with("bt-");
@@ -316,10 +341,9 @@ fn device(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus,
         _ => None,
     };
     // The heading above says whether it is connected; a row only adds what differs from that.
-    let state = match (busy, d.state) {
-        (Some(doing), _) => Some(doing.to_string()),
-        (_, DeviceState::Here) => None,
-        (_, DeviceState::Elsewhere) => Some(format!("{} {}", if info.reserved { "Reserved for" } else { "In use by" }, info.lent_to.as_deref().unwrap_or("another host"))),
+    let state = match d.state {
+        DeviceState::Here => None,
+        DeviceState::Elsewhere => Some(format!("{} {}", if info.reserved { "Reserved for" } else { "In use by" }, info.lent_to.as_deref().unwrap_or("another host"))),
         _ if d.auto && !status.session && !d.always => Some("Waiting for a stream".into()),
         _ if d.auto && d.error.is_some() => Some("Retrying…".into()),
         _ => None,
@@ -328,11 +352,7 @@ fn device(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus,
     let about = [state, place].into_iter().flatten().collect::<Vec<_>>().join(" · ");
     let mut names = col().key("names").grow(1.0).shrink().gap(2.0).child(text(title.clone()).key("title").font(look::NAME).color(l.ink).wrap());
     if !about.is_empty() {
-        let mut line = row().key("about").gap(8.0).center_y();
-        if busy.is_some() {
-            line = line.child(look::spinner(l));
-        }
-        names = names.child(line.child(text(about).key("text").font(look::SMALL).color(l.dim).shrink().truncate().live_region(rune::LiveRegion::Polite)));
+        names = names.child(row().key("about").w_full().child(look::words(about).font(look::SMALL).color(l.dim).shrink().truncate().live_region(rune::LiveRegion::Polite)));
     }
     let mut say = |key: &str, what: String, bad: bool| {
         let line = text(what).key(key).font(look::SMALL).color(if bad { l.danger } else { l.dim }).wrap();
@@ -368,9 +388,9 @@ fn device(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus,
         let (relay, id, key, mode) = (r.id.clone(), d.auto_model.clone().unwrap_or_else(|| info.id.clone()), key.clone(), None);
         let on = !d.auto;
         let (port, serial) = scope(d, twin, on);
-        let doing = if on && d.state == DeviceState::Free && (status.session || !status.watching) { "Connecting…" } else if !on && here { "Returning…" } else { "Saving…" };
-        switch(l, "auto", &format!("Connect {} by itself", if model_rule { format!("every {title}") } else { name.clone() }), d.auto, busy.is_none() && !withheld, move |s, _| {
-            s.act(key.clone(), doing, Request::Auto { relay: Some(relay.clone()), device: id.clone(), on, port: port.clone(), serial: serial.clone(), mode }, None);
+        let doing = if on && d.state == DeviceState::Free && (status.session || !status.watching) { "Connecting…" } else if !on && here { "Returning…" } else { SAVING };
+        switch(l, "auto", &format!("Connect {} by itself", if model_rule { format!("every {title}") } else { name.clone() }), s.turned(&key, "auto", d.auto), !withheld, move |s, _| {
+            s.turn(&key.clone(), "auto", on, doing, Request::Auto { relay: Some(relay.clone()), device: id.clone(), on, port: port.clone(), serial: serial.clone(), mode }, None);
         })
     };
 
@@ -384,7 +404,8 @@ fn device(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus,
     }
     if d.state != DeviceState::Elsewhere {
         let (relay, busid, key, said) = (r.id.clone(), info.busid.clone(), key.clone(), name.clone());
-        let b = button(l, "connect", if here { "Return" } else { "Connect" }, None, if here { Tone::Plain } else { Tone::Main }).w(ACTION).label(format!("{} {name}", if here { "Return" } else { "Connect" }));
+        let what = busy.unwrap_or(if here { "Return" } else { "Connect" });
+        let b = button(l, "connect", what, None, if here { Tone::Plain } else { Tone::Main }).w(ACTION).px(0.0).label(format!("{what} {name}"));
         actions = actions.child(when(busy.is_none(), b, move |s, _| {
             let (relay, busid) = (Some(relay.clone()), busid.clone());
             if here {
@@ -400,7 +421,7 @@ fn device(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus,
         if sure {
             auto = row().key("keep-cell").w(AUTO).child(button(l, "keep", "Cancel", None, Tone::Plain).w(AUTO).px(0.0).on_press(|s: &mut App| s.devices.taking = None));
         }
-        actions = actions.child(when(busy.is_none(), button(l, "take", if sure { "Confirm" } else { "Take over" }, None, if sure { Tone::Main } else { Tone::Plain }).w(ACTION).px(0.0), move |s, _| {
+        actions = actions.child(when(busy.is_none(), button(l, "take", busy.unwrap_or(if sure { "Confirm" } else { "Take over" }), None, if sure { Tone::Main } else { Tone::Plain }).w(ACTION).px(0.0), move |s, _| {
             if s.devices.taking.as_ref() != Some(&key) {
                 s.devices.taking = Some(key.clone());
                 return;
@@ -448,7 +469,8 @@ fn device(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus,
         .child(auto)
         .child(actions)
         .child(more);
-    let mut out = col().key(key.clone()).w_full().radius(10.0).motion(look::SNAP).child(main);
+    // The details show as the row grows over them, and a row that goes takes its room with it.
+    let mut out = col().key(key.clone()).w_full().radius(10.0).clip_y().transition(look::leaving()).child(main);
     if open {
         out = out.fill(l.surface);
         out = out.child(details(s, l, status, r, d, &key, twin, layer));
@@ -459,7 +481,6 @@ fn device(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus,
 fn details(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus, key: &str, twin: bool, layer: &mut Vec<El>) -> El {
     let info = &d.info;
     let title = info.identity.title.clone();
-    let busy = s.busy.contains_key(key);
     let wireless = info.busid.starts_with("bt-");
     let narrowed = d.auto_port || d.auto_serial;
 
@@ -510,7 +531,7 @@ fn details(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus
     if status.screens && (k == Kind::Keyboard || k == Kind::Mouse || d.desktop || d.routed.is_some() || d.route_error.is_some()) {
         let (id, on) = (info.id.clone(), key.to_string());
         fields = fields.child(field(l, "During streams", choice(s, l, &format!("desktop-{key}"), "Where it types and points during streams", &[("game", "Goes into the game"), ("desktop", "Stays with this computer")], if d.desktop { "desktop" } else { "game" }, 240.0, layer, move |s, v, _| {
-            s.act(on.clone(), "Saving…", Request::Desktop { device: id.clone(), on: v == "desktop" }, None);
+            s.act(on.clone(), SAVING, Request::Desktop { device: id.clone(), on: v == "desktop" }, None);
         })));
     }
     if d.auto && info.identity.blocked.is_none() {
@@ -528,7 +549,7 @@ fn details(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus
         let (port, serial) = if narrowed { d.only_this() } else { (None, None) };
         fields = fields.child(field(l, "Connects", choice(s, l, &format!("mode-{key}"), "When it connects", &modes, now, 240.0, layer, move |s, v, _| {
             let mode = Mode::from_str(v, true).ok();
-            s.act(on.clone(), "Saving…", Request::Auto { relay: Some(relay.clone()), device: id.clone(), on: true, port: port.clone(), serial: serial.clone(), mode }, None);
+            s.act(on.clone(), SAVING, Request::Auto { relay: Some(relay.clone()), device: id.clone(), on: true, port: port.clone(), serial: serial.clone(), mode }, None);
         })));
         if d.auto_model.is_none() {
             let by_port = d.only_this().0.is_some() && !wireless;
@@ -538,11 +559,12 @@ fn details(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus
                 move |s: &mut App, only: bool| {
                     s.devices.widening = None;
                     let (port, serial) = if only { this.clone() } else { (None, None) };
-                    s.act(on.clone(), "Saving…", Request::Auto { relay: Some(relay.clone()), device: id.clone(), on: true, port, serial, mode: Some(mode) }, None);
+                    s.turn(&on, "only", only, SAVING, Request::Auto { relay: Some(relay.clone()), device: id.clone(), on: true, port, serial, mode: Some(mode) }, None);
                 }
             };
             let (press, me) = (change.clone(), key.to_string());
-            let mut only = col().key("only").gap(10.0).items_start().child(switch(l, "only-switch", if wireless { "Only this Bluetooth device" } else if by_port { "Only on this port" } else { "Only this one, on any port" }, narrowed, !busy, move |s, _| {
+            let shown = s.turned(key, "only", narrowed);
+            let mut only = col().key("only").gap(10.0).items_start().child(switch(l, "only-switch", if wireless { "Only this Bluetooth device" } else if by_port { "Only on this port" } else { "Only this one, on any port" }, shown, true, move |s, _| {
                 if narrowed && twin { s.devices.widening = Some(me.clone()) } else { press(s, !narrowed) }
             }));
             if s.devices.widening.as_deref() == Some(key) {
@@ -576,7 +598,7 @@ fn field(l: &Look, name: &str, control: El) -> El {
 /// What this device, or every one of its model, is called and shown as.
 fn naming(s: &App, l: &Look, r: &RelayStatus, d: &DeviceStatus, key: &str, layer: &mut Vec<El>) -> El {
     let Some(n) = &d.naming else { return el().key("naming") };
-    let busy = s.busy.contains_key(key);
+    let busy = s.doing(key).is_some();
     let at = s.devices.names.get(key).cloned().unwrap_or_else(|| Naming::new(false, n));
     let model = at.model;
     let (me, dev, relay) = (key.to_string(), d.clone(), r.id.clone());
@@ -607,7 +629,7 @@ fn naming(s: &App, l: &Look, r: &RelayStatus, d: &DeviceStatus, key: &str, layer
         let now = n.model_kind.map_or("detected".into(), |k| format!("{k:?}").to_lowercase());
         let (device, name, on) = (d.info.id.clone(), n.model_name.clone(), key.to_string());
         out = out.child(choice(s, l, &format!("kind-{key}"), "What kind of device it is", &kinds, &now, 240.0, layer, move |s, v, _| {
-            s.act(on.clone(), "Saving…", Request::Label { device: device.clone(), name: name.clone(), kind: Kind::from_str(v, true).ok() }, None);
+            s.act(on.clone(), SAVING, Request::Label { device: device.clone(), name: name.clone(), kind: Kind::from_str(v, true).ok() }, None);
         }));
     }
     let typed = at.edit.text.trim();
@@ -637,7 +659,6 @@ fn naming(s: &App, l: &Look, r: &RelayStatus, d: &DeviceStatus, key: &str, layer
 /// A device with a rule that is not plugged into the relay now.
 fn missing(s: &App, l: &Look, r: &RelayStatus, m: &Missing) -> El {
     let key = format!("{}/missing/{}/{}/{}", r.id, m.id, m.port.as_deref().unwrap_or_default(), m.serial.as_deref().unwrap_or_default());
-    let busy = s.busy.contains_key(&key);
     let mut where_ = if m.ambiguous { "Shared serial number. Choose a port for Auto".into() } else if r.online { format!("Not plugged into {}", r.name) } else { "Waiting for the relay".into() };
     if let Some(p) = m.port.as_ref().filter(|_| r.online) {
         where_ += &format!(" at port {p}");
@@ -645,22 +666,22 @@ fn missing(s: &App, l: &Look, r: &RelayStatus, m: &Missing) -> El {
     if let Some(sn) = &m.serial {
         where_ += &format!(" · Serial {sn}");
     }
-    let mut out = row().key(key.clone()).w_full().min_h(if s.prefs.compact { 44.0 } else { 56.0 }).px(PAD).py(6.0).gap(GAP).center_y().child(picture(l, Kind::Other, if s.prefs.compact { 28.0 } else { PICTURE }).opacity(0.55)).child(
+    let mut out = row().key(key.clone()).w_full().transition(look::leaving()).min_h(if s.prefs.compact { 44.0 } else { 56.0 }).px(PAD).py(6.0).gap(GAP).center_y().child(picture(l, Kind::Other, if s.prefs.compact { 28.0 } else { PICTURE }).opacity(0.55)).child(
         col().key("text").grow(1.0).shrink().gap(2.0)
             .child(text(m.title.clone()).key("title").font(look::NAME).color(l.dim).truncate())
-            .child(text(where_).key("where").font(look::SMALL).color(l.dim)),
+            .child(look::words(where_).font(look::SMALL).color(l.dim)),
     );
     if let Some(named) = &m.named {
         let req = (r.id.clone(), m.id.clone(), named.port.clone(), named.serial.clone());
         let on = key.clone();
-        out = out.child(when(!busy, button(l, "reset", "Reset name", None, Tone::Plain), move |s, _| {
+        out = out.child(button(l, "reset", "Reset name", None, Tone::Plain).on_press(move |s: &mut App| {
             let (relay, device, busid, serial) = req.clone();
-            s.act(on.clone(), "Saving…", Request::DeviceName { relay, device, busid, serial, name: None }, None);
+            s.act(on.clone(), SAVING, Request::DeviceName { relay, device, busid, serial, name: None }, None);
         }));
     }
     let (relay, device, port, serial, title) = (r.id.clone(), m.id.clone(), m.port.clone(), m.serial.clone(), m.title.clone());
-    let auto = switch(l, "auto", &format!("Connect {} by itself", m.title), true, !busy, move |s, _| {
-        s.act(key.clone(), "Saving…", Request::Auto { relay: Some(relay.clone()), device: device.clone(), on: false, port: port.clone(), serial: serial.clone(), mode: None }, Some(format!("{title} removed")));
+    let auto = switch(l, "auto", &format!("Connect {} by itself", m.title), s.turned(&key, "auto", true), true, move |s, _| {
+        s.turn(&key.clone(), "auto", false, SAVING, Request::Auto { relay: Some(relay.clone()), device: device.clone(), on: false, port: port.clone(), serial: serial.clone(), mode: None }, Some(format!("{title} removed")));
     });
     // In the same column as the other rows' switches.
     out.child(auto_cell(auto)).child(el().key("rest").w(ACTION + GAP + MORE))

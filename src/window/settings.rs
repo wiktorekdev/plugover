@@ -44,6 +44,8 @@ pub struct Diagnosis {
 pub struct State {
     pub found: Option<Integrations>,
     scanning: bool,
+    /// The scan running now was asked for with the button, which says so.
+    rescanning: bool,
     error: Option<String>,
     /// Apps that still run with their old configuration.
     changed: HashSet<String>,
@@ -73,9 +75,17 @@ impl App {
         if !self.updates.contains_key(&None) {
             self.look_up(None);
         }
-        self.app_action::<Setting>("autostart", json!({}), |s, answer, _| s.settings.autostart = answer.ok().map(|a| a.on));
-        self.app_action::<Setting>("update-checks", json!({}), |s, answer, _| s.settings.update_checks = answer.ok().map(|a| a.on));
-        self.app_action::<Chosen>("alerts", json!({}), |s, answer, _| {
+        self.app_action::<Setting>("autostart", json!({}), |s, answer, tx| {
+            // Switches show where they are when the page opens; they do not move there.
+            tx.instant();
+            s.settings.autostart = answer.ok().map(|a| a.on);
+        });
+        self.app_action::<Setting>("update-checks", json!({}), |s, answer, tx| {
+            tx.instant();
+            s.settings.update_checks = answer.ok().map(|a| a.on);
+        });
+        self.app_action::<Chosen>("alerts", json!({}), |s, answer, tx| {
+            tx.instant();
             let Ok(a) = answer else { return };
             let before = Alerts { battery: s.prefs.battery_alerts, battery_at: s.prefs.battery_at, ..Alerts::default() };
             if !a.chosen && before != a.set {
@@ -103,7 +113,7 @@ impl App {
         }
         self.app_action::<Integrations>("integrations", json!({}), |s, answer, _| {
             let at = &mut s.settings;
-            at.scanning = false;
+            (at.scanning, at.rescanning) = (false, false);
             match answer {
                 Ok(found) => (at.found, at.error) = (Some(found), None),
                 Err(e) => at.error = Some(e),
@@ -126,8 +136,10 @@ impl App {
     }
 
     fn set_hook(&mut self, app: &StreamApp) {
+        if std::mem::replace(&mut self.settings.changing, true) {
+            return;
+        }
         let (app, enable) = (app.clone(), !app.enabled);
-        self.settings.changing = true;
         // The switch moves at once; the scan below puts right what did not work.
         if let Some(found) = &mut self.settings.found {
             if app.id == "punktfunk" {
@@ -217,7 +229,10 @@ fn computer(s: &App, l: &Look, status: &Status) -> El {
 fn streams(s: &App, l: &Look, status: &Status) -> El {
     let st = &s.settings;
     let live = |id: &str| status.sessions.iter().any(|x| x.eq_ignore_ascii_case(id));
-    let again = when(!st.scanning && !st.changing, button(l, "rescan", if st.scanning { "Scanning…" } else { "Rescan" }, Some(&icons::REFRESH_CW), Tone::Plain), |s, _| s.scan_apps());
+    let again = when(!st.rescanning, button(l, "rescan", if st.rescanning { "Scanning…" } else { "Rescan" }, Some(&icons::REFRESH_CW), Tone::Plain), |s, _| {
+        s.settings.rescanning = true;
+        s.scan_apps();
+    });
     let mut body = col().key("body").w_full().gap(10.0);
     if let Some(found) = &st.found {
         let mut rows = Vec::new();
@@ -241,7 +256,7 @@ fn streams(s: &App, l: &Look, status: &Status) -> El {
                 "Its streams are ignored"
             };
             let app = a.clone();
-            let free = !st.changing && (a.automatic || a.editable);
+            let free = a.automatic || a.editable;
             let end = switch(l, "switch", &format!("Follow streams of {}", a.title), a.enabled, free, move |s, _| s.set_hook(&app));
             rows.push(line(l, &id, icons::app(&a.id), &a.title, detail, end));
         }
@@ -262,7 +277,7 @@ fn streams(s: &App, l: &Look, status: &Status) -> El {
             },
             if seen || !found.punktfunk_on {
                 let app = StreamApp { id: "punktfunk".into(), title: "punktfunk".into(), editable: false, enabled: found.punktfunk_on, automatic: true, flatpak: false };
-                switch(l, "switch", "Follow streams of punktfunk", found.punktfunk_on, !st.changing, move |s, _| s.set_hook(&app))
+                switch(l, "switch", "Follow streams of punktfunk", found.punktfunk_on, true, move |s, _| s.set_hook(&app))
             } else {
                 button(l, "guide", "Setup guide", None, Tone::Plain).on_press(|_: &mut App, tx: &mut Tx| {
                     let _ = tx.open_url(&format!("{}/install.html#what-setup-does", crate::DOCS.trim_end_matches('/')));

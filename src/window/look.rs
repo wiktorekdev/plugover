@@ -2,7 +2,7 @@
 
 use super::{App, icons};
 use std::rc::Rc;
-use rune::{Color, Cursor, El, Icon, Spring, TextEdit, TextStyle, Tx, col, el, icon, row, text};
+use rune::{Color, Cursor, Effect, El, Icon, Spring, TextEdit, TextStyle, Transition, Tx, col, el, icon, row, text};
 use rune_kit::{Dialog, Kit, PaletteSeed, Select, SelectAppearance, TextInput};
 
 pub const TITLE: TextStyle = TextStyle::new(21.0, 600.0).tracking(-0.3);
@@ -12,6 +12,26 @@ pub const BODY: TextStyle = TextStyle::new(13.5, 400.0);
 pub const STRONG: TextStyle = TextStyle::new(13.5, 570.0);
 pub const SMALL: TextStyle = TextStyle::new(12.5, 450.0);
 pub const SNAP: Spring = Spring::new(0.26, 0.0);
+
+/// For what takes another's place: the old one is gone before the new one shows.
+pub fn through() -> Transition {
+    Transition {
+        insertion: Effect { opacity: 0.0, opacity_window: (0.4, 1.0), ..Effect::IDENTITY },
+        removal: Effect { opacity: 0.0, opacity_window: (0.4, 1.0), ..Effect::IDENTITY },
+        ..Transition::opacity()
+    }
+}
+
+/// For a row of a list, which takes its room with it when it goes.
+pub fn leaving() -> Transition {
+    Transition::opacity().hold_layout()
+}
+
+/// Words that change in place.
+pub fn words(what: impl Into<String>) -> El {
+    let what = what.into();
+    text(what.clone()).key(what).transition(through())
+}
 
 pub struct Look {
     pub k: Kit,
@@ -98,7 +118,7 @@ pub fn button(l: &Look, key: &str, label: &str, lead: Option<&'static Icon>, ton
     if let Some(i) = lead {
         b = b.child(icon(i, 16.0).key("icon").color(ink));
     }
-    b.child(text(label).key("text").font(STRONG).color(ink).a11y_hidden())
+    b.child(words(label).font(STRONG).color(ink).a11y_hidden())
 }
 
 /// A button without a box, for what is needed less often.

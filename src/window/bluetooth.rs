@@ -36,6 +36,11 @@ struct Answer {
 
 impl State {
     /// Ends a search; what it still hears is ignored.
+    /// Whether something can be done now. Looking at the list again is no reason to wait.
+    fn free(&self) -> bool {
+        self.busy.is_none() || (self.busy.as_deref() == Some("list") && self.known.is_some())
+    }
+
     pub fn stop(&mut self) {
         self.epoch += 1;
         self.scanning = None;
@@ -152,7 +157,7 @@ pub fn sheet(s: &App, l: &Look, relay: &str, layer: &mut Vec<El>) {
             &icons::BLUETOOTH_SEARCHING,
             if scanning { "Looking for devices…" } else { "Add a device" },
             &format!("Put it in pairing mode near {}.", r.name),
-            when(b.busy.is_none(), button(l, "find", if scanning { "Stop scan" } else { "Find devices" }, None, if scanning { Tone::Plain } else { Tone::Main }), move |s, _| {
+            when(b.free(), button(l, "find", if scanning { "Stop scan" } else { "Find devices" }, None, if scanning { Tone::Plain } else { Tone::Main }), move |s, _| {
                 if scanning { s.bluetooth.stop() } else { s.search_bluetooth() }
             }),
         )),
@@ -175,7 +180,7 @@ pub fn sheet(s: &App, l: &Look, relay: &str, layer: &mut Vec<El>) {
     let mut saved = col().key("saved").w_full().gap(10.0).child(
         row().key("head").w_full().center_y().justify_between()
             .child(text("Saved devices").key("title").font(look::HEAD).color(l.ink))
-            .child(when(b.busy.is_none(), quiet(l, "refresh", "Refresh Bluetooth", &icons::REFRESH_CW), |s, _| s.list_bluetooth())),
+            .child(when(b.free(), quiet(l, "refresh", "Refresh Bluetooth", &icons::REFRESH_CW), |s, _| s.list_bluetooth())),
     );
     saved = match &b.known {
         None if b.problem.is_none() => saved.child(look::spinner(l)),
@@ -240,7 +245,7 @@ fn device(s: &App, l: &Look, r: &RelayStatus, d: &Nearby, over: &mut Vec<El>) ->
     if b.busy.as_deref() == Some(&d.address) {
         return out.child(look::spinner(l));
     }
-    let free = b.busy.is_none();
+    let free = b.free();
     let (relay, address) = (r.id.clone(), d.address.clone());
     if !d.connected {
         let (paired, name) = (d.paired, name.clone());

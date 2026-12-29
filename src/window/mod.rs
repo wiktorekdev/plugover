@@ -164,12 +164,16 @@ impl App {
         }
     }
 
-    /// Asks the daemon off the window's thread and hands the answer to `then`.
+    /// Asks the daemon off the window's thread and hands the answer to `then`. What it changes
+    /// moves like what a press changes, unless `then` says `tx.instant()`.
     fn ask<T: DeserializeOwned + Send + 'static>(&self, req: Request, then: impl FnOnce(&mut App, Result<T, String>, &mut Tx) + Send + 'static) {
         let Some((socket, handle)) = self.api.clone() else { return };
         thread::spawn(move || {
             let answer = hostd::ask::<T>(&socket, &req).map_err(|e| format!("{e:#}"));
-            handle.update(move |s, tx| then(s, answer, tx));
+            handle.update(move |s, tx| {
+                tx.animated();
+                then(s, answer, tx);
+            });
         });
     }
 
@@ -182,7 +186,10 @@ impl App {
         let Some((_, handle)) = self.api.clone() else { return };
         thread::spawn(move || {
             thread::sleep(wait);
-            handle.update(then);
+            handle.update(move |s, tx| {
+                tx.animated();
+                then(s, tx);
+            });
         });
     }
 
@@ -206,6 +213,7 @@ impl App {
             // It stays busy until the devices show the change, so nothing flickers back.
             s.refresh(move |s| {
                 s.busy.remove(&on);
+                s.devices.turned.remove(&on);
             });
         });
     }
@@ -221,6 +229,10 @@ impl App {
         match answer {
             Ok(status) if status.quitting => tx.quit(),
             Ok(status) => {
+                // The first one only fills the empty window.
+                if self.status.is_some() {
+                    tx.animated();
+                }
                 self.network.record(&status);
                 if self.battery.record(&status, crate::state::now()) && self.api.is_some() {
                     self.battery.save();
@@ -249,7 +261,10 @@ impl App {
                 let sheets = std::mem::take(&mut self.sheets);
                 self.sheets = sheets.into_iter().filter(|sheet| !gone(self, sheet)).collect();
             }
-            Err(e) => self.down = Some(e),
+            Err(e) => {
+                tx.animated();
+                self.down = Some(e);
+            }
         }
     }
 
@@ -332,7 +347,7 @@ fn header(s: &App, l: &Look, controls: (f32, f32)) -> El {
         right = right.child(
             row().key("stream").gap(8.0).center_y().px(8.0)
                 .child(el().key("dot").size(7.0, 7.0).radius(3.5).fill(if status.session { l.good } else { l.dim.alpha(0.6) }))
-                .child(text(stream_line(status)).key("text").font(look::BODY).color(if status.session { l.ink } else { l.dim }).max_w(if l.width < 1000.0 { 150.0 } else { 300.0 }).truncate()),
+                .child(look::words(stream_line(status)).font(look::BODY).color(if status.session { l.ink } else { l.dim }).max_w(if l.width < 1000.0 { 150.0 } else { 300.0 }).truncate()),
         );
         if !status.relays.is_empty() {
             right = right.child(look::ghost(l, "pair", "Pair relay", &icons::PLUS).on_press(|s: &mut App| s.start_pairing()));
@@ -429,16 +444,25 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         }
         layer.push(region.build(&l.k));
     }
-    let pane = col()
+    // Pages change on the pane, which stays.
+    let page = col()
         .key(match s.page { Page::Devices => "devices", Page::Activity => "activity", Page::Settings => "settings" })
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .radius(10.0)
+        .items_center()
+        .transition(look::through())
+        .scroll(ScrollSpec::default())
+        .child(page);
+    let pane = col()
+        .key("pane")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .radius(10.0)
         .fill(l.base)
         .linear_gradient(std::f32::consts::PI, [(0.0, l.base), (1.0, if l.dark { rune::Color::srgb(0x191328) } else { l.base })])
-        .items_center()
-        .scroll(ScrollSpec::default())
         .child(page);
     let [frame, light] = l.frame;
     // Even at both sides, so the page's edge looks the same all around. It is brighter while a
@@ -453,6 +477,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .w_full()
         .h_full()
         .fill(frame)
+        .motion(look::SNAP)
         .on_layout(|s: &mut App, [_, _, w, _]| s.width = w)
         .child(glow)
         .child(header(s, l, (bar.leading, bar.trailing)))
@@ -631,5 +656,19 @@ mod tests {
         assert_eq!(rt.state.settings.autostart, Some(false));
         assert_eq!(rt.state.settings.update_checks, Some(false));
         assert!(!rt.state.settings.follows("punktfunk"));
+    }
+
+    #[test]
+    fn an_auto_switch_moves_as_soon_as_it_is_pressed() {
+        let mut s = App::new(None);
+        sample::scene(&mut s, "devices");
+        s.status.as_mut().unwrap().relays[0].devices.retain(|d| d.info.busid.starts_with("bt-"));
+        let mut rt = rune::Runtime::new(s, view, SIZE, rune::Env { system_dark: true, scale: 1.0 });
+        rt.frame(0.1);
+        let on = sample::status().relays[0].devices.iter().find(|d| d.info.busid.starts_with("bt-")).unwrap().auto;
+        rt.click("auto-cell/auto");
+        rt.frame(0.1);
+        assert_eq!(rt.state.turned(sample::PAD_ROW, "auto", on), !on);
+        assert!(rt.state.doing(sample::PAD_ROW).is_none(), "saving it is not shown as work");
     }
 }
