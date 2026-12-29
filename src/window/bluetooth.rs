@@ -2,7 +2,7 @@
 
 use super::{App, Sheet, devices::picture, icons, look::{self, Look, Tone, button, dialog, notice, quiet, when}};
 use crate::{api::{DeviceState, DeviceStatus, RelayStatus}, bluetooth::Nearby, catalog::Kind, hostd::Request};
-use rune::{El, col, el, row, text};
+use rune::{El, col, el, icon, row, text};
 use rune_kit::{Menu, MenuItem};
 use serde::Deserialize;
 use std::time::{Duration, Instant};
@@ -35,12 +35,12 @@ struct Answer {
 }
 
 impl State {
-    /// Ends a search; what it still hears is ignored.
     /// Whether something can be done now. Looking at the list again is no reason to wait.
     fn free(&self) -> bool {
         self.busy.is_none() || (self.busy.as_deref() == Some("list") && self.known.is_some())
     }
 
+    /// Ends a search; what it still hears is ignored.
     pub fn stop(&mut self) {
         self.epoch += 1;
         self.scanning = None;
@@ -48,7 +48,9 @@ impl State {
 
     fn take(&mut self, nearby: Vec<Nearby>) {
         let (saved, mut found): (Vec<_>, Vec<_>) = nearby.into_iter().partition(|d| d.paired || d.connected);
-        found.sort_by_key(|d| std::cmp::Reverse(d.rssi.unwrap_or(-128)));
+        // The strongest first, but what is already listed keeps its place under the pointer.
+        let place = |d: &Nearby| self.found.iter().position(|f| f.address == d.address).unwrap_or(usize::MAX);
+        found.sort_by_key(|d| (place(d), std::cmp::Reverse(d.rssi.unwrap_or(-128))));
         self.known = Some(saved);
         self.found = found;
     }
@@ -93,6 +95,7 @@ impl App {
         self.bluetooth.stop();
         self.bluetooth.busy = Some(on.into());
         self.bluetooth.problem = None;
+        self.bluetooth.scanned = false;
         self.menu = None;
         let epoch = self.bluetooth.epoch;
         self.ask::<Answer>(req, move |s, answer, _| {
@@ -122,7 +125,6 @@ impl App {
         self.bluetooth.stop();
         let b = &mut self.bluetooth;
         (b.scanning, b.scanned, b.problem) = (Some(Instant::now()), false, None);
-        b.found.clear();
         self.look_around();
     }
 
@@ -150,15 +152,23 @@ pub fn sheet(s: &App, l: &Look, relay: &str, layer: &mut Vec<El>) {
     let (b, Some(r)) = (&s.bluetooth, s.relay(relay)) else { return };
     let mut over = Vec::new();
     let scanning = b.scanning.is_some();
+    let nothing = b.scanned && !scanning && b.found.is_empty();
+    let how = format!("Put it in pairing mode near {}.", r.name);
+    // The search shows in its own card, so starting and stopping it moves nothing else.
     let mut body = col().key("bluetooth-body").w_full().gap(18.0).child(
-        l.panel("scan").child(look::line(
+        l.panel("scan").child(look::line_with(
             l,
             "row",
-            &icons::BLUETOOTH_SEARCHING,
+            if scanning { working(l, 20.0) } else { icon(&icons::BLUETOOTH_SEARCHING, 20.0).key("icon").color(l.dim) },
             if scanning { "Looking for devices…" } else { "Add a device" },
-            &format!("Put it in pairing mode near {}.", r.name),
-            when(b.free(), button(l, "find", if scanning { "Stop scan" } else { "Find devices" }, None, if scanning { Tone::Plain } else { Tone::Main }), move |s, _| {
-                if scanning { s.bluetooth.stop() } else { s.search_bluetooth() }
+            if nothing { "No new devices found. Check pairing mode and try again." } else { &how },
+            when(b.free(), button(l, "find", if scanning { "Stop scan" } else { "Find devices" }, None, if scanning { Tone::Plain } else { Tone::Main }).w(120.0).px(0.0), move |s, _| {
+                if scanning {
+                    s.bluetooth.stop();
+                    s.bluetooth.scanned = false;
+                } else {
+                    s.search_bluetooth();
+                }
             }),
         )),
     );
@@ -166,16 +176,12 @@ pub fn sheet(s: &App, l: &Look, relay: &str, layer: &mut Vec<El>) {
         body = body.child(notice(l, "problem", e));
     }
     let quiet_line = |key: &str, what: &str| text(what).key(key).font(look::BODY).color(l.dim).wrap();
-    if scanning || b.scanned || !b.found.is_empty() {
-        let mut near = col().key("nearby").w_full().gap(10.0).child(text("Nearby").key("title").font(look::HEAD).color(l.ink));
-        near = if !b.found.is_empty() {
-            near.child(look::rows(l, l.panel("found"), b.found.iter().map(|d| device(s, l, r, d, &mut over))))
-        } else if scanning {
-            near.child(row().key("wait").gap(10.0).center_y().child(look::spinner(l)).child(quiet_line("text", "Waiting for a signal…")))
-        } else {
-            near.child(quiet_line("none", "No new devices found. Check pairing mode and try again."))
-        };
-        body = body.child(near);
+    if !b.found.is_empty() {
+        body = body.child(
+            col().key("nearby").w_full().gap(10.0).clip_y().transition(look::leaving())
+                .child(text("Nearby").key("title").font(look::HEAD).color(l.ink))
+                .child(look::rows(l, l.panel("found"), b.found.iter().map(|d| device(s, l, r, d, &mut over)))),
+        );
     }
     let mut saved = col().key("saved").w_full().gap(10.0).child(
         row().key("head").w_full().center_y().justify_between()
@@ -193,6 +199,11 @@ pub fn sheet(s: &App, l: &Look, relay: &str, layer: &mut Vec<El>) {
         .child(look::inside(body.child(saved)))
         .build(&l.k, layer);
     layer.extend(over);
+}
+
+/// A spinner where an icon of `size` was.
+fn working(l: &Look, size: f32) -> El {
+    el().key("working").size(size, size).center().transition(look::through()).child(look::spinner(l))
 }
 
 fn device(s: &App, l: &Look, r: &RelayStatus, d: &Nearby, over: &mut Vec<El>) -> El {
@@ -229,7 +240,7 @@ fn device(s: &App, l: &Look, r: &RelayStatus, d: &Nearby, over: &mut Vec<El>) ->
     if let Some(p) = linked.and_then(|x| x.info.battery) {
         state += &format!(" · {}%", p.percent);
     }
-    let mut out = row().key(d.address.clone()).w_full().min_h(66.0).px(18.0).py(10.0).gap(16.0).center_y().child(picture(l, kind, 32.0)).child(
+    let mut out = row().key(d.address.clone()).w_full().min_h(66.0).px(18.0).py(10.0).gap(16.0).center_y().transition(look::leaving()).child(if b.busy.as_deref() == Some(&d.address) { working(l, 32.0) } else { picture(l, kind, 32.0).transition(look::through()) }).child(
         col().key("text").grow(1.0).shrink().gap(2.0)
             .child(text(name.clone()).key("name").font(look::STRONG).color(l.ink).truncate())
             .child(text(state).key("state").font(look::SMALL).color(if d.connected { l.good } else { l.dim }).truncate()),
@@ -241,9 +252,6 @@ fn device(s: &App, l: &Look, r: &RelayStatus, d: &Nearby, over: &mut Vec<El>) ->
                 .child(row().key("bars").gap(2.0).items_end().children(bars))
                 .child(text(format!("{rssi} dBm")).key("dbm").font(look::SMALL).color(l.dim).a11y_hidden()),
         );
-    }
-    if b.busy.as_deref() == Some(&d.address) {
-        return out.child(look::spinner(l));
     }
     let free = b.free();
     let (relay, address) = (r.id.clone(), d.address.clone());

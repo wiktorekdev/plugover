@@ -225,6 +225,11 @@ pub fn notice(l: &Look, key: &str, what: &str) -> El {
 
 /// A row of a settings panel: an icon, what it is and what it does, and the control.
 pub fn line(l: &Look, key: &str, glyph: &'static Icon, title: &str, detail: &str, control: El) -> El {
+    line_with(l, key, icon(glyph, 20.0).key("icon").color(l.dim), title, detail, control)
+}
+
+/// [`line`] with something else in the icon's place.
+pub fn line_with(l: &Look, key: &str, lead: El, title: &str, detail: &str, control: El) -> El {
     row()
         .key(key)
         .w_full()
@@ -233,11 +238,11 @@ pub fn line(l: &Look, key: &str, glyph: &'static Icon, title: &str, detail: &str
         .py(12.0)
         .gap(16.0)
         .center_y()
-        .child(icon(glyph, 20.0).key("icon").color(l.dim))
+        .child(lead)
         .child(
             col().key("text").grow(1.0).shrink().gap(2.0)
-                .child(text(title).key("title").font(STRONG).color(l.ink).truncate())
-                .child(text(detail).key("detail").font(SMALL).color(l.dim).wrap()),
+                .child(words(title).font(STRONG).color(l.ink).truncate())
+                .child(words(detail).font(SMALL).color(l.dim).wrap()),
         )
         .child(control)
 }
