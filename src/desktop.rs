@@ -17,6 +17,7 @@ pub fn run(
             let out = Command::new(exe)
                 .arg("doctor")
                 .env("NO_COLOR", "1")
+                .env("PLUGOVER_FIXES", "1")
                 .output()?;
             Ok(
                 json!({"ok":true,"healthy":out.status.success(),"report":format!("{}{}",String::from_utf8_lossy(&out.stdout),String::from_utf8_lossy(&out.stderr))}),

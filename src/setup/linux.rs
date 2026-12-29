@@ -647,6 +647,107 @@ fn user_in_group(group: &str) -> bool {
     probe("id", &["-nG"]).is_some_and(|g| g.split_whitespace().any(|x| x == group))
 }
 
+/// Lets the logged-in user read a relay's keyboards and mice.
+fn add_input_rule() -> Result<()> {
+    root_write(
+        INPUT_RULE,
+        "# Plugover: the logged-in user may read keyboards and mice from a relay, to pass them into a\n\
+         # stream's own screen (a headless gamescope) while the stream runs.\n\
+         SUBSYSTEM==\"input\", KERNEL==\"event*\", DEVPATH==\"/devices/platform/vhci_hcd.*\", TAG+=\"uaccess\"\n\
+         SUBSYSTEM==\"input\", KERNEL==\"event*\", DEVPATH==\"/devices/virtual/misc/uhid/*\", TAG+=\"uaccess\"\n",
+    )?;
+    // Only for what is plugged in from a relay now; later ones get it as they appear.
+    for parent in ["/sys/devices/platform/vhci_hcd.0", "/sys/devices/virtual/misc/uhid"] {
+        if Path::new(parent).is_dir() {
+            let _ = root("udevadm", &["trigger", "--subsystem-match=input", &format!("--parent-match={parent}")]);
+        }
+    }
+    Ok(())
+}
+
+/// Lets the logged-in user recreate a relay's Bluetooth devices.
+fn add_uhid_rule() -> Result<()> {
+    root("modprobe", &["uhid"])?;
+    root_write(UHID_RULE, "# Plugover: the logged-in user may recreate a relay's Bluetooth devices.\nKERNEL==\"uhid\", TAG+=\"uaccess\"\n")?;
+    root("udevadm", &["trigger", "--name-match=uhid"]).map(drop)
+}
+
+/// Lets the plugover group plug devices in.
+fn add_vhci_rule() -> Result<()> {
+    if probe("getent", &["group", "plugover"]).is_none() {
+        root("groupadd", &["--system", "plugover"])?;
+    }
+    root_write(
+        VHCI_RULE,
+        "# Plugover: the plugover group may plug devices in through vhci-hcd (attach and detach).\n\
+         ACTION==\"add\", SUBSYSTEM==\"platform\", KERNEL==\"vhci_hcd.*\", RUN+=\"/bin/sh -c 'chgrp plugover /sys%p/attach /sys%p/detach && chmod 0660 /sys%p/attach /sys%p/detach'\"\n",
+    )?;
+    // vhci_hcd is there already, so its add event has passed: apply the rule now.
+    root("udevadm", &["trigger", "--action=add", "--subsystem-match=platform", "--sysname-match=vhci_hcd.*"]).map(drop)
+}
+
+/// The group that may plug devices in: punktfunk's where its udev rule gives it that, or our own.
+fn vhci_group() -> &'static str {
+    if Path::new(PUNKTFUNK_RULE).exists() && probe("getent", &["group", "punktfunk"]).is_some() { "punktfunk" } else { "plugover" }
+}
+
+/// What the window's Fix buttons do, each as setup does it. The words go to the person who asked.
+pub fn fix(what: &str) -> Result<&'static str> {
+    match what {
+        "usbip-host" | "vhci-hcd" => load_module(what)?,
+        "tls" => {
+            let role = if Path::new(RELAY_UNIT).exists() { "usbip-host" } else { "vhci-hcd" };
+            load_module(role)?;
+        }
+        "relay" => {
+            root("systemctl", &["enable", "plugover-relay"])?;
+            root("systemctl", &["restart", "plugover-relay"])?;
+            wait_for("the relay", relay_answers)?;
+        }
+        "uhid" => add_uhid_rule()?,
+        "input" => add_input_rule()?,
+        "plug-in" => {
+            let group = vhci_group();
+            if group == "plugover" {
+                add_vhci_rule()?;
+            }
+            // Who asked: pkexec and sudo both say.
+            let user = match (std::env::var("PKEXEC_UID"), std::env::var("SUDO_USER")) {
+                (Ok(uid), _) => probe("id", &["-un", &uid]).context("no user with that number")?,
+                (_, Ok(name)) => name,
+                _ => probe("id", &["-un"]).context("no user name")?,
+            };
+            root("usermod", &["-aG", group, &user])?;
+            return Ok("Log out and back in, then devices can be plugged in here.");
+        }
+        "punktfunk" => add_plugin()?,
+        _ => bail!("nothing to fix is called {what}"),
+    }
+    Ok("")
+}
+
+/// Runs [`fix`] with the rights it needs; the desktop asks for a password.
+#[cfg(feature = "window")]
+pub fn run_fix(what: &str) -> Result<String> {
+    // A window runs from memory, so its own program has no path.
+    let bin = service_binary(false).or_else(|| service_binary(true)).map_or_else(std::env::current_exe, Ok)?;
+    if what == "punktfunk" || is_root() {
+        return exec(Command::new(bin).args(["fix", what]));
+    }
+    let out = Command::new("pkexec").arg(bin).args(["fix", what]).stdin(Stdio::null()).output().map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => anyhow::anyhow!("this system has no pkexec, which asks for the password; run plugover setup in a terminal instead"),
+        _ => anyhow::anyhow!(e),
+    })?;
+    match out.status.code() {
+        Some(0) => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
+        Some(126) => bail!("The password was not given."),
+        _ => {
+            let said = String::from_utf8_lossy(&out.stderr);
+            bail!("{}", said.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("it failed without saying why").trim_start_matches("error: "))
+        }
+    }
+}
+
 fn plan_host(found: &Found) -> Result<Plan> {
     anyhow::ensure!(!is_root(), "install the host as your normal user, not root: it runs next to punktfunk in your session");
     anyhow::ensure!(has_module("vhci-hcd"), "this kernel has no vhci-hcd module, which the host needs");
@@ -670,7 +771,7 @@ fn plan_host(found: &Found) -> Result<Plan> {
     // udev rule gives it to the punktfunk group; without punktfunk, Plugover's own rule gives it to
     // a plugover group. Either may come or go later; running setup again picks the one there is.
     let writable = fs::OpenOptions::new().write(true).open(Path::new(VHCI).join("attach")).is_ok();
-    let group = if Path::new(PUNKTFUNK_RULE).exists() && probe("getent", &["group", "punktfunk"]).is_some() { "punktfunk" } else { "plugover" };
+    let group = vhci_group();
     let own_rule = vhci && !writable && group == "plugover" && !Path::new(VHCI_RULE).exists();
     let join_group = vhci && !writable && !user_in_group(group);
     if own_rule {
@@ -701,49 +802,19 @@ fn plan_host(found: &Found) -> Result<Plan> {
     if !input {
         steps.push((
             "Adding the udev rule for keyboards and mice".into(),
-            Box::new(|| {
-                root_write(
-                    INPUT_RULE,
-                    "# Plugover: the logged-in user may read keyboards and mice from a relay, to pass them into a\n\
-                     # stream's own screen (a headless gamescope) while the stream runs.\n\
-                     SUBSYSTEM==\"input\", KERNEL==\"event*\", DEVPATH==\"/devices/platform/vhci_hcd.*\", TAG+=\"uaccess\"\n\
-                     SUBSYSTEM==\"input\", KERNEL==\"event*\", DEVPATH==\"/devices/virtual/misc/uhid/*\", TAG+=\"uaccess\"\n",
-                )?;
-                // Only for what is plugged in from a relay now; later ones get it as they appear.
-                for parent in ["/sys/devices/platform/vhci_hcd.0", "/sys/devices/virtual/misc/uhid"] {
-                    if Path::new(parent).is_dir() {
-                        let _ = root("udevadm", &["trigger", "--subsystem-match=input", &format!("--parent-match={parent}")]);
-                    }
-                }
-                Ok(())
-            }),
+            Box::new(add_input_rule),
         ));
     }
     if !uhid {
         steps.push((
             "Adding the udev rule for Bluetooth devices".into(),
-            Box::new(|| {
-                root("modprobe", &["uhid"])?;
-                root_write(UHID_RULE, "# Plugover: the logged-in user may recreate a relay's Bluetooth devices.\nKERNEL==\"uhid\", TAG+=\"uaccess\"\n")?;
-                root("udevadm", &["trigger", "--name-match=uhid"]).map(drop)
-            }),
+            Box::new(add_uhid_rule),
         ));
     }
     if own_rule {
         steps.push((
             "Adding the udev rule for plugging devices in".into(),
-            Box::new(|| {
-                if probe("getent", &["group", "plugover"]).is_none() {
-                    root("groupadd", &["--system", "plugover"])?;
-                }
-                root_write(
-                    VHCI_RULE,
-                    "# Plugover: the plugover group may plug devices in through vhci-hcd (attach and detach).\n\
-                     ACTION==\"add\", SUBSYSTEM==\"platform\", KERNEL==\"vhci_hcd.*\", RUN+=\"/bin/sh -c 'chgrp plugover /sys%p/attach /sys%p/detach && chmod 0660 /sys%p/attach /sys%p/detach'\"\n",
-                )?;
-                // vhci_hcd is there already, so its add event has passed: apply the rule now.
-                root("udevadm", &["trigger", "--action=add", "--subsystem-match=platform", "--sysname-match=vhci_hcd.*"]).map(drop)
-            }),
+            Box::new(add_vhci_rule),
         ));
     }
     if join_group {

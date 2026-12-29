@@ -6,7 +6,7 @@ use crate::{
     api::{RelayStatus, Status},
     hostd, proto,
     state::{self, PairingWindow, RelayState},
-    term::{BAD, BOLD, DIM, GOOD, cmd, fail, ok, paint, warn},
+    term::{BAD, BOLD, DIM, GOOD, cmd, fail, fixable, ok, paint, warn},
 };
 use anstream::println;
 use std::{
@@ -67,6 +67,7 @@ fn check_relay(state_path: &Path) -> bool {
         healthy = false;
         let hint = if cfg!(windows) { "Get-ScheduledTask 'Plugover relay' (or run the installer again)" } else { "systemctl status plugover-relay" };
         fail("Relay service", format!("not listening on port {port}"), Some(hint));
+        fixable("relay");
     }
 
     #[cfg(windows)]
@@ -75,6 +76,7 @@ fn check_relay(state_path: &Path) -> bool {
     } else {
         healthy = false;
         fail("usbipd-win", "not found", Some("run the installer again"));
+        fixable("usbipd");
     }
     #[cfg(not(windows))]
     kernel_tls();
@@ -84,6 +86,7 @@ fn check_relay(state_path: &Path) -> bool {
     } else {
         healthy = false;
         fail("usbip-host", "kernel module not loaded", Some("sudo modprobe usbip-host"));
+        fixable("usbip-host");
     }
 
     match state::load::<RelayState>(state_path) {
@@ -135,6 +138,7 @@ fn check_host(endpoint: &Path) -> bool {
             Err(_) => {
                 healthy = false;
                 fail("vhci-hcd", "kernel module not loaded", Some("sudo modprobe vhci-hcd"));
+                fixable("vhci-hcd");
             }
         }
         kernel_tls();
@@ -142,6 +146,7 @@ fn check_host(endpoint: &Path) -> bool {
             ok("Bluetooth devices", "can be recreated here (/dev/uhid)");
         } else {
             warn("Bluetooth devices", "a relay's Bluetooth devices cannot connect: /dev/uhid is not writable for you", Some(&format!("{} adds a udev rule", cmd("plugover setup --host"))));
+            fixable("uhid");
         }
         if crate::setup::input_readable() {
             ok("Keyboards and mice", "can go into a stream's own screen (gamescope) while it runs");
@@ -151,15 +156,18 @@ fn check_host(endpoint: &Path) -> bool {
                 "stay with the desktop when a stream runs the game on its own screen (gamescope)",
                 Some(&format!("{} adds a udev rule", cmd("plugover setup --host"))),
             );
+            fixable("input");
         }
         if crate::sysfs::vhci_writable(sys) {
             ok("Plugging devices in", "allowed for this user");
         } else {
             healthy = false;
             fail("Plugging devices in", "not allowed for this user", Some(&format!("{} sets it up; then log in again", cmd("plugover setup --host"))));
+            fixable("plug-in");
         }
         if crate::setup::punktfunk_lacks_plugin() {
             warn("punktfunk", "has no Plugover plugin, so its streams go unseen", Some(&format!("{} adds it", cmd("plugover setup --host"))));
+            fixable("punktfunk");
         }
     }
     #[cfg(windows)]
@@ -170,6 +178,7 @@ fn check_host(endpoint: &Path) -> bool {
         None => {
             healthy = false;
             fail("usbip-win2", "not found", Some("run the installer again"));
+            fixable("usbip");
         }
     }
 
@@ -318,6 +327,7 @@ fn kernel_tls() {
         ok("Encryption", "in the kernel");
     } else {
         warn("Encryption", "by Plugover, as the kernel's tls module is not loaded", Some("sudo modprobe tls, for a little less delay"));
+        fixable("tls");
     }
 }
 

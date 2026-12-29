@@ -15,7 +15,7 @@ use rune::{Cursor, El, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::{Menu, MenuItem};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use std::{collections::{HashMap, HashSet}, sync::{Arc, Mutex}, thread, time::Duration};
+use std::{collections::{HashMap, HashSet}, sync::{Arc, Mutex}, time::Duration};
 
 const POLL: Duration = Duration::from_secs(1);
 
@@ -26,6 +26,8 @@ pub struct State {
     /// The first look is on its way, which may wait for a password.
     opening: bool,
     error: Option<String>,
+    /// Nobody answers, so there is nothing to unlock.
+    stopped: bool,
     /// Switches pressed and not answered yet, and where they were put.
     turned: HashMap<String, bool>,
     /// Devices showing their details.
@@ -40,30 +42,35 @@ impl App {
 
     /// `unlock`: the desktop may ask for a password.
     fn reach_relay<T: DeserializeOwned + Send + 'static>(&self, ask: Ask, unlock: bool, then: impl FnOnce(&mut App, Result<T, String>, &mut Tx) + Send + 'static) {
-        let Some((_, handle)) = self.api.clone() else { return };
         let link = self.sharing.link.clone();
-        thread::spawn(move || {
-            let answer = {
-                let mut link = link.lock().unwrap();
-                let ready = match link.is_some() {
-                    true => Ok(()),
-                    false => {
-                        let bridge = unlock.then(|| crate::setup::service_binary(true).unwrap_or_else(|| "plugover".into()));
-                        Link::open(&crate::relay_state(), bridge.as_deref()).map(|l| *link = Some(l))
-                    }
-                };
-                match ready.and_then(|()| link.as_mut().unwrap().ask::<T>(&ask)) {
-                    Ok(answer) => answer,
-                    Err(e) => {
-                        *link = None;
-                        Err(format!("{e:#}"))
-                    }
+        let work = move || {
+            let mut at = link.lock().unwrap();
+            let mut open = match at.take() {
+                Some(open) => open,
+                None => {
+                    let bridge = unlock.then(|| crate::setup::service_binary(true).unwrap_or_else(|| "plugover".into()));
+                    Link::open(&crate::relay_state(), bridge.as_deref())?
                 }
             };
-            handle.update(move |s, tx| {
-                tx.animated();
-                then(s, answer, tx);
-            });
+            // One that failed is not kept.
+            let answer = open.ask::<T>(&ask)?;
+            *at = Some(open);
+            answer.map_err(anyhow::Error::msg)
+        };
+        self.aside(work, then);
+    }
+
+    /// Starts the relay's service, for which the desktop asks for a password.
+    fn start_relay(&mut self) {
+        if std::mem::replace(&mut self.sharing.opening, true) {
+            return;
+        }
+        self.aside(|| crate::setup::run_fix("relay"), |s, answer, _| {
+            s.sharing.opening = false;
+            match answer {
+                Ok(_) => s.open_relay(true),
+                Err(e) => s.sharing.error = Some(e),
+            }
         });
     }
 
@@ -72,7 +79,7 @@ impl App {
         if std::mem::replace(&mut self.sharing.opening, true) {
             return;
         }
-        self.sharing.error = None;
+        (self.sharing.error, self.sharing.stopped) = (None, false);
         self.reach_relay::<Here>(Ask::Status, password, move |s, answer, tx| {
             s.sharing.opening = false;
             match answer {
@@ -84,8 +91,11 @@ impl App {
                         s.load_settings();
                     }
                 }
-                Err(e) if password => s.sharing.error = Some(e),
-                Err(_) => {}
+                Err(e) if e == LOCKED => {}
+                Err(e) => {
+                    s.sharing.stopped = !password;
+                    s.sharing.error = Some(e);
+                }
             }
         });
     }
@@ -219,7 +229,7 @@ fn locked(s: &App, l: &Look) -> El {
     if let Some(e) = &at.error {
         card = card.child(notice(l, "error", e));
     }
-    card = card.child(row().key("foot").w_full().justify_end().pt(8.0).child(when(!at.opening, button(l, "unlock", if at.opening { "Waiting for the password…" } else { "Unlock" }, None, Tone::Main), |s, _| s.open_relay(true))));
+    card = card.child(row().key("foot").w_full().justify_end().pt(8.0).child(when(!at.opening, button(l, "unlock", if at.opening { "Waiting for the password…" } else if at.stopped { "Start the relay" } else { "Unlock" }, None, Tone::Main), |s, _| if s.sharing.stopped { s.start_relay() } else { s.open_relay(true) })));
     row().key("locked").w_full().justify_center().pt(24.0).child(card)
 }
 

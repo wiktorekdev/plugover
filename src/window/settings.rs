@@ -56,6 +56,8 @@ pub struct State {
     diagnosis: Option<(Diagnosis, u64)>,
     diagnosing: bool,
     undiagnosed: Option<String>,
+    /// What is being put right.
+    fixing: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -144,6 +146,22 @@ impl App {
         } else {
             self.app_action("diagnose", json!({}), took);
         }
+    }
+
+    fn fix(&mut self, what: &str) {
+        if self.settings.fixing.is_some() {
+            return;
+        }
+        self.settings.fixing = Some(what.into());
+        let what = what.to_string();
+        self.aside(move || crate::setup::run_fix(&what), |s, answer, _| {
+            s.settings.fixing = None;
+            match answer {
+                Ok(then) => s.note("Fixed", Some(then.trim().to_string()).filter(|t| !t.is_empty())),
+                Err(e) => return s.problem("It was not fixed", e),
+            }
+            s.diagnose();
+        });
     }
 
     fn set_hook(&mut self, app: &StreamApp) {
@@ -378,16 +396,23 @@ struct Check<'a> {
     what: &'a str,
     /// What to do about it.
     hint: Option<&'a str>,
+    /// What `setup::fix` calls it, when it can put this right.
+    fix: Option<&'a str>,
 }
+
+/// Starts the lines meant only for this window (`term::fixable`).
+const FIX: &str = "⇒ ";
 
 fn checks(report: &str) -> Vec<Check<'_>> {
     let mut out: Vec<Check> = Vec::new();
     for line in report.lines().map(str::trim) {
         let found = [("✓ ", Outcome::Good), ("! ", Outcome::Warning), ("✗ ", Outcome::Broken)].into_iter().find_map(|(mark, outcome)| Some((line.strip_prefix(mark)?, outcome)));
         if let Some((what, outcome)) = found {
-            out.push(Check { outcome, what, hint: None });
+            out.push(Check { outcome, what, hint: None, fix: None });
         } else if let (Some(hint), Some(last)) = (line.strip_prefix("→ "), out.last_mut()) {
             last.hint = Some(hint);
+        } else if let (Some(fix), Some(last)) = (line.strip_prefix(FIX), out.last_mut()) {
+            last.fix = Some(fix);
         }
     }
     out
@@ -429,10 +454,15 @@ pub fn report(s: &App, l: &Look, layer: &mut Vec<El>) {
             body = body.child(look::rows(l, l.panel("flagged"), flagged.iter().enumerate().map(|(i, c)| {
                 let ink = if c.outcome == Outcome::Broken { l.danger } else { l.amber };
                 let mut words = col().key("words").grow(1.0).shrink().gap(3.0).child(text(c.what.to_string()).key("what").font(look::STRONG).color(l.ink).wrap_anywhere().selectable(true));
-                if let Some(hint) = c.hint {
+                // With a button for it, the command is not needed.
+                if let Some(hint) = c.hint.filter(|_| c.fix.is_none()) {
                     words = words.child(text(hint.to_string()).key("hint").font(look::SMALL).color(l.dim).wrap_anywhere().selectable(true));
                 }
-                row().key(format!("flag{i}")).w_full().px(16.0).py(13.0).gap(12.0).items_start().child(icon(&icons::CIRCLE_ALERT, 18.0).key("icon").color(ink)).child(words)
+                row().key(format!("flag{i}")).w_full().px(16.0).py(13.0).gap(12.0).items_start().child(icon(&icons::CIRCLE_ALERT, 18.0).key("icon").color(ink)).child(words).children(c.fix.map(|fix| {
+                    let what = fix.to_string();
+                    let now = st.fixing.as_deref() == Some(fix);
+                    when(st.fixing.is_none() && !st.diagnosing, button(l, "fix", if now { "Fixing…" } else { "Fix" }, None, Tone::Tint).label(format!("Fix: {}", c.what)), move |s, _| s.fix(&what))
+                }))
             })));
         }
         if !good.is_empty() {
@@ -454,7 +484,7 @@ pub fn report(s: &App, l: &Look, layer: &mut Vec<El>) {
         }
         foot = foot.child(look::ghost(l, "copy", "Copy report", &icons::COPY).on_press(|s: &mut App, tx: &mut Tx| {
             if let Some((d, _)) = &s.settings.diagnosis {
-                tx.copy(d.report.clone());
+                tx.copy(d.report.lines().filter(|l| !l.trim().starts_with(FIX)).collect::<Vec<_>>().join("\n"));
                 s.note("Report copied", None);
             }
         }));
@@ -479,7 +509,7 @@ impl State {
             punktfunk_on: true,
             apps: vec![StreamApp { id: "sunshine".into(), title: "Sunshine".into(), editable: true, enabled: true, automatic: false, flatpak: false }],
         });
-        self.diagnosis = Some((Diagnosis { healthy: false, report: "✓ The host service runs\n! Logitech G29 Driving Force no force feedback on this computer\n    → Install new-lg4ff, the driver for this wheel.\n✓ Sunshine streams followed, through its log (/home/me/.config/sunshine.log); experimental\n✓ Sim Rig answers in 1.4 ms".into() }, state::now()));
+        self.diagnosis = Some((Diagnosis { healthy: false, report: "✓ The host service runs\n! Bluetooth devices a relay's Bluetooth devices cannot connect: /dev/uhid is not writable for you\n    → plugover setup --host adds a udev rule\n    ⇒ uhid\n! Logitech G29 Driving Force no force feedback on this computer\n    → Install new-lg4ff, the driver for this wheel.\n✓ Sunshine streams followed, through its log (/home/me/.config/sunshine.log); experimental\n✓ Sim Rig answers in 1.4 ms".into() }, state::now()));
     }
 }
 
@@ -493,6 +523,8 @@ mod tests {
         assert_eq!(d(false, "cannot run"), "Action needed");
         let found = super::checks("✓ one\n! two\n    → fix it");
         assert_eq!((found[0].hint, found[1].hint), (None, Some("fix it")));
+        let fixable = super::checks("✗ one\n    → do it\n    ⇒ tls\n! two");
+        assert_eq!((fixable[0].fix, fixable[1].fix, fixable.len()), (Some("tls"), None, 2));
         assert_eq!(super::briefly("Streams followed, through its log (/home/me/a.log); experimental"), "Streams followed, through its log; experimental");
         assert_eq!(super::briefly("Relay home online (fast)"), "Relay home online (fast)");
     }

@@ -179,17 +179,23 @@ impl App {
         }
     }
 
-    /// Asks the daemon off the window's thread and hands the answer to `then`. What it changes
-    /// moves like what a press changes, unless `then` says `tx.instant()`.
-    fn ask<T: DeserializeOwned + Send + 'static>(&self, req: Request, then: impl FnOnce(&mut App, Result<T, String>, &mut Tx) + Send + 'static) {
-        let Some((socket, handle)) = self.api.clone() else { return };
+    /// Does `work` off the window's thread and hands the answer to `then`. What it changes moves
+    /// like what a press changes, unless `then` says `tx.instant()`.
+    fn aside<T: Send + 'static>(&self, work: impl FnOnce() -> anyhow::Result<T> + Send + 'static, then: impl FnOnce(&mut App, Result<T, String>, &mut Tx) + Send + 'static) {
+        let Some((_, handle)) = self.api.clone() else { return };
         thread::spawn(move || {
-            let answer = hostd::ask::<T>(&socket, &req).map_err(|e| format!("{e:#}"));
+            let answer = work().map_err(|e| format!("{e:#}"));
             handle.update(move |s, tx| {
                 tx.animated();
                 then(s, answer, tx);
             });
         });
+    }
+
+    /// Asks the daemon.
+    fn ask<T: DeserializeOwned + Send + 'static>(&self, req: Request, then: impl FnOnce(&mut App, Result<T, String>, &mut Tx) + Send + 'static) {
+        let Some((socket, _)) = self.api.clone() else { return };
+        self.aside(move || hostd::ask::<T>(&socket, &req), then);
     }
 
     fn app_action<T: DeserializeOwned + Send + 'static>(&self, action: &str, body: Value, then: impl FnOnce(&mut App, Result<T, String>, &mut Tx) + Send + 'static) {

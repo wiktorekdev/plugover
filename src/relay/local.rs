@@ -4,9 +4,8 @@
 
 use super::*;
 use crate::{hostd, maintenance::Action};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::process::Child;
 
 /// Loopback port of the Windows relay.
 #[cfg(windows)]
@@ -157,7 +156,7 @@ impl Relay {
             }
             Ask::Manage { action } => return self.manage(action, |_| Ok(())),
             Ask::Diagnose => {
-                let out = std::process::Command::new(std::env::current_exe()?).arg("doctor").arg("--state").arg(path).env("NO_COLOR", "1").output()?;
+                let out = std::process::Command::new(std::env::current_exe()?).arg("doctor").arg("--state").arg(path).env("NO_COLOR", "1").env("PLUGOVER_FIXES", "1").output()?;
                 let said = [out.stdout, out.stderr].concat();
                 return Ok(json!({ "healthy": out.status.success(), "report": String::from_utf8_lossy(&said) }));
             }
@@ -223,16 +222,19 @@ impl Drop for Online<'_> {
 }
 
 /// Said when only an administrator may reach the relay and nobody was asked to be one.
+#[cfg(any(feature = "window", test))]
 pub const LOCKED: &str = "this needs an administrator";
 
 /// An open way to the relay on this computer.
+#[cfg(any(feature = "window", test))]
 pub struct Link {
     r: BufReader<Box<dyn Read + Send>>,
     w: Box<dyn Write + Send>,
     token: Option<String>,
-    bridge: Option<Child>,
+    bridge: Option<std::process::Child>,
 }
 
+#[cfg(any(feature = "window", test))]
 impl Link {
     /// Connects to the relay. Without the rights for that, `bridge` is run as root, for which the
     /// desktop asks for a password.
@@ -268,7 +270,7 @@ impl Link {
     }
 
     /// Asks one thing. The outer error means the link is gone, the inner one that the relay said no.
-    pub fn ask<T: DeserializeOwned>(&mut self, ask: &Ask) -> Result<Result<T, String>> {
+    pub fn ask<T: serde::de::DeserializeOwned>(&mut self, ask: &Ask) -> Result<Result<T, String>> {
         let mut msg = serde_json::to_value(ask)?;
         if let Some(token) = &self.token {
             msg["token"] = token.trim().into();

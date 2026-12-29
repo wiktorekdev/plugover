@@ -87,6 +87,14 @@ pub fn fail(what: &str, detail: impl Display, hint: Option<&str>) {
     hint_line(hint);
 }
 
+/// Tells the window that it can put right what the line before says (`setup::fix`). Nobody else
+/// sees it.
+pub fn fixable(what: &str) {
+    if std::env::var_os("PLUGOVER_FIXES").is_some() {
+        println!("    ⇒ {what}");
+    }
+}
+
 fn hint_line(hint: Option<&str>) {
     if let Some(h) = hint {
         println!("    {} {h}", paint(DIM, "→"));

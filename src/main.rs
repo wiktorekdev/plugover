@@ -294,6 +294,9 @@ enum Cmd {
         #[arg(long, default_value_os_t = relay_state())]
         state: PathBuf,
     },
+    /// One thing the window's Fix button does.
+    #[command(hide = true)]
+    Fix { what: String },
     /// Join the window to the relay here, with the rights the window lacks.
     #[cfg(unix)]
     #[command(hide = true)]
@@ -421,6 +424,7 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Setup(args) => setup::run(args)?,
         Cmd::Devices { json } => cli::devices(json, &state::load::<state::HostConfig>(&config_dir().join("host.toml")).unwrap_or_default().label)?,
         Cmd::Relay { port, state } => std::sync::Arc::new(relay::Relay::open(SYS.into(), state)?).serve(port)?,
+        Cmd::Fix { what } => print!("{}", setup::fix(&what)?),
         #[cfg(unix)]
         Cmd::RelayBridge => relay::local::bridge(&relay_state())?,
         Cmd::Code { anywhere, state } => print_code(&relay::open_pairing(&state, anywhere)?, anywhere),

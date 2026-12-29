@@ -689,6 +689,26 @@ pub fn start_if_stopped(socket: &Path) -> Result<()> {
     wait_for("Plugover", up)
 }
 
+/// What the window's Fix buttons do, each as setup does it. The words go to the person who asked.
+pub fn fix(what: &str) -> Result<&'static str> {
+    match what {
+        "relay" => {
+            exec(Command::new("schtasks").args(["/Run", "/TN", RELAY_TASK]))?;
+            wait_for("the relay", relay_answers)?;
+        }
+        "usbipd" => install_usbipd()?,
+        "usbip" => install_usbip()?,
+        _ => bail!("nothing to fix is called {what}"),
+    }
+    Ok(if RESTART.load(Ordering::SeqCst) { "Restart Windows once to finish it." } else { "" })
+}
+
+/// The window has every right already.
+#[cfg(feature = "window")]
+pub fn run_fix(what: &str) -> Result<String> {
+    fix(what).map(str::to_string)
+}
+
 fn firewall_rule(name: &str, rule: &str) -> String {
     format!(
         "Remove-NetFirewallRule -DisplayName {n} -ErrorAction SilentlyContinue

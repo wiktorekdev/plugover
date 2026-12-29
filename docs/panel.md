@@ -85,6 +85,9 @@ details recorded at the time, including the streaming app and network measuremen
 
 **Diagnostics** runs the same checks as `plugover doctor`. Review the report before
 sharing it because it can contain addresses and device names.
+From version 0.14, a finding Plugover can put right has a **Fix** button: a kernel module that is
+not loaded, a missing permission, a stopped relay, a missing driver or punktfunk plugin. On Linux
+it asks for an administrator's password and does what setup would.
 
 Under **Stream detection**, turn off an app whose streams should not connect devices. The
 first time you turn on Sunshine or one of its forks, restart it if it is running. The first edit
