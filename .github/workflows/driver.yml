@@ -4,8 +4,8 @@ name: Driver
 # through it (src/driver_test.rs), on a clean Windows and over the driver earlier releases installed.
 on:
   push:
-    branches: [main, "usbip-*"]
-    paths: [src/driver_test.rs, src/vhci.rs, src/usbip.rs, src/usbipd.rs, src/tls.rs, src/setup/windows.rs, .github/workflows/driver.yml]
+    branches: [main, "usbip-*", "windows-*"]
+    paths: [src/driver_test.rs, src/vhci.rs, src/usbip.rs, src/usbipd.rs, src/winhid.rs, src/tls.rs, src/setup/windows.rs, .github/workflows/driver.yml]
   workflow_dispatch:
 
 permissions:

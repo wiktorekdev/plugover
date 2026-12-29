@@ -8,6 +8,7 @@ use crate::{
     state::{self, PairedHost, PairedRelay, RelayState},
     usbip::{self, ExportedDevice},
     usbipd, vhci,
+    winhid::Place,
 };
 use std::{
     collections::VecDeque,
@@ -26,21 +27,75 @@ const PID: u16 = 0x0001;
 const BUSID: &str = "1-2";
 const REPORT: usize = 16;
 
+/// Made-up devices of real makers, for what `winhid` finds out about them.
+struct Fake {
+    busid: &'static str,
+    vid: u16,
+    pid: u16,
+    report_descriptor: Vec<u8>,
+    /// What it sends next: for something written to it, or on its own.
+    says: fn(Option<&[u8]>) -> Option<Vec<u8>>,
+}
+
+fn fakes() -> Vec<Fake> {
+    // A gamepad with one input report, number 1, of 63 bytes.
+    let pad = vec![0x05, 0x01, 0x09, 0x05, 0xa1, 0x01, 0x85, 0x01, 0x06, 0x00, 0xff, 0x09, 0x20, 0x15, 0x00, 0x26, 0xff, 0x00, 0x75, 0x08, 0x95, 63, 0x81, 0x02, 0xc0];
+    // HID++: report 0x11, 19 bytes each way, in Logitech's own collection.
+    let hidpp = vec![0x06, 0x00, 0xff, 0x09, 0x02, 0xa1, 0x01, 0x85, 0x11, 0x15, 0x00, 0x26, 0xff, 0x00, 0x75, 0x08, 0x95, 19, 0x09, 0x02, 0x81, 0x00, 0x09, 0x02, 0x91, 0x00, 0xc0];
+    // A joystick with one 16-bit axis.
+    let axis = [0x05, 0x01, 0x09, 0x04, 0xa1, 0x01, 0x85, 0x01, 0x09, 0x30, 0x15, 0x00, 0x27, 0xff, 0xff, 0x00, 0x00, 0x75, 0x10, 0x95, 0x01, 0x81, 0x02];
+    // The same, and an effect report (Set Constant Force) from the USB standard for force feedback.
+    let standard = [&axis[..], &[0x05, 0x0f, 0x09, 0x73, 0xa1, 0x02, 0x85, 0x05, 0x09, 0x70, 0x16, 0x00, 0x80, 0x26, 0xff, 0x7f, 0x75, 0x10, 0x95, 0x01, 0x91, 0x02, 0xc0, 0xc0]].concat();
+    let quiet = |_: Option<&[u8]>| None;
+    vec![
+        Fake { busid: BUSID, vid: VID, pid: PID, report_descriptor: REPORT_DESCRIPTOR.to_vec(), says: |written| written.map(<[u8]>::to_vec) },
+        Fake {
+            busid: "1-3", vid: 0x054c, pid: 0x0ce6, report_descriptor: pad,
+            says: |written| written.is_none().then(|| {
+                let mut r = vec![0; 64];
+                // 45 %, charging.
+                (r[0], r[53]) = (1, 0x14);
+                r
+            }),
+        },
+        Fake {
+            busid: "1-4", vid: 0x046d, pid: 0xc539, report_descriptor: hidpp,
+            // Device 2 on the receiver has its battery (0x1000) at place 6 among its features.
+            says: |written| {
+                let q = written?;
+                let answer = match (q[1], q[2], q[3] >> 4, &q[4..6]) {
+                    (2, 0, 0, [0x10, 0x00]) => [6, 0, 0],
+                    (2, 0, 0, _) => [0, 0, 0],
+                    (2, 6, 0, _) => [70, 50, 0],
+                    _ => return None,
+                };
+                let mut r = vec![0; 20];
+                r[..4].copy_from_slice(&q[..4]);
+                r[4..7].copy_from_slice(&answer);
+                Some(r)
+            },
+        },
+        Fake { busid: "1-5", vid: 0x046d, pid: 0xc24f, report_descriptor: [&axis[..], &[0xc0]].concat(), says: quiet },
+        Fake { busid: "1-6", vid: 0x346e, pid: 0x0004, report_descriptor: standard, says: quiet },
+    ]
+}
+
 /// A vendor-defined collection with one input and one output report of `REPORT` bytes, which
 /// Windows leaves to whoever opens it.
 const REPORT_DESCRIPTOR: [u8; 25] = [
     0x06, 0x00, 0xff, 0x09, 0x01, 0xa1, 0x01, 0x15, 0x00, 0x26, 0xff, 0x00, 0x75, 0x08, 0x95, REPORT as u8, 0x09, 0x01, 0x81, 0x02, 0x09, 0x01, 0x91, 0x02, 0xc0,
 ];
 
-fn descriptor(kind: u8, index: u8) -> Option<Vec<u8>> {
+fn descriptor(fake: &Fake, kind: u8, index: u8) -> Option<Vec<u8>> {
     let text = |s: &str| {
         let mut d = vec![2 + 2 * s.len() as u8, 3];
         d.extend(s.encode_utf16().flat_map(u16::to_le_bytes));
         d
     };
-    let hid = [9, 0x21, 0x11, 0x01, 0, 1, 0x22, REPORT_DESCRIPTOR.len() as u8, 0];
+    let hid = [9, 0x21, 0x11, 0x01, 0, 1, 0x22, fake.report_descriptor.len() as u8, 0];
+    let [vid, pid] = [fake.vid, fake.pid].map(u16::to_le_bytes);
     Some(match (kind, index) {
-        (1, _) => vec![18, 1, 0x00, 0x02, 0, 0, 0, 64, 0x09, 0x12, 0x01, 0x00, 0x00, 0x01, 1, 2, 0, 1],
+        (1, _) => vec![18, 1, 0x00, 0x02, 0, 0, 0, 64, vid[0], vid[1], pid[0], pid[1], 0x00, 0x01, 1, 2, 0, 1],
         (2, _) => {
             let mut d = vec![9, 2, 41, 0, 1, 1, 0, 0x80, 50, 9, 4, 0, 0, 2, 3, 0, 0, 0];
             d.extend(hid);
@@ -51,22 +106,22 @@ fn descriptor(kind: u8, index: u8) -> Option<Vec<u8>> {
         (3, 1) => text("Plugover"),
         (3, 2) => text("Test device"),
         (0x21, _) => hid.to_vec(),
-        (0x22, _) => REPORT_DESCRIPTOR.to_vec(),
+        (0x22, _) => fake.report_descriptor.clone(),
         _ => return None,
     })
 }
 
-/// Serves the made-up device over USB/IP, as usbipd-win would: whatever is written to it comes
-/// back as its next input report.
+/// Serves the made-up devices over USB/IP, as usbipd-win would.
 fn serve(mut s: TcpStream) -> std::io::Result<()> {
     s.set_nodelay(true)?;
     let busid = usbip::read_import_request(&mut s)?;
+    let fake = fakes().into_iter().find(|f| f.busid == busid).ok_or(std::io::ErrorKind::NotFound)?;
     let dev = ExportedDevice {
-        path: "test".into(), busid, busnum: 1, devnum: 2, speed: 2, vid: VID, pid: PID, bcd_device: 0x0100,
+        path: "test".into(), busid, busnum: 1, devnum: 2, speed: 2, vid: fake.vid, pid: fake.pid, bcd_device: 0x0100,
         class: 0, subclass: 0, protocol: 0, config_value: 1, num_configs: 1, num_interfaces: 1,
     };
     usbip::write_import_reply(&mut s, Some(&dev))?;
-    let (mut waiting, mut echoes) = (VecDeque::<u32>::new(), VecDeque::<Vec<u8>>::new());
+    let (mut waiting, mut reports) = (VecDeque::<u32>::new(), VecDeque::<Vec<u8>>::new());
     loop {
         let mut h = [0u8; 48];
         s.read_exact(&mut h)?;
@@ -95,7 +150,7 @@ fn serve(mut s: TcpStream) -> std::io::Result<()> {
                 let setup = &h[40..48];
                 let wanted = usize::from(u16::from_le_bytes([setup[6], setup[7]]));
                 match (to_host, setup[1]) {
-                    (true, 6) => match descriptor(setup[3], setup[2]) {
+                    (true, 6) => match descriptor(&fake, setup[3], setup[2]) {
                         Some(mut d) => {
                             d.truncate(wanted);
                             answer(&mut s, 3, seq, 0, d.len(), &d)?;
@@ -110,11 +165,15 @@ fn serve(mut s: TcpStream) -> std::io::Result<()> {
             _ if to_host => waiting.push_back(seq),
             _ => {
                 answer(&mut s, 3, seq, 0, length, &[])?;
-                echoes.push_back(data);
+                reports.extend((fake.says)(Some(&data)));
             }
         }
-        while !waiting.is_empty() && !echoes.is_empty() {
-            let (seq, data) = (waiting.pop_front().unwrap(), echoes.pop_front().unwrap());
+        if !waiting.is_empty() && reports.is_empty() && let Some(r) = (fake.says)(None) {
+            thread::sleep(Duration::from_millis(4));
+            reports.push_back(r);
+        }
+        while !waiting.is_empty() && !reports.is_empty() {
+            let (seq, data) = (waiting.pop_front().unwrap(), reports.pop_front().unwrap());
             answer(&mut s, 3, seq, 0, data.len(), &data)?;
         }
     }
@@ -127,7 +186,11 @@ fn powershell(script: &str) -> String {
 
 /// The HID device Windows made of it, once it works.
 fn hid_instance() -> Option<String> {
-    let id = powershell(&format!("(Get-PnpDevice -PresentOnly -Status OK -ErrorAction SilentlyContinue | Where-Object InstanceId -like 'HID\\VID_{VID:04X}&PID_{PID:04X}*').InstanceId"));
+    hid_instance_of(VID, PID)
+}
+
+fn hid_instance_of(vid: u16, pid: u16) -> Option<String> {
+    let id = powershell(&format!("(Get-PnpDevice -PresentOnly -Status OK -ErrorAction SilentlyContinue | Where-Object InstanceId -like 'HID\\VID_{vid:04X}&PID_{pid:04X}*').InstanceId"));
     (!id.is_empty()).then_some(id)
 }
 
@@ -139,7 +202,7 @@ fn within<T>(limit: Duration, what: &str, mut f: impl FnMut() -> Option<T>) -> T
             return v;
         }
         if start.elapsed() > limit {
-            println!("{}", powershell(&format!("Get-PnpDevice | Where-Object InstanceId -like '*VID_{VID:04X}*' | Format-List InstanceId,Status,Problem,ProblemDescription")));
+            println!("{}", powershell("Get-PnpDevice | Where-Object InstanceId -like '*VID_*' | Format-List InstanceId,Status,Problem,ProblemDescription"));
             panic!("{what}: not within {limit:?}");
         }
         thread::sleep(Duration::from_millis(200));
@@ -153,7 +216,10 @@ fn a_device_works_through_the_real_driver() {
     fs::create_dir_all(&root).unwrap();
     // `usbipd state` says the device is there and already shared, so nothing gets bound.
     let state_file = root.join("state.json");
-    fs::write(&state_file, format!(r#"{{"Devices":[{{"BusId":"{BUSID}","ClientIPAddress":null,"Description":"Test device","InstanceId":"USB\\VID_{VID:04X}&PID_{PID:04X}\\1","PersistedGuid":"x"}}]}}"#)).unwrap();
+    let devices: Vec<_> = fakes().iter().map(|f| serde_json::json!({
+        "BusId": f.busid, "ClientIPAddress": null, "Description": "Test device", "InstanceId": format!("USB\\VID_{:04X}&PID_{:04X}\\1", f.vid, f.pid), "PersistedGuid": "x",
+    })).collect();
+    fs::write(&state_file, serde_json::json!({ "Devices": devices }).to_string()).unwrap();
     let stand_in = root.join("usbipd.cmd");
     fs::write(&stand_in, format!("@type \"{}\"\r\n", state_file.display())).unwrap();
     // SAFETY: this test runs alone, and no other thread runs yet.
@@ -205,5 +271,42 @@ fn a_device_works_through_the_real_driver() {
         within(Duration::from_secs(10), "the connection ends", || (!vhci::alive(&root, &a)).then_some(()));
     }
     assert_eq!(*served.lock().unwrap(), 3);
+
+    // All at once, so each has to be told from the others by its port.
+    let found: Vec<_> = fakes().into_iter().skip(1).map(|f| {
+        let a = vhci::attach(&root, &paired, f.busid, Some(f.vid)).unwrap();
+        println!("{:04x}:{:04x} at port {}", f.vid, f.pid, a.port);
+        (f, a)
+    }).collect();
+    let ask = |busid: &str| {
+        let (f, a) = found.iter().find(|(f, _)| f.busid == busid).unwrap();
+        a.watch.get(&Place::Port(a.port), &format!("{:04x}:{:04x}", f.vid, f.pid), f.busid >= "1-5")
+    };
+    let limit = Duration::from_secs(60);
+    let b = within(limit, "a DualSense's battery", || ask("1-3").0);
+    assert_eq!((b.percent, b.charging), (45, true));
+    let b = within(limit, "a Logitech device's battery", || ask("1-4").0);
+    assert_eq!((b.percent, b.charging), (70, false));
+    let missing = within(limit, "a wheel with no driver", || ask("1-5").1);
+    assert_eq!(missing.driver.as_deref(), Some("Logitech G HUB"));
+    // The other wheel was read by now too, as Windows had set it up after this one.
+    within(limit, "a wheel that follows the standard", || hid_instance_of(0x346e, 0x0004));
+    for _ in 0..50 {
+        assert!(ask("1-6").1.is_none(), "it follows the standard, so Windows does it");
+        thread::sleep(Duration::from_millis(200));
+    }
+    // What a driver from the maker leaves in the registry is enough.
+    let key = r"HKLM\SYSTEM\CurrentControlSet\Control\MediaProperties\PrivateProperties\Joystick\OEM\VID_046D&PID_C24F";
+    assert!(Command::new("reg").args(["add", &format!(r"{key}\OEMForceFeedback"), "/v", "CLSID", "/d", "{00000000-0000-0000-0000-000000000001}", "/f"]).status().unwrap().success());
+    let again = crate::winhid::Watch::default();
+    let (_, wheel) = found.iter().find(|(f, _)| f.busid == "1-5").unwrap();
+    for _ in 0..25 {
+        assert!(again.get(&Place::Port(wheel.port), "046d:c24f", true).1.is_none(), "its driver is there now");
+        thread::sleep(Duration::from_millis(200));
+    }
+    Command::new("reg").args(["delete", key, "/f"]).status().unwrap();
+    for (_, a) in &found {
+        vhci::detach(&root, a).unwrap();
+    }
     let _ = fs::remove_dir_all(root);
 }

@@ -42,7 +42,14 @@ impl Daemon {
                         let (vid, pid) = d.id.split_once(':').and_then(|(v, p)| Some((u16::from_str_radix(v, 16).ok()?, u16::from_str_radix(p, 16).ok()?)))?;
                         crate::route::no_force_feedback(&self.sys, &d.busid, a.port, a.devid, vid, pid)
                     });
-                    #[cfg(not(target_os = "linux"))]
+                    #[cfg(windows)]
+                    let no_force_feedback = attached.get(&slot).and_then(|a| {
+                        let wheel = info.identity.kind == crate::catalog::Kind::Wheel;
+                        let missing;
+                        (info.battery, missing) = a.watch.get(&crate::winhid::Place::Port(a.port), &d.id, wheel);
+                        missing
+                    });
+                    #[cfg(not(any(target_os = "linux", windows)))]
                     let no_force_feedback = None;
                     let (routed, route_error) = if attached.contains_key(&slot) { self.routing(&slot) } else { (None, None) };
                     api::DeviceStatus {

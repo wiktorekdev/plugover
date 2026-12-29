@@ -86,6 +86,9 @@ pub struct Relay {
     strikes: Strikes,
     /// What BlueZ last said of Bluetooth batteries, and when.
     bluez_batteries: Mutex<Option<(Instant, HashMap<String, u8>)>>,
+    /// Batteries of devices here, by Windows' names for them.
+    #[cfg(windows)]
+    watched: Mutex<HashMap<String, crate::winhid::Watch>>,
 }
 
 /// How long what BlueZ says of batteries is reused; they drain slowly.
@@ -208,6 +211,8 @@ impl Relay {
             unproven: Mutex::default(),
             strikes: Mutex::default(),
             bluez_batteries: Mutex::default(),
+            #[cfg(windows)]
+            watched: Mutex::default(),
         })
     }
 
@@ -423,7 +428,7 @@ impl Relay {
         #[cfg(windows)]
         return crate::usbipd::list();
         #[cfg(not(windows))]
-        Ok(sysfs::list(&self.sys)?.into_iter().map(|dev| Device { dev, attached: false, bound: false }).collect())
+        Ok(sysfs::list(&self.sys)?.into_iter().map(|dev| Device { dev, attached: false, bound: false, instance_id: String::new() }).collect())
     }
 
     /// `scan`, shared by every watching host for one poll (on Windows a scan runs `usbipd state`).
@@ -664,7 +669,7 @@ impl Relay {
         let mut devices: Vec<DeviceInfo> = self
             .devices()?
             .iter()
-            .map(|Device { dev: d, attached, .. }| {
+            .map(|Device { dev: d, attached, #[cfg(windows)] instance_id, .. }| {
                 let key = (d.busid.clone(), d.vid, d.pid);
                 let fresh = catalog::identify(d, self.ids.as_ref());
                 let mut identity = if d.driver.as_deref() == Some("usbip-host") {
@@ -687,7 +692,13 @@ impl Relay {
                     serial: d.serial.clone(),
                     #[cfg(target_os = "linux")]
                     battery: sysfs::battery(&self.sys, sysfs::under_usb(&self.sys, &d.busid)),
-                    #[cfg(not(target_os = "linux"))]
+                    // Lent out, its driver runs on the host.
+                    #[cfg(windows)]
+                    battery: if *attached { None } else {
+                        let mut watched = self.watched.lock().unwrap();
+                        watched.entry(instance_id.clone()).or_default().get(&crate::winhid::Place::Instance(instance_id.clone()), &format!("{:04x}:{:04x}", d.vid, d.pid), false).0
+                    },
+                    #[cfg(not(any(target_os = "linux", windows)))]
                     battery: None,
                 }
             })

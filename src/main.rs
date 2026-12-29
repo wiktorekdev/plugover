@@ -35,6 +35,8 @@ mod usbipd;
 mod vhci;
 #[cfg(feature = "window")]
 mod window;
+#[cfg(any(windows, test))]
+mod winhid;
 
 use anstream::{eprintln, print, println};
 use anyhow::Result;

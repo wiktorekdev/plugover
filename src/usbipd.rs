@@ -39,6 +39,9 @@ pub struct Device {
     /// Shared in usbipd; we only unbind what we bound.
     #[cfg_attr(not(windows), allow(dead_code))]
     pub bound: bool,
+    /// What Windows calls it.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub instance_id: String,
 }
 
 /// `USB\VID_046D&PID_C24F\5&2A...` to (0x046d, 0xc24f).
@@ -127,6 +130,7 @@ pub fn parse(json: &str, classes: impl Fn(&str) -> Option<Classes>) -> Result<Ve
             Some(Device {
                 attached: e.client.is_some(),
                 bound: e.persisted_guid.is_some(),
+                instance_id: e.instance_id.clone(),
                 dev: UsbDevice {
                     path: String::new(),
                     busnum,

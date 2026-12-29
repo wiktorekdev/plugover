@@ -17,6 +17,9 @@ pub struct Attachment {
     /// A Bluetooth device, recreated through uhid instead of USB/IP.
     #[cfg(target_os = "linux")]
     pub hid: Option<crate::hid::Link>,
+    /// What its battery and force feedback were when last read.
+    #[cfg(windows)]
+    pub watch: crate::winhid::Watch,
     #[cfg(windows)]
     alive: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
@@ -179,7 +182,7 @@ mod imp {
             .rev()
             .find_map(|l| l.trim().parse().ok())
             .with_context(|| format!("usbip attach printed no port: {}", out.trim()))?;
-        Ok(Attachment { port, alive })
+        Ok(Attachment { port, watch: Default::default(), alive })
     }
 
     pub fn alive(_sys: &Path, a: &Attachment) -> bool {
