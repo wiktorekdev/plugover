@@ -10,6 +10,10 @@ Controllers that report their battery show it in the Plugover window and in `plu
 and Bluetooth: DualShock 4, DualSense and others whose Linux driver reports a percentage.
 Below 15% it shows as low.
 
+From version 0.14 it works on Windows too, for DualShock 4 and DualSense over USB, and for wireless
+Logitech mice and keyboards through their receiver. So far it was tested there with simulated
+devices, not real ones.
+
 Xbox One and Series controllers report it through [xone](https://github.com/dlundqvist/xone) (the
 wireless adapter) or [xpadneo](https://github.com/atar-axis/xpadneo) (Bluetooth), if the host has
 them. Not tested yet.
