@@ -644,7 +644,7 @@ mod tests {
         sample::scene(&mut s, "activity");
         let mut rt = rune::Runtime::new(s, view, (1180.0, 800.0), rune::Env { system_dark: true, scale: 1.0 });
         let frames = |rt: &mut rune::Runtime<App>| (0..5).for_each(|_| { rt.frame(0.1); });
-        let rows = |rt: &rune::Runtime<App>| (0..5).filter(|n| rt.find(&format!("event{n}")).is_some()).count();
+        let rows = |rt: &rune::Runtime<App>| rt.state.activity.events.iter().flatten().filter(|e| rt.find(&format!("{}-{}-{}-{}#0", e.at, e.kind, e.port().unwrap_or_default(), e.message)).is_some()).count();
         frames(&mut rt);
         assert_eq!(rows(&rt), 5);
         rt.click("search");
@@ -666,21 +666,6 @@ mod tests {
         rt.click("kinds/device");
         frames(&mut rt);
         assert_eq!(rows(&rt), 5);
-    }
-
-    #[test]
-    fn the_same_thing_over_and_over_is_one_row() {
-        let mut s = App::new(None, (true, false));
-        sample::scene(&mut s, "activity");
-        let events = s.activity.events.as_mut().unwrap();
-        let again = vec![events[3].clone(); 40];
-        events.splice(3..3, again);
-        let mut rt = rune::Runtime::new(s, view, (1180.0, 800.0), rune::Env { system_dark: true, scale: 1.0 });
-        rt.frame(0.1);
-        // Counted from the oldest, so a row keeps its key when newer events come.
-        for (key, there) in [("event44", true), ("event42", true), ("event41", false), ("event2", false), ("event1", true), ("event0", true)] {
-            assert_eq!(rt.find(key).is_some(), there, "{key}");
-        }
     }
 
     #[test]

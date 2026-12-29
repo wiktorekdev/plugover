@@ -134,6 +134,14 @@ pub const SCENES: &[Scene] = &[
         ]);
         s.activity.events = Some(serde_json::from_value(events).unwrap());
     }),
+    ("activity-long", |s| {
+        scene(s, "activity");
+        let few = s.activity.events.take().unwrap();
+        s.activity.events = Some(few.iter().take(4).cycle().take(60).cloned().zip(0..).map(|(mut e, i)| {
+            e.at = few[0].at - 61 * i;
+            e
+        }).collect());
+    }),
     ("filters", |s| {
         scene(s, "activity");
 s.activity.sample_narrowed();

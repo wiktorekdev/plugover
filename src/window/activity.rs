@@ -4,7 +4,7 @@ use super::{App, Page, devices::port_label, icons, look::{self, Look, Tone, butt
 use crate::{catalog::Kind, hostd::Request, state};
 use rune::{Cursor, El, Icon, TextEdit, Tx, col, el, icon, row, text};
 use serde::Deserialize;
-use std::time::Duration;
+use std::{collections::HashMap, time::Duration};
 
 const POLL: Duration = Duration::from_secs(2);
 const KINDS: [(&str, &str, &Icon); 4] = [("device", "Devices", &icons::USB), ("relay", "Relays", &icons::SERVER), ("stream", "Streams", &icons::RADIO), ("error", "Errors", &icons::CIRCLE_ALERT)];
@@ -73,7 +73,7 @@ pub struct State {
 
 /// What the list is narrowed to besides the words searched for. Each holds one value, so two can
 /// never contradict each other.
-#[derive(Clone, Default, PartialEq)]
+#[derive(Clone, Default, PartialEq, Debug)]
 struct Only {
     kind: Option<&'static str>,
     since: Option<&'static str>,
@@ -172,7 +172,11 @@ pub fn day(at: u64) -> String {
 fn narrower(l: &Look, key: &str, value: &str, shown: &str, set: impl Fn(&mut Only, String) + 'static) -> El {
     let v = value.to_string();
     el().key(key).role("button").label(format!("Show only {value}")).focusable(true).cursor(Cursor::Pointer).h(24.0).px(9.0).center().radius(6.0).fill(l.raised).hover(l.hover).press(l.press)
-        .on_press(move |s: &mut App| set(&mut s.activity.only, v.clone()))
+        .on_press(move |s: &mut App, tx: &mut Tx| {
+            set(&mut s.activity.only, v.clone());
+            // Pressed far down, it would leave one in the middle of another list.
+            tx.scroll_to("activity", 0.0, 0.0);
+        })
         .child(text(shown).key("text").font(look::SMALL).color(l.dim).max_w(220.0).truncate().a11y_hidden())
 }
 
@@ -199,6 +203,8 @@ pub fn page(s: &App, l: &Look, layer: &mut Vec<El>) -> El {
         .width(None)
         .leading_icon(&icons::SEARCH)
         .on_edit(|s: &mut App| &mut s.activity.search)
+        // The list keeps up with typing instead of moving after every letter.
+        .on_change(|_: &mut App, tx: &mut Tx| tx.instant())
         .on_action(|s: &mut App, _: &mut Tx| s.activity.search = TextEdit::default());
     let search = if a.search.text.is_empty() { search } else { search.clear_button() }.build(&l.k).key("search").border(1.0, l.edge());
     let mut periods = vec![("all", "All time")];
@@ -230,42 +236,56 @@ pub fn page(s: &App, l: &Look, layer: &mut Vec<El>) -> El {
     if let Some(p) = &a.only.port {
         kinds = kinds.child(narrowed(l, "only-port", &port_label(p), |o| o.port = None));
     }
-    kinds = kinds.child(el().key("gap").grow(1.0)).child(text(count).key("count").font(look::SMALL).color(l.dim));
+    kinds = kinds.child(el().key("gap").grow(1.0)).child(look::words(count).font(look::SMALL).color(l.dim));
 
-    let mut out = col().key("log").w_full().gap(16.0).child(tools).child(kinds);
-    if let Some(e) = &a.error {
-        out = out.child(notice(l, "error", e));
-    }
+    let out = col().key("log").w_full().gap(16.0).child(tools).child(kinds);
+    let out = match &a.error {
+        Some(e) => out.child(notice(l, "error", e)),
+        None => out,
+    };
     if a.events.is_none() {
         return if a.error.is_none() { out.child(row().key("loading").w_full().h(120.0).center().child(look::spinner(l))) } else { out };
     }
+    // Another filter is another list, which takes the old one's place as a whole. Dozens of rows
+    // folding up one by one would only be a mess. New events still slide in by themselves.
+    let mut list = col().key(format!("list-{:?}", a.only)).w_full().gap(16.0).transition(look::through());
     if shown.is_empty() {
         let mut none = col().key("none").w_full().h(160.0).center().gap(12.0).child(text(if any { "No events match these filters." } else { "No activity since Plugover started." }).key("text").font(look::BODY).color(l.dim));
         if any {
             none = none.child(button(l, "clear", "Clear filters", None, Tone::Tint).on_press(|s: &mut App| s.activity.clear()));
         }
-        return out.child(none);
+        return out.child(list.child(none));
     }
     let mut start = 0;
     while start < shown.len() {
         let today = day(shown[start].at);
         let n = shown[start..].iter().take_while(|e| day(e.at) == today).count();
-        // Newest first: the same thing over and over is one row with the newest time.
-        let of_day = &shown[start..start + n];
-        let runs = of_day.chunk_by(|a, b| a.repeats(b)).scan(0, |at, run| {
-            *at += run.len();
-            Some((shown.len() - start - *at, run))
-        });
-        out = out
+        list = list
             .child(text(today.clone()).key(format!("day-{today}")).font(look::HEAD).color(l.ink).pt(6.0))
-            .child(look::rows(l, l.panel(&format!("list-{today}")), runs.map(|(id, run)| event(l, id, run[0], run.len()))));
+            .child(look::rows(l, l.panel(&format!("list-{today}")), runs(&shown[start..start + n]).into_iter().map(|(key, run)| event(l, key, run))));
         start += n;
     }
+    out.child(list)
+}
+
+/// Events, newest first, as rows: the same thing over and over is one. Each has a key that stays
+/// its own whatever else is shown, so an event that remains when others go is still the same row.
+fn runs<'a, 'e>(events: &'a [&'e Event]) -> Vec<(String, &'a [&'e Event])> {
+    let mut seen = HashMap::new();
+    let mut out: Vec<_> = events.chunk_by(|a, b| a.repeats(b)).rev().map(|run| {
+        // The first time names the row, so it stays the same one when that happens again.
+        let e = run[run.len() - 1];
+        let id = format!("{}-{}-{}-{}", e.at, e.kind, e.port().unwrap_or_default(), e.message);
+        let nth = seen.entry(id.clone()).and_modify(|n| *n += 1).or_insert(0);
+        (format!("{id}#{nth}"), run)
+    }).collect();
+    out.reverse();
     out
 }
 
-/// One row; `n` tells it from the others, and `times` is how often it happened in a row.
-fn event(l: &Look, n: usize, e: &Event, times: usize) -> El {
+/// One row, for something that happened once or several times in a row (newest first).
+fn event(l: &Look, key: String, run: &[&Event]) -> El {
+    let (e, times) = (run[0], run.len());
     // The device itself says more than that it is one.
     let device = e.category.filter(|_| e.kind == "device");
     let glyph = KINDS.iter().find(|k| k.0 == e.kind).map_or(&icons::USB, |k| k.2);
@@ -293,7 +313,7 @@ fn event(l: &Look, n: usize, e: &Event, times: usize) -> El {
     if let Some(p) = e.port() {
         tags = tags.child(narrower(l, "port", p, if p.starts_with("bt-") { "Bluetooth" } else { p }, |o, v| o.port = Some(v)));
     }
-    row().key(format!("event{n}")).transition(look::leaving()).w_full().min_h(56.0).px(18.0).py(9.0).gap(16.0).center_y()
+    row().key(key).transition(look::leaving()).w_full().min_h(56.0).px(18.0).py(9.0).gap(16.0).center_y()
         .child(text(clock(e.at)).key("time").font(look::SMALL).color(l.dim).w(64.0))
         .child(el().key("lead").size(28.0, 28.0).center().child(match device {
             Some(kind) => super::devices::picture(l, kind, 26.0),
@@ -301,4 +321,24 @@ fn event(l: &Look, n: usize, e: &Event, times: usize) -> El {
         }))
         .child(names)
         .child(tags)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repeats_are_one_row_that_keeps_its_key() {
+        let e = |at: u64, message: &str| serde_json::from_value::<Event>(serde_json::json!({"at":at,"kind":"error","message":message})).unwrap();
+        let all = [e(9, "a"), e(8, "a"), e(7, "b"), e(7, "a"), e(7, "b"), e(1, "a")];
+        let of = |events: &[Event]| runs(&events.iter().collect::<Vec<_>>()).into_iter().map(|(key, run)| (key, run.len())).collect::<Vec<_>>();
+        let rows = of(&all);
+        assert_eq!(rows.iter().map(|r| r.1).collect::<Vec<_>>(), [2, 1, 1, 1, 1]);
+        assert_eq!(rows.iter().map(|r| &r.0).collect::<std::collections::HashSet<_>>().len(), 5, "same second, same words, still two rows");
+        // It happens again, and older ones are dropped.
+        let mut next = vec![e(10, "a")];
+        next.extend_from_slice(&all[..5]);
+        assert_eq!(of(&next)[0], (rows[0].0.clone(), 3));
+        assert_eq!(of(&next)[1..], rows[1..4]);
+    }
 }
