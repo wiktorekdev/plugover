@@ -162,11 +162,14 @@ fn check_host(endpoint: &Path) -> bool {
         }
     }
     #[cfg(windows)]
-    if crate::vhci::usbip_exe().exists() {
-        ok("usbip-win2", "installed");
-    } else {
-        healthy = false;
-        fail("usbip-win2", "not found", Some("run the installer again"));
+    match crate::setup::usbip_version() {
+        Some(v) if crate::setup::usbip_postponed() => warn("usbip-win2", format!("{v}, with an update waiting"), Some("restart Windows to finish it")),
+        Some(v) if crate::setup::usbip_outdated(&v) => warn("usbip-win2", format!("{v}, an older driver than this Plugover expects"), Some(&format!("{} updates it", cmd("plugover setup --host")))),
+        Some(v) => ok("usbip-win2", v),
+        None => {
+            healthy = false;
+            fail("usbip-win2", "not found", Some("run the installer again"));
+        }
     }
 
     let status: Status = match hostd::ask(endpoint, &hostd::Request::Status) {

@@ -10,8 +10,13 @@ use anstream::println;
 const USBIPD_VERSION: &str = "5.3.0";
 const USBIPD_SHA: &str = "1c984914aec944de19b64eff232421439629699f8138e3ddc29301175bc6d938";
 /// usbip-win2 is the signed driver that plugs devices in on the host.
-pub const USBIP_VERSION: &str = "0.9.8.1";
+const USBIP_VERSION: &str = "0.9.8.1";
 const USBIP_SHA: &str = "38cad6d4432b52d5bb9409d9ad03b72fdffc4ada4cd3a48fbeca1a2752a8518a";
+/// Once a device was plugged in through this version, Windows cannot remove it until it restarts:
+/// its installer, which the next one runs first, hangs (vadimgrn/usbip-win2#188).
+const USBIP_STUCK: &str = "0.9.8.0";
+/// How long the driver's installer may take; it needs about 20 seconds.
+const USBIP_PATIENCE: Duration = Duration::from_secs(180);
 const RELAY_TASK: &str = "Plugover relay";
 const HOST_TASK: &str = "Plugover host";
 /// Started by the Start menu entry and the icon. A task, because the window needs the rights the
@@ -298,18 +303,108 @@ fn install_usbipd() -> Result<()> {
     Ok(())
 }
 
+fn download_usbip() -> Result<PathBuf> {
+    download(&format!("https://github.com/vadimgrn/usbip-win2/releases/download/v.{USBIP_VERSION}/USBip-{USBIP_VERSION}-x64.exe"), USBIP_SHA)
+}
+
 fn install_usbip() -> Result<()> {
-    let url = format!("https://github.com/vadimgrn/usbip-win2/releases/download/v.{USBIP_VERSION}/USBip-{USBIP_VERSION}-x64.exe");
-    let installer = download(&url, USBIP_SHA)?;
-    let status = Command::new(&installer).args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/COMPONENTS=main,client"]).status()?;
-    anyhow::ensure!(status.success(), "the usbip-win2 installer failed (exit code {:?})", status.code());
+    let installer = download_usbip()?;
+    // The installer replaces the driver, so nothing may be plugged in through it. A host that stops
+    // gives its devices back.
+    stop_plugover()?;
+    run_usbip_installer(&installer)?;
     RESTART.store(true, Ordering::SeqCst);
-    anyhow::ensure!(crate::vhci::usbip_exe().exists(), "usbip.exe is not where it should be after installing usbip-win2");
     Ok(())
 }
 
-/// Stops whatever runs the old binary, then copies this one into Program Files.
-fn install_self() -> Result<()> {
+fn run_usbip_installer(installer: &Path) -> Result<()> {
+    let mut child = Command::new(installer).args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/COMPONENTS=main,client"]).spawn()?;
+    let began = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        anyhow::ensure!(began.elapsed() < USBIP_PATIENCE, "the usbip-win2 installer hangs; restart Windows and run setup again");
+        thread::sleep(Duration::from_millis(200));
+    };
+    anyhow::ensure!(status.success(), "the usbip-win2 installer failed (exit code {:?})", status.code());
+    let now = usbip_version().context("usbip.exe is not where it should be after installing usbip-win2")?;
+    anyhow::ensure!(!older(Some(&now), USBIP_VERSION), "usbip-win2 is still {now}; restart Windows and run setup again");
+    Ok(())
+}
+
+/// Says that the driver is to be replaced once Windows restarted: for how many seconds Windows had
+/// run when that was last put off.
+fn postponed() -> PathBuf {
+    crate::program_data().join("driver-update")
+}
+
+fn kept_installer() -> PathBuf {
+    crate::program_data().join(format!("USBip-{USBIP_VERSION}-x64.exe"))
+}
+
+/// Seconds since Windows started; shutting down with fast startup does not end that, and does not
+/// unload the driver either.
+fn uptime() -> u64 {
+    // SAFETY: takes nothing and cannot fail.
+    unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() / 1000 }
+}
+
+/// Keeps the installer for the host's first start after Windows restarts, when nothing has been
+/// plugged in through the old driver yet.
+fn postpone_usbip() -> Result<()> {
+    let installer = download_usbip()?;
+    fs::copy(&installer, kept_installer()).context("keeping the driver's installer")?;
+    fs::write(postponed(), uptime().to_string())?;
+    RESTART.store(true, Ordering::SeqCst);
+    Ok(())
+}
+
+/// Whether the driver waits for Windows to restart.
+pub fn usbip_postponed() -> bool {
+    postponed().exists()
+}
+
+/// Windows restarted since the note was written if it has run for less time than it had then. A
+/// restart that this misses (nobody logged in for long) shows next time.
+fn restarted(then: &str, now: u64) -> bool {
+    then.trim().parse::<u64>().is_ok_and(|then| now < then)
+}
+
+/// Replaces the driver when that waited for a restart. The host calls this before it plugs anything
+/// in, and runs on with whatever driver there is when it fails.
+pub fn finish_usbip() {
+    let Ok(then) = fs::read_to_string(postponed()) else { return };
+    let now = uptime();
+    if usbip_version().is_some_and(|v| usbip_outdated(&v)) {
+        if !restarted(&then, now) {
+            let _ = fs::write(postponed(), now.to_string());
+            eprintln!("usbip-win2 gets updated to {USBIP_VERSION} once Windows restarts");
+            return;
+        }
+        eprintln!("updating usbip-win2 to {USBIP_VERSION}");
+        match check_sha256(&kept_installer(), USBIP_SHA).and_then(|()| run_usbip_installer(&kept_installer())) {
+            Ok(()) => eprintln!("usbip-win2 is up to date"),
+            Err(e) => eprintln!("could not update usbip-win2: {e:#}"),
+        }
+    }
+    let _ = fs::remove_file(postponed());
+    let _ = fs::remove_file(kept_installer());
+}
+
+/// The version of usbip-win2 installed here, if any.
+pub fn usbip_version() -> Option<String> {
+    let exe = crate::vhci::usbip_exe();
+    exe.exists().then(|| probe(&exe, &["--version"])).flatten().map(|v| leading_version(&v)).filter(|v| !v.is_empty())
+}
+
+/// Whether the driver here is older than the one this release was made for.
+pub fn usbip_outdated(version: &str) -> bool {
+    older(Some(version), USBIP_VERSION)
+}
+
+/// Stops the host and the relay here, and any window.
+fn stop_plugover() -> Result<()> {
     ps(&format!(
         "foreach ($t in {}, {}) {{ Stop-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue }}
          Get-Process plugover -ErrorAction SilentlyContinue | Where-Object Id -ne {} | Stop-Process -Force
@@ -317,7 +412,13 @@ fn install_self() -> Result<()> {
         q(RELAY_TASK),
         q(HOST_TASK),
         std::process::id()
-    ))?;
+    ))
+    .map(drop)
+}
+
+/// Stops whatever runs the old binary, then copies this one into Program Files.
+fn install_self() -> Result<()> {
+    stop_plugover()?;
     fs::create_dir_all(install_dir())?;
     if !is_me(&installed_exe()) {
         fs::copy(std::env::current_exe()?, installed_exe()).context("copying plugover.exe into Program Files")?;
@@ -552,7 +653,10 @@ fn restart_note(what: &str) {
 fn plan_host(found: &Found, d: &Detected) -> Result<Plan> {
     let mut lines = Vec::new();
     let need_usbip = older(d.usbip.as_deref(), USBIP_VERSION);
-    lines.push(if need_usbip {
+    let postpone = d.usbip.as_deref().is_some_and(|v| leading_version(v) == USBIP_STUCK);
+    lines.push(if postpone {
+        line(Mark::Todo, format!("Update usbip-win2 to {USBIP_VERSION}"), "after you restart Windows; until then the driver here stays in use")
+    } else if need_usbip {
         line(Mark::Todo, format!("Install usbip-win2 {USBIP_VERSION}"), "the USB/IP driver; from its GitHub release, checksum pinned")
     } else {
         line(Mark::Ok, "usbip-win2", "up to date")
@@ -567,10 +671,13 @@ fn plan_host(found: &Found, d: &Detected) -> Result<Plan> {
     });
 
     let mut steps: Vec<(String, Action)> = Vec::new();
-    if need_usbip {
+    if need_usbip && !postpone {
         steps.push((format!("Installing usbip-win2 {USBIP_VERSION}"), Box::new(install_usbip)));
     }
     steps.push((format!("Installing plugover {VERSION}"), Box::new(install_self)));
+    if postpone {
+        steps.push((format!("Getting usbip-win2 {USBIP_VERSION} ready for the restart"), Box::new(postpone_usbip)));
+    }
     steps.push((
         "Letting mDNS through the firewall".into(),
         Box::new(|| ps(&firewall_rule("Plugover (mDNS)", &format!("-Program {} -Protocol UDP -LocalPort 5353 -Action Allow", q(installed_exe())))).map(drop)),
@@ -652,6 +759,8 @@ fn remove(relay: bool, host: bool, everything: bool, purge: bool) -> Result<()> 
         }
     }
     if host {
+        let _ = fs::remove_file(postponed());
+        let _ = fs::remove_file(kept_installer());
         let shortcut = std::env::var_os("ProgramData").map(PathBuf::from).unwrap_or_else(|| r"C:\ProgramData".into()).join(START_MENU);
         script += &format!(
             "Unregister-ScheduledTask -TaskName {} -Confirm:$false -ErrorAction SilentlyContinue
@@ -722,6 +831,14 @@ mod tests {
         assert_eq!(base64(b"fo"), "Zm8=");
         assert_eq!(base64(b"foo"), "Zm9v");
         assert_eq!(base64(b"foobar"), "Zm9vYmFy");
+    }
+
+    #[test]
+    fn only_a_restart_makes_windows_younger() {
+        assert!(restarted("5000", 40));
+        assert!(!restarted("5000", 5000));
+        assert!(!restarted("5000", 9000));
+        assert!(!restarted("", 40), "a note that cannot be read proves nothing");
     }
 
     #[test]

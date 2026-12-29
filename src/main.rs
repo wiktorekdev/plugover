@@ -419,6 +419,8 @@ fn run(cli: Cli) -> Result<()> {
         #[cfg(windows)]
         Cmd::Host { supervise: true, .. } => setup::supervise()?,
         Cmd::Host { config, .. } => {
+            #[cfg(windows)]
+            setup::finish_usbip();
             #[cfg(target_os = "linux")]
             if let Some(bin) = setup::service_binary(false) {
                 maintenance::sweep(&bin);
