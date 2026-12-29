@@ -481,7 +481,6 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .radius(10.0)
         .items_center()
         .transition(look::through())
         .scroll(ScrollSpec::default())
@@ -493,7 +492,6 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .radius(10.0)
         .fill(l.base)
         .linear_gradient(std::f32::consts::PI, [(0.0, l.base), (1.0, if l.dark { rune::Color::srgb(0x191328) } else { l.base })])
         .child(page);
@@ -517,8 +515,17 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .on_layout(|s: &mut App, [_, _, w, _]| s.width = w)
         .child(glow)
         .child(header(s, on_bar, (bar.leading, bar.trailing)))
-        .child(col().key("below").w_full().grow(1.0).min_h(0.0).px(8.0).pb(8.0).child(pane));
-    rune_kit::root(content, layer)
+        .child(col().key("below").w_full().grow(1.0).min_h(0.0).child(pane));
+    shaped(cx, rune_kit::root(content, layer))
+}
+
+/// Rounds the corners of the window itself, with everything in it. Windows does that by its own;
+/// on Linux a window that draws its own title bar has to. One that touches the screen's edges or
+/// another window keeps them square, or what is behind would show there.
+fn shaped<S: 'static>(cx: &mut Cx<S>, content: El) -> El {
+    let snug = cx.is_maximized() || cx.is_full_screen() || cx.tiled_edges().is_some_and(|e| e.any());
+    let radius = if cfg!(target_os = "linux") && !snug { 12.0 } else { 0.0 };
+    el().key("window").w_full().h_full().clip_corners([radius; 4]).child(content)
 }
 
 fn waiting(s: &App, l: &Look) -> El {
@@ -568,6 +575,8 @@ pub fn run(socket: PathBuf, roles: (bool, bool), _args: Args) {
     let polling = (socket.clone(), handle.clone());
     let mut started = false;
     app.centered()
+        // For the round corners, see `shaped`.
+        .transparent(cfg!(target_os = "linux"))
         .titlebar(rune::Titlebar::new(HEADER).own_frame(true))
         .init(move || App::new(Some((socket, handle)), roles))
         .on_ready(move |_| {
