@@ -9,6 +9,25 @@ impl Daemon {
         crate::inputs::pulse(&self.sys, busid, port, devid, node, level)
     }
 
+    #[cfg(windows)]
+    pub(crate) fn pulse(&self, relay: &str, busid: &str, node: usize, level: u8) -> Result<()> {
+        let (controls, port, id) = self.controls(&(relay.to_owned(), busid.to_owned()))?;
+        controls.pulse(port, id, node, level)
+    }
+
+    #[cfg(not(any(target_os = "linux", windows)))]
+    pub(crate) fn pulse(&self, _: &str, _: &str, _: usize, _: u8) -> Result<()> {
+        bail!("the input test works on Linux and Windows hosts")
+    }
+
+    /// The input test of a device plugged in here, its port and its vendor and product.
+    #[cfg(windows)]
+    fn controls(&self, slot: &(String, String)) -> Result<(crate::winpad::Controls, u32, (u16, u16))> {
+        let id = self.live.lock().unwrap().get(&slot.0).and_then(|s| s.devices.iter().find(|d| d.busid == slot.1).map(|d| d.id.clone())).context("the relay does not list that device")?;
+        let (controls, port) = self.attached.lock().unwrap().get(slot).map(|a| (a.controls.clone(), a.port)).context("Connect the device first")?;
+        Ok((controls, port, crate::winhid::numbers(&id).context("the device has no USB ids")?))
+    }
+
     pub fn handle(self: &Arc<Self>, req: Request) -> Result<Value> {
         // Sampling a controller several times a second never changes the attachment list.
         if matches!(req, Request::Inputs { .. } | Request::Measure { .. }) {
@@ -251,8 +270,13 @@ impl Daemon {
                     let (port, devid) = self.attached.lock().unwrap().get(&(relay, busid.clone())).map(|a| (a.port, a.devid)).context("Connect the device first")?;
                     json!({ "ok": true, "gaps": crate::inputs::measure(&self.sys, &busid, port, devid, node)? })
                 }
-                #[cfg(not(target_os = "linux"))]
-                { let _ = (relay,busid,node); anyhow::bail!("Input tests require a Linux host") }
+                #[cfg(windows)]
+                {
+                    let (controls, port, id) = self.controls(&(relay, busid))?;
+                    json!({ "ok": true, "gaps": controls.measure(port, id, node)? })
+                }
+                #[cfg(not(any(target_os = "linux", windows)))]
+                { let _ = (relay,busid,node); anyhow::bail!("the input test works on Linux and Windows hosts") }
             }
             Request::Inputs { relay, busid } => {
                 let slot = (self.pick(relay.as_deref())?.id, busid);
@@ -261,10 +285,15 @@ impl Daemon {
                     let (port, devid) = self.attached.lock().unwrap().get(&slot).map(|a| (a.port, a.devid)).context("it is not plugged in here")?;
                     json!({ "ok": true, "nodes": crate::inputs::read(&self.sys, &slot.1, port, devid)? })
                 }
-                #[cfg(not(target_os = "linux"))]
+                #[cfg(windows)]
+                {
+                    let (controls, port, id) = self.controls(&slot)?;
+                    json!({ "ok": true, "nodes": controls.read(port, id)? })
+                }
+                #[cfg(not(any(target_os = "linux", windows)))]
                 {
                     let _ = slot;
-                    anyhow::bail!("the input test works on Linux hosts only, so far")
+                    anyhow::bail!("the input test works on Linux and Windows hosts")
                 }
             }
             Request::BtDisconnect { relay, address } => self.bluetooth(relay, proto::RelayRequest::BtDisconnect { address })?,

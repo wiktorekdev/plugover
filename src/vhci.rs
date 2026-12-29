@@ -21,6 +21,8 @@ pub struct Attachment {
     #[cfg(windows)]
     pub watch: crate::winhid::Watch,
     #[cfg(windows)]
+    pub controls: crate::winpad::Controls,
+    #[cfg(windows)]
     alive: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -182,7 +184,7 @@ mod imp {
             .rev()
             .find_map(|l| l.trim().parse().ok())
             .with_context(|| format!("usbip attach printed no port: {}", out.trim()))?;
-        Ok(Attachment { port, watch: Default::default(), alive })
+        Ok(Attachment { port, watch: Default::default(), controls: Default::default(), alive })
     }
 
     pub fn alive(_sys: &Path, a: &Attachment) -> bool {

@@ -53,7 +53,7 @@ This identifies the connection, not the USB speed.
 
 ## Testing the controls
 
-On Linux, choose **Test** beside a connected controller, wheel, pedal set,
+On Linux, and on Windows from version 0.14, choose **Test** beside a connected controller, wheel, pedal set,
 shifter or flight stick. Move the controls to see the values reaching the host.
 The counter tracks which buttons the host has seen pressed since you opened the
 test. Reset it to start another pass.
@@ -63,11 +63,11 @@ test. Reset it to start another pass.
   and zooms out for larger movements.
 - **Circularity** measures maximum reach in 36 directions. Turn the stick around
   the outer edge until all sectors light up to see the average radial error.
-- **Report rate** shows how often input reports reach Linux, live. Keep
+- **Report rate** shows how often input reports reach this computer, live. Keep
   moving a control because the driver may omit unchanged reports. The rate can
   differ from the physical USB polling frequency.
 - **Feedback** sends a short pulse to drivers with rumble or constant force. Keep hands
-  clear of the wheel first.
+  clear of the wheel first. On Windows it covers PlayStation and Xbox controllers, not wheels.
 
 Close the test to stop reading inputs. Keyboards and mice are excluded.
 

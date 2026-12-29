@@ -32,14 +32,24 @@ struct Fake {
     busid: &'static str,
     vid: u16,
     pid: u16,
+    /// Empty for an Xbox controller, which is no HID device.
     report_descriptor: Vec<u8>,
     /// What it sends next: for something written to it, or on its own.
     says: fn(Option<&[u8]>) -> Option<Vec<u8>>,
 }
 
+/// Everything written to them, by vendor.
+static WRITTEN: Mutex<Vec<(u16, Vec<u8>)>> = Mutex::new(Vec::new());
+
 fn fakes() -> Vec<Fake> {
-    // A gamepad with one input report, number 1, of 63 bytes.
-    let pad = vec![0x05, 0x01, 0x09, 0x05, 0xa1, 0x01, 0x85, 0x01, 0x06, 0x00, 0xff, 0x09, 0x20, 0x15, 0x00, 0x26, 0xff, 0x00, 0x75, 0x08, 0x95, 63, 0x81, 0x02, 0xc0];
+    // The start of a DualSense's own descriptor: six axes, a counter, a hat and 15 buttons in input
+    // report 1, which 53 more bytes fill up; and output report 2.
+    let pad = vec![
+        0x05, 0x01, 0x09, 0x05, 0xa1, 0x01, 0x85, 0x01, 0x09, 0x30, 0x09, 0x31, 0x09, 0x32, 0x09, 0x35, 0x09, 0x33, 0x09, 0x34, 0x15, 0x00, 0x26, 0xff, 0x00, 0x75, 0x08, 0x95,
+        0x06, 0x81, 0x02, 0x06, 0x00, 0xff, 0x09, 0x20, 0x95, 0x01, 0x81, 0x02, 0x05, 0x01, 0x09, 0x39, 0x15, 0x00, 0x25, 0x07, 0x35, 0x00, 0x46, 0x3b, 0x01, 0x65, 0x14, 0x75,
+        0x04, 0x95, 0x01, 0x81, 0x42, 0x65, 0x00, 0x05, 0x09, 0x19, 0x01, 0x29, 0x0f, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x0f, 0x81, 0x02, 0x06, 0x00, 0xff, 0x09, 0x21,
+        0x95, 0x0d, 0x81, 0x02, 0x09, 0x22, 0x15, 0x00, 0x26, 0xff, 0x00, 0x75, 0x08, 0x95, 0x34, 0x81, 0x02, 0x85, 0x02, 0x09, 0x23, 0x95, 0x2f, 0x91, 0x02, 0xc0,
+    ];
     // HID++: report 0x11, 19 bytes each way, in Logitech's own collection.
     let hidpp = vec![0x06, 0x00, 0xff, 0x09, 0x02, 0xa1, 0x01, 0x85, 0x11, 0x15, 0x00, 0x26, 0xff, 0x00, 0x75, 0x08, 0x95, 19, 0x09, 0x02, 0x81, 0x00, 0x09, 0x02, 0x91, 0x00, 0xc0];
     // A joystick with one 16-bit axis.
@@ -53,8 +63,10 @@ fn fakes() -> Vec<Fake> {
             busid: "1-3", vid: 0x054c, pid: 0x0ce6, report_descriptor: pad,
             says: |written| written.is_none().then(|| {
                 let mut r = vec![0; 64];
-                // 45 %, charging.
+                // 45 %, charging. The left stick all the way right, the right one all the way down,
+                // L2 pulled, the D-pad left (6) with cross (2nd button) held.
                 (r[0], r[53]) = (1, 0x14);
+                r[1..9].copy_from_slice(&[255, 128, 128, 255, 200, 0, 0, 0x20 | 6]);
                 r
             }),
         },
@@ -76,6 +88,15 @@ fn fakes() -> Vec<Fake> {
             },
         },
         Fake { busid: "1-5", vid: 0x046d, pid: 0xc24f, report_descriptor: [&axis[..], &[0xc0]].concat(), says: quiet },
+        Fake {
+            busid: "1-7", vid: 0x045e, pid: 0x028e, report_descriptor: Vec::new(),
+            // X and D-pad right held, the left trigger and the left stick all the way.
+            says: |written| written.is_none().then(|| {
+                let mut r = vec![0; 20];
+                r[..8].copy_from_slice(&[0, 20, 8, 0x40, 255, 0, 0xff, 0x7f]);
+                r
+            }),
+        },
         Fake { busid: "1-6", vid: 0x346e, pid: 0x0004, report_descriptor: standard, says: quiet },
     ]
 }
@@ -94,6 +115,19 @@ fn descriptor(fake: &Fake, kind: u8, index: u8) -> Option<Vec<u8>> {
     };
     let hid = [9, 0x21, 0x11, 0x01, 0, 1, 0x22, fake.report_descriptor.len() as u8, 0];
     let [vid, pid] = [fake.vid, fake.pid].map(u16::to_le_bytes);
+    if fake.report_descriptor.is_empty() {
+        match kind {
+            1 => return Some(vec![18, 1, 0x00, 0x02, 0xff, 0xff, 0xff, 8, vid[0], vid[1], pid[0], pid[1], 0x14, 0x01, 1, 2, 0, 1]),
+            2 => {
+                let mut d = vec![9, 2, 49, 0, 1, 1, 0, 0xa0, 250, 9, 4, 0, 0, 2, 0xff, 0x5d, 0x01, 0];
+                d.extend([17, 0x21, 0x00, 0x01, 0x01, 0x25, 0x81, 0x14, 0, 0, 0, 0, 0x13, 0x01, 0x08, 0, 0]);
+                d.extend([7, 5, 0x81, 3, 32, 0, 4, 7, 5, 0x01, 3, 32, 0, 8]);
+                return Some(d);
+            }
+            0x21 | 0x22 => return None,
+            _ => {}
+        }
+    }
     Some(match (kind, index) {
         (1, _) => vec![18, 1, 0x00, 0x02, 0, 0, 0, 64, vid[0], vid[1], pid[0], pid[1], 0x00, 0x01, 1, 2, 0, 1],
         (2, _) => {
@@ -165,6 +199,7 @@ fn serve(mut s: TcpStream) -> std::io::Result<()> {
             _ if to_host => waiting.push_back(seq),
             _ => {
                 answer(&mut s, 3, seq, 0, length, &[])?;
+                WRITTEN.lock().unwrap().push((fake.vid, data.clone()));
                 reports.extend((fake.says)(Some(&data)));
             }
         }
@@ -207,6 +242,47 @@ fn within<T>(limit: Duration, what: &str, mut f: impl FnMut() -> Option<T>) -> T
         }
         thread::sleep(Duration::from_millis(200));
     }
+}
+
+/// The window's input test.
+fn controls_work(found: &[(Fake, vhci::Attachment)]) {
+    let (sony, xbox, wheel) = (at(found, "1-3"), at(found, "1-7"), at(found, "1-5"));
+    let read = |(a, id): (&vhci::Attachment, (u16, u16)), ready: fn(&crate::api::InputNode) -> bool| {
+        within(Duration::from_secs(40), &format!("the controls of {:04x}:{:04x}", id.0, id.1), || a.controls.read(a.port, id).unwrap_or_else(|e| {
+            println!("{e:#}");
+            Vec::new()
+        }).into_iter().next().filter(|n| {
+            println!("{n:?}");
+            ready(n)
+        }))
+    };
+    let value = |n: &crate::api::InputNode, code| n.axes.iter().find(|a| a.code == code).map(|a| a.value);
+
+    let n = read(sony, |n| !n.pressed.is_empty());
+    assert_eq!([0, 1, 2, 3, 4, 5, 16, 17].map(|c| value(&n, c)), [255, 128, 200, 128, 255, 0, -1, 0].map(Some));
+    assert_eq!((n.pressed, n.buttons.len()), (vec![0x130], 15));
+    let gaps = sony.0.controls.measure(sony.0.port, sony.1, 0).unwrap();
+    println!("a report every {:.1} ms", gaps.iter().sum::<f64>() / gaps.len() as f64);
+    assert!(gaps.len() > 5);
+    let n = read(xbox, |n| !n.pressed.is_empty());
+    assert_eq!([0, 1, 2, 3, 4, 5, 16, 17].map(|c| value(&n, c)), [32767, 0, 255, 0, 0, 0, 1, 0].map(Some));
+    assert_eq!(n.pressed, [0x134]);
+    let n = read(wheel, |_| true);
+    assert_eq!((n.axes[0].code, n.axes[0].min, n.axes[0].max, n.feedback), (0, 0, 65535, None));
+
+    WRITTEN.lock().unwrap().clear();
+    for (a, id) in [sony, xbox] {
+        a.controls.pulse(a.port, id, 0, 10).unwrap();
+    }
+    let written = WRITTEN.lock().unwrap().clone();
+    let to = |vid| written.iter().filter(|w| w.0 == vid).map(|w| w.1[..6].to_vec()).collect::<Vec<_>>();
+    assert_eq!(to(0x054c), [[2, 3, 0, 25, 25, 0], [2, 3, 0, 0, 0, 0]]);
+    assert_eq!(to(0x045e), [[0, 8, 0, 25, 25, 0], [0, 8, 0, 0, 0, 0]]);
+}
+
+fn at<'a>(found: &'a [(Fake, vhci::Attachment)], busid: &str) -> (&'a vhci::Attachment, (u16, u16)) {
+    let (f, a) = found.iter().find(|(f, _)| f.busid == busid).unwrap();
+    (a, (f.vid, f.pid))
 }
 
 #[test]
@@ -280,7 +356,7 @@ fn a_device_works_through_the_real_driver() {
     }).collect();
     let ask = |busid: &str| {
         let (f, a) = found.iter().find(|(f, _)| f.busid == busid).unwrap();
-        a.watch.get(&Place::Port(a.port), &format!("{:04x}:{:04x}", f.vid, f.pid), f.busid >= "1-5")
+        a.watch.get(&Place::Port(a.port), &format!("{:04x}:{:04x}", f.vid, f.pid), matches!(f.busid, "1-5" | "1-6"))
     };
     let limit = Duration::from_secs(60);
     let b = within(limit, "a DualSense's battery", || ask("1-3").0);
@@ -299,6 +375,7 @@ fn a_device_works_through_the_real_driver() {
     for (f, a) in &found {
         assert!(vhci::alive(&root, a), "{} went away on its own", f.busid);
     }
+    controls_work(&found);
     // What a driver from the maker leaves in the registry is enough.
     let key = r"HKLM\SYSTEM\CurrentControlSet\Control\MediaProperties\PrivateProperties\Joystick\OEM\VID_046D&PID_C24F";
     assert!(Command::new("reg").args(["add", &format!(r"{key}\OEMForceFeedback"), "/v", "CLSID", "/d", "{00000000-0000-0000-0000-000000000001}", "/f"]).status().unwrap().success());

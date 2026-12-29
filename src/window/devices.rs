@@ -423,7 +423,7 @@ fn device(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus,
     let mut test = row().key("test-cell").w(TEST);
     let mut auto = auto_cell(l, auto);
     let mut actions = row().key("actions").w(ACTION);
-    if here && status.screens && matches!(info.identity.kind, Kind::Wheel | Kind::Pedals | Kind::Shifter | Kind::Joystick | Kind::Gamepad | Kind::Other) {
+    if here && status.tests && matches!(info.identity.kind, Kind::Wheel | Kind::Pedals | Kind::Shifter | Kind::Joystick | Kind::Gamepad | Kind::Other) {
         let (relay, busid) = (r.id.clone(), info.busid.clone());
         test = test.child(
             row().key("test").role("button").label(format!("Test the controls of {name}")).focusable(true).cursor(Cursor::Pointer).h(34.0).px(10.0).gap(7.0).center().radius(8.0).hover(l.hover).press(l.press)

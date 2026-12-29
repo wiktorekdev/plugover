@@ -24,6 +24,9 @@ pub struct Status {
     /// Elsewhere they always reach the game, so there is nothing to choose.
     #[serde(default)]
     pub screens: bool,
+    /// The window can test the controls of devices plugged in here.
+    #[serde(default)]
+    pub tests: bool,
     /// A newer Plugover release, once the daemon has seen one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub update: Option<String>,

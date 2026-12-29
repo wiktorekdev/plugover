@@ -37,6 +37,8 @@ mod vhci;
 mod window;
 #[cfg(any(windows, test))]
 mod winhid;
+#[cfg(any(windows, test))]
+mod winpad;
 
 use anstream::{eprintln, print, println};
 use anyhow::Result;

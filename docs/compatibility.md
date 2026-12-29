@@ -18,7 +18,7 @@ Forwarding USB devices, pairing and auto-connect work the same on both. The rest
 |---|---|---|
 | [Bluetooth controllers](bluetooth.md) | Relay and host both on Linux | No |
 | [Battery levels](controllers.md#battery) | Yes | PlayStation and wireless Logitech devices, from version 0.14 |
-| [Testing the controls](controllers.md#testing-the-controls) | Host | No |
+| [Testing the controls](controllers.md#testing-the-controls) | Host | Host, from version 0.14; the feedback test covers PlayStation and Xbox controllers |
 | [Missing force feedback driver](wheels.md) warning | Host | Host, from version 0.14 |
 | [Keyboards and mice in gamescope](keyboards.md) | Host | No gamescope there |
 | Tab completion | Installed by setup | [Added by hand](cli.md) for PowerShell |

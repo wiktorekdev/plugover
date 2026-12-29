@@ -35,11 +35,17 @@ pub fn read(sys: &Path, busid: &str, port: u32, devid: u32) -> Result<Vec<InputN
             let buttons: Vec<u16> = (0x100..0x300)
                 .filter(|&b| crate::route::has(&key, b))
                 .collect();
+            let swapped = xbox_driver(&dev);
             let down = keys_down(&f)?;
             let pressed = buttons
                 .iter()
                 .copied()
                 .filter(|&b| down[usize::from(b / 8)] >> (b % 8) & 1 == 1)
+                .map(|b| match b {
+                    0x133 if swapped => 0x134,
+                    0x134 if swapped => 0x133,
+                    b => b,
+                })
                 .collect();
             let name = fs::read_to_string(dev.join("name"))
                 .unwrap_or_default()
@@ -54,6 +60,17 @@ pub fn read(sys: &Path, busid: &str, port: u32, devid: u32) -> Result<Vec<InputN
             })
         })
         .collect()
+}
+
+/// Whether an Xbox driver runs the device: these report X, the left button, as BTN_X, whose number
+/// is that of the upper one (BTN_NORTH), and Y the other way around.
+fn xbox_driver(dev: &Path) -> bool {
+    fs::canonicalize(dev.join("device/driver")).is_ok_and(|d| {
+        d.file_name().is_some_and(|n| {
+            let n = n.to_string_lossy();
+            n.starts_with("xpad") || n.starts_with("xone")
+        })
+    })
 }
 
 /// A pad's motion sensors (INPUT_PROP_ACCELEROMETER): numbers that never sit still, and nothing a
@@ -272,4 +289,20 @@ pub fn pulse(
     drop(file);
     std::thread::sleep(Duration::from_millis(780));
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn xbox_drivers_are_told_by_name() {
+    let root = std::env::temp_dir().join(format!("plugover-xbox-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    for (name, yes) in [("xpad", true), ("xpadneo", true), ("xone-gip-gamepad", true), ("playstation", false)] {
+        let (device, driver) = (root.join(name).join("device"), root.join("drivers").join(name));
+        fs::create_dir_all(&device).unwrap();
+        fs::create_dir_all(&driver).unwrap();
+        std::os::unix::fs::symlink(&driver, device.join("driver")).unwrap();
+        assert_eq!(xbox_driver(&root.join(name)), yes, "{name}");
+    }
+    assert!(!xbox_driver(&root));
+    let _ = fs::remove_dir_all(&root);
 }

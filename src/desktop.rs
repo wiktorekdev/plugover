@@ -53,7 +53,6 @@ pub fn run(
             }
             Ok(info)
         }
-        #[cfg(target_os = "linux")]
         "pulse" => {
             ensure!(body["confirm"] == true, "Confirm the feedback test first");
             daemon.pulse(

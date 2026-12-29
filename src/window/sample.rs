@@ -152,7 +152,7 @@ pub fn status() -> Status {
         device("USB Hub", Kind::Other, "2109:2817", "1-7", false, json!({"blocked":"USB hub"})),
     ];
     serde_json::from_value(json!({
-        "host":"Gaming PC","version":crate::proto::VERSION,"session":true,"sessions":["punktfunk"],"watching":true,"bluetooth":true,"screens":true,
+        "host":"Gaming PC","version":crate::proto::VERSION,"session":true,"sessions":["punktfunk"],"watching":true,"bluetooth":true,"screens":true,"tests":true,
         "relays":[{
             "id":RELAY,"name":"Sim Rig","address":"192.168.1.42:7275","online":true,"management":true,"version":crate::proto::VERSION,"bluetooth":true,
             "latency":{"average":1.4,"jitter":0.3},"devices":devices,

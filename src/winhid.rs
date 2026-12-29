@@ -5,7 +5,7 @@
 
 use crate::{api::NoForceFeedback, proto::Battery};
 
-const SONY: u16 = 0x054c;
+pub const SONY: u16 = 0x054c;
 const LOGITECH: u16 = 0x046d;
 
 /// The battery in an input report of a DualSense or DualShock 4, as sent over USB.
@@ -111,7 +111,13 @@ fn advice(vid: u16) -> NoForceFeedback {
 }
 
 #[cfg(windows)]
-pub use imp::{Place, Watch};
+pub use imp::{Part, Pipe, Place, Watch, interfaces, parts, preparsed};
+
+/// The numbers in a `vendor:product` id.
+pub fn numbers(id: &str) -> Option<(u16, u16)> {
+    let (v, p) = id.split_once(':')?;
+    Some((u16::from_str_radix(v, 16).ok()?, u16::from_str_radix(p, 16).ok()?))
+}
 
 #[cfg(windows)]
 mod imp {
@@ -125,6 +131,7 @@ mod imp {
         thread,
         time::{Duration, Instant},
     };
+    use windows_sys::core::GUID;
     use windows_sys::Win32::{
         Devices::{
             DeviceAndDriverInstallation::{
@@ -133,14 +140,14 @@ mod imp {
                 CM_LOCATE_DEVNODE_NORMAL, CM_Locate_DevNodeW, CR_SUCCESS,
             },
             HumanInterfaceDevice::{
-                GUID_DEVINTERFACE_HID, HIDP_CAPS, HIDP_LINK_COLLECTION_NODE, HIDP_STATUS_SUCCESS, HidD_FreePreparsedData, HidD_GetPreparsedData, HidP_GetCaps,
+                GUID_DEVINTERFACE_HID, HIDP_CAPS, HIDP_LINK_COLLECTION_NODE, HIDP_STATUS_SUCCESS, HidD_FreePreparsedData, HidD_GetPreparsedData, HidD_GetProductString, HidP_GetCaps,
                 HidP_GetLinkCollectionNodes,
             },
         },
         Foundation::{GetLastError, ERROR_IO_PENDING, ERROR_SUCCESS, HANDLE},
         Storage::FileSystem::{FILE_FLAG_OVERLAPPED, ReadFile, WriteFile},
         System::{
-            IO::{CancelIoEx, GetOverlappedResult, GetOverlappedResultEx, OVERLAPPED},
+            IO::{CancelIoEx, DeviceIoControl, GetOverlappedResult, GetOverlappedResultEx, OVERLAPPED},
             Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW},
         },
     };
@@ -176,7 +183,7 @@ mod imp {
     impl Watch {
         /// Its battery, and what to do when it is a wheel without force feedback.
         pub fn get(&self, place: &Place, id: &str, wheel: bool) -> (Option<Battery>, Option<NoForceFeedback>) {
-            let Some((vid, pid)) = id.split_once(':').and_then(|(v, p)| Some((u16::from_str_radix(v, 16).ok()?, u16::from_str_radix(p, 16).ok()?))) else {
+            let Some((vid, pid)) = numbers(id) else {
                 return (None, None);
             };
             let mut seen = self.0.lock().unwrap();
@@ -253,18 +260,32 @@ mod imp {
     }
 
     /// One thing Windows made of a device: each kind of report a device has gets its own.
-    pub(super) struct Part {
-        name: String,
-        path: String,
-        page: u16,
-        input: usize,
-        output: usize,
+    pub struct Part {
+        pub name: String,
+        pub path: String,
+        /// What the device calls itself.
+        pub product: String,
+        pub page: u16,
+        pub usage: u16,
+        /// The length of its longest reports, the number in front included.
+        pub input: usize,
+        pub output: usize,
         /// Usage pages of the collections in its reports.
         pages: Vec<u16>,
     }
 
-    fn parts(place: &Place, vid: u16) -> Vec<Part> {
-        let (filter, flags, mut len) = (wide("HID"), CM_GETIDLIST_FILTER_ENUMERATOR | CM_GETIDLIST_FILTER_PRESENT, 0);
+    pub fn parts(place: &Place, vid: u16) -> Vec<Part> {
+        present("HID", place, vid).into_iter().filter_map(part).collect()
+    }
+
+    /// Paths to a device's driver through its interface `class`.
+    pub fn interfaces(place: &Place, vid: u16, class: &GUID) -> Vec<String> {
+        present("USB", place, vid).iter().filter_map(|id| path(id, class)).collect()
+    }
+
+    /// What Windows made of the device at `place` in one branch ("HID", "USB") of its device tree.
+    fn present(branch: &str, place: &Place, vid: u16) -> Vec<String> {
+        let (filter, flags, mut len) = (wide(branch), CM_GETIDLIST_FILTER_ENUMERATOR | CM_GETIDLIST_FILTER_PRESENT, 0);
         // SAFETY: `filter` is NUL-terminated.
         if unsafe { CM_Get_Device_ID_List_SizeW(&mut len, filter.as_ptr(), flags) } != CR_SUCCESS {
             return Vec::new();
@@ -275,28 +296,38 @@ mod imp {
             return Vec::new();
         }
         let ours = |id: &String| node(id).is_some_and(|n| is_at(place, vid, &lineage(n)));
-        strings(&buf).into_iter().filter(ours).filter_map(part).collect()
+        strings(&buf).into_iter().filter(ours).collect()
     }
 
-    fn part(name: String) -> Option<Part> {
-        let (id, mut len) = (wide(&name), 0);
+    fn path(name: &str, class: &GUID) -> Option<String> {
+        let (id, mut len) = (wide(name), 0);
         // SAFETY: `id` is NUL-terminated.
-        if unsafe { CM_Get_Device_Interface_List_SizeW(&mut len, &GUID_DEVINTERFACE_HID, id.as_ptr(), CM_GET_DEVICE_INTERFACE_LIST_PRESENT) } != CR_SUCCESS {
+        if unsafe { CM_Get_Device_Interface_List_SizeW(&mut len, class, id.as_ptr(), CM_GET_DEVICE_INTERFACE_LIST_PRESENT) } != CR_SUCCESS {
             return None;
         }
         let mut buf = vec![0u16; len as usize];
         // SAFETY: `buf` holds `len` characters.
-        if unsafe { CM_Get_Device_Interface_ListW(&GUID_DEVINTERFACE_HID, id.as_ptr(), buf.as_mut_ptr(), len, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) } != CR_SUCCESS {
+        if unsafe { CM_Get_Device_Interface_ListW(class, id.as_ptr(), buf.as_mut_ptr(), len, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) } != CR_SUCCESS {
             return None;
         }
-        let path = strings(&buf).into_iter().next()?;
-        // Asking for no access works even for keyboards, which Windows keeps to itself.
-        let f = File::options().access_mode(0).share_mode(3).open(&path).ok()?;
-        let mut data = 0;
-        // SAFETY: `f` is open; `data` is freed below.
-        if !unsafe { HidD_GetPreparsedData(f.as_raw_handle(), &mut data) } {
-            return None;
-        }
+        strings(&buf).into_iter().next()
+    }
+
+    /// Asking for no access works even for keyboards, which Windows keeps to itself.
+    fn look(path: &str) -> Option<File> {
+        File::options().access_mode(0).share_mode(3).open(path).ok()
+    }
+
+    /// What Windows understood of a device's report descriptor, for whoever frees it.
+    pub fn preparsed(path: &str) -> Option<isize> {
+        let (f, mut data) = (look(path)?, 0);
+        // SAFETY: `f` is open.
+        unsafe { HidD_GetPreparsedData(f.as_raw_handle(), &mut data) }.then_some(data)
+    }
+
+    fn part(name: String) -> Option<Part> {
+        let path = path(&name, &GUID_DEVINTERFACE_HID)?;
+        let data = preparsed(&path)?;
         let mut caps = HIDP_CAPS::default();
         // SAFETY: `data` came from HidD_GetPreparsedData.
         let ok = unsafe { HidP_GetCaps(data, &mut caps) } == HIDP_STATUS_SUCCESS;
@@ -308,20 +339,29 @@ mod imp {
         }
         // SAFETY: not used after this.
         unsafe { HidD_FreePreparsedData(data) };
+        // The longest name a USB device has, and a NUL.
+        let mut product = [0u16; 127];
+        if let Some(f) = look(&path) {
+            // SAFETY: `product` is as long as it says.
+            unsafe { HidD_GetProductString(f.as_raw_handle(), product.as_mut_ptr().cast(), size_of_val(&product) as u32) };
+        }
         ok.then(|| Part {
             name: name.to_ascii_uppercase(),
             path,
+            product: strings(&product).into_iter().next().unwrap_or_default(),
             page: caps.UsagePage,
+            usage: caps.Usage,
             input: usize::from(caps.InputReportByteLength),
             output: usize::from(caps.OutputReportByteLength),
             pages: nodes.iter().map(|n| n.LinkUsagePage).collect(),
         })
     }
 
-    struct Pipe(File);
+    /// A way to a device that gives up when it does not answer.
+    pub struct Pipe(File);
 
     impl Pipe {
-        fn open(path: &str, write: bool) -> io::Result<Self> {
+        pub fn open(path: &str, write: bool) -> io::Result<Self> {
             File::options().read(true).write(write).share_mode(3).custom_flags(FILE_FLAG_OVERLAPPED).open(path).map(Self)
         }
 
@@ -344,12 +384,24 @@ mod imp {
             Ok(n as usize)
         }
 
-        fn read(&self, buf: &mut [u8], limit: Duration) -> io::Result<usize> {
+        pub fn handle(&self) -> HANDLE {
+            self.0.as_raw_handle()
+        }
+
+        /// Asks its driver something of the driver's own.
+        pub fn control(&self, code: u32, input: &[u8], output: &mut [u8]) -> io::Result<usize> {
+            // SAFETY: both are as long as they say; see `finish`.
+            self.finish(ANSWER, |h, state| unsafe {
+                DeviceIoControl(h, code, input.as_ptr().cast(), input.len() as u32, output.as_mut_ptr().cast(), output.len() as u32, ptr::null_mut(), state)
+            })
+        }
+
+        pub fn read(&self, buf: &mut [u8], limit: Duration) -> io::Result<usize> {
             // SAFETY: `buf` is as long as it says; see `finish`.
             self.finish(limit, |h, state| unsafe { ReadFile(h, buf.as_mut_ptr(), buf.len() as u32, ptr::null_mut(), state) })
         }
 
-        fn write(&self, data: &[u8]) -> io::Result<usize> {
+        pub fn write(&self, data: &[u8]) -> io::Result<usize> {
             // SAFETY: `data` is as long as it says; see `finish`.
             self.finish(ANSWER, |h, state| unsafe { WriteFile(h, data.as_ptr(), data.len() as u32, ptr::null_mut(), state) })
         }
