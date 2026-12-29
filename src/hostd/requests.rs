@@ -121,11 +121,16 @@ impl Daemon {
                     anyhow::ensure!(devices.iter().filter(|d| d.id == device && d.serial.as_deref().is_some_and(|s| s.trim() == sn)).count() < 2,
                         "Several devices have that serial number. Choose a port instead.");
                 }
-                let targets: Vec<_> = devices.iter().filter_map(|d| {
-                    let slot = (relay.clone(), d.busid.clone());
-                    let key = DeviceKey::seen(d, devices);
-                    key.matches(&slot, &one).then(|| (d.busid.clone(), key.instance(&slot), d.identity.title.clone()))
-                }).collect();
+                let targets: Vec<_> = {
+                    let tracks = self.tracks.lock().unwrap();
+                    devices.iter().filter_map(|d| {
+                        let slot = (relay.clone(), d.busid.clone());
+                        let key = DeviceKey::seen(d, devices);
+                        let origin = tracks.get(&slot).and_then(|t| t.origin_of(&key));
+                        (key.matches(&slot, &one) || origin.is_some_and(|o| o.matches(&slot, &one)))
+                            .then(|| (slot, key, d.identity.title.clone()))
+                    }).collect()
+                };
                 let title = targets.first().map(|(_, _, title)| title.clone());
                 let same_model = cfg.auto.iter().filter(|a| a.relay == relay && a.device == device);
                 anyhow::ensure!(
@@ -174,11 +179,9 @@ impl Daemon {
                 self.push_event("device", if on { "Auto-connect configured" } else { "Auto-connect disabled" }, event);
                 if on {
                     // An explicit enable retries these devices now, even after Return or a recent failure.
-                    let mut held = self.held.lock().unwrap();
-                    let mut failed = self.failed.lock().unwrap();
-                    for (busid, instance, _) in targets {
-                        held.remove(&instance);
-                        failed.remove(&(relay.clone(), busid));
+                    for (slot, key, _) in targets {
+                        self.release(&slot, &key);
+                        self.failed.lock().unwrap().remove(&slot);
                     }
                 }
                 // A narrower rule gives back automatic connections outside its scope.
@@ -263,7 +266,7 @@ impl Daemon {
                 let a = vhci::attach(&self.sys, &relay, &slot.1, vhci::vendor(&id))
                     .inspect_err(|e| self.record("error", format!("Could not connect device: {e:#}"), Some(&slot)))?;
                 let port = a.port;
-                self.held.lock().unwrap().remove(&DeviceKey { model: id.clone(), serial: serial.clone() }.instance(&slot));
+                self.release(&slot, &DeviceKey { model: id.clone(), serial: serial.clone() });
                 self.plugged(&slot, &id, serial, kind, false);
                 self.record("device", "Connected manually", Some(&slot));
                 self.attached.lock().unwrap().insert(slot.clone(), a);

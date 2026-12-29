@@ -174,10 +174,10 @@ fn device_name<'a>(
 }
 
 /// Whether `d` should be plugged in here now, given its rules, and if so whether it stays outside
-/// streams. Without a rule, a device that came back with another id is followed in the mode the
-/// one before it had.
+/// streams. A device that switched modes keeps the rule it was chosen by. Without a rule, one that
+/// came back with another id is followed in the mode the one before it had.
 fn wanted(rules: &[AutoRule], slot: &Slot, key: &DeviceKey, d: &proto::DeviceInfo, track: Option<&Track>, session: bool, watching: bool) -> Option<bool> {
-    let always = if let Some(rule) = key.rule(slot, rules) {
+    let always = if let Some(rule) = key.active_rule(slot, rules, track.filter(|t| t.is(key))) {
         rule.always(watching)
     } else {
         let previous = track.filter(|t| t.follows(d))?;

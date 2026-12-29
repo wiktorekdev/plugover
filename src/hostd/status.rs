@@ -24,7 +24,7 @@ impl Daemon {
                 }).collect();
                 let status = |(d, (slot, key)): (&proto::DeviceInfo, &(Slot, DeviceKey))| {
                     let here = attached.contains_key(slot);
-                    let track = tracks.get(slot).filter(|_| here);
+                    let track = tracks.get(slot).filter(|t| here || t.is(key));
                     let matched = key.active_rule(slot, &cfg.auto, track);
                     let overlap = rules.iter().filter(|a| key.matches(slot, a)).nth(1).is_some();
                     let mut info = d.clone();
@@ -85,7 +85,7 @@ impl Daemon {
                     .iter()
                     .filter(|a| !keys.iter().any(|(slot, key)| {
                         key.matches(slot, a)
-                            || (attached.contains_key(slot) && tracks.get(slot).and_then(|t| t.origin.as_ref()).is_some_and(|k| k.matches(slot, a)))
+                            || tracks.get(slot).filter(|t| attached.contains_key(slot) || t.is(key)).and_then(|t| t.origin.as_ref()).is_some_and(|k| k.matches(slot, a))
                     }))
                     .map(|a| {
                         let mut names = cfg.device_name.iter().filter(|n| {

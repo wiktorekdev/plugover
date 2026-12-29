@@ -71,6 +71,17 @@ impl Track {
     pub fn key(&self) -> DeviceKey {
         DeviceKey { model: self.id.clone(), serial: self.serial.clone() }
     }
+
+    /// Whether `key` is still the device this was noted for. A serial number decides when both
+    /// have one.
+    pub fn is(&self, key: &DeviceKey) -> bool {
+        self.id == key.model && !matches!((&self.serial, &key.serial), (Some(was), Some(is)) if was != is)
+    }
+
+    /// What the device `key` was chosen as, when its driver has switched it to another mode since.
+    pub fn origin_of(&self, key: &DeviceKey) -> Option<&DeviceKey> {
+        self.origin.as_ref().filter(|_| self.is(key))
+    }
 }
 
 pub(super) fn unique_serial(d: &proto::DeviceInfo, devices: &[proto::DeviceInfo]) -> Option<String> {

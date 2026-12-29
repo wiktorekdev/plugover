@@ -15,7 +15,7 @@ impl Daemon {
                 if t.origin.is_none() {
                     t.origin = Some(t.key());
                 }
-            } else {
+            } else if !t.is(&DeviceKey { model: id.to_string(), serial: serial.clone() }) {
                 t.origin = None;
             }
             t.id = id.to_string();
@@ -37,6 +37,15 @@ impl Daemon {
         let track = tracks.get(slot);
         let Some(key) = DeviceKey::attached(slot, devices, track) else { return false };
         key.active_rule(slot, &cfg.auto, track).map_or_else(|| track.is_some_and(|t| t.always), |a| a.always(watching))
+    }
+
+    /// Lets `key` on `slot` connect again after Return, also under the id it was chosen by.
+    pub(super) fn release(&self, slot: &Slot, key: &DeviceKey) {
+        let mut held = self.held.lock().unwrap();
+        held.remove(&key.instance(slot));
+        if let Some(origin) = self.tracks.lock().unwrap().get(slot).and_then(|t| t.origin_of(key)) {
+            held.remove(&origin.instance(slot));
+        }
     }
 
     /// Return and Return all remember the device, even if it moves to another port.

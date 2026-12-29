@@ -866,3 +866,61 @@ fn returning_a_restricted_device_follows_it_across_ports() {
     assert!(d.status().relays[0].devices[0].error.is_some(), "the next stream retries the closed test port");
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_wheel_that_switched_modes_keeps_the_rule_it_was_chosen_by() {
+    let dir = std::env::temp_dir().join(format!("plugover-switched-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let vhci = dir.join("sys/devices/platform/vhci_hcd.0");
+    fs::create_dir_all(&vhci).unwrap();
+    fs::write(vhci.join("detach"), "").unwrap();
+    let d = Daemon::open(dir.join("sys"), dir.join("host.toml")).unwrap();
+    let (before, after) = ("046d:c294", "046d:c24f");
+    let slot = ("r".to_owned(), "1-1".to_owned());
+    d.cfg.lock().unwrap().relay.push(PairedRelay {
+        id: "r".into(), name: "rig".into(), address: "127.0.0.1:0".into(), named: None, host_id: "00".repeat(8), key: "00".repeat(32),
+    });
+    d.cfg.lock().unwrap().auto = vec![rule(before, state::Mode::Session)];
+    let show = |id| {
+        d.live.lock().unwrap().insert("r".into(), Snapshot {
+            free_only: false, management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(),
+            devices: vec![device("1-1", id)], version: proto::VERSION.into(),
+        });
+    };
+    let wheel = Some(device("1-1", after).identity.kind);
+    // The closed test port turns every attempt to connect into an error.
+    let tried = || {
+        d.failed.lock().unwrap().clear();
+        d.reconcile();
+        d.failed.lock().unwrap().contains_key(&slot)
+    };
+    d.plugged(&slot, before, None, wheel, false);
+    d.tracks.lock().unwrap().get_mut(&slot).unwrap().dropped = Some(Instant::now());
+    d.plugged(&slot, after, None, wheel, false);
+    show(after);
+    d.set_session("cli", true, None);
+    d.tracks.lock().unwrap().get_mut(&slot).unwrap().dropped = Some(Instant::now());
+    assert!(tried(), "a short loss of the network");
+    d.tracks.lock().unwrap().get_mut(&slot).unwrap().dropped = None;
+    d.set_session("cli", false, None);
+    assert!(!tried(), "no stream");
+    let st = d.status();
+    assert!(st.relays[0].devices[0].auto && st.relays[0].missing.is_empty(), "it shows its rule while free");
+    d.set_session("cli", true, None);
+    assert!(tried(), "the next stream");
+
+    d.hold(std::slice::from_ref(&slot));
+    assert!(!tried(), "returned by hand");
+    d.handle(Request::Auto { relay: Some("r".into()), device: before.into(), on: true, port: None, serial: None, mode: None }).unwrap();
+    assert!(tried(), "turned on again");
+    d.plugged(&slot, after, None, wheel, false);
+    assert!(tried(), "it was connected by hand in between");
+
+    show("046d:c262");
+    assert!(!tried(), "another wheel on that port");
+    show(after);
+    d.cfg.lock().unwrap().auto.clear();
+    assert!(!tried(), "the rule is gone");
+    fs::remove_dir_all(dir).unwrap();
+}

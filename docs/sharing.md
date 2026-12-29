@@ -41,5 +41,7 @@ While they are busy the host window shows who is using them and hides **Take ove
 The relay also refuses `attach --take` from older hosts. Use `--takeover on` to allow it again.
 Changing the model list with `--all` leaves the takeover setting alone.
 
-Only the relay can change these lists. A device already in use stays connected until it is
+## When a change takes effect
+
+Only the relay can change what a computer may use. A device already in use stays connected until it is
 returned. To take away a host's access, unpair it on the relay.
