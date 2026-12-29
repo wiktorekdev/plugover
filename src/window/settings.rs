@@ -357,7 +357,7 @@ fn appearance(s: &App, l: &Look) -> El {
     ];
     // Windows decides that for every window by itself.
     if cfg!(target_os = "linux") {
-        rows.push(line(l, "corners", &icons::SQUARE_ROUND_CORNER, "Round window corners", "Turn this off to match a theme with square ones.", switch(l, "switch", "Round window corners", round, true, move |s, _| s.set_prefs(|p| p.round_corners = !round))));
+        rows.push(line(l, "corners", &icons::SQUARE_ROUND_CORNER, "Round window corners", "The shape of this window.", switch(l, "switch", "Round window corners", round, true, move |s, _| s.set_prefs(|p| p.round_corners = !round))));
     }
     section(l, "appearance", "Appearance", el().key("end"), look::rows(l, l.panel("panel"), rows))
 }
