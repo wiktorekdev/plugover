@@ -35,16 +35,17 @@ fn main() {
     if env::var("CARGO_CFG_WINDOWS").is_ok() {
         println!("cargo:rerun-if-changed=data/app.ico");
         let res = out_dir.join("plugover.res");
-        fs::write(&res, icon_resource(&fs::read("data/app.ico").expect("the icon is in data"))).expect("writing to OUT_DIR");
+        fs::write(&res, resources(&fs::read("data/app.ico").expect("the icon is in data"))).expect("writing to OUT_DIR");
         println!("cargo:rustc-link-arg-bins={}", res.display());
     }
 }
 
-/// The icon as a compiled resource (.res), which linkers for Windows take as it is. Written here
-/// because resource compilers are not at hand when building on Linux.
-fn icon_resource(ico: &[u8]) -> Vec<u8> {
+/// The icon and the version details as compiled resources (.res), which linkers for Windows take as
+/// they are. Written here because resource compilers are not at hand when building on Linux.
+fn resources(ico: &[u8]) -> Vec<u8> {
     const ICON: u16 = 3;
     const GROUP: u16 = 14;
+    const VERSION: u16 = 16;
     let mut out = Vec::new();
     let mut add = |kind: u16, id: u16, flags: u16, data: &[u8]| {
         out.extend((data.len() as u32).to_le_bytes());
@@ -65,7 +66,53 @@ fn icon_resource(ico: &[u8]) -> Vec<u8> {
         group.extend(id.to_le_bytes());
     }
     add(GROUP, 1, 0x1030, &group);
+    add(VERSION, 1, 0x0030, &version_info());
     out
+}
+
+/// What Windows shows under Properties, Details, as a VS_VERSIONINFO structure.
+fn version_info() -> Vec<u8> {
+    let wide = |s: &str| s.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
+    // Each block: its length, its value's length, whether that is text, its name, the value and
+    // the blocks inside, all on 4-byte boundaries.
+    let block = |name: &str, text: bool, value: &[u8], inside: &[Vec<u8>]| {
+        let mut out = vec![0; 6];
+        out.extend(wide(name));
+        out.resize(out.len().next_multiple_of(4), 0);
+        out.extend(value);
+        for b in inside {
+            out.resize(out.len().next_multiple_of(4), 0);
+            out.extend(b);
+        }
+        let length = out.len() as u16;
+        let value = (if text { value.len() / 2 } else { value.len() }) as u16;
+        for (at, n) in [(0, length), (2, value), (4, u16::from(text))] {
+            out[at..at + 2].copy_from_slice(&n.to_le_bytes());
+        }
+        out
+    };
+    let number = |part: &str| env::var(format!("CARGO_PKG_VERSION_{part}")).expect("cargo sets the version").parse::<u32>().expect("a number");
+    let (high, low) = (number("MAJOR") << 16 | number("MINOR"), number("PATCH") << 16);
+    // VS_FIXEDFILEINFO: signature, layout, file and product version, flags, Windows NT, a program.
+    let fixed: Vec<u8> = [0xfeef_04bd, 0x0001_0000, high, low, high, low, 0x3f, 0, 0x0004_0004, 1, 0, 0, 0].into_iter().flat_map(u32::to_le_bytes).collect();
+    let version = version();
+    let strings: Vec<Vec<u8>> = [
+        ("CompanyName", "wiktorekdev"),
+        ("FileDescription", "Plugover"),
+        ("FileVersion", &version),
+        ("InternalName", "plugover"),
+        ("LegalCopyright", "Copyright (c) 2026 wiktorekdev, MIT License"),
+        ("OriginalFilename", "plugover.exe"),
+        ("ProductName", "Plugover"),
+        ("ProductVersion", &version),
+    ]
+    .iter()
+    .map(|(name, value)| block(name, true, &wide(value), &[]))
+    .collect();
+    // US English, UTF-16.
+    let strings = block("StringFileInfo", true, &[], &[block("040904b0", true, &[], &strings)]);
+    let languages = block("VarFileInfo", true, &[], &[block("Translation", false, &[0x09, 0x04, 0xb0, 0x04], &[])]);
+    block("VS_VERSION_INFO", false, &fixed, &[strings, languages])
 }
 
 fn version() -> String {
