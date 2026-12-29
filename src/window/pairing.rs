@@ -1,6 +1,6 @@
 //! Finding a relay on the network and pairing with it.
 
-use super::{App, Sheet, icons, look::{self, Look, Tone, button, dialog, input, notice, quiet, when}};
+use super::{App, Sheet, icons, look::{self, Look, Tone, button, dialog, input, notice, when}};
 use crate::{api::{Discovered, Found}, hostd::Request};
 use rune::{El, TextEdit, TextStyle, Tx, col, el, icon, row, text};
 use serde_json::Value;
@@ -168,7 +168,8 @@ pub fn sheet(s: &App, l: &Look, which: &Sheet, layer: &mut Vec<El>) {
         })
         .on_submit(|s: &mut App, _: &mut Tx| s.pair())
         .build(&l.k)
-        .key("code");
+        .key("code")
+        .border(1.0, if p.failure.is_some() { l.danger } else { l.edge() });
     let mut body = col().key("body").w_full().gap(14.0)
         .child(row().key("route").gap(8.0).center_y()
             .child(icon(&icons::SERVER, 17.0).key("icon").color(l.dim))
@@ -178,14 +179,9 @@ pub fn sheet(s: &App, l: &Look, which: &Sheet, layer: &mut Vec<El>) {
         body = body.child(notice(l, "failure", e));
     }
     body = body
-        .child(text("On the relay, run this command as an administrator:").key("how").font(look::BODY).color(l.dim).wrap())
+        .child(text("To get a code, open Plugover on the relay and choose Pair a computer. Without a window there, run this as an administrator:").key("how").font(look::BODY).color(l.dim).wrap())
         .child(
-            row().key("command").w_full().h(44.0).pl(14.0).pr(6.0).center_y().justify_between().radius(8.0).fill(l.base).border(1.0, l.line)
-                .child(text(COMMAND).key("text").font(TextStyle::new(13.5, 450.0).mono()).color(l.ink).selectable(true))
-                .child(quiet(l, "copy", "Copy the command", &icons::COPY).on_press(|s: &mut App, tx: &mut Tx| {
-                    tx.copy(COMMAND);
-                    s.note("Command copied", None);
-                })),
+            look::copyable(l, "command", COMMAND, |s: &mut App| s.note("Command copied", None)),
         );
     let foot = row().key("foot").w_full().justify_between().center_y()
         .child(when(!p.pairing, button(l, "back", "Back", Some(&icons::ARROW_LEFT), Tone::Plain), |s, _| s.close()))

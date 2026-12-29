@@ -9,9 +9,8 @@ use super::{
 use crate::{
     catalog::{Kind, Risk},
     relay::{self, local::{Ask, Computer, Here, LOCKED, Link, Shared}},
-    state,
 };
-use rune::{Cursor, El, TextStyle, Tx, col, el, icon, row, text};
+use rune::{Cursor, El, Tx, col, el, icon, row, text};
 use rune_kit::{Menu, MenuItem};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -387,25 +386,20 @@ pub fn unpair(s: &App, l: &Look, id: &str, layer: &mut Vec<El>) {
     });
 }
 
-/// The code that pairs a computer, big enough to read from across the room.
+/// The code that pairs a computer.
 pub fn invite(s: &App, l: &Look, layer: &mut Vec<El>) {
     let Some(here) = &s.sharing.here else { return };
     let mut body = col().key("body").w_full().gap(16.0);
     let open = here.pairing.as_ref();
     let anywhere = s.placed("anywhere", open.is_some_and(|p| p.anywhere));
-    let code = match open {
-        Some(p) => text(p.code.clone()).key("code").font(TextStyle::new(44.0, 600.0).mono().tracking(12.0)).color(l.ink).selectable(true),
-        None => text("No code is open").key("no-code").font(look::HEAD).color(l.dim),
-    };
-    body = body.child(col().key("box").w_full().py(22.0).gap(8.0).items_center().radius(12.0).fill(l.surface).border(1.0, l.line).child(code).child(match open {
-        Some(p) => {
-            let left = p.expires.saturating_sub(state::now()).div_ceil(60);
-            text(format!("Works once, for {left} more {}", if left == 1 { "minute" } else { "minutes" })).key("left").font(look::SMALL).color(l.dim)
-        }
-        None => text("It was used, or it expired").key("left").font(look::SMALL).color(l.dim),
-    }));
-    if !here.addresses.is_empty() {
-        body = body.child(fact(l, "If it is not found", format!("Type the address there: {}", here.addresses.join(" or "))));
+    body = body.child(match open {
+        Some(p) => look::pairing_code(l, &p.code, p.expires),
+        None => col().key("no-code").w_full().py(24.0).gap(6.0).items_center()
+            .child(text("No code is open").key("what").font(look::HEAD).color(l.ink))
+            .child(text("The last one was used, or it expired.").key("why").font(look::BODY).color(l.dim)),
+    });
+    if !here.addresses.is_empty() && open.is_some() {
+        body = body.child(look::relay_addresses(l, &here.addresses, |s: &mut App| s.note("Address copied", None)));
     }
     body = body.child(l.panel("reach").child(look::line(l, "anywhere", &icons::RADIO, "From the internet too", "For a computer outside this network and your VPN.", switch(l, "switch", "Pair from the internet too", anywhere, open.is_some(), move |s, _| {
         s.tell_relay(Some(("anywhere".into(), !anywhere)), Ask::Code { anywhere: !anywhere }, None);
@@ -444,6 +438,6 @@ impl State {
     }
 
     pub fn sample_code(&mut self) {
-        self.here.as_mut().unwrap().pairing = Some(relay::local::Pairing { code: "482915".into(), expires: state::now() + 840, anywhere: false });
+        self.here.as_mut().unwrap().pairing = Some(relay::local::Pairing { code: "482915".into(), expires: crate::state::now() + 872, anywhere: false });
     }
 }

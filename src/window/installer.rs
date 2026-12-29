@@ -2,9 +2,9 @@
 //! computer is for, what will change, how it goes, and what comes next.
 
 use super::{icons, look::{self, Look, Tone, button, notice, switch_in}};
-use crate::setup::{self, Mark, Role, guided};
-use rune::{AppHandle, AppSpec, Cursor, Cx, El, Icon, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
-use std::{sync::Mutex, thread, thread::JoinHandle};
+use crate::{relay, setup::{self, About, Role, guided}, state};
+use rune::{AppHandle, AppSpec, Cursor, Cx, El, Icon, ScrollSpec, Tx, col, el, icon, row, text};
+use std::{sync::Mutex, thread, thread::JoinHandle, time::Duration};
 
 const SIZE: (f32, f32) = (760.0, 540.0);
 
@@ -24,10 +24,26 @@ enum Stage {
 
 #[derive(Default)]
 struct Ending {
-    /// The code that pairs the first computer, and where this relay is.
-    code: Option<(String, Vec<String>)>,
+    /// What pairs the first computer.
+    code: Option<Code>,
     /// What setup warned about on its way.
     notes: Vec<String>,
+}
+
+struct Code {
+    digits: String,
+    expires: u64,
+    /// Where this relay is.
+    addresses: Vec<String>,
+    /// The computer that used it.
+    paired: Option<String>,
+}
+
+impl Code {
+    fn new() -> anyhow::Result<Self> {
+        let digits = relay::open_pairing(&crate::relay_state(), false)?;
+        Ok(Self { digits, expires: state::now() + relay::PAIR_MINUTES * 60, addresses: crate::net::addresses().iter().map(ToString::to_string).collect(), paired: None })
+    }
 }
 
 pub struct Installer {
@@ -92,13 +108,50 @@ impl Installer {
                     }
                 });
             })?;
-            let code = match role == Role::Relay && fresh {
-                true => Some((crate::relay::open_pairing(&crate::relay_state(), false)?, crate::net::addresses().iter().map(ToString::to_string).collect())),
-                false => None,
-            };
+            let code = if role == Role::Relay && fresh { Some(Code::new()?) } else { None };
             Ok(Ending { code, notes: std::mem::take(&mut *crate::term::WARNED.lock().unwrap()) })
         };
-        self.work(work, |s, ending| s.stage = Stage::Done(ending));
+        self.work(work, |s, ending| {
+            s.stage = Stage::Done(ending);
+            s.count_down();
+        });
+    }
+
+    /// Looks every second at the code on screen: how long it still works, and who used it.
+    fn count_down(&self) {
+        let (Some(handle), Stage::Done(Ending { code: Some(_), .. })) = (self.handle.clone(), &self.stage) else { return };
+        let hosts = || state::load::<state::RelayState>(&crate::relay_state()).map(|r| r.hosts).unwrap_or_default();
+        thread::spawn(move || {
+            // An earlier installation may have left some. One paired again has a new key.
+            let before: Vec<String> = hosts().into_iter().map(|h| h.key).collect();
+            loop {
+                thread::sleep(Duration::from_secs(1));
+                let paired = hosts().into_iter().find(|h| !before.contains(&h.key)).map(|h| h.name);
+                let over = paired.is_some();
+                handle.update(move |s, tx| {
+                    if let Stage::Done(Ending { code: Some(code), .. }) = &mut s.stage {
+                        if paired.is_some() {
+                            tx.animated();
+                        }
+                        code.paired = paired;
+                    }
+                });
+                if over {
+                    return;
+                }
+            }
+        });
+    }
+
+    fn renew(&mut self) {
+        match Code::new() {
+            Ok(new) => {
+                if let Stage::Done(ending) = &mut self.stage {
+                    ending.code = Some(new);
+                }
+            }
+            Err(e) => self.unopened = Some(format!("{e:#}")),
+        }
     }
 }
 
@@ -170,24 +223,26 @@ fn choose(s: &Installer, l: &Look) -> El {
 
 fn ready(s: &Installer, l: &Look, plan: &setup::Plan) -> El {
     let removing = s.role == Role::Uninstall;
-    let rows = plan.lines.iter().enumerate().map(|(i, setup::Line(mark, what, detail))| {
-        let (glyph, ink) = match mark {
-            Mark::Ok => (&icons::CHECK, l.good),
-            Mark::Todo => (&icons::CHEVRON_RIGHT, l.violet),
-            Mark::Warn => (&icons::CIRCLE_ALERT, l.amber),
+    let rows = plan.notices.iter().enumerate().map(|(i, setup::Notice(about, what, why))| {
+        let glyph = match about {
+            About::Program => &icons::DOWNLOAD,
+            About::Update => &icons::REFRESH_CW,
+            About::Firewall => &icons::LOCK,
+            About::Streams => &icons::MONITOR_PLAY,
+            About::Removal => &icons::TRASH_2,
         };
-        let mut words = col().key("words").grow(1.0).shrink().gap(2.0).child(text(what.clone()).key("what").font(look::STRONG).color(l.ink).wrap_anywhere());
-        if !detail.is_empty() {
-            words = words.child(text(detail.clone()).key("detail").font(look::SMALL).color(l.dim).wrap_anywhere());
-        }
-        row().key(format!("line{i}")).w_full().px(16.0).py(11.0).gap(12.0).items_start().child(icon(glyph, 18.0).key("icon").color(ink)).child(words)
+        look::line(l, &format!("notice{i}"), glyph, what, why, el().key("none"))
     });
     let (what, more) = match s.role {
-        Role::Host => ("Set up the host", "This is what changes on this computer."),
-        Role::Relay => ("Set up the relay", "This is what changes on this computer."),
-        Role::Uninstall => ("Uninstall Plugover", "This is what goes from this computer."),
+        Role::Host => ("Set up the host", "Plugover will start with Windows and be in the Start menu. Setup also does this:"),
+        Role::Relay => ("Set up the relay", "Plugover will start with Windows and be in the Start menu. Setup also does this:"),
+        Role::Uninstall => ("Uninstall Plugover?", "Devices in use go back to the computer they are plugged into."),
     };
-    let mut out = col().w_full().gap(16.0).child(title(l, what, more)).child(look::rows(l, l.panel("plan"), rows));
+    let more = if plan.notices.is_empty() { "Plugover will start with Windows and be in the Start menu." } else { more };
+    let mut out = col().w_full().gap(16.0).child(title(l, what, more));
+    if !plan.notices.is_empty() {
+        out = out.child(look::rows(l, l.panel("plan"), rows));
+    }
     if removing {
         let purge = s.purge;
         out = out.child(l.panel("purge").child(look::line(l, "purge", &icons::TRASH_2, "Delete pairings and settings too", "Without this they are there again after you reinstall.", switch_in(l, "switch", "Delete pairings and settings too", purge, true, move |s: &mut Installer, _| {
@@ -197,7 +252,11 @@ fn ready(s: &Installer, l: &Look, plan: &setup::Plan) -> El {
     }
     let back = button(l, "back", "Back", Some(&icons::ARROW_LEFT), Tone::Plain).on_press(|s: &mut Installer| (s.stage, s.purge) = (Stage::Choose, false));
     let go = button(l, "go", if removing { "Uninstall" } else { "Install" }, None, if removing { Tone::Danger } else { Tone::Main }).on_press(|s: &mut Installer| s.go());
-    out.child(foot(Some(back), [go]))
+    let all = look::ghost(l, "all", "Every change", &icons::LIST).on_press(|_: &mut Installer, tx: &mut Tx| {
+        let _ = tx.open_url(&format!("{}files.html#windows", crate::DOCS));
+    });
+    let right = if removing { vec![go] } else { vec![all, go] };
+    out.child(foot(Some(back), right))
 }
 
 fn working(s: &Installer, l: &Look, steps: &[String], done: usize) -> El {
@@ -216,21 +275,23 @@ fn working(s: &Installer, l: &Look, steps: &[String], done: usize) -> El {
 }
 
 fn done(s: &Installer, l: &Look, ending: &Ending) -> El {
+    let paired = ending.code.as_ref().and_then(|c| c.paired.as_ref());
     let (what, more) = match s.role {
         Role::Host => ("Plugover is ready", "Open it and pair the computer your devices are plugged into."),
+        Role::Relay if paired.is_some() => ("The relay is ready", "Your computers know each other. Open Plugover to choose what this one shares."),
         Role::Relay if ending.code.is_some() => ("The relay is ready", "On the computer you play on, open Plugover, choose Pair relay and type this code."),
         Role::Relay => ("The relay is up to date", "Its pairings are kept."),
         Role::Uninstall => ("Plugover is gone", "usbipd-win and usbip-win2 stay installed. Remove them in Settings, under Apps, if nothing else uses them."),
     };
     let mut out = col().w_full().gap(16.0).child(title(l, what, more));
-    if let Some((code, addresses)) = &ending.code {
-        out = out.child(
-            col().key("box").w_full().py(26.0).gap(8.0).items_center().radius(12.0).fill(l.surface).border(1.0, l.line)
-                .child(text(code.clone()).key("code").font(TextStyle::new(48.0, 600.0).mono().tracking(12.0)).color(l.ink).selectable(true))
-                .child(text(format!("Works once, for {} minutes", crate::relay::PAIR_MINUTES)).key("left").font(look::SMALL).color(l.dim)),
-        );
-        if !addresses.is_empty() {
-            out = out.child(look::fact(l, "If it is not found", format!("Type the address there: {}", addresses.join(" or "))));
+    if let Some(name) = paired {
+        out = out.child(look::done(l, "paired", &format!("Paired with {name}"), look::HEAD));
+    } else if let Some(code) = &ending.code {
+        out = out.child(look::pairing_code(l, &code.digits, code.expires));
+        if state::now() >= code.expires {
+            out = out.child(row().key("renew").w_full().justify_center().child(button(l, "new", "New code", Some(&icons::REFRESH_CW), Tone::Tint).on_press(|s: &mut Installer| s.renew())));
+        } else if !code.addresses.is_empty() {
+            out = out.child(look::relay_addresses(l, &code.addresses, |_: &mut Installer| {}));
         }
     }
     for (i, n) in ending.notes.iter().enumerate() {
@@ -323,27 +384,48 @@ const SCENES: &[Scene] = &[
         s.stage = Stage::Choose;
     }),
     ("ready", |s| s.stage = Stage::Ready(sample_plan())),
+    ("ready-relay", |s| {
+        s.role = Role::Relay;
+        let notices = vec![
+            setup::notice(About::Program, "Installs usbipd-win", "A free program that shares USB devices. Plugover needs it."),
+            setup::notice(About::Firewall, "Lets your other computers in", "Opens the Windows firewall for Plugover, for your local network only."),
+        ];
+        s.stage = Stage::Ready(setup::Plan { notices, ..sample_plan() });
+    }),
     ("remove", |s| {
         (s.role, s.purge) = (Role::Uninstall, true);
-        let lines = vec![setup::line(Mark::Todo, "Remove the host", "its task and firewall rules"), setup::line(Mark::Todo, "Remove plugover.exe", r"C:\Program Files\Plugover")];
-        s.stage = Stage::Ready(setup::Plan { lines, ..sample_plan() });
+        let notices = vec![setup::notice(About::Removal, "Removes Plugover", "With its service, Start menu entry and firewall rules. The USB drivers it installed stay.")];
+        s.stage = Stage::Ready(setup::Plan { notices, ..sample_plan() });
     }),
     ("working", |s| s.stage = Stage::Working(sample_plan().steps.into_iter().map(|(t, _)| t).collect(), 1)),
     ("relay-done", |s| {
         s.role = Role::Relay;
-        s.stage = Stage::Done(Ending { code: Some(("482915".into(), vec!["192.168.1.42".into()])), notes: vec!["Restart Windows once so usbipd-win starts.".into()] });
+        s.stage = Stage::Done(Ending { code: Some(sample_code(872)), notes: vec!["Restart Windows once. The USB drivers start working after that.".into()] });
+    }),
+    ("relay-expired", |s| {
+        s.role = Role::Relay;
+        s.stage = Stage::Done(Ending { code: Some(sample_code(0)), notes: Vec::new() });
+    }),
+    ("relay-paired", |s| {
+        s.role = Role::Relay;
+        s.stage = Stage::Done(Ending { code: Some(Code { paired: Some("Gaming PC".into()), ..sample_code(500) }), notes: Vec::new() });
     }),
     ("host-done", |s| s.stage = Stage::Done(Ending::default())),
     ("failed", |s| s.stage = Stage::Failed("the installer of usbip-win2 failed (exit code: 5)\nPlugover 0.13.0 is back and runs again".into())),
 ];
 
 #[cfg(any(test, debug_assertions))]
+fn sample_code(left: u64) -> Code {
+    Code { digits: "482915".into(), expires: state::now() + left, addresses: vec!["192.168.1.42".into()], paired: None }
+}
+
+#[cfg(any(test, debug_assertions))]
 fn sample_plan() -> setup::Plan {
     setup::Plan {
-        lines: vec![
-            setup::line(Mark::Todo, "Install usbip-win2 0.9.8.1", "the USB/IP driver; from its GitHub release, checksum pinned"),
-            setup::line(Mark::Todo, "Install the host 0.14.0", r"C:\Program Files\Plugover, starts with Windows"),
-            setup::line(Mark::Ok, "Plugover in the Start menu", "with an icon in the notification area while it runs"),
+        lines: Vec::new(),
+        notices: vec![
+            setup::notice(About::Program, "Installs the usbip-win2 driver", "With it, devices from the other computer work as if they were plugged in here."),
+            setup::notice(About::Streams, "Adds a command to Sunshine's settings", "Devices then connect by themselves when a stream starts. Restart Sunshine afterwards."),
         ],
         steps: ["Installing usbip-win2 0.9.8.1", "Installing plugover 0.14.0", "Letting mDNS through the firewall", "Starting the host daemon", "Checking that the host daemon answers"].map(|t| (t.to_string(), Box::new(|| Ok(())) as setup::Action)).into(),
         root: true,
@@ -380,7 +462,7 @@ mod tests {
         };
         let mut rt = start("ready");
         // With the keyboard alone, as Windows' own installers can be used.
-        for key in [rune::Key::Tab, rune::Key::Tab, rune::Key::Enter] {
+        for key in [rune::Key::Tab, rune::Key::Tab, rune::Key::Tab, rune::Key::Enter] {
             rt.key(rune::KeyEvent { key, mods: Default::default() });
             rt.frame(0.1);
         }

@@ -124,8 +124,29 @@ pub struct Found {
 
 pub type Action = Box<dyn FnOnce() -> Result<()> + Send>;
 
+/// What the installer's window warns of: only what someone may want to know before agreeing.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
+pub struct Notice(pub About, pub String, pub String);
+
+#[cfg_attr(not(all(windows, feature = "window")), allow(dead_code))]
+pub enum About {
+    Program,
+    Update,
+    Firewall,
+    Streams,
+    Removal,
+}
+
+#[cfg_attr(not(any(windows, feature = "window")), allow(dead_code))]
+pub fn notice(about: About, what: impl Into<String>, why: impl Into<String>) -> Notice {
+    Notice(about, what.into(), why.into())
+}
+
 pub struct Plan {
+    /// Everything, for the terminal.
     pub lines: Vec<Line>,
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
+    pub notices: Vec<Notice>,
     pub steps: Vec<(String, Action)>,
     /// Some step needs root (Linux asks sudo for it up front).
     pub root: bool,

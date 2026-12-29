@@ -472,7 +472,7 @@ fn plan_relay(found: &Found, ctx: &Ctx) -> Result<Plan> {
         println!("\n  {} on the host, open Plugover, or run {}.", paint(DIM, "Next:"), cmd("plugover pair"));
         Ok(())
     });
-    Ok(Plan { lines, steps, root: true, after })
+    Ok(Plan { lines, notices: Vec::new(), steps, root: true, after })
 }
 
 fn start_relay() -> Result<()> {
@@ -852,7 +852,7 @@ fn plan_host(found: &Found) -> Result<Plan> {
         next_steps_host();
         Ok(())
     });
-    Ok(Plan { lines, root, steps, after })
+    Ok(Plan { lines, notices: Vec::new(), root, steps, after })
 }
 
 /// Plugover in the app menu. A package brings its own files; otherwise the host writes them each
@@ -1012,7 +1012,7 @@ fn plan_uninstall(found: &Found, ctx: &Ctx) -> Result<Plan> {
     // The host's completion for everyone goes with the last role.
     let rules = [UHID_RULE, VHCI_RULE, INPUT_RULE].iter().any(|r| Path::new(r).exists());
     let completion = found.relay.is_none() && Path::new(ZSH_COMPLETION).exists();
-    Ok(Plan { lines, steps, root: relay || (host && (rules || completion)), after })
+    Ok(Plan { lines, notices: Vec::new(), steps, root: relay || (host && (rules || completion)), after })
 }
 
 fn remove_relay(purge: bool) -> Result<()> {

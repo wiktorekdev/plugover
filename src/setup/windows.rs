@@ -767,6 +767,13 @@ fn plan_relay(found: &Found, d: &Detected, ctx: &Ctx) -> Result<Plan> {
         lines.push(line(Mark::Todo, "Print a pairing code", "you type it on the host"));
     }
 
+    let mut notices: Vec<Notice> = update_notice(&found.relay).into_iter().collect();
+    if need_usbipd {
+        notices.push(notice(About::Program, "Installs usbipd-win", "A free program that shares USB devices. Plugover needs it."));
+    }
+    let from = if further.is_empty() { "your local network" } else { "your local network and VPN" };
+    notices.push(notice(About::Firewall, "Lets your other computers in", format!("Opens the Windows firewall for Plugover, for {from} only.")));
+
     let mut steps: Vec<(String, Action)> = Vec::new();
     if need_usbipd {
         steps.push((format!("Installing usbipd-win {USBIPD_VERSION}"), Box::new(install_usbipd)));
@@ -797,7 +804,13 @@ fn plan_relay(found: &Found, d: &Detected, ctx: &Ctx) -> Result<Plan> {
         println!("\n  {} on the host, open Plugover, or run {}.", paint(DIM, "Next:"), cmd("plugover pair"));
         Ok(())
     });
-    Ok(Plan { lines, steps, root: true, after })
+    Ok(Plan { lines, notices, steps, root: true, after })
+}
+
+/// Said when another version is replaced.
+fn update_notice(installed: &Option<String>) -> Option<Notice> {
+    let old = installed.as_ref().filter(|v| *v != VERSION && *v != "?")?;
+    Some(notice(About::Update, format!("Updates Plugover {old} to {VERSION}"), "Pairings and settings stay."))
 }
 
 /// usbipd has no authentication of its own: anyone who reaches its port could skip pairing. Only
@@ -843,6 +856,23 @@ fn plan_host(found: &Found, d: &Detected) -> Result<Plan> {
         (None, _) => line(Mark::Warn, "No streaming app found", "devices you turn on stay connected; run setup again after installing one"),
     });
 
+    let mut notices: Vec<Notice> = update_notice(&found.host).into_iter().collect();
+    if postpone {
+        notices.push(notice(About::Program, "Updates the USB driver after you restart Windows", "Until then the one you have stays in use."));
+    } else if need_usbip {
+        notices.push(notice(About::Program, "Installs the usbip-win2 driver", "With it, devices from the other computer work as if they were plugged in here."));
+    }
+    if punktfunk.is_some() && !PLUGIN.is_empty() {
+        notices.push(notice(About::Streams, "Adds a plugin to punktfunk", "Devices then connect by themselves when a stream starts."));
+    }
+    for h in found.sunshine.iter().filter(|h| fs::read_to_string(&h.config).is_ok_and(|c| !crate::sunshine::hooked(&c))) {
+        let app = h.title();
+        notices.push(notice(About::Streams, format!("Adds a command to {app}'s settings"), format!("Devices then connect by themselves when a stream starts. Restart {app} afterwards.")));
+    }
+    if punktfunk.is_none() && found.sunshine.is_empty() {
+        notices.push(notice(About::Streams, "Found no streaming app", "Devices you turn on stay connected all the time. Open this again after you install one."));
+    }
+
     let mut steps: Vec<(String, Action)> = Vec::new();
     if need_usbip && !postpone {
         steps.push((format!("Installing usbip-win2 {USBIP_VERSION}"), Box::new(install_usbip)));
@@ -870,7 +900,7 @@ fn plan_host(found: &Found, d: &Detected) -> Result<Plan> {
         next_steps_host();
         Ok(())
     });
-    Ok(Plan { lines, steps, root: true, after })
+    Ok(Plan { lines, notices, steps, root: true, after })
 }
 
 fn add_plugin(punktfunk: &Path) -> Result<()> {
@@ -906,6 +936,7 @@ fn plan_uninstall(found: &Found, ctx: &Ctx) -> Result<Plan> {
     if purge {
         lines.push(line(Mark::Todo, "Delete pairings and settings", "you pair again after reinstalling"));
     }
+    let notices = vec![notice(About::Removal, "Removes Plugover", "With its service, Start menu entry and firewall rules. The USB drivers it installed stay.")];
     let steps: Vec<(String, Action)> = vec![("Removing Plugover".into(), Box::new(move || remove(relay, host, everything, purge)))];
     let after: Action = Box::new(move || {
         let done = if everything { "Plugover is gone." } else if relay { "The relay is gone." } else { "The host is gone." };
@@ -913,7 +944,7 @@ fn plan_uninstall(found: &Found, ctx: &Ctx) -> Result<Plan> {
         println!("  {}", paint(DIM, "usbipd-win and usbip-win2 stay installed; remove them in Settings > Apps if nothing else uses them."));
         Ok(())
     });
-    Ok(Plan { lines, steps, root: true, after })
+    Ok(Plan { lines, notices, steps, root: true, after })
 }
 
 /// Removes the relay, the host or both; `everything` when nothing of Plugover stays.

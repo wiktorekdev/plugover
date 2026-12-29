@@ -75,7 +75,7 @@ jobs:
           Shot 1-choose
           Press '{TAB}'; Press '{TAB}'; Shot 2-focus; Press '{ENTER}'
           Start-Sleep 15; Shot 3-plan
-          Press '{TAB}'; Press '{TAB}'; Press '{ENTER}'
+          Press '{TAB}'; Press '{TAB}'; Press '{TAB}'; Press '{ENTER}'
           Start-Sleep 6; Shot 4-working
           foreach ($n in 1..60) { Start-Sleep 3; if (Get-NetTCPConnection -LocalPort 7275 -State Listen -ErrorAction SilentlyContinue) { break } }
           Start-Sleep 12; Shot 5-done

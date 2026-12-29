@@ -76,6 +76,11 @@ impl Look {
         Self { k, dark, width, base, surface, raised, line, ink, dim, violet, accent, frame, good, danger, amber, hover: wash.alpha(0.05), press: wash.alpha(0.1) }
     }
 
+    /// Around something that has to be seen as a field.
+    pub fn edge(&self) -> Color {
+        self.ink.alpha(0.2)
+    }
+
     pub fn rule(&self, key: &str) -> El {
         el().key(key).w_full().h(1.0).fill(self.line).a11y_hidden()
     }
@@ -212,6 +217,7 @@ pub fn input(l: &Look, key: &str, label: &str, hint: &str, edit: &TextEdit, widt
         .on_submit(move |s: &mut App, tx: &mut Tx| submit(s, tx))
         .build(&l.k)
         .key(key)
+        .border(1.0, l.edge())
 }
 
 pub fn notice(l: &Look, key: &str, what: &str) -> El {
@@ -299,6 +305,35 @@ pub fn fact_el(l: &Look, name: &str, value: El) -> El {
         .items_start()
         .child(text(name).key("name").font(SMALL).color(l.dim).w(130.0).pt(1.0))
         .child(col().key("cell").grow(1.0).shrink().child(value))
+}
+
+/// A pairing code, big enough to read from across the room, and how long it still works.
+/// `expires` is in Unix seconds.
+pub fn pairing_code(l: &Look, code: &str, expires: u64) -> El {
+    let left = expires.saturating_sub(crate::state::now());
+    let ink = if left < 60 { l.amber } else { l.dim };
+    col().key("box").w_full().py(24.0).gap(10.0).items_center().radius(12.0).fill(l.surface).border(1.0, l.edge())
+        .child(text(code).key("code").font(TextStyle::new(46.0, 600.0).mono().tracking(12.0)).color(if left == 0 { l.dim } else { l.ink }).selectable(true))
+        .child(text(if left == 0 { "This code expired".into() } else { format!("Expires in {}:{:02}", left / 60, left % 60) }).key("left").font(BODY).color(ink))
+}
+
+/// Something to type elsewhere, in a field of its own with a button that copies it. `copied` hears
+/// of that.
+pub fn copyable<S: 'static>(l: &Look, key: &str, value: &str, copied: impl Fn(&mut S) + 'static) -> El {
+    let text_ = value.to_string();
+    row().key(key).w_full().h(44.0).pl(14.0).pr(6.0).center_y().justify_between().radius(8.0).fill(l.surface).border(1.0, l.edge())
+        .child(text(value).key("value").font(TextStyle::new(14.5, 500.0).mono()).color(l.ink).selectable(true))
+        .child(quiet(l, "copy", &format!("Copy {value}"), &icons::COPY).on_press(move |s: &mut S, tx: &mut Tx| {
+            tx.copy(text_.clone());
+            copied(s);
+        }))
+}
+
+/// Where this relay is, for a computer that does not find it by itself.
+pub fn relay_addresses<S: 'static>(l: &Look, addresses: &[String], copied: impl Fn(&mut S) + Clone + 'static) -> El {
+    col().key("addresses").w_full().gap(8.0)
+        .child(text(if addresses.len() > 1 { "Relay not on the list there? Type one of these addresses:" } else { "Relay not on the list there? Type this address:" }).key("how").font(BODY).color(l.dim).wrap())
+        .children(addresses.iter().map(|a| copyable(l, a, a, copied.clone())))
 }
 
 /// A tick and what is done. The tick's shape sits high in its box, so it is let down to the
