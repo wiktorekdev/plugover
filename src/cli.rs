@@ -510,6 +510,41 @@ pub fn find_device(st: &Status, relay: Option<&str>, query: Option<&str>, models
     }
 }
 
+/// The `games` command.
+#[cfg(target_os = "linux")]
+pub(crate) fn games(chosen: &[String], programs: bool, watch: bool) {
+    use crate::games;
+    if programs {
+        let list = games::programs();
+        let width = widest(list.iter().map(|p| p.name.as_str()));
+        for p in list {
+            println!("{}  {}", cell(BOLD, &p.name, width), paint(DIM, p.id.trim_start_matches("program:")));
+        }
+        return;
+    }
+    let mut list: Vec<games::Game> = chosen.iter().map(|c| games::Game::program(c)).collect();
+    list.extend(games::installed());
+    let mut before = games::running(&list);
+    let width = widest(list.iter().map(|g| g.name.as_str()));
+    for on in [true, false] {
+        for (g, _) in list.iter().zip(&before).filter(|(_, r)| **r == on) {
+            println!("{} {}  {}", if on { paint(GOOD, "●") } else { paint(DIM, "○") }, cell(if on { BOLD } else { DIM }, &g.name, width), paint(DIM, if on { format!("{}, running", g.source()) } else { g.source().into() }));
+        }
+    }
+    if !watch {
+        return;
+    }
+    println!("\n{}", paint(DIM, "Watching for games that start or end. Ctrl+C stops."));
+    loop {
+        std::thread::sleep(Duration::from_secs(2));
+        let now = games::running(&list);
+        for (g, is) in list.iter().zip(&before).zip(&now).filter(|((_, was), is)| was != is).map(|((g, _), is)| (g, is)) {
+            println!("{} {}", paint(BOLD, &g.name), if *is { paint(GOOD, "started") } else { paint(DIM, "ended") });
+        }
+        before = now;
+    }
+}
+
 #[cfg(test)]
 mod find_tests {
     use super::*;

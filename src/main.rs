@@ -14,6 +14,8 @@ mod doctor;
 #[cfg(all(test, windows))]
 mod driver_test;
 mod follow;
+#[cfg(target_os = "linux")]
+mod games;
 mod hid;
 mod host;
 mod hostd;
@@ -211,6 +213,21 @@ enum Cmd {
         report: bool,
         #[arg(long, default_value_os_t = relay_state())]
         state: PathBuf,
+    },
+    /// List the games installed here, and which of them run.
+    ///
+    /// They come from Steam, Heroic, Lutris and the applications menu. Any other program can be
+    /// looked for as well.
+    #[cfg(target_os = "linux")]
+    Games {
+        /// Also look for these programs: the path of a file, or the name of a process.
+        program: Vec<String>,
+        /// List the programs that run now instead, to choose one from.
+        #[arg(long, conflicts_with_all = ["program", "watch"])]
+        programs: bool,
+        /// Say when a game starts and when it ends, until stopped with Ctrl+C.
+        #[arg(long, short)]
+        watch: bool,
     },
     /// Show the log of the relay or the host daemon.
     Logs {
@@ -486,6 +503,8 @@ fn run(cli: Cli) -> Result<()> {
                 std::process::exit(1);
             }
         }
+        #[cfg(target_os = "linux")]
+        Cmd::Games { program, programs, watch } => cli::games(&program, programs, watch),
         Cmd::Logs { relay, host, follow, lines } => {
             let role = if relay { Some(setup::Role::Relay) } else if host { Some(setup::Role::Host) } else { None };
             setup::logs(role, follow, lines)?
@@ -690,7 +709,12 @@ fn welcome() {
 }
 
 /// Commands by where they are used, in the order `plugover --help` lists them.
-const HOST_COMMANDS: [&str; 12] = ["open", "status", "pair", "discover", "unpair", "attach", "detach", "auto", "label", "desktop", "session", "quit"];
+const HOST_COMMANDS: &[&str] = &[
+    "open", "status", "pair", "discover", "unpair", "attach", "detach", "auto", "label", "desktop", "session",
+    #[cfg(target_os = "linux")]
+    "games",
+    "quit",
+];
 const RELAY_COMMANDS: [&str; 7] = ["open", "status", "code", "unpair", "share", "devices", "bluetooth"];
 const SHARED_COMMANDS: [&str; 4] = ["setup", "update", "doctor", "logs"];
 
@@ -701,7 +725,7 @@ fn command() -> clap::Command {
     let cli = Cli::command();
     let heading = clap::builder::styling::Style::new().bold().underline();
     let mut listing = String::new();
-    for (title, names, shown) in [("Host", &HOST_COMMANDS[..], host || !relay), ("Relay", &RELAY_COMMANDS[..], relay || !host), ("Setup and help", &SHARED_COMMANDS[..], true)] {
+    for (title, names, shown) in [("Host", HOST_COMMANDS, host || !relay), ("Relay", &RELAY_COMMANDS[..], relay || !host), ("Setup and help", &SHARED_COMMANDS[..], true)] {
         if !shown {
             continue;
         }
