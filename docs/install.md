@@ -21,8 +21,8 @@ irm https://github.com/wiktorekdev/plugover/releases/latest/download/installer.p
 
 There are also `.deb` packages on the [releases page](https://github.com/wiktorekdev/plugover/releases/latest).
 
-**Code signing policy:** we are applying to the [SignPath Foundation](https://signpath.org/) for free
-code signing of the Windows builds. [How it will work](code-signing.md) · [Privacy policy](privacy.md)
+**Code signing policy:** the Windows builds are not signed with a Windows
+certificate yet. [How releases are made](code-signing.md) · [Privacy policy](privacy.md)
 
 ## What setup does
 

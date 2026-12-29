@@ -46,6 +46,5 @@ irm https://github.com/wiktorekdev/plugover/releases/latest/download/installer.p
 
 ## Code signing policy
 
-Windows builds are not signed yet; we are applying to the [SignPath Foundation](https://signpath.org/)
-for free code signing. See the [code signing policy](https://wiktorekdev.github.io/plugover/code-signing.html)
+Windows builds are not signed with a Windows certificate yet. See the [code signing policy](https://wiktorekdev.github.io/plugover/code-signing.html)
 and the [privacy policy](https://wiktorekdev.github.io/plugover/privacy.html).

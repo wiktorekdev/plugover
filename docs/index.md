@@ -50,6 +50,5 @@ Start with [Install](install.md).
 
 ## Code signing policy
 
-Windows builds are not signed yet; we are applying to the [SignPath Foundation](https://signpath.org/)
-for free code signing. The [code signing policy](code-signing.md) says what will be signed and who
+Windows builds are not signed with a Windows certificate yet. The [code signing policy](code-signing.md) says what will be signed and who
 approves it, and the [privacy policy](privacy.md) what Plugover sends and stores.
