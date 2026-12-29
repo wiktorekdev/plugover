@@ -414,8 +414,13 @@ impl Relay {
         #[cfg(windows)]
         {
             eprintln!("lent {busid} to {}", host.name);
-            let crypt = tls::wrap(s.try_clone()?, s.try_clone()?, &key, &nonce, true);
-            let result = crate::usbipd::lend(s, &dev, crypt);
+            let result = (|| {
+                // Before the copies: on Windows each keeps the read timeout it was made with, and
+                // would drop a device nobody touches.
+                net::tune(&s)?;
+                let crypt = tls::wrap(s.try_clone()?, s.try_clone()?, &key, &nonce, true);
+                crate::usbipd::lend(s, &dev, crypt)
+            })();
             self.lent.lock().unwrap().remove(&busid);
             eprintln!("{busid} is back from {}", host.name);
             result?;

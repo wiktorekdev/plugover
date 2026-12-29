@@ -295,6 +295,10 @@ fn a_device_works_through_the_real_driver() {
         assert!(ask("1-6").1.is_none(), "it follows the standard, so Windows does it");
         thread::sleep(Duration::from_millis(200));
     }
+    // By now nobody has touched the wheels for longer than a handshake may take.
+    for (f, a) in &found {
+        assert!(vhci::alive(&root, a), "{} went away on its own", f.busid);
+    }
     // What a driver from the maker leaves in the registry is enough.
     let key = r"HKLM\SYSTEM\CurrentControlSet\Control\MediaProperties\PrivateProperties\Joystick\OEM\VID_046D&PID_C24F";
     assert!(Command::new("reg").args(["add", &format!(r"{key}\OEMForceFeedback"), "/v", "CLSID", "/d", "{00000000-0000-0000-0000-000000000001}", "/f"]).status().unwrap().success());

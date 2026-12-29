@@ -211,7 +211,6 @@ mod imp {
             let mut up = TcpStream::connect(("127.0.0.1", PORT)).context("usbipd is not running")?;
             io::Write::write_all(&mut up, &usbip::import_request(busid))?;
             net::tune(&up)?;
-            net::tune(&host)?;
             let (r, w) = crypt;
             net::pump(up, host, r, w)?;
             Ok(())
