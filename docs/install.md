@@ -64,6 +64,9 @@ Run it on the host and on every relay. Pairings and settings stay. It only insta
 a valid signature. The host also looks for new releases twice a day and tells you, but installs
 nothing by itself; from version 0.14, `plugover update --notify off` stops that.
 
+From version 0.14 on, Plugover checks that the new version runs. If it does not, the one from before
+comes back and runs again, and Plugover says what went wrong.
+
 ## Removing
 
 ```sh

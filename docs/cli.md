@@ -45,4 +45,5 @@ completes commands and options, and the names of the devices and relays paired a
 
 The Windows PowerShell that comes with Windows runs no scripts until you allow it, so setup leaves it
 alone then. PowerShell 7 does, and so does Windows PowerShell after
-`Set-ExecutionPolicy RemoteSigned`; run `plugover setup` again after that.
+`Set-ExecutionPolicy RemoteSigned`; run `plugover setup` again after that. It asks
+Plugover only about names and commands, not about options.

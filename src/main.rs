@@ -231,6 +231,9 @@ enum Cmd {
         #[cfg(target_os = "linux")]
         #[arg(long, hide = true, conflicts_with_all = ["check","yes"])]
         relay_job: bool,
+        #[cfg(target_os = "linux")]
+        #[arg(long, hide = true, num_args = 2, value_names = ["VERSION", "FILE"], conflicts_with_all = ["check", "yes"])]
+        host_job: Option<Vec<String>>,
         /// Only say whether there is a newer release.
         #[arg(long)]
         check: bool,
@@ -446,11 +449,15 @@ fn run(cli: Cli) -> Result<()> {
         #[cfg(windows)]
         Cmd::Host { supervise: true, .. } => setup::supervise()?,
         Cmd::Host { config, .. } => {
+            // For the test of going back to an earlier version (driver.yml).
+            #[cfg(all(windows, debug_assertions))]
+            anyhow::ensure!(!program_data().join("broken").exists(), "this version is broken on purpose");
             #[cfg(windows)]
             setup::finish_usbip();
             #[cfg(target_os = "linux")]
             if let Some(bin) = setup::service_binary(false) {
-                maintenance::sweep(&bin);
+                maintenance::sweep(&bin, 3600);
+                maintenance::recall_failure();
                 if let Err(e) = setup::add_launcher() {
                     eprintln!("no entry in the app menu: {e:#}");
                 }
@@ -469,6 +476,8 @@ fn run(cli: Cli) -> Result<()> {
         }
         #[cfg(target_os = "linux")]
         Cmd::Update { relay_job: true, .. } => maintenance::relay_job()?,
+        #[cfg(target_os = "linux")]
+        Cmd::Update { host_job: Some(job), .. } => maintenance::host_job(&job[0], job[1].as_ref())?,
         Cmd::Update { notify: Some(state), .. } => {
             let on = state == "on";
             call(Request::App { action: "update-checks".into(), body: serde_json::json!({ "on": on }) })?;

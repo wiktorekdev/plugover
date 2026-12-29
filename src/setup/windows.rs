@@ -361,7 +361,11 @@ fn install_usbip() -> Result<()> {
     // The installer replaces the driver, so nothing may be plugged in through it. A host that stops
     // gives its devices back.
     stop_plugover()?;
-    run_usbip_installer(&installer)?;
+    if let Err(e) = run_usbip_installer(&installer) {
+        // Whatever ran before goes on running.
+        ps(&format!("foreach ($t in {}, {}) {{ Start-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue }}", q(RELAY_TASK), q(HOST_TASK)))?;
+        return Err(e);
+    }
     RESTART.store(true, Ordering::SeqCst);
     Ok(())
 }
@@ -475,10 +479,22 @@ fn stop_plugover() -> Result<()> {
 }
 
 /// Stops whatever runs the old binary, then copies this one into Program Files.
+pub fn binary(_role: Role) -> PathBuf {
+    installed_exe()
+}
+
+pub fn delete(file: &Path) {
+    let _ = fs::remove_file(file);
+}
+
 fn install_self() -> Result<()> {
     stop_plugover()?;
     fs::create_dir_all(install_dir())?;
     if !is_me(&installed_exe()) {
+        let old = previous(&installed_exe());
+        if worth_keeping(&installed_exe()) && !is_me(&old) {
+            fs::copy(installed_exe(), old).context("keeping the version that runs now")?;
+        }
         fs::copy(std::env::current_exe()?, installed_exe()).context("copying plugover.exe into Program Files")?;
     }
     ps(&path_script(true)).context("adding Plugover to PATH")?;

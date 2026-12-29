@@ -324,10 +324,26 @@ fn install_self(target: &Path, as_root: bool) -> Result<()> {
     if is_me(target) {
         return Ok(());
     }
-    let me = std::env::current_exe()?;
-    let (me, target) = (me.to_string_lossy(), target.to_string_lossy());
-    let args = ["-Dm755", me.as_ref(), target.as_ref()];
-    if as_root { root("install", &args).map(drop) } else { exec(Command::new("install").args(args)).map(drop) }
+    let put = |from: &Path, to: &Path| {
+        let (from, to) = (from.to_string_lossy(), to.to_string_lossy());
+        let args = ["-Dm755", from.as_ref(), to.as_ref()];
+        if as_root { root("install", &args).map(drop) } else { exec(Command::new("install").args(args)).map(drop) }
+    };
+    if worth_keeping(target) && !is_me(&previous(target)) {
+        put(target, &previous(target))?;
+    }
+    put(&std::env::current_exe()?, target)
+}
+
+pub fn binary(role: Role) -> PathBuf {
+    if role == Role::Relay { relay_bin().into() } else { host_bin() }
+}
+
+/// Removes a file of ours, whoever owns it.
+pub fn delete(file: &Path) {
+    if file.exists() && fs::remove_file(file).is_err() {
+        let _ = root("rm", &["-f", &file.to_string_lossy()]);
+    }
 }
 
 /// One file per module, so each role removes only its own.

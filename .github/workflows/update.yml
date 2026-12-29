@@ -1,0 +1,75 @@
+# Updates a real host service on Linux: to a version that does not run, one that crashes a moment
+# later, and one that works. driver.yml does the first on Windows.
+name: Update
+
+on:
+  push:
+    branches: [main, "windows-*"]
+    paths: [src/maintenance.rs, src/setup/**, .github/workflows/update.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo build
+      - name: Run the host
+        run: |
+          sudo loginctl enable-linger "$USER"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+          export XDG_RUNTIME_DIR=/run/user/$(id -u)
+          install -Dm755 target/debug/plugover ~/.local/bin/plugover
+          mkdir -p ~/.config/systemd/user
+          sed -n '/^const HOST_SERVICE/,/^";/p' src/setup/linux.rs | sed 's/^const.*"\[Unit\]/[Unit]/; /^";/d; s|@BIN@|%h/.local/bin/plugover|' | tee ~/.config/systemd/user/plugover-host.service
+          for i in $(seq 50); do systemctl --user daemon-reload && break; sleep 0.2; done
+          systemctl --user start plugover-host
+          for i in $(seq 50); do ~/.local/bin/plugover status && break; sleep 0.2; done
+      - name: Update it
+        run: |
+          bin=~/.local/bin/plugover
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          before=$(sha256sum < $bin)
+          update() {
+            systemd-run --user --collect --quiet --wait --unit=plugover-host-update -- $bin update --host-job "$1" "$2"
+          }
+          new() { mkdir -p new; cat > new/plugover; }
+
+          echo "::group::A version that does not start"
+          printf '#!/bin/sh\nexit 1\n' | new
+          ! update "$version" "$PWD/new/plugover"
+          test "$(sha256sum < $bin)" = "$before"
+          for i in $(seq 50); do $bin status && break; sleep 0.2; done
+          $bin status
+          journalctl --user -u plugover-host --no-pager | grep 'the last update failed'
+          echo "::endgroup::"
+
+          echo "::group::A version that crashes after it answered"
+          printf '#!/bin/sh\ntimeout 2 %s/target/debug/plugover "$@"\nexit 1\n' "$PWD" | new
+          ! update "$version" "$PWD/new/plugover"
+          test "$(sha256sum < $bin)" = "$before"
+          for i in $(seq 50); do $bin status && break; sleep 0.2; done
+          $bin status
+          journalctl --user -u plugover-host --no-pager | grep 'the new version crashes'
+          echo "::endgroup::"
+
+          echo "::group::A version that works"
+          { cat target/debug/plugover; echo new; } | new
+          update "$version" "$PWD/new/plugover"
+          test "$(sha256sum < $bin)" != "$before"
+          $bin status
+          test ! -e ~/.config/plugover/update-failed
+          test -z "$(ls ~/.local/bin/plugover.* 2>/dev/null)"
+          echo "::endgroup::"
+      - if: always()
+        run: journalctl --user --no-pager -n 60

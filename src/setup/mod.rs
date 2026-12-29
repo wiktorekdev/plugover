@@ -83,6 +83,17 @@ pub enum Role {
     Uninstall,
 }
 
+impl Role {
+    /// What sets it up; None for removing.
+    fn flag(self) -> Option<&'static str> {
+        match self {
+            Role::Host => Some("--host"),
+            Role::Relay => Some("--relay"),
+            Role::Uninstall => None,
+        }
+    }
+}
+
 pub enum Mark {
     Ok,
     Todo,
@@ -221,11 +232,43 @@ fn setup(args: Args) -> Result<()> {
         os::get_root()?;
     }
     heading(if role == Role::Uninstall { "Removing" } else { "Installing" });
-    for (title, action) in plan.steps {
-        step(&title, action)?;
+    let installed = os::binary(role);
+    let result = plan.steps.into_iter().try_for_each(|(title, action)| step(&title, action));
+    if let (Err(e), Some(flag)) = (&result, role.flag())
+        && let Some(back) = go_back(&installed, flag)
+    {
+        bail!("{e:#}\n{back}");
     }
+    result?;
+    os::delete(&previous(&installed));
     heading("Done");
     (plan.after)()
+}
+
+/// Where the version that ran before waits, beside the new one, until that has shown it works.
+fn previous(installed: &Path) -> PathBuf {
+    installed.with_extension(if cfg!(windows) { "previous.exe" } else { "previous" })
+}
+
+/// The version to keep when this one replaces what is at `installed`: any other one that runs.
+fn worth_keeping(installed: &Path) -> bool {
+    version_of(installed).is_some_and(|v| v != VERSION)
+}
+
+/// After a failed step: has the version that ran before set itself up again, and says how that went.
+/// None when this setup replaced none.
+fn go_back(installed: &Path, flag: &str) -> Option<String> {
+    let old = previous(installed);
+    let version = version_of(&old)?;
+    println!("\n  {} Going back to Plugover {version}", paint(ACCENT.bold(), "•"));
+    log(&format!("== going back to {version}"));
+    // It writes the services the way it knows them, which copying the file back would not.
+    let done = Command::new(&old).args(["setup", flag, "--yes"]).stdin(Stdio::null()).status().is_ok_and(|s| s.success());
+    if !done {
+        return Some(format!("Plugover {version} could not be put back either; it is at {}", old.display()));
+    }
+    os::delete(&old);
+    Some(format!("Plugover {version} is back and runs again"))
 }
 
 fn choose(found: &Found) -> Result<Option<Role>> {
@@ -635,7 +678,11 @@ pub fn wait_for(what: &str, mut ready: impl FnMut() -> bool) -> Result<()> {
 }
 
 pub fn relay_answers() -> bool {
-    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], crate::proto::DEFAULT_PORT));
+    listens(crate::proto::DEFAULT_PORT)
+}
+
+pub fn listens(port: u16) -> bool {
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
     std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_ok()
 }
 

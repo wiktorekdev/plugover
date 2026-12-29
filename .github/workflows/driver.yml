@@ -75,6 +75,27 @@ jobs:
             ./driver-test.exe --ignored --exact driver_test::a_device_works_through_the_real_driver --nocapture
             if ($LASTEXITCODE) { exit 1 }
           }
+      - name: Going back when the new version does not run
+        if: matrix.from == '0.9.8.0'
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          curl.exe -fsSL -o old-plugover.exe https://github.com/wiktorekdev/plugover/releases/download/v0.13.0/plugover-0.13.0-windows-x86_64.exe
+          ./old-plugover.exe setup --host --yes
+          "exit $LASTEXITCODE"
+          # Only test builds look for this file; their host then ends at once.
+          New-Item "$env:ProgramData\Plugover\broken" | Out-Null
+          Copy-Item plugover.exe new-plugover.exe
+          ./new-plugover.exe setup --host --yes
+          "exit $LASTEXITCODE"
+          if (-not $LASTEXITCODE) { 'The broken version stayed'; exit 1 }
+          Remove-Item "$env:ProgramData\Plugover\broken"
+          Get-ChildItem "$env:ProgramFiles\Plugover"
+          $now = & "$env:ProgramFiles\Plugover\plugover.exe" --version
+          $said = & "$env:ProgramFiles\Plugover\plugover.exe" status
+          "now $now", $said
+          if ($LASTEXITCODE -or $now -notmatch ' 0\.13\.0$') { exit 1 }
+          if (Test-Path "$env:ProgramFiles\Plugover\plugover.previous.exe") { exit 1 }
       - name: Plugover's setup
         shell: pwsh
         timeout-minutes: 8
@@ -97,7 +118,8 @@ jobs:
               "$shell, ${typed}: $found"
               if ($typed -eq 'plugover sta' -and $found -notcontains 'status') { exit 1 }
               if ($typed -eq 'plugover ' -and $found -notcontains 'doctor') { exit 1 }
-              if ($typed -eq 'plugover share --' -and $found -notcontains '--with') { exit 1 }
+              # Windows PowerShell asks nobody about words that start with a dash.
+              if ($shell -eq 'pwsh' -and $typed -eq 'plugover share --' -and $found -notcontains '--with') { exit 1 }
             }
           }
           if (Test-Path ran) { 'A Tab ran what was typed'; exit 1 }
