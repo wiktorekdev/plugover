@@ -49,6 +49,21 @@ impl RelayState {
         self.hosts.iter().any(|h| h.id == host && !h.may_use(device)).then_some("not shared with this computer")
     }
 
+    /// Whether models nobody turned on or off yet are shared. Those plugged in (`here`) keep what
+    /// they have.
+    pub fn share_new(&mut self, on: bool, here: &[String]) {
+        let (shared, off): (Vec<String>, Vec<String>) = here.iter().cloned().partition(|d| self.shares(d, None));
+        match (&self.share, on) {
+            (Some(_), true) => (self.share, self.unshared) = (None, off),
+            (None, false) => (self.share, self.unshared) = (Some(shared), Vec::new()),
+            _ => {}
+        }
+        for list in [self.share.as_mut(), Some(&mut self.unshared)].into_iter().flatten() {
+            list.sort();
+            list.dedup();
+        }
+    }
+
     /// One paired host by id or name.
     pub fn host(&self, who: &str) -> Option<&PairedHost> {
         self.hosts.iter().find(|h| h.id == who || h.name == who)

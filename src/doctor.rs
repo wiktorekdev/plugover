@@ -95,7 +95,8 @@ fn check_relay(state_path: &Path) -> bool {
                 ok("Paired hosts", names.join(", "));
             }
             match &st.share {
-                None => ok("Sharing", "all eligible devices"),
+                None if st.unshared.is_empty() => ok("Sharing", "every device except storage and network adapters"),
+                None => ok("Sharing", format!("every device except {}, storage and network adapters", st.unshared.join(", "))),
                 Some(l) if l.is_empty() => warn("Sharing", "nothing", Some(&format!("{} to share a device", cmd(&sudo("plugover share <id> on"))))),
                 Some(l) => ok("Sharing", format!("only {}", l.join(", "))),
             }

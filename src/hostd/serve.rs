@@ -12,7 +12,7 @@ impl Daemon {
     pub(super) fn answer_some<S: Read + Write>(me: &Arc<Self>, read: S, mut write: S, token: Option<&str>, allowed: fn(&Request) -> bool) {
         let mut read = BufReader::new(read);
         while let Ok(Some(line)) = proto::read_line(&mut read) {
-            let parsed = parse(&line, token).and_then(|req| {
+            let parsed = parse::<Request>(&line, token).and_then(|req| {
                 anyhow::ensure!(allowed(&req), "not from here");
                 Ok(req)
             });
@@ -148,7 +148,7 @@ pub(super) mod pipe {
 
 /// A browser can be tricked into sending lines to a loopback port, but it cannot read the token
 /// file, so on Windows every request must carry the token.
-pub(super) fn parse(line: &str, token: Option<&str>) -> Result<Request> {
+pub fn parse<T: serde::de::DeserializeOwned>(line: &str, token: Option<&str>) -> Result<T> {
     let v: Value = serde_json::from_str(line).context("bad request")?;
     if let Some(want) = token
         && v.get("token").and_then(Value::as_str) != Some(want)
@@ -159,7 +159,7 @@ pub(super) fn parse(line: &str, token: Option<&str>) -> Result<Request> {
 }
 
 /// A successful answer: the value's fields plus `"ok": true`.
-pub(super) fn reply(value: impl Serialize) -> Result<Value> {
+pub fn reply(value: impl Serialize) -> Result<Value> {
     let mut v = serde_json::to_value(value)?;
     v["ok"] = json!(true);
     Ok(v)

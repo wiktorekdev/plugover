@@ -24,10 +24,9 @@ mod status;
 #[cfg(test)]
 mod tests;
 
-pub use serve::{ask, call};
+pub use serve::{ask, call, parse, reply};
 #[cfg(target_os = "linux")]
 use remember::Remembered;
-use serve::reply;
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};

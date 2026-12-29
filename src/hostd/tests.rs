@@ -6,10 +6,10 @@ use super::serve::*;
 #[test]
 fn requests_need_the_token_when_one_is_set() {
     assert!(matches!(parse(r#"{"op":"status"}"#, None), Ok(Request::Status)));
-    assert!(parse(r#"{"op":"status"}"#, Some("t")).is_err());
-    assert!(parse(r#"{"op":"status","token":"x"}"#, Some("t")).is_err());
+    assert!(parse::<Request>(r#"{"op":"status"}"#, Some("t")).is_err());
+    assert!(parse::<Request>(r#"{"op":"status","token":"x"}"#, Some("t")).is_err());
     assert!(matches!(parse(r#"{"op":"status","token":"t"}"#, Some("t")), Ok(Request::Status)));
-    assert!(parse("POST / HTTP/1.1", Some("t")).is_err());
+    assert!(parse::<Request>("POST / HTTP/1.1", Some("t")).is_err());
 }
 
 #[cfg(windows)]
@@ -47,7 +47,7 @@ fn the_plugin_pipe_answers_and_names_the_plugins_package() {
 #[test]
 fn a_stream_runs_while_any_source_holds_a_lease() {
     // What the punktfunk plugin of 0.6 sends: no source, so it is punktfunk's lease.
-    let Ok(Request::Session { active: true, source, ttl: None, port: None }) = parse(r#"{"op":"session","active":true}"#, None) else { panic!() };
+    let Ok(Request::Session { active: true, source, ttl: None, port: None }) = parse::<Request>(r#"{"op":"session","active":true}"#, None) else { panic!() };
     assert_eq!(source, "punktfunk");
 
     let root = std::env::temp_dir().join(format!("plugover-hostd-leases-{}", std::process::id()));

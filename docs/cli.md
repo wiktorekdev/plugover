@@ -14,7 +14,7 @@ the roles installed on that computer; the others still work.
 | `label` | Fix a model's name or kind |
 | `desktop` | Keep a keyboard or mouse on the desktop during gamescope streams |
 | `session` | Tell Plugover a stream started or stopped |
-| `open` | Open the Plugover window, and start Plugover if it is not running |
+| `open` | Open the Plugover window, and start Plugover if it is not running; on a relay from version 0.14 |
 | `quit` | Return every device and stop Plugover |
 
 **On the relay**

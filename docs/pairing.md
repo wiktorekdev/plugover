@@ -3,7 +3,8 @@
 A host can use a relay's devices only after pairing with it once.
 
 1. On the relay, get a code. Setup shows one at the end; later, run `sudo plugover code`
-   (on Windows, in an administrator terminal).
+   (on Windows, in an administrator terminal). From version 0.14, **Pair a computer** in the
+   Plugover window on the relay shows one too.
 2. On the host, enter it: open **Plugover** from the app menu and choose the relay, or run
    `plugover pair`.
 

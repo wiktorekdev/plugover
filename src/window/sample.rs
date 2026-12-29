@@ -65,6 +65,29 @@ pub const SCENES: &[Scene] = &[
         (d.state, d.info.risk, d.info.identity.blocked) = (crate::api::DeviceState::Here, Some(crate::catalog::Risk::Storage), None);
         s.careful(Some(super::devices::PULLED), "Return SanDisk Ultra?".into(), "Return", |_| {});
     }),
+    ("relay-here", relay_here),
+    ("relay-details", |s| {
+        relay_here(s);
+        s.sharing.open.insert("bt-021020304050/054c:0ce6".into());
+    }),
+    ("relay-code", |s| {
+        relay_here(s);
+        s.sharing.sample_code();
+        s.open(Sheet::Invite);
+    }),
+    ("relay-locked", |s| (s.roles, s.page) = ((false, true), Page::Sharing)),
+    ("relay-settings", |s| {
+        relay_here(s);
+        s.page = Page::Settings;
+        s.updates.entry(None).or_default().sample();
+    }),
+    ("both", |s| {
+        devices(s);
+        s.roles = (true, true);
+        s.sharing.sample();
+        s.sharing.here.as_mut().unwrap().computers.clear();
+        s.page = Page::Sharing;
+    }),
     ("menu", |s| {
         devices(s);
         s.menu = Some(format!("relay-menu-{RELAY}"));
@@ -122,6 +145,11 @@ pub const SCENES: &[Scene] = &[
 
 pub fn scene(s: &mut App, name: &str) {
     SCENES.iter().find(|(n, _)| *n == name).unwrap().1(s);
+}
+
+fn relay_here(s: &mut App) {
+    (s.roles, s.page) = ((false, true), Page::Sharing);
+    s.sharing.sample();
 }
 
 fn devices(s: &mut App) {

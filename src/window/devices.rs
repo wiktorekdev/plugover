@@ -323,7 +323,7 @@ fn chevron(l: &Look, open: bool, size: f32) -> El {
     icon(&icons::CHEVRON_DOWN, size).key("chevron").color(l.dim).rotate(if open { std::f32::consts::PI } else { 0.0 })
 }
 
-fn battery(l: &Look, percent: u8, charging: bool) -> El {
+pub fn battery(l: &Look, percent: u8, charging: bool) -> El {
     let color = if percent <= LOW_BATTERY && !charging { l.danger } else if charging { l.good } else { l.dim };
     row()
         .key("battery")
@@ -340,7 +340,7 @@ fn battery(l: &Look, percent: u8, charging: bool) -> El {
 pub const PULLED: &str = "Eject it in the system first. Returning a drive that is still in use is like pulling it out, and files can be damaged.";
 
 /// Space around a row, and between its cells.
-const PAD: f32 = 12.0;
+pub const PAD: f32 = 12.0;
 const GAP: f32 = 12.0;
 /// Widths of a row's cells.
 const PICTURE: f32 = 34.0;

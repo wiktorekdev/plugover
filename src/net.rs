@@ -37,6 +37,23 @@ pub fn local(ip: IpAddr) -> bool {
     }
 }
 
+/// Where others on the local network or a VPN reach this machine, without the bridges that
+/// containers and virtual machines get here.
+pub fn addresses() -> Vec<IpAddr> {
+    let inner = ["docker", "br-", "veth", "virbr", "vmnet", "podman", "cni", "lxc", "vethernet"];
+    let mut found: Vec<IpAddr> = if_addrs::get_if_addrs()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|i| i.ip().is_ipv4() && !i.is_loopback() && !i.is_link_local() && local(i.ip()))
+        .filter(|i| !inner.iter().any(|p| i.name.to_lowercase().starts_with(p)))
+        .map(|i| i.ip())
+        .collect();
+    // The network at home before a VPN.
+    found.sort_by_key(|ip| (matches!(ip, IpAddr::V4(v4) if v4.octets()[0] == 100), *ip));
+    found.dedup();
+    found
+}
+
 /// Whether Tailscale is up on this machine, by its network interface.
 pub fn tailscale() -> bool {
     let ours = |ip: IpAddr| matches!(ip, IpAddr::V6(v6) if v6.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0]);

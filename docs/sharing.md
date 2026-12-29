@@ -3,7 +3,10 @@
 By default a relay lends every device except storage and network adapters. Those two are
 [turned on one by one](#drives-and-network-adapters). USB hubs never leave the relay.
 
-To lend only some devices, run on the relay:
+From version 0.14, the easiest way is the [Plugover window on the relay](panel.md#on-the-relay):
+each device has a **Shared** switch, and its details have one for every paired computer.
+
+In a terminal, to lend only some devices, run on the relay:
 
 ```sh
 sudo plugover status             # what is plugged in, and what is shared

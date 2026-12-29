@@ -29,6 +29,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub mod local;
+
 pub const PAIR_MINUTES: u64 = 15;
 const PAIR_ATTEMPTS: u8 = 5;
 #[cfg(windows)]
@@ -88,6 +90,8 @@ pub struct Relay {
     /// Connections that have not passed the challenge yet, by the address they come from.
     unproven: Unproven,
     strikes: Strikes,
+    /// How many control connections each paired host has.
+    online: Mutex<HashMap<String, usize>>,
     /// What BlueZ last said of Bluetooth batteries, and when.
     bluez_batteries: Mutex<Option<(Instant, HashMap<String, u8>)>>,
     /// Batteries of devices here, by Windows' names for them.
@@ -214,6 +218,7 @@ impl Relay {
             pairing: Mutex::default(),
             unproven: Mutex::default(),
             strikes: Mutex::default(),
+            online: Mutex::default(),
             bluez_batteries: Mutex::default(),
             #[cfg(windows)]
             watched: Mutex::default(),
@@ -248,6 +253,9 @@ impl Relay {
                 }
                 thread::sleep(Duration::from_secs(wait));
             });
+        }
+        if let Err(e) = self.listen_here() {
+            eprintln!("the window on this computer cannot manage the relay: {e:#}");
         }
         self.accept(listener)
     }
@@ -613,28 +621,13 @@ impl Relay {
         let mut details = None;
         let result = match req {
             proto::RelayRequest::Manage { action } => {
-                self.state().and_then(|st| {
+                let paired = |st: &RelayState| {
                     ensure!(st.hosts.iter().any(|h| h.id == host.id && h.key == host.key), "Host no longer paired");
-                    use crate::maintenance::Action;
-                    let mut interval = st.reconnect_seconds.unwrap_or(30);
-                    let action = if let Action::ReconnectInterval { seconds } = action {
-                        ensure!(cfg!(target_os = "linux") && matches!(seconds, 15 | 30 | 60 | 120), "Unsupported Bluetooth retry interval");
-                        state::update(&self.state_path, |current: &mut RelayState| {
-                            ensure!(current.hosts.iter().any(|h| h.id == host.id && h.key == host.key), "Host no longer paired");
-                            current.reconnect_seconds = Some(seconds);
-                            Ok(())
-                        })?;
-                        interval = seconds;
-                        Action::Info
-                    } else { action };
-                    let mut info = crate::maintenance::run(action, true)?;
-                    if cfg!(target_os = "linux") { info["reconnect_seconds"] = interval.into(); }
-                    info["uptime"] = self.started.elapsed().as_secs().into();
-                    info["hosts"] = st.hosts.len().into();
-                    info["port"] = st.port.unwrap_or(proto::DEFAULT_PORT).into();
-                    info["hostname"] = self.name.clone().into();
+                    Ok(())
+                };
+                self.manage(action, paired).map(|info| {
                     details = Some(info);
-                    Ok(None)
+                    None
                 })
             }
             proto::RelayRequest::Take { busid, expected_owner } => self.may_have(&busid, &host).and_then(|()| self.take(&busid, &host, expected_owner.as_deref())).map(|()| None),
@@ -646,6 +639,35 @@ impl Relay {
         };
         proto::send(&mut w, &reply)?;
         result.map(drop)
+    }
+
+    /// Reads or changes this installation, for someone `allowed` at the moment of the change.
+    fn manage(&self, action: crate::maintenance::Action, allowed: impl Fn(&RelayState) -> Result<()>) -> Result<serde_json::Value> {
+        use crate::maintenance::Action;
+        let st = self.state()?;
+        allowed(&st)?;
+        let mut interval = st.reconnect_seconds.unwrap_or(30);
+        let action = if let Action::ReconnectInterval { seconds } = action {
+            ensure!(cfg!(target_os = "linux") && matches!(seconds, 15 | 30 | 60 | 120), "Unsupported Bluetooth retry interval");
+            state::update(&self.state_path, |current: &mut RelayState| {
+                allowed(current)?;
+                current.reconnect_seconds = Some(seconds);
+                Ok(())
+            })?;
+            interval = seconds;
+            Action::Info
+        } else {
+            action
+        };
+        let mut info = crate::maintenance::run(action, true)?;
+        if cfg!(target_os = "linux") {
+            info["reconnect_seconds"] = interval.into();
+        }
+        info["uptime"] = self.started.elapsed().as_secs().into();
+        info["hosts"] = st.hosts.len().into();
+        info["port"] = st.port.unwrap_or(proto::DEFAULT_PORT).into();
+        info["hostname"] = self.name.clone().into();
+        Ok(info)
     }
 
     /// Refuses what `host` could not use anyway, before anyone loses it to it.
@@ -702,6 +724,7 @@ impl Relay {
         p.proven();
         net::tune(&s)?;
         s.set_write_timeout(Some(HEARTBEAT))?;
+        let _online = local::Online::new(self, &host.id);
         let (r, w) = tls::wrap(s.try_clone()?, s.try_clone()?, &key, &nonce, true);
         // Pings come in on the same connection; answering them shares the writer.
         let w = Arc::new(Mutex::new(w));

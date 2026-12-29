@@ -294,6 +294,10 @@ enum Cmd {
         #[arg(long, default_value_os_t = relay_state())]
         state: PathBuf,
     },
+    /// Join the window to the relay here, with the rights the window lacks.
+    #[cfg(unix)]
+    #[command(hide = true)]
+    RelayBridge,
     /// Run the host daemon (the host service runs this).
     #[command(hide = true)]
     Host {
@@ -417,6 +421,8 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Setup(args) => setup::run(args)?,
         Cmd::Devices { json } => cli::devices(json, &state::load::<state::HostConfig>(&config_dir().join("host.toml")).unwrap_or_default().label)?,
         Cmd::Relay { port, state } => std::sync::Arc::new(relay::Relay::open(SYS.into(), state)?).serve(port)?,
+        #[cfg(unix)]
+        Cmd::RelayBridge => relay::local::bridge(&relay_state())?,
         Cmd::Code { anywhere, state } => print_code(&relay::open_pairing(&state, anywhere)?, anywhere),
         Cmd::Unpair { name, state } => {
             let (host, relay) = roles();
@@ -464,7 +470,7 @@ fn run(cli: Cli) -> Result<()> {
             if let Some(bin) = setup::service_binary(false) {
                 maintenance::sweep(&bin, 3600);
                 maintenance::recall_failure();
-                if let Err(e) = setup::add_launcher() {
+                if let Err(e) = setup::add_launcher(false) {
                     eprintln!("no entry in the app menu: {e:#}");
                 }
             }
@@ -563,10 +569,7 @@ fn run(cli: Cli) -> Result<()> {
             done(format!("Auto-connect is {setting} for {what}."));
         }
         Cmd::Completions { shell } => std::io::Write::write_all(&mut std::io::stdout(), &completion(shell))?,
-        Cmd::Open => {
-            anyhow::ensure!(roles() != (false, true), "this computer is a relay; open Plugover on the host, the computer the games run on");
-            setup::open(&cli.socket)?
-        }
+        Cmd::Open => setup::open(&cli.socket)?,
         Cmd::Quit => {
             call(Request::Quit)?;
             done("Plugover stopped. Its devices are back with the relay.".into());
@@ -574,8 +577,10 @@ fn run(cli: Cli) -> Result<()> {
         #[cfg(feature = "window")]
         Cmd::Window { args } => {
             #[cfg(windows)]
-            setup::start_if_stopped(&cli.socket)?;
-            window::run(cli.socket, args)
+            if window_roles().0 {
+                setup::start_if_stopped(&cli.socket)?;
+            }
+            window::run(cli.socket, window_roles(), args)
         }
         #[cfg(target_os = "linux")]
         Cmd::Bluetooth(b) => match b {
@@ -653,6 +658,18 @@ fn roles() -> (bool, bool) {
     (endpoint().exists() || config_dir().join("host.toml").exists(), relay_state().exists())
 }
 
+/// The roles the window shows: the installed ones, as an uninstalled one may leave its settings, or
+/// in a build being worked on, what has settings here.
+fn window_roles() -> (bool, bool) {
+    match setup::installed() {
+        (false, false) => match roles() {
+            (_, false) => (true, false),
+            found => found,
+        },
+        (relay, host) => (host, relay),
+    }
+}
+
 /// `plugover` on its own: the mark, what to do next, and the commands.
 fn welcome() {
     let (host, relay) = roles();
@@ -670,7 +687,7 @@ fn welcome() {
 
 /// Commands by where they are used, in the order `plugover --help` lists them.
 const HOST_COMMANDS: [&str; 12] = ["open", "status", "pair", "discover", "unpair", "attach", "detach", "auto", "label", "desktop", "session", "quit"];
-const RELAY_COMMANDS: [&str; 6] = ["status", "code", "unpair", "share", "devices", "bluetooth"];
+const RELAY_COMMANDS: [&str; 7] = ["open", "status", "code", "unpair", "share", "devices", "bluetooth"];
 const SHARED_COMMANDS: [&str; 4] = ["setup", "update", "doctor", "logs"];
 
 /// The command line. Its help lists commands by role, and only for the roles set up here (all of

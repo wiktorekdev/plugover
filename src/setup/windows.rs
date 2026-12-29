@@ -557,11 +557,7 @@ fn register_task(name: &str, arg: &str, log: &str) -> Result<()> {
 /// time. For anyone else, and while nobody is logged in (an update can come then), it runs as
 /// SYSTEM from startup instead, without an icon.
 fn register_host() -> Result<()> {
-    let user = ps("$user = (Get-CimInstance Win32_ComputerSystem).UserName
-         if ($user -and ((Get-LocalGroupMember -SID 'S-1-5-32-544').Name -contains $user)) { $user }")
-        .unwrap_or_default();
-    let user = user.trim();
-    let shortcut = std::env::var_os("ProgramData").map(PathBuf::from).unwrap_or_else(|| r"C:\ProgramData".into()).join(START_MENU);
+    let user = administrator_here();
     if user.is_empty() {
         warn("Plugover runs without its icon", "nobody with administrator rights is logged in", Some("log in as an administrator and run setup again to get it"));
         return register_task(HOST_TASK, "host", "host.log");
@@ -581,6 +577,36 @@ fn register_host() -> Result<()> {
          }}
          $action = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument ('--headless \"' + {exe} + '\" host --supervise')
          Register-ScheduledTask -TaskName {host} -Action $action -Trigger $triggers -Settings $settings -Principal $principal -Force | Out-Null
+         $null = New-Item -Force {app}
+         $null = New-ItemProperty -Force {app} -Name DisplayName -Value 'Plugover'
+         Start-ScheduledTask -TaskName {host}",
+        host = q(HOST_TASK),
+        user = q(&user),
+        exe = q(installed_exe()),
+        app = q(APP_ID),
+    ))?;
+    register_window(&user)
+}
+
+fn start_menu() -> PathBuf {
+    std::env::var_os("ProgramData").map(PathBuf::from).unwrap_or_else(|| r"C:\ProgramData".into()).join(START_MENU)
+}
+
+/// Who is at this computer, when that is an administrator; else nothing.
+fn administrator_here() -> String {
+    ps("$user = (Get-CimInstance Win32_ComputerSystem).UserName
+         if ($user -and ((Get-LocalGroupMember -SID 'S-1-5-32-544').Name -contains $user)) { $user }")
+        .unwrap_or_default()
+        .trim()
+        .into()
+}
+
+/// The window's task, which opens it with full rights without asking each time, and the Start menu
+/// entry that runs it.
+fn register_window(user: &str) -> Result<()> {
+    ps(&format!(
+        "$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
+         $principal = New-ScheduledTaskPrincipal -UserId {user} -LogonType Interactive -RunLevel Highest
          $action = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument ('--headless \"' + {exe} + '\" window')
          Register-ScheduledTask -TaskName {window} -Action $action -Settings $settings -Principal $principal -Force | Out-Null
          $link = (New-Object -ComObject WScript.Shell).CreateShortcut({shortcut})
@@ -588,16 +614,11 @@ fn register_host() -> Result<()> {
          $link.Arguments = '--headless schtasks.exe /Run /TN \"' + {window} + '\"'
          $link.IconLocation = {exe}
          $link.Description = 'Plugover'
-         $link.Save()
-         $null = New-Item -Force {app}
-         $null = New-ItemProperty -Force {app} -Name DisplayName -Value 'Plugover'
-         Start-ScheduledTask -TaskName {host}",
-        host = q(HOST_TASK),
+         $link.Save()",
         window = q(WINDOW_TASK),
         user = q(user),
         exe = q(installed_exe()),
-        shortcut = q(shortcut),
-        app = q(APP_ID),
+        shortcut = q(start_menu()),
     ))
     .map(drop)
 }
@@ -623,7 +644,7 @@ pub fn supervise() -> Result<()> {
 }
 
 fn run_task(name: &str) -> Result<()> {
-    anyhow::ensure!(task_exists(name), "Plugover is not set up as a host here; run {}", cmd("plugover setup --host"));
+    anyhow::ensure!(task_exists(name), "Plugover is not set up here for whoever is logged in; run {} as an administrator", cmd("plugover setup"));
     exec(Command::new("schtasks").args(["/Run", "/TN", name])).map(drop)
 }
 
@@ -709,6 +730,17 @@ fn plan_relay(found: &Found, d: &Detected, ctx: &Ctx) -> Result<Plan> {
     steps.push((format!("Installing plugover {VERSION}"), Box::new(install_self)));
     steps.push(("Setting up the firewall".into(), Box::new(move || relay_firewall(&remote))));
     steps.push(("Starting the relay".into(), Box::new(|| register_task(RELAY_TASK, "relay", "relay.log"))));
+    if found.host.is_none() {
+        lines.push(line(Mark::Todo, "Add Plugover to the Start menu", "its window chooses what this relay shares"));
+        steps.push(("Adding Plugover to the Start menu".into(), Box::new(|| {
+            let user = administrator_here();
+            if user.is_empty() {
+                warn("Plugover is not in the Start menu", "nobody with administrator rights is logged in", Some("log in as an administrator and run setup again to get it"));
+                return Ok(());
+            }
+            register_window(&user)
+        })));
+    }
     steps.push(("Checking that the relay answers".into(), Box::new(|| wait_for("the relay", relay_answers))));
     let after: Action = Box::new(move || {
         restart_note("usbipd-win starts");
@@ -858,20 +890,23 @@ fn remove(relay: bool, host: bool, everything: bool, purge: bool) -> Result<()> 
     if host {
         let _ = fs::remove_file(postponed());
         let _ = fs::remove_file(kept_installer());
-        let shortcut = std::env::var_os("ProgramData").map(PathBuf::from).unwrap_or_else(|| r"C:\ProgramData".into()).join(START_MENU);
         script += &format!(
-            "Unregister-ScheduledTask -TaskName {} -Confirm:$false -ErrorAction SilentlyContinue
-             Remove-Item {}, {} -ErrorAction SilentlyContinue
+            "Remove-Item {} -ErrorAction SilentlyContinue
              Get-CimInstance Win32_Process -Filter \"Name='plugover.exe'\" |
                  Where-Object {{ $_.ProcessId -ne {} -and $_.CommandLine -match 'plugover\\.exe\"? +(host|window)\\b' }} |
                  ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}\n",
-            q(WINDOW_TASK),
-            q(shortcut),
             q(APP_ID),
             std::process::id()
         );
     }
     if everything {
+        // Either role has a window.
+        script += &format!(
+            "Unregister-ScheduledTask -TaskName {} -Confirm:$false -ErrorAction SilentlyContinue
+             Remove-Item {} -ErrorAction SilentlyContinue\n",
+            q(WINDOW_TASK),
+            q(start_menu())
+        );
         script += &path_script(false);
         script += &completion_script(false);
         // Either role adds it.
@@ -897,9 +932,9 @@ fn remove(relay: bool, host: bool, everything: bool, purge: bool) -> Result<()> 
             (true, _) => vec![data],
             (false, true) => {
                 let (state, window) = (crate::relay_state(), crate::state::PairingWindow::path(&crate::relay_state()));
-                vec![state.with_extension("lock"), window.with_extension("lock"), state, window]
+                vec![state.with_extension("lock"), window.with_extension("lock"), crate::relay::local::endpoint(&state), state, window]
             }
-            (false, false) => vec![data.join("host.toml"), data.join("window.toml"), data.join("battery.toml"), data.join("api")],
+            (false, false) => vec![data.join("host.toml"), data.join("window.toml"), data.join("battery.toml"), crate::endpoint()],
         };
         for path in gone {
             script += &format!("Remove-Item -Recurse -Force {} -ErrorAction SilentlyContinue\n", q(path));

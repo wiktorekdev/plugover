@@ -8,7 +8,7 @@ mod linux;
 use linux as os;
 #[cfg(not(windows))]
 pub use linux::{add_launcher, firewall_networks, input_readable, punktfunk_lacks_plugin};
-pub use os::{autostart, open, open_window, set_autostart};
+pub use os::{autostart, installed, open, open_window, set_autostart};
 #[cfg(windows)]
 pub use windows::{finish_usbip, notify, supervise, usbip_outdated, usbip_postponed, usbip_version};
 #[cfg(all(windows, feature = "window"))]

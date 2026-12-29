@@ -103,6 +103,20 @@ upgrade before remote updates are available. Package installations use their pac
 
 ## On the relay
 
-A relay has no window or tray icon; manage it from the host. Two things are done on the
-relay itself: `sudo plugover code` shows a pairing code, and `sudo plugover unpair`
-removes a host. On Windows, use an administrator terminal and leave out `sudo`.
+From version 0.14, a relay with a desktop has the window too. Start **Plugover** from the app menu,
+or run `plugover open`. On Linux, choose **Unlock** and enter an administrator's password; it is
+asked for once each time the window opens. A computer that is both a host and a relay has a
+**Sharing** tab next to the others.
+
+- **Shared** decides whether paired computers may use a device. Turned off while one uses it, the
+  device stays there until it is returned; **Take back** returns it now.
+- Open a row to choose which of the paired computers may use that device.
+- **Share new devices** says whether devices plugged in later are shared by themselves. Drives and
+  network adapters are always [turned on one by one](sharing.md#drives-and-network-adapters).
+- **Pair a computer** shows a code, how long it works, and the address to type if the other
+  computer does not find this one.
+- A paired computer's **...** menu unpairs it, and says whether it may take devices others use.
+- **Settings** has updates, diagnostics and the window's appearance.
+
+A relay without a desktop does the same from the [command line](cli.md) and from the host. The
+relay has no tray icon.

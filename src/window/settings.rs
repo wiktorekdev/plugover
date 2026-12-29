@@ -1,7 +1,7 @@
 //! Streaming apps, this computer's Plugover, and how the window looks.
 
 use super::{App, Sheet, Theme, activity::clock, icons, look::{self, Look, Tone, button, choice, dialog, line, notice, switch, when}, updates};
-use crate::{api::Status, state::{self, Alerts}};
+use crate::{api::Status, relay::local::Ask, state::{self, Alerts}};
 use rune::{El, Tx, col, el, icon, row, text};
 use rune_kit::SegmentedControl;
 use serde::Deserialize;
@@ -71,6 +71,12 @@ struct Chosen {
 
 impl App {
     pub fn load_settings(&mut self) {
+        if self.roles == (false, true) {
+            if self.sharing.here.is_some() && !self.updates.contains_key(&None) {
+                self.look_up(None);
+            }
+            return;
+        }
         self.scan_apps();
         if !self.updates.contains_key(&None) {
             self.look_up(None);
@@ -126,13 +132,18 @@ impl App {
             return;
         }
         self.settings.undiagnosed = None;
-        self.app_action::<Diagnosis>("diagnose", json!({}), |s, answer, _| {
+        let took = |s: &mut App, answer: Result<Diagnosis, String>, _: &mut Tx| {
             s.settings.diagnosing = false;
             match answer {
                 Ok(d) => s.settings.diagnosis = Some((d, state::now())),
                 Err(e) => s.settings.undiagnosed = Some(e),
             }
-        });
+        };
+        if self.roles == (false, true) {
+            self.ask_relay(Ask::Diagnose, took);
+        } else {
+            self.app_action("diagnose", json!({}), took);
+        }
     }
 
     fn set_hook(&mut self, app: &StreamApp) {
@@ -181,9 +192,42 @@ pub fn page(s: &App, l: &Look, status: &Status, layer: &mut Vec<El>) -> El {
         .child(side("right").child(appearance(s, l)).child(alerts(s, l, layer)))
 }
 
+/// Settings where only a relay runs.
+pub fn relay_page(s: &App, l: &Look) -> El {
+    let rows = match &s.sharing.here {
+        Some(here) => vec![updates::panel(s, l, None, &here.name, Some(&here.version), None), diagnostics(s, l)],
+        None => vec![line(l, "locked", &icons::LOCK, "Updates and diagnostics", "Unlock this relay to use them.", button(l, "unlock", "Unlock", None, Tone::Plain).on_press(|s: &mut App| {
+            s.go(super::Page::Sharing);
+            s.open_relay(true);
+        }))],
+    };
+    let name = s.sharing.here.as_ref().map_or("This relay", |h| &h.name);
+    let narrow = l.width < 1000.0;
+    let side = |key: &str| if narrow { col().w_full() } else { col().grow(1.0).flex_basis(0.0).shrink() }.key(key);
+    if narrow { col() } else { row() }.key("settings").w_full().gap(32.0).items_start()
+        .child(side("left").child(section(l, "computer", name, el().key("end"), look::rows(l, l.panel("panel"), rows))))
+        .child(side("right").child(appearance(s, l)))
+}
+
+fn diagnostics(s: &App, l: &Look) -> El {
+    let d = s.settings.diagnosis.as_ref();
+    line(
+        l,
+        "diagnostics",
+        &icons::STETHOSCOPE,
+        "Diagnostics",
+        &d.map_or("Drivers, permissions and connectivity".into(), |(d, at)| format!("{} · {}", verdict(d), clock(*at))),
+        button(l, "run", if d.is_some() { "View report" } else { "Run diagnostics" }, None, Tone::Plain).on_press(|s: &mut App| {
+            s.open(Sheet::Report);
+            if s.settings.diagnosis.is_none() {
+                s.diagnose();
+            }
+        }),
+    )
+}
+
 fn computer(s: &App, l: &Look, status: &Status) -> El {
     let (on, checks) = (s.settings.autostart, s.settings.update_checks);
-    let d = s.settings.diagnosis.as_ref();
     let rows = [
         updates::panel(s, l, None, &status.host, Some(&status.version), status.update.as_deref()),
         line(l, "update-checks", &icons::DOWNLOAD, "Look for updates", "Asks GitHub for the latest release twice a day.", switch(l, "switch", "Look for updates by itself", checks == Some(true), checks.is_some(), move |s, _| {
@@ -209,19 +253,7 @@ fn computer(s: &App, l: &Look, status: &Status) -> El {
                 }
             });
         })),
-        line(
-            l,
-            "diagnostics",
-            &icons::STETHOSCOPE,
-            "Diagnostics",
-            &d.map_or("Drivers, permissions and connectivity".into(), |(d, at)| format!("{} · {}", verdict(d), clock(*at))),
-            button(l, "run", if d.is_some() { "View report" } else { "Run diagnostics" }, None, Tone::Plain).on_press(|s: &mut App| {
-                s.open(Sheet::Report);
-                if s.settings.diagnosis.is_none() {
-                    s.diagnose();
-                }
-            }),
-        ),
+        diagnostics(s, l),
     ];
     section(l, "computer", &status.host, el().key("end"), look::rows(l, l.panel("panel"), rows))
 }

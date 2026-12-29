@@ -1,5 +1,6 @@
-//! The Plugover window. It is a client of the host daemon, like the CLI: everything it shows and
-//! does goes through the daemon's API, so it can close, or crash, without touching a device.
+//! The Plugover window. It is a client of the host daemon and of the relay here, like the CLI:
+//! everything it shows and does goes through them, so it can close, or crash, without touching a
+//! device.
 #![allow(clippy::too_many_arguments)]
 
 mod activity;
@@ -14,6 +15,7 @@ mod network;
 mod pairing;
 mod relay;
 mod settings;
+mod sharing;
 #[cfg(any(test, debug_assertions))]
 mod sample;
 mod updates;
@@ -52,6 +54,8 @@ enum Page {
     #[default]
     Devices,
     Activity,
+    /// The relay on this computer.
+    Sharing,
     Settings,
 }
 
@@ -68,6 +72,10 @@ enum Sheet {
     Controls { relay: String, busid: String },
     /// Asks before a drive or a network adapter is moved.
     Careful,
+    /// A code for another computer to pair with the relay here.
+    Invite,
+    /// A computer the relay here is paired with.
+    Unpair { id: String },
     Event,
     Report,
     Change { relay: Option<String>, name: String, version: String },
@@ -110,6 +118,8 @@ struct Note {
 pub struct App {
     /// Where the daemon listens; none for the sample state, which asks nobody.
     api: Option<(PathBuf, AppHandle<App>)>,
+    /// Whether this computer is a host, and a relay.
+    roles: (bool, bool),
     status: Option<Status>,
     /// Why the last look at the daemon failed.
     down: Option<String>,
@@ -130,6 +140,7 @@ pub struct App {
     bluetooth: bluetooth::State,
     relay: relay::State,
     controls: controls::State,
+    sharing: sharing::State,
     activity: activity::State,
     settings: settings::State,
     updates: HashMap<Option<String>, updates::State>,
@@ -140,14 +151,15 @@ fn prefs_file() -> PathBuf {
 }
 
 impl App {
-    fn new(api: Option<(PathBuf, AppHandle<App>)>) -> Self {
+    fn new(api: Option<(PathBuf, AppHandle<App>)>, roles: (bool, bool)) -> Self {
         Self {
             prefs: api.as_ref().and_then(|_| crate::state::load(&prefs_file()).ok()).unwrap_or_default(),
             battery: api.as_ref().map(|_| battery::State::load()).unwrap_or_default(),
             api,
             status: None,
             down: None,
-            page: Page::Devices,
+            page: if roles == (false, true) { Page::Sharing } else { Page::Devices },
+            roles,
             width: SIZE.0,
             sheets: Vec::new(),
             menu: None,
@@ -160,6 +172,7 @@ impl App {
             bluetooth: Default::default(),
             relay: Default::default(),
             controls: Default::default(),
+            sharing: Default::default(),
             activity: Default::default(),
             settings: Default::default(),
             updates: HashMap::new(),
@@ -322,7 +335,11 @@ const HEADER: f32 = 54.0;
 /// `controls` is the room the window's own buttons take at each side.
 fn header(s: &App, l: &Look, controls: (f32, f32)) -> El {
     let mut tabs = row().key("tabs").role("tablist").label("Pages").gap(4.0);
-    for (page, name) in [(Page::Devices, "Devices"), (Page::Activity, "Activity"), (Page::Settings, "Settings")] {
+    let (host, relay) = s.roles;
+    for (page, name, there) in [(Page::Devices, "Devices", host || !relay), (Page::Activity, "Activity", host || !relay), (Page::Sharing, "Sharing", relay), (Page::Settings, "Settings", true)] {
+        if !there {
+            continue;
+        }
         let on = s.page == page;
         let mut tab = row()
             .key(name)
@@ -387,7 +404,7 @@ impl App {
         match page {
             Page::Activity => self.load_activity(),
             Page::Settings => self.load_settings(),
-            Page::Devices => {}
+            Page::Devices | Page::Sharing => {}
         }
     }
 }
@@ -404,6 +421,8 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     cx.focus_ring(2.0, 1.0, l.violet);
     let mut layer = Vec::new();
     let body = match (&s.status, s.page) {
+        (_, Page::Sharing) => sharing::page(s, l, &mut layer),
+        (_, Page::Settings) if s.roles == (false, true) => settings::relay_page(s, l),
         (None, _) => waiting(s, l),
         (Some(status), Page::Devices) if status.relays.is_empty() => pairing::first(s, l),
         (Some(status), Page::Devices) => devices::page(s, l, status, &mut layer),
@@ -411,7 +430,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         (Some(status), Page::Settings) => settings::page(s, l, status, &mut layer),
     };
     // Rows of devices reach further out than their text, to light up under the pointer.
-    let side = if s.page == Page::Devices { 12.0 } else { 24.0 };
+    let side = if matches!(s.page, Page::Devices | Page::Sharing) { 12.0 } else { 24.0 };
     let mut page = col().key("inner").w_full().max_w(1180.0).px(side).pt(14.0).pb(24.0).gap(16.0);
     if let Some(why) = s.down.as_ref().filter(|_| s.status.is_some()) {
         page = page.child(look::notice(l, "down", &format!("Plugover does not answer: {why}")));
@@ -427,6 +446,8 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             Sheet::Forget { id } => relay::forget(s, l, id, &mut layer),
             Sheet::Controls { relay, busid } => controls::sheet(s, l, relay, busid, &mut layer),
             Sheet::Careful => devices::careful(s, l, &mut layer),
+            Sheet::Invite => sharing::invite(s, l, &mut layer),
+            Sheet::Unpair { id } => sharing::unpair(s, l, id, &mut layer),
             Sheet::Event => activity::details(s, l, &mut layer),
             Sheet::Report => settings::report(s, l, &mut layer),
             Sheet::Change { relay, name, version } => updates::confirm(l, relay, name, version, &mut layer),
@@ -450,7 +471,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     }
     // Pages change on the pane, which stays.
     let page = col()
-        .key(match s.page { Page::Devices => "devices", Page::Activity => "activity", Page::Settings => "settings" })
+        .key(match s.page { Page::Devices => "devices", Page::Activity => "activity", Page::Sharing => "sharing", Page::Settings => "settings" })
         .w_full()
         .grow(1.0)
         .min_h(0.0)
@@ -510,11 +531,11 @@ fn spec() -> AppSpec<App> {
         min_size: Some((860.0, 520.0)),
         #[cfg(debug_assertions)]
         scenes: sample::SCENES,
-        ..AppSpec::new("Plugover", SIZE, || App::new(None), view)
+        ..AppSpec::new("Plugover", SIZE, || App::new(None, (true, false)), view)
     }
 }
 
-pub fn run(socket: PathBuf, _args: Args) {
+pub fn run(socket: PathBuf, roles: (bool, bool), _args: Args) {
     // Run from memory on Linux, the process would be named after a number.
     #[cfg(target_os = "linux")]
     let _ = std::fs::write("/proc/self/comm", "plugover");
@@ -536,7 +557,7 @@ pub fn run(socket: PathBuf, _args: Args) {
     let mut started = false;
     app.centered()
         .titlebar(rune::Titlebar::new(HEADER).own_frame(true))
-        .init(move || App::new(Some((socket, handle))))
+        .init(move || App::new(Some((socket, handle)), roles))
         .on_ready(move |_| {
             if std::mem::replace(&mut started, true) {
                 return;
@@ -546,6 +567,12 @@ pub fn run(socket: PathBuf, _args: Args) {
             let low = |d: &rune::Display| d.primary && f64::from(d.size.1) / d.scale < f64::from(SIZE.1) + 90.0;
             if rune::displays().iter().any(low) {
                 handle.update(|_, tx| tx.toggle_maximized());
+            }
+            if roles.1 {
+                handle.update(|s, _| s.open_relay(false));
+            }
+            if roles == (false, true) {
+                return;
             }
             thread::spawn(move || {
                 loop {
@@ -566,7 +593,7 @@ mod tests {
     fn every_screen_draws_in_both_themes_and_down_to_the_smallest_window() {
         for (name, scene) in sample::SCENES {
             for (theme, size) in [(Theme::Dark, (1180.0, 800.0)), (Theme::Light, (860.0, 520.0))] {
-                let mut s = App::new(None);
+                let mut s = App::new(None, (true, false));
                 scene(&mut s);
                 s.prefs.theme = theme;
                 let mut rt = rune::Runtime::new(s, view, size, rune::Env { system_dark: false, scale: 1.0 });
@@ -580,7 +607,7 @@ mod tests {
 
     #[test]
     fn a_sheet_closes_with_what_it_was_about() {
-        let mut s = App::new(None);
+        let mut s = App::new(None, (true, false));
         s.status = Some(sample::status());
         s.sheets = vec![Sheet::Controls { relay: sample::RELAY.into(), busid: "1-1".into() }, Sheet::Report];
         let mut next = sample::status();
@@ -593,7 +620,7 @@ mod tests {
     /// Typing, choosing and going on typing, through the window's real input handling.
     #[test]
     fn a_filter_is_typed_chosen_and_taken_off() {
-        let mut s = App::new(None);
+        let mut s = App::new(None, (true, false));
         sample::scene(&mut s, "activity");
         let mut rt = rune::Runtime::new(s, view, (1180.0, 800.0), rune::Env { system_dark: true, scale: 1.0 });
         let frames = |rt: &mut rune::Runtime<App>| (0..5).for_each(|_| { rt.frame(0.1); });
@@ -617,7 +644,7 @@ mod tests {
 
     #[test]
     fn a_row_opens_its_details_and_its_buttons_only_do_their_own_thing() {
-        let mut s = App::new(None);
+        let mut s = App::new(None, (true, false));
         sample::scene(&mut s, "devices");
         s.status.as_mut().unwrap().relays[0].devices.retain(|d| d.info.busid.starts_with("bt-"));
         let mut rt = rune::Runtime::new(s, view, SIZE, rune::Env { system_dark: true, scale: 1.0 });
@@ -638,7 +665,7 @@ mod tests {
 
     #[test]
     fn a_name_being_typed_is_not_overwritten() {
-        let mut s = App::new(None);
+        let mut s = App::new(None, (true, false));
         sample::scene(&mut s, "details");
         let mut rt = rune::Runtime::new(s, view, (1180.0, 800.0), rune::Env { system_dark: true, scale: 1.0 });
         rt.frame(0.1);
@@ -652,8 +679,26 @@ mod tests {
     }
 
     #[test]
+    fn sharing_a_drive_asks_first_and_other_devices_do_not() {
+        let mut s = App::new(None, (false, true));
+        s.sharing.sample();
+        s.sharing.here.as_mut().unwrap().devices.retain(|d| d.info.busid == "1-5" || d.info.busid == "1-6");
+        for (busid, asks) in [("1-5", false), ("1-6", true)] {
+            let mut one = App::new(None, (false, true));
+            one.sharing.here = s.sharing.here.clone();
+            one.sharing.here.as_mut().unwrap().devices.retain(|d| d.info.busid == busid);
+            let mut rt = rune::Runtime::new(one, view, SIZE, rune::Env { system_dark: true, scale: 1.0 });
+            rt.frame(0.1);
+            assert!(rt.find("Devices").is_none(), "a relay has no tab for a host's devices");
+            rt.click("shared/switch");
+            rt.frame(0.1);
+            assert_eq!(rt.state.sheets.contains(&Sheet::Careful), asks);
+        }
+    }
+
+    #[test]
     fn a_settings_switch_moves_as_soon_as_it_is_pressed() {
-        let mut s = App::new(None);
+        let mut s = App::new(None, (true, false));
         sample::scene(&mut s, "settings");
         let mut rt = rune::Runtime::new(s, view, SIZE, rune::Env { system_dark: true, scale: 1.0 });
         rt.frame(0.1);
@@ -667,7 +712,7 @@ mod tests {
 
     #[test]
     fn an_auto_switch_moves_as_soon_as_it_is_pressed() {
-        let mut s = App::new(None);
+        let mut s = App::new(None, (true, false));
         sample::scene(&mut s, "devices");
         s.status.as_mut().unwrap().relays[0].devices.retain(|d| d.info.busid.starts_with("bt-"));
         let mut rt = rune::Runtime::new(s, view, SIZE, rune::Env { system_dark: true, scale: 1.0 });

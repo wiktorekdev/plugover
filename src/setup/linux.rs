@@ -447,6 +447,10 @@ fn plan_relay(found: &Found, ctx: &Ctx) -> Result<Plan> {
         ("Loading usbip-host".into(), Box::new(|| load_module("usbip-host"))),
         ("Starting the relay service".into(), Box::new(start_relay)),
     ];
+    if found.host.is_none() && has_desktop() && !packaged() {
+        lines.push(line(Mark::Todo, "Add Plugover to the app menu", "its window chooses what this relay shares"));
+        steps.push(("Adding Plugover to the app menu".into(), Box::new(|| add_launcher(true))));
+    }
     if let Some(lan) = lan.clone() {
         let all = [&lan[..], &remote].concat().join(", ");
         steps.push((format!("Opening the firewall for {all}"), Box::new(move || open_firewall(firewall, &lan, &remote))));
@@ -777,14 +781,25 @@ fn plan_host(found: &Found) -> Result<Plan> {
 }
 
 /// Plugover in the app menu. A package brings its own files; otherwise the host writes them each
-/// time it starts, so an update from a version without them adds them too.
+/// time it starts, so an update from a version without them adds them too, and setup does on a
+/// relay with a desktop. For everyone when root runs setup.
 fn launcher_files() -> [PathBuf; 2] {
-    let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| crate::home().join(".local/share"));
+    let data = match is_root() {
+        true => "/usr/local/share".into(),
+        false => std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| crate::home().join(".local/share")),
+    };
     [data.join("applications/plugover.desktop"), data.join("icons/hicolor/scalable/apps/plugover.svg")]
 }
 
-pub fn add_launcher() -> Result<()> {
-    let Some(bin) = service_binary(false).filter(|_| !packaged()) else { return Ok(()) };
+/// Whether anyone can log in to a desktop here.
+fn has_desktop() -> bool {
+    ["wayland-sessions", "xsessions"].iter().any(|d| fs::read_dir(Path::new("/usr/share").join(d)).is_ok_and(|mut d| d.next().is_some()))
+}
+
+/// `relay`: the entry opens the relay's program, where there is no host.
+pub fn add_launcher(relay: bool) -> Result<()> {
+    let bin = if relay { Some(relay_bin().into()) } else { service_binary(false) };
+    let Some(bin) = bin.filter(|_| !packaged()) else { return Ok(()) };
     let [entry, icon] = launcher_files();
     let exec = format!("Exec=\"{}\" open", bin.display());
     let texts = [(entry, DESKTOP_ENTRY.replace("Exec=plugover open", &exec)), (icon, include_str!("../../data/plugover.svg").into())];
@@ -819,10 +834,12 @@ pub fn open(socket: &Path) -> Result<()> {
         ["WAYLAND_DISPLAY", "DISPLAY"].iter().any(|v| std::env::var_os(v).is_some()),
         "there is no desktop here to open a window on; plugover --help lists the commands that do the same"
     );
-    start_if_stopped(socket)?;
+    if crate::window_roles().0 {
+        start_if_stopped(socket)?;
+    }
     #[cfg(feature = "window")]
     {
-        crate::window::run(socket.into(), Default::default());
+        crate::window::run(socket.into(), crate::window_roles(), Default::default());
         Ok(())
     }
     #[cfg(not(feature = "window"))]
@@ -936,6 +953,12 @@ fn remove_relay(purge: bool) -> Result<()> {
         root("rm", &["-f", &bin.to_string_lossy()])?;
     }
     remove_completion(true)?;
+    if !host_unit().exists() {
+        launcher_files().iter().for_each(|f| drop(fs::remove_file(f)));
+        if purge {
+            let _ = fs::remove_file(crate::config_dir().join("window.toml"));
+        }
+    }
     root("systemctl", &["daemon-reload"])?;
     if purge {
         root("rm", &["-rf", RELAY_STATE])?;
@@ -962,6 +985,10 @@ fn remove_host(purge: bool) -> Result<()> {
     let _ = fs::remove_file(host_unit());
     for file in launcher_files() {
         let _ = fs::remove_file(file);
+    }
+    // The relay that stays has a window too.
+    if Path::new(RELAY_UNIT).exists() && has_desktop() {
+        let _ = add_launcher(true);
     }
     if let Some(b) = bin.filter(|b| b != Path::new(PACKAGED)) {
         let _ = fs::remove_file(b);

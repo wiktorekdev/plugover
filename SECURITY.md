@@ -31,6 +31,11 @@ Only the latest release gets fixes.
   (from version 0.14); the drive the relay runs from, a mounted one and the adapter carrying the
   connection are refused even then. Unpair a host on the relay to
   revoke its access.
+- **The window on the relay** (from version 0.14) needs an administrator. On Linux the service listens
+  on a socket only root can open, and a window run by anyone else has the desktop ask for the
+  password (`pkexec plugover relay-bridge`) once each time it opens. On Windows the window
+  runs with administrator rights, and the service takes requests on loopback only with a token
+  that administrators can read.
 - **On Windows**, setup blocks usbipd-win's own port (TCP 3240), which has no authentication, so
   Plugover's pairing is the only way in.
 - **The device list and USB traffic are encrypted** with AES-128-GCM in TLS 1.3 records. There is

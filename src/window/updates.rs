@@ -1,7 +1,7 @@
 //! Updating Plugover, here and on relays.
 
 use super::{App, Sheet, activity::clock, icons, look::{self, Look, Tone, button, notice}};
-use crate::{api::Status, state};
+use crate::{api::Status, relay::local::Ask, state};
 use rune::{El, Tx, col, el, icon, row, text};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -102,7 +102,15 @@ impl App {
             body["relay"] = r.as_str().into();
         }
         let version = body["version"].as_str().map(str::to_string);
-        self.app_action::<Info>("manage", body, move |s, answer, _| s.managed(relay, action, version, answer));
+        let took = move |s: &mut App, answer: Result<Info, String>, _: &mut Tx| s.managed(relay, action, version, answer);
+        // Only a relay runs here, which then updates itself.
+        if self.roles == (false, true) {
+            if let Ok(action) = serde_json::from_value(body) {
+                self.ask_relay(Ask::Manage { action }, took);
+            }
+            return;
+        }
+        self.app_action("manage", body, took);
     }
 
     fn managed(&mut self, relay: Option<String>, action: &str, version: Option<String>, answer: Result<Info, String>) {
@@ -253,7 +261,7 @@ mod tests {
 
     #[test]
     fn an_update_ends_when_the_new_version_answers_and_survives_the_restart() {
-        let mut s = App::new(None);
+        let mut s = App::new(None, (true, false));
         s.updates.insert(None, State::default());
         s.managed(None, "install", Some("2.0.0".into()), Ok(info("1.0.0", "checking")));
         assert!(s.updates[&None].running());
