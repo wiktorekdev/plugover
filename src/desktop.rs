@@ -86,6 +86,12 @@ pub fn run(
             }
             Ok(json!({"ok":true,"on":crate::setup::autostart()}))
         }
+        "update-checks" => {
+            if let Some(on) = body["on"].as_bool() {
+                daemon.set_update_checks(on)?;
+            }
+            Ok(json!({"ok":true,"on":daemon.update_checks()}))
+        }
         // Asked by a window older than this daemon, which closes once another is on its way.
         "window" => {
             crate::setup::open_window()?;

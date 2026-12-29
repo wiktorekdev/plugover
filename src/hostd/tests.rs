@@ -774,3 +774,19 @@ fn auto_during_a_stream_attaches_before_the_next_poll() {
     assert_eq!(fs::read_to_string(vhci.join("detach")).unwrap(),"1");
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn update_checks_can_be_turned_off_for_good() {
+    let root = std::env::temp_dir().join(format!("plugover-hostd-updates-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let open = || Daemon::open(root.join("sys"), root.join("host.toml")).unwrap();
+    let ask = |d: &Arc<Daemon>, body| d.handle(Request::App { action: "update-checks".into(), body }).unwrap()["on"] == true;
+    let d = open();
+    assert!(ask(&d, json!({})), "on unless someone turns it off");
+    d.note_release("99.0.0");
+    assert!(!ask(&d, json!({ "on": false })));
+    assert_eq!(d.status().update, None, "nothing left to announce");
+    assert!(!ask(&open(), json!({})), "still off after a restart");
+    assert!(ask(&d, json!({ "on": true })));
+    let _ = fs::remove_dir_all(root);
+}

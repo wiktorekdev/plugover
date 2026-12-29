@@ -334,12 +334,18 @@ impl Daemon {
         let releases = self.clone();
         thread::spawn(move || {
             // A while after starting, then twice a day; a failed look just waits for the next.
-            thread::sleep(Duration::from_secs(60));
+            let mut last: Option<Instant> = None;
             loop {
-                if let Ok(v) = crate::setup::latest_release() {
+                thread::sleep(Duration::from_secs(60));
+                if !releases.update_checks() || last.is_some_and(|at| at.elapsed() < Duration::from_secs(12 * 3600)) {
+                    continue;
+                }
+                last = Some(Instant::now());
+                if let Ok(v) = crate::setup::latest_release()
+                    && releases.update_checks()
+                {
                     releases.note_release(&v);
                 }
-                thread::sleep(Duration::from_secs(12 * 3600));
             }
         });
         let me = self.clone();
@@ -399,6 +405,23 @@ impl Daemon {
 
     pub(crate) fn note_release(&self, version: &str) {
         *self.update.lock().unwrap() = crate::setup::newer(version, proto::VERSION).then(|| version.to_owned());
+    }
+
+    /// Whether Plugover looks for new releases by itself.
+    pub(crate) fn update_checks(&self) -> bool {
+        !self.cfg.lock().unwrap().no_update_checks
+    }
+
+    pub(crate) fn set_update_checks(&self, on: bool) -> Result<()> {
+        let mut current = self.cfg.lock().unwrap();
+        let mut next = current.clone();
+        next.no_update_checks = !on;
+        self.commit(&mut current, next)?;
+        drop(current);
+        if !on {
+            *self.update.lock().unwrap() = None;
+        }
+        Ok(())
     }
 
     pub(crate) fn heard_recently(&self, source: &str) -> bool {

@@ -100,6 +100,9 @@ pub struct HostConfig {
     /// Sources whose streams do nothing here, turned off in the window's settings.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ignored: Vec<String>,
+    /// Never ask GitHub for new releases unless told to.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_update_checks: bool,
 }
 
 impl HostConfig {
@@ -367,6 +370,7 @@ mod tests {
             sources: Some(vec!["punktfunk".into()]),
             watch: [("sunshine".to_string(), 47989)].into(),
             ignored: vec!["steam".into()],
+            no_update_checks: true,
         };
         let mut cfg = cfg;
         set_label(&mut cfg.label, "0fd9:0080".into(), Some(" Stream Deck ".into()), None).unwrap();

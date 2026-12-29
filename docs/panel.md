@@ -88,6 +88,9 @@ Under **Stream detection**, turn off an app whose streams should not connect dev
 first time you turn on Sunshine or one of its forks, restart it if it is running. The first edit
 saves a copy of its configuration next to the original.
 
+The host looks for a new release twice a day. From version 0.14, turn off **Look for updates** to
+check only when you ask; `plugover update --notify off` does the same from a terminal.
+
 Use **Check for updates** and **Install update** in Settings for this computer
 or in **Manage relay** for a relay. End active streams first. Older relays need a local setup
 upgrade before remote updates are available. Package installations use their package manager.

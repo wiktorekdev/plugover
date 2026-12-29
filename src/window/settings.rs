@@ -50,13 +50,14 @@ pub struct State {
     changed: HashSet<String>,
     changing: bool,
     pub autostart: Option<bool>,
+    pub update_checks: Option<bool>,
     diagnosis: Option<(Diagnosis, u64)>,
     diagnosing: bool,
     undiagnosed: Option<String>,
 }
 
 #[derive(Deserialize)]
-struct Autostart {
+struct Setting {
     on: bool,
 }
 
@@ -66,7 +67,8 @@ impl App {
         if !self.updates.contains_key(&None) {
             self.look_up(None);
         }
-        self.app_action::<Autostart>("autostart", json!({}), |s, answer, _| s.settings.autostart = answer.ok().map(|a| a.on));
+        self.app_action::<Setting>("autostart", json!({}), |s, answer, _| s.settings.autostart = answer.ok().map(|a| a.on));
+        self.app_action::<Setting>("update-checks", json!({}), |s, answer, _| s.settings.update_checks = answer.ok().map(|a| a.on));
     }
 
     fn scan_apps(&mut self) {
@@ -142,15 +144,26 @@ pub fn page(s: &App, l: &Look, status: &Status, layer: &mut Vec<El>) -> El {
 }
 
 fn computer(s: &App, l: &Look, status: &Status) -> El {
-    let on = s.settings.autostart;
+    let (on, checks) = (s.settings.autostart, s.settings.update_checks);
     let d = s.settings.diagnosis.as_ref();
     let rows = [
         updates::panel(s, l, None, &status.host, Some(&status.version), status.update.as_deref()),
+        line(l, "update-checks", &icons::DOWNLOAD, "Look for updates", "Asks GitHub for the latest release twice a day.", switch(l, "switch", "Look for updates by itself", checks == Some(true), checks.is_some(), move |s, _| {
+            let on = checks != Some(true);
+            s.settings.update_checks = Some(on);
+            s.app_action::<Setting>("update-checks", json!({ "on": on }), move |s, answer, _| match answer {
+                Ok(a) => s.settings.update_checks = Some(a.on),
+                Err(e) => {
+                    s.settings.update_checks = Some(!on);
+                    s.problem("The setting was not changed", e);
+                }
+            });
+        })),
         line(l, "autostart", &icons::POWER, "Start at login", "Keeps devices connecting without opening this window.", switch(l, "switch", "Start Plugover at login", on == Some(true), on.is_some(), move |s, _| {
             let on = on != Some(true);
             // The switch moves at once, like the others, and goes back if that did not work.
             s.settings.autostart = Some(on);
-            s.app_action::<Autostart>("autostart", json!({ "on": on }), move |s, answer, _| match answer {
+            s.app_action::<Setting>("autostart", json!({ "on": on }), move |s, answer, _| match answer {
                 Ok(a) => s.settings.autostart = Some(a.on),
                 Err(e) => {
                     s.settings.autostart = Some(!on);
@@ -331,6 +344,7 @@ impl State {
     #[cfg(any(test, debug_assertions))]
     pub fn sample(&mut self) {
         self.autostart = Some(true);
+        self.update_checks = Some(true);
         self.scanned = state::now();
         self.found = Some(Integrations {
             punktfunk: true,

@@ -226,6 +226,9 @@ enum Cmd {
         /// Do not ask for confirmation.
         #[arg(long, short)]
         yes: bool,
+        /// Whether this host looks for new releases by itself, twice a day.
+        #[arg(long, value_name = "on|off", value_parser = ["on", "off"], conflicts_with_all = ["check", "yes"])]
+        notify: Option<String>,
     },
     /// List the USB devices plugged in here.
     Devices {
@@ -435,6 +438,11 @@ fn run(cli: Cli) -> Result<()> {
         }
         #[cfg(target_os = "linux")]
         Cmd::Update { relay_job: true, .. } => maintenance::relay_job()?,
+        Cmd::Update { notify: Some(state), .. } => {
+            let on = state == "on";
+            call(Request::App { action: "update-checks".into(), body: serde_json::json!({ "on": on }) })?;
+            done(if on { "Plugover looks for new releases twice a day." } else { "Plugover looks for new releases only when you ask." }.into());
+        }
         Cmd::Update { check, yes, .. } => setup::update(check, yes)?,
         Cmd::Status { json } => {
             let (host, relay) = roles();
