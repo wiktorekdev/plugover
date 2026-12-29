@@ -30,7 +30,7 @@ fn file() -> PathBuf {
 }
 
 fn key(relay: &str, d: &DeviceStatus) -> String {
-    format!("{relay}/{}/{}", d.info.id, d.info.serial.as_deref().unwrap_or(&d.info.busid))
+    format!("{relay}/{}/{}", d.info.id, d.naming.as_ref().and_then(|n| n.serial.as_deref()).unwrap_or(&d.info.busid))
 }
 
 impl State {

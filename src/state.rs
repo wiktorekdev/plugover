@@ -53,6 +53,9 @@ fn listed(share: &Option<Vec<String>>, device: &str) -> bool {
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct PairedHost {
+    /// This host can connect free devices but cannot interrupt another host.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub free_only: bool,
     pub id: String,
     pub name: String,
     pub key: String,
@@ -226,10 +229,6 @@ pub struct AutoRule {
 }
 
 impl AutoRule {
-    pub fn matches(&self, relay: &str, device: &crate::proto::DeviceInfo) -> bool {
-        self.matches_one(relay, &device.id, &device.busid, device.serial.as_deref())
-    }
-
     /// The device `device` (vendor:product) at `busid` with the serial number `serial`.
     pub fn matches_one(&self, relay: &str, device: &str, busid: &str, serial: Option<&str>) -> bool {
         self.relay == relay
@@ -413,31 +412,16 @@ mod tests {
     #[test]
     fn auto_rules_per_port() {
         let rule = |port: Option<&str>| AutoRule { relay: "r".into(), device: "045e:028e".into(), title: None, port: port.map(Into::into), serial: None, mode: Mode::Auto };
-        let dev = |busid: &str| crate::proto::DeviceInfo {
-            busid: busid.into(),
-            id: "045e:028e".into(),
-            identity: crate::catalog::Identity {
-                title: "Pad".into(),
-                name: "Pad".into(),
-                maker: "Microsoft".into(),
-                kind: crate::catalog::Kind::Gamepad,
-                source: crate::catalog::Source::Device,
-                blocked: None,
-            },
-            lent_to: None,
-            reserved: false,
-            serial: None,
-            battery: None,
-        };
+        let matches = |rule: &AutoRule, relay, port, serial| rule.matches_one(relay, "045e:028e", port, serial);
         let mut rules = Vec::new();
         set_auto(&mut rules, rule(None), true);
-        assert!(rules[0].matches("r", &dev("1-2")) && rules[0].matches("r", &dev("1-3")), "any port");
+        assert!(matches(&rules[0], "r", "1-2", None) && matches(&rules[0], "r", "1-3", None), "any port");
         set_auto(&mut rules, rule(Some("1-2")), false);
         assert_eq!(rules, [rule(None)], "a disabled port does not remove the any-port rule");
         set_auto(&mut rules, rule(Some("1-2")), true);
         set_auto(&mut rules, rule(Some("1-3")), true);
         assert_eq!(rules.len(), 2, "port rules replace the any-port rule and keep each other");
-        assert!(!rules[0].matches("r", &dev("1-4")) && !rules[0].matches("x", &dev("1-2")));
+        assert!(!matches(&rules[0], "r", "1-4", None) && !matches(&rules[0], "x", "1-2", None));
         set_auto(&mut rules, rule(Some("1-2")), false);
         assert_eq!(rules.iter().map(|r| r.port.as_deref()).collect::<Vec<_>>(), [Some("1-3")]);
         set_auto(&mut rules, rule(None), false);
@@ -448,9 +432,8 @@ mod tests {
         set_auto(&mut rules, rule(None), true);
         set_auto(&mut rules, one.clone(), true);
         assert_eq!(rules, std::slice::from_ref(&one), "it narrows the whole-model rule");
-        let with = |busid: &str, serial: Option<&str>| crate::proto::DeviceInfo { serial: serial.map(Into::into), ..dev(busid) };
-        assert!(rules[0].matches("r", &with("1-4", Some(" SN1 "))), "any port");
-        assert!(!rules[0].matches("r", &with("1-4", Some("SN2"))) && !rules[0].matches("r", &with("1-4", None)));
+        assert!(matches(&rules[0], "r", "1-4", Some(" SN1 ")), "any port");
+        assert!(!matches(&rules[0], "r", "1-4", Some("SN2")) && !matches(&rules[0], "r", "1-4", None));
         set_auto(&mut rules, rule(Some("1-2")), true);
         set_auto(&mut rules, one.clone(), false);
         assert_eq!(rules, [rule(Some("1-2"))], "turning it off leaves the port rule");

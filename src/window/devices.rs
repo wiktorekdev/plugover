@@ -15,8 +15,6 @@ use clap::ValueEnum;
 use rune::{Cursor, El, TextEdit, Tx, col, el, icon, row, text};
 use std::{collections::{HashMap, HashSet}, time::Duration};
 
-/// The relay took this model off its share list. One already in use here stays until it is returned.
-const WITHHELD: &str = "not shared by the relay";
 /// Same as LOW_BATTERY in src/cli.rs.
 const LOW_BATTERY: u8 = 15;
 
@@ -140,30 +138,10 @@ fn has_twin(d: &DeviceStatus, relay: &RelayStatus) -> bool {
         || relay.missing.iter().any(|m| m.id == d.info.id && (m.port.is_some() || m.serial.is_some()))
 }
 
-/// The serial number only this device has, or the one its rule already names.
-fn own_serial(d: &DeviceStatus) -> Option<String> {
-    if d.auto_serial { d.info.serial.clone() } else { d.naming.as_ref().and_then(|n| n.serial.clone()) }
-}
-
-/// The port or serial number that means just this device.
-fn just_this(d: &DeviceStatus) -> (Option<String>, Option<String>) {
-    match own_serial(d) {
-        Some(serial) if !d.auto_port => (None, Some(serial)),
-        _ => (Some(d.info.busid.clone()), None),
-    }
-}
-
 /// What turning auto-connect on or off covers: this one device when there are more like it or the
 /// rule already says so, else the model.
 fn scope(d: &DeviceStatus, twin: bool, on: bool) -> (Option<String>, Option<String>) {
-    if d.auto_port || d.auto_serial || (on && twin) { just_this(d) } else { (None, None) }
-}
-
-fn shown(d: &DeviceStatus) -> bool {
-    match d.info.identity.blocked.as_deref() {
-        None => true,
-        Some(why) => why == WITHHELD && d.state == DeviceState::Here,
-    }
+    if d.auto_port || d.auto_serial || (on && twin) { d.only_this() } else { (None, None) }
 }
 
 pub fn page(s: &App, l: &Look, status: &Status, layer: &mut Vec<El>) -> El {
@@ -227,7 +205,7 @@ fn relay(s: &App, l: &Look, status: &Status, r: &RelayStatus, layer: &mut Vec<El
         ));
     }
 
-    let mut devices: Vec<&DeviceStatus> = r.devices.iter().filter(|d| shown(d)).collect();
+    let mut devices: Vec<&DeviceStatus> = r.devices.iter().filter(|d| d.available_or_connected()).collect();
     // Game devices first, in a fixed order, so rows do not jump around when turned on or off.
     devices.sort_by(|a, b| (a.info.identity.kind, &a.info.identity.title, &a.info.busid).cmp(&(b.info.identity.kind, &b.info.identity.title, &b.info.busid)));
     if r.online || !r.missing.is_empty() {
@@ -244,7 +222,7 @@ fn relay(s: &App, l: &Look, status: &Status, r: &RelayStatus, layer: &mut Vec<El
         rows.extend(r.missing.iter().map(|m| missing(s, l, r, m)));
         list = look::rows(l, list, rows);
         out = out.child(list);
-        let kept: Vec<&DeviceStatus> = r.devices.iter().filter(|d| !shown(d)).collect();
+        let kept: Vec<&DeviceStatus> = r.devices.iter().filter(|d| !d.available_or_connected()).collect();
         if r.online && !kept.is_empty() {
             out = out.child(kept_by_relay(s, l, r, &kept));
         }
@@ -374,8 +352,17 @@ fn device(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus,
         let line = text(what).key(key).font(look::SMALL).color(if bad { l.danger } else { l.dim }).wrap();
         names = std::mem::replace(&mut names, el()).child(line);
     };
+    if r.free_only && d.state == DeviceState::Elsewhere && !info.reserved {
+        say("free-only", "Available when the other computer returns it".into(), false);
+    }
+    if d.overlap {
+        say("overlap", "Port and serial rules both apply. Auto edits the active rule.".into(), false);
+    }
+    if let Some(model) = &d.auto_model {
+        say("mode-switch", format!("Using the Auto rule for {model}"), false);
+    }
     if withheld {
-        say("withheld", "Stays with the relay once returned".into(), false);
+        say("withheld", "This computer cannot reconnect after you return it".into(), false);
     }
     if let Some(e) = d.error.as_ref().filter(|_| busy.is_none()) {
         say("error", format!("Could not connect: {e}"), true);
@@ -392,7 +379,7 @@ fn device(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus,
     }
 
     let owner = match d.state {
-        DeviceState::Elsewhere if !info.reserved => info.lent_to.clone().filter(|o| o != "another USB/IP client"),
+        DeviceState::Elsewhere if !info.reserved && !r.free_only => info.lent_to.clone().filter(|o| o != "another USB/IP client"),
         _ => None,
     };
     let state = match (busy, d.state) {
@@ -410,7 +397,7 @@ fn device(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus,
     );
 
     let auto = {
-        let (relay, id, key, mode) = (r.id.clone(), info.id.clone(), key.clone(), None);
+        let (relay, id, key, mode) = (r.id.clone(), d.auto_model.clone().unwrap_or_else(|| info.id.clone()), key.clone(), None);
         let on = !d.auto;
         let (port, serial) = scope(d, twin, on);
         let doing = if on && d.state == DeviceState::Free && (status.session || !status.watching) { "Connecting…" } else if !on && here { "Returning…" } else { "Saving…" };
@@ -563,17 +550,17 @@ fn details(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus
             Mode::Session => "session",
             Mode::Always => "always",
         };
-        let (relay, id, on) = (r.id.clone(), info.id.clone(), key.to_string());
-        let (port, serial) = if narrowed { just_this(d) } else { (None, None) };
+        let (relay, id, on) = (r.id.clone(), d.auto_model.clone().unwrap_or_else(|| info.id.clone()), key.to_string());
+        let (port, serial) = if narrowed { d.only_this() } else { (None, None) };
         fields = fields.child(field(l, "Connects", choice(s, l, &format!("mode-{key}"), "When it connects", &modes, now, 240.0, layer, move |s, v, _| {
             let mode = Mode::from_str(v, true).ok();
             s.act(on.clone(), "Saving…", Request::Auto { relay: Some(relay.clone()), device: id.clone(), on: true, port: port.clone(), serial: serial.clone(), mode }, None);
         })));
-        if twin || narrowed {
-            let by_port = d.auto_port || own_serial(d).is_none();
+        if d.auto_model.is_none() {
+            let by_port = d.only_this().0.is_some() && !wireless;
             let change = {
-                let (relay, id, on, mode) = (r.id.clone(), info.id.clone(), key.to_string(), d.mode);
-                let this = just_this(d);
+                let (relay, id, on, mode) = (r.id.clone(), d.auto_model.clone().unwrap_or_else(|| info.id.clone()), key.to_string(), d.mode);
+                let this = d.only_this();
                 move |s: &mut App, only: bool| {
                     s.devices.widening = None;
                     let (port, serial) = if only { this.clone() } else { (None, None) };
@@ -581,7 +568,7 @@ fn details(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus
                 }
             };
             let (press, me) = (change.clone(), key.to_string());
-            let mut only = col().key("only").gap(10.0).items_start().child(switch(l, "only-switch", if by_port { "Only on this port" } else { "Only this one, on any port" }, narrowed, !busy, move |s, _| {
+            let mut only = col().key("only").gap(10.0).items_start().child(switch(l, "only-switch", if wireless { "Only this Bluetooth device" } else if by_port { "Only on this port" } else { "Only this one, on any port" }, narrowed, !busy, move |s, _| {
                 if narrowed && twin { s.devices.widening = Some(me.clone()) } else { press(s, !narrowed) }
             }));
             if s.devices.widening.as_deref() == Some(key) {
@@ -674,7 +661,7 @@ fn naming(s: &App, l: &Look, r: &RelayStatus, d: &DeviceStatus, key: &str, layer
 fn missing(s: &App, l: &Look, r: &RelayStatus, m: &Missing) -> El {
     let key = format!("{}/missing/{}/{}/{}", r.id, m.id, m.port.as_deref().unwrap_or_default(), m.serial.as_deref().unwrap_or_default());
     let busy = s.busy.contains_key(&key);
-    let mut where_ = if r.online { format!("Not plugged into {}", r.name) } else { "Waiting for the relay".into() };
+    let mut where_ = if m.ambiguous { "Shared serial number. Choose a port for Auto".into() } else if r.online { format!("Not plugged into {}", r.name) } else { "Waiting for the relay".into() };
     if let Some(p) = m.port.as_ref().filter(|_| r.online) {
         where_ += &format!(" at port {p}");
     }

@@ -410,7 +410,7 @@ fn a_device_works_through_the_real_driver() {
         }
     });
 
-    let host = PairedHost { id: hex::encode([1u8; 8]), name: "desktop".into(), key: hex::encode([9u8; 32]), share: None };
+    let host = PairedHost { id: hex::encode([1u8; 8]), name: "desktop".into(), key: hex::encode([9u8; 32]), ..Default::default() };
     state::save(&root.join("relay.toml"), &RelayState { id: "r1".into(), hosts: vec![host.clone()], ..Default::default() }).unwrap();
     let relay = Arc::new(Relay::open(root.join("sys"), root.join("relay.toml")).unwrap());
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

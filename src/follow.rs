@@ -26,6 +26,8 @@ pub struct App {
     pub path: PathBuf,
     /// How far the log is read.
     offset: u64,
+    /// Last few bytes before the cursor. A replacement log may already be longer than the old one.
+    tail: Vec<u8>,
     /// Parsec's connected clients; for Steam, whether a stream runs; for Sunshine, one entry per
     /// connected client.
     clients: Vec<String>,
@@ -40,7 +42,7 @@ pub struct App {
 
 impl App {
     fn new(kind: Kind, path: PathBuf, source: &str, title: &str) -> App {
-        App { kind, path, offset: 0, clients: Vec::new(), source: source.into(), title: title.into(), left: None, ended: false }
+        App { kind, path, offset: 0, tail: Vec::new(), clients: Vec::new(), source: source.into(), title: title.into(), left: None, ended: false }
     }
 
     pub fn source(&self) -> &str {
@@ -97,16 +99,28 @@ impl App {
     fn read(&mut self) -> std::io::Result<()> {
         let mut f = fs::File::open(&self.path)?;
         let len = f.metadata()?.len();
-        if len < self.offset {
+        let mut previous = [0; 256];
+        let tail = &mut previous[..self.tail.len()];
+        f.seek(SeekFrom::Start(self.offset - tail.len() as u64))?;
+        if len < self.offset || {
+            f.read_exact(tail)?;
+            tail != self.tail
+        } {
             self.offset = 0;
             self.clients.clear();
+            self.tail.clear();
+            self.left = None;
+            f.rewind()?;
         }
-        f.seek(SeekFrom::Start(self.offset))?;
         let mut new = Vec::new();
         f.take(len - self.offset).read_to_end(&mut new)?;
         // Only whole lines; a half-written one waits for the next poll.
         let whole = new.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
         self.offset += whole as u64;
+        if whole > 0 {
+            self.tail.extend_from_slice(&new[whole.saturating_sub(previous.len())..whole]);
+            self.tail.drain(..self.tail.len().saturating_sub(previous.len()));
+        }
         for line in String::from_utf8_lossy(&new[..whole]).lines() {
             self.line(line);
         }
@@ -289,6 +303,11 @@ mod tests {
         assert_eq!(a.client(false, now), None, "the hook already ended the stream");
         add("Info: CLIENT CONNECTED");
         assert_eq!(a.client(true, now), None, "a new stream the hook started");
+        fs::remove_file(&log).unwrap();
+        add(&"new log ".repeat(50));
+        add("Info: CLIENT CONNECTED");
+        add("Info: CLIENT DISCONNECTED");
+        assert_eq!(a.client(true, now), Some(false), "a longer replacement log forgets old clients");
         let _ = fs::remove_dir_all(&dir);
     }
 

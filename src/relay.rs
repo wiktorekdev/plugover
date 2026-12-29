@@ -604,13 +604,16 @@ impl Relay {
 
     /// Refuses what `host` could not use anyway, before anyone loses it to it.
     fn may_have(&self, busid: &str, host: &PairedHost) -> Result<()> {
+        let st = self.state()?;
+        let current = st.hosts.iter().find(|h| h.id == host.id).context("Host no longer paired")?;
+        ensure!(!current.free_only, "This computer can only connect free devices. Wait for the other computer to return it.");
         let id = if crate::hid::is_bluetooth(busid) {
             crate::hid::list(&self.sys).iter().find(|d| d.busid == busid).map(|d| (d.info.vid, d.info.pid))
         } else {
             self.devices()?.iter().find(|d| d.dev.busid == busid).map(|d| (d.dev.vid, d.dev.pid))
         };
         if let Some((vid, pid)) = id
-            && let Some(why) = self.state()?.withheld(&host.id, &format!("{vid:04x}:{pid:04x}"))
+            && let Some(why) = st.withheld(&host.id, &format!("{vid:04x}:{pid:04x}"))
         {
             bail!("{busid} is {why} ({})", self.name);
         }
@@ -751,6 +754,7 @@ impl Relay {
             }
         }
         Ok(Snapshot {
+            free_only: st.hosts.iter().any(|h| h.id == host.id && h.free_only),
             management: Some(true),
             relay_id: self.id.clone(), relay: self.name.clone(), devices, version: proto::VERSION.into(),
             bluetooth: Some(cfg!(target_os = "linux")),
@@ -827,7 +831,7 @@ impl Relay {
             return Err(refuse(&mut w, reason));
         }
 
-        let host = PairedHost { id: hex::encode(host_id), name: hello.name.clone(), key: hex::encode(key), share: None };
+        let host = PairedHost { id: hex::encode(host_id), name: hello.name.clone(), key: hex::encode(key), ..Default::default() };
         state::update(&self.state_path, |st: &mut RelayState| {
             st.hosts.retain(|h| h.id != host.id);
             st.hosts.push(host);
@@ -935,6 +939,18 @@ pub fn unpair(state_path: &Path, who: &str) -> Result<PairedHost> {
         st.hosts.retain(|h| h.id != host.id);
         Ok(host)
     })
+}
+
+/// Changing takeover rights leaves the list of models alone.
+pub fn set_takeover(path: &Path, who: &str, allow: bool) -> Result<RelayState> {
+    state::update(path, |st: &mut RelayState| {
+        let mut hosts = st.hosts.iter_mut().filter(|h| h.id == who || h.name == who);
+        let host = hosts.next().with_context(|| format!("no paired host called {who} (see `plugover status`)"))?;
+        ensure!(hosts.next().is_none(), "several computers match; use the host id from plugover status");
+        host.free_only = !allow;
+        Ok(())
+    })?;
+    state::load(path)
 }
 
 /// Adds or removes a device on the share list, or on what one paired host (`with`) may use of it;
@@ -1056,7 +1072,7 @@ mod tests {
             id: "r1".into(),
             share: None,
             port: None,
-            hosts: vec![PairedHost { id: hex::encode([1u8; 8]), name: "desktop".into(), key: key.clone(), share: None }],
+            hosts: vec![PairedHost { id: hex::encode([1u8; 8]), name: "desktop".into(), key: key.clone(), ..Default::default() }],
         };
         state::save(&root.join("relay.toml"), &st).unwrap();
 
@@ -1167,7 +1183,7 @@ mod tests {
         for (f, v) in [("busnum", "1"), ("devnum", "5"), ("speed", "12"), ("idVendor", "046d"), ("idProduct", "c24f")] {
             fs::write(dev.join(f), v).unwrap();
         }
-        let host = |n: u8, name: &str| PairedHost { id: hex::encode([n; 8]), name: name.into(), key: hex::encode([n; 32]), share: None };
+        let host = |n: u8, name: &str| PairedHost { id: hex::encode([n; 8]), name: name.into(), key: hex::encode([n; 32]), ..Default::default() };
         let (desktop, laptop) = (host(1, "desktop"), host(2, "laptop"));
         let st = RelayState { reconnect_seconds: None, reconnect: vec![], id: "r1".into(), share: None, port: None, hosts: vec![desktop.clone(), laptop.clone()] };
         state::save(&root.join("relay.toml"), &st).unwrap();
@@ -1213,6 +1229,12 @@ mod tests {
             assert_eq!(seen.unwrap().devices[0].identity.blocked.as_deref(), why, "{}", h.name);
         }
         share(&rules, Some("laptop"), None).unwrap();
+        let limited = set_takeover(&rules, "laptop", false).unwrap();
+        let snap = relay.snapshot(&limited, &laptop, false).unwrap();
+        assert!(snap.free_only && snap.devices[0].identity.blocked.is_none());
+        assert!(format!("{:#}", take(&laptop, Some("desktop")).unwrap_err()).contains("only connect free devices"));
+        assert!(!relay.lent.lock().unwrap()["1-2"].taken);
+        set_takeover(&rules, "laptop", true).unwrap();
         take(&laptop, Some("desktop")).unwrap();
         assert!(relay.lent.lock().unwrap().is_empty(), "the desktop lost it");
         assert!(format!("{:#}", take(&desktop, None).unwrap_err()).contains("no host has 1-2"), "nothing to take back now");

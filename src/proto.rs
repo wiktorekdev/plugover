@@ -214,6 +214,9 @@ pub struct Battery {
 /// Sent by the relay on connect, on every change, and every few seconds as a heartbeat.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
+    /// This host can connect free devices but cannot interrupt another host.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub free_only: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub management: Option<bool>,
     pub relay_id: String,
@@ -291,7 +294,7 @@ mod tests {
 
     #[test]
     fn pongs_and_snapshots_tell_apart() {
-        let snap = Snapshot { management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(), devices: vec![], version: "0.5.1".into() };
+        let snap = Snapshot { free_only: false, management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(), devices: vec![], version: "0.5.1".into() };
         let mut buf = Vec::new();
         send(&mut buf, &Pong { pong: 7 }).unwrap();
         send(&mut buf, &snap).unwrap();

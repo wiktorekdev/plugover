@@ -24,5 +24,6 @@ If another host has the device, Plugover says which one. To take it anyway:
 plugover attach g29 --take
 ```
 
-The Plugover window asks first. When you let go of it, the device goes back to the other host if that host
+The Plugover window asks first. If your computer can only use [free devices](sharing.md#let-a-computer-use-free-devices-only),
+wait for the other computer to return the device. When you let go of it, the device goes back to the other host if that host
 still wants it.

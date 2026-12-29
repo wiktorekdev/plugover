@@ -125,6 +125,9 @@ enum Cmd {
         /// it), when several of the same model each have their own.
         #[arg(long)]
         serial: Option<String>,
+        /// Follow just this device by unique serial number, or by port if it has none.
+        #[arg(long, conflicts_with_all = ["port", "serial"])]
+        only_this: bool,
         /// When it connects; an existing rule keeps its mode if you leave this out.
         #[arg(long, value_enum)]
         mode: Option<state::Mode>,
@@ -253,8 +256,8 @@ enum Cmd {
     },
     /// Choose which devices this relay lends out.
     ///
-    /// Once a device is on the list, only listed devices are shared. With --with, the list is for
-    /// one paired computer.
+    /// A port or name selects every device of that model. Once a model is on the list, only listed
+    /// models are shared. With --with, the list is for one paired computer.
     Share {
         /// vendor:product, a port or a name, as `plugover status` shows them.
         #[arg(requires = "toggle")]
@@ -262,12 +265,15 @@ enum Cmd {
         device: Option<String>,
         #[arg(value_name = "on|off", value_parser = ["on", "off"], requires = "device")]
         toggle: Option<String>,
-        /// Share every device again (except hubs and storage, which never are).
+        /// Allow every eligible model again. This keeps the takeover setting.
         #[arg(long, conflicts_with = "device")]
         all: bool,
         /// Only for this paired computer: its name or id, as `plugover status` shows it.
         #[arg(long, value_name = "COMPUTER", add = ArgValueCandidates::new(cli::complete::hosts))]
         with: Option<String>,
+        /// Allow this computer to take devices from another host (on by default).
+        #[arg(long, value_name = "on|off", value_parser = ["on", "off"], requires = "with", conflicts_with_all = ["device", "all"])]
+        takeover: Option<String>,
         #[arg(long, default_value_os_t = relay_state())]
         state: PathBuf,
     },
@@ -419,7 +425,7 @@ fn run(cli: Cli) -> Result<()> {
                 done(format!("Unpaired {}. Devices it had come back within a second.", paint(BOLD, &h.name)));
             }
         }
-        Cmd::Share { device, toggle, all, with, state } => {
+        Cmd::Share { device, toggle, all, with, takeover, state } => {
             let with = with.as_deref();
             let st = match (device, all) {
                 // A device that is not plugged in can still be named by its id.
@@ -428,6 +434,7 @@ fn run(cli: Cli) -> Result<()> {
                     relay::share(&state, with, Some((&id, toggle.as_deref() == Some("on"))))?
                 }
                 (None, true) => relay::share(&state, with, None)?,
+                (None, false) if takeover.is_some() => relay::set_takeover(&state, with.expect("clap requires --with"), takeover.as_deref() == Some("on"))?,
                 (None, false) => {
                     let st: state::RelayState = state::load(&state)?;
                     anyhow::ensure!(with.is_none_or(|w| st.host(w).is_some()), "no paired host called {} (see `plugover status`)", with.unwrap_or_default());
@@ -514,7 +521,7 @@ fn run(cli: Cli) -> Result<()> {
             };
             done(format!("{} now shows as {what}.", paint(ACCENT, &device)));
         }
-        Cmd::Auto { device, state, relay, port, serial, mode } => {
+        Cmd::Auto { device, state, relay, port, serial, only_this, mode } => {
             // `plugover auto on` names no device: ask which.
             let (device, state) = match (device, state) {
                 (Some(d), None) if d == "on" || d == "off" => (None, d),
@@ -524,10 +531,11 @@ fn run(cli: Cli) -> Result<()> {
             let on = state == "on";
             // A vendor:product id needs no device plugged in: a rule can wait for one.
             let found = match device {
-                Some(d) if is_id(&d) => cli::Found { relay: relay.clone().unwrap_or_default(), busid: String::new(), id: d.clone(), title: d },
-                d => cli::find_device(&status()?, relay.as_deref(), d.as_deref(), true, |_| true)?,
+                Some(d) if !only_this && is_id(&d) => cli::Found { relay: relay.clone().unwrap_or_default(), id: d.clone(), title: d, ..Default::default() },
+                d => cli::find_device(&status()?, relay.as_deref(), d.as_deref(), !only_this, |_| true)?,
             };
-            let device = found.id;
+            let (port, serial) = if only_this { found.only_this } else { (port, serial) };
+            let device = found.auto_model.unwrap_or(found.id);
             let relay = Some(found.relay).filter(|r| !r.is_empty());
             call(Request::Auto { relay, device: device.clone(), on, port: port.clone(), serial: serial.clone(), mode })?;
             let what = match (&port, &serial) {

@@ -26,6 +26,8 @@ pub(super) struct Kept {
     pub(super) always: bool,
     pub(super) id: String,
     pub(super) serial: Option<String>,
+    #[serde(default)]
+    pub(super) origin: Option<DeviceKey>,
 }
 
 impl Daemon {
@@ -53,6 +55,7 @@ impl Daemon {
                         always: t.is_some_and(|t| t.always),
                         id: t.map(|t| t.id.clone()).unwrap_or_default(),
                         serial: t.and_then(|t| t.serial.clone()),
+                        origin: t.and_then(|t| t.origin.clone()),
                     }
                 })
                 .collect();
@@ -83,6 +86,9 @@ impl Daemon {
             eprintln!("{} is still plugged in (port {}) from before a restart", k.busid, k.port);
             let slot = (k.relay, k.busid);
             self.plugged(&slot, &k.id, k.serial, None, k.always);
+            if let Some(t) = self.tracks.lock().unwrap().get_mut(&slot) {
+                t.origin = k.origin;
+            }
             self.record("device", "Restored after host restart", Some(&slot));
             if k.manual {
                 self.manual.lock().unwrap().insert(slot.clone());

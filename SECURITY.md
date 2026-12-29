@@ -19,7 +19,9 @@ Only the latest release gets fixes.
   is turned away for ten minutes, so it cannot keep the relay busy; local networks never are.
 - **Pair only hosts you trust.** Every paired host, including one paired before an
   upgrade, can use any device the relay shares, unless `plugover share --with` allows it only
-  some. Only the relay itself can change that. Over the encrypted connection a host can manage Bluetooth input devices on Linux, including
+  some. A relay can also limit a host to free devices with `plugover share --with NAME --takeover off`.
+  The relay enforces this for takeover requests and reports the restriction in its device list.
+  Only the relay itself can change these settings. Over the encrypted connection a host can manage Bluetooth input devices on Linux, including
   disconnecting, forgetting or enabling automatic reconnection. It can read service
   details, request the latest signed Plugover release or restore the previously
   installed signed release. No further approval on the relay is required.

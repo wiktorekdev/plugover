@@ -19,14 +19,18 @@ impl Daemon {
                 let snap = live.get(&r.id);
                 let devices = snap.map_or(&[][..], |s| &s.devices[..]);
                 let rules: Vec<&AutoRule> = cfg.auto.iter().filter(|a| a.relay == r.id).collect();
-                let status = |d: &proto::DeviceInfo| {
-                    let slot = (r.id.clone(), d.busid.clone());
-                    let here = attached.contains_key(&slot);
-                    let matched: Vec<&&AutoRule> = rules.iter().filter(|a| a.matches(&r.id, d)).collect();
+                let keys: Vec<_> = devices.iter().map(|d| {
+                    ((r.id.clone(), d.busid.clone()), DeviceKey::seen(d, devices))
+                }).collect();
+                let status = |(d, (slot, key)): (&proto::DeviceInfo, &(Slot, DeviceKey))| {
+                    let here = attached.contains_key(slot);
+                    let track = tracks.get(slot).filter(|_| here);
+                    let matched = key.active_rule(slot, &cfg.auto, track);
+                    let overlap = rules.iter().filter(|a| key.matches(slot, a)).nth(1).is_some();
                     let mut info = d.clone();
                     // Plugged in here, its driver runs here, not on the relay.
                     #[cfg(target_os = "linux")]
-                    if let Some(a) = attached.get(&slot) {
+                    if let Some(a) = attached.get(slot) {
                         info.battery = crate::route::ours(&self.sys, &d.busid, a.port, a.devid).and_then(|ours| crate::sysfs::battery(&self.sys, ours));
                     }
                     let model = cfg.model_label(&d.id);
@@ -38,12 +42,12 @@ impl Daemon {
                     let model_title = info.identity.title.clone();
                     info.identity.relabel(instance_name.as_deref(), None);
                     #[cfg(target_os = "linux")]
-                    let no_force_feedback = attached.get(&slot).filter(|_| info.identity.kind == crate::catalog::Kind::Wheel).and_then(|a| {
+                    let no_force_feedback = attached.get(slot).filter(|_| info.identity.kind == crate::catalog::Kind::Wheel).and_then(|a| {
                         let (vid, pid) = d.id.split_once(':').and_then(|(v, p)| Some((u16::from_str_radix(v, 16).ok()?, u16::from_str_radix(p, 16).ok()?)))?;
                         crate::route::no_force_feedback(&self.sys, &d.busid, a.port, a.devid, vid, pid)
                     });
                     #[cfg(windows)]
-                    let no_force_feedback = attached.get(&slot).and_then(|a| {
+                    let no_force_feedback = attached.get(slot).and_then(|a| {
                         let wheel = info.identity.kind == crate::catalog::Kind::Wheel;
                         let (battery, missing) = a.watch.get(&crate::winhid::Place::Port(a.port), &d.id, wheel);
                         // The relay goes on reading a Bluetooth device's battery itself.
@@ -54,20 +58,23 @@ impl Daemon {
                     });
                     #[cfg(not(any(target_os = "linux", windows)))]
                     let no_force_feedback = None;
-                    let (routed, route_error) = if attached.contains_key(&slot) { self.routing(&slot) } else { (None, None) };
+                    let (routed, route_error) = if attached.contains_key(slot) { self.routing(slot) } else { (None, None) };
                     api::DeviceStatus {
                         routed,
                         route_error,
                         desktop: cfg.desktop.contains(&d.id),
                         info,
                         state: if here { api::DeviceState::Here } else if d.lent_to.is_some() { api::DeviceState::Elsewhere } else { api::DeviceState::Free },
-                        auto: !matched.is_empty(),
-                        auto_port: matched.iter().any(|a| a.port.is_some()),
-                        auto_serial: matched.iter().any(|a| a.serial.is_some()),
-                        mode: matched.first().map(|a| a.mode).unwrap_or_default(),
-                        always: matched.iter().any(|a| a.always(watching)),
-                        error: (!here && d.lent_to.is_none() && !matched.is_empty()).then(|| failed.get(&slot).map(|(why, _)| why.clone())).flatten(),
-                        history: tracks.get(&slot).map(|t| t.history.clone()).unwrap_or_default(),
+                        auto: matched.is_some(),
+                        auto_port: matched.is_some_and(|a| a.port.is_some()),
+                        auto_serial: matched.is_some_and(|a| a.serial.is_some()),
+                        auto_model: matched.filter(|a| a.device != d.id).map(|a| a.device.clone()),
+                        auto_number: matched.and_then(|a| a.serial.clone()),
+                        overlap,
+                        mode: matched.map(|a| a.mode).unwrap_or_default(),
+                        always: matched.is_some_and(|a| a.always(watching)),
+                        error: (!here && d.lent_to.is_none() && matched.is_some()).then(|| failed.get(slot).map(|(why, _)| why.clone())).flatten(),
+                        history: tracks.get(slot).map(|t| t.history.clone()).unwrap_or_default(),
                         naming: Some(api::DeviceNaming { model_title, model_name, model_kind, instance_name, serial }),
                         no_force_feedback,
                         pad: crate::catalog::pad_family(&d.id),
@@ -76,7 +83,10 @@ impl Daemon {
                 // Chosen devices that are not plugged into the relay (or it is offline).
                 let missing = rules
                     .iter()
-                    .filter(|a| !devices.iter().any(|d| a.matches(&r.id, d)))
+                    .filter(|a| !keys.iter().any(|(slot, key)| {
+                        key.matches(slot, a)
+                            || (attached.contains_key(slot) && tracks.get(slot).and_then(|t| t.origin.as_ref()).is_some_and(|k| k.matches(slot, a)))
+                    }))
                     .map(|a| {
                         let mut names = cfg.device_name.iter().filter(|n| {
                             n.relay == r.id && n.device == a.device && match &a.serial {
@@ -101,11 +111,14 @@ impl Daemon {
                             title,
                             port: a.port.clone(),
                             serial: a.serial.clone(),
+                            ambiguous: a.serial.as_ref().is_some_and(|sn| devices.iter().any(|d|
+                                d.id == a.device && d.serial.as_deref().is_some_and(|s| s.trim() == sn))),
                             named: named.map(|n| api::MissingName { port: n.port.clone(), serial: n.serial.clone() }),
                         }
                     })
                     .collect();
                 api::RelayStatus {
+                    free_only: snap.is_some_and(|s| s.free_only),
                     management: snap.and_then(|s| s.management),
                     id: r.id.clone(),
                     name: r.name.clone(),
@@ -116,7 +129,7 @@ impl Daemon {
                     pairing_required: Some(snap.is_none() && errors.get(&r.id).is_some_and(|e| e.pairing_required)),
                     error: if snap.is_some() { None } else { errors.get(&r.id).map(|e| e.message.clone()) },
                     latency: snap.and(rtt.get(&r.id)).and_then(|s| api::Latency::of(&s.iter().copied().collect::<Vec<_>>())),
-                    devices: devices.iter().map(status).collect(),
+                    devices: devices.iter().zip(&keys).map(status).collect(),
                     missing,
                 }
             })

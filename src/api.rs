@@ -42,6 +42,9 @@ pub struct Status {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RelayStatus {
+    /// This host can connect free devices but cannot interrupt another host.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub free_only: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub management: Option<bool>,
     pub id: String,
@@ -103,6 +106,14 @@ pub struct DeviceStatus {
     /// The rule is for this device's serial number, on whichever port.
     #[serde(default)]
     pub auto_serial: bool,
+    /// The rule may refer to a wheel's previous USB mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_number: Option<String>,
+    /// Both a port rule and a serial rule apply.
+    #[serde(default)]
+    pub overlap: bool,
     /// When it connects, as its rule says (auto without one).
     #[serde(default)]
     pub mode: Mode,
@@ -132,6 +143,26 @@ pub struct DeviceStatus {
     /// A wheel plugged in here whose force feedback no driver on this computer handles.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub no_force_feedback: Option<NoForceFeedback>,
+}
+
+impl DeviceStatus {
+    /// The window and CLI must edit the same rule, including one set explicitly by port.
+    pub fn only_this(&self) -> (Option<String>, Option<String>) {
+        let serial = if self.auto_serial {
+            self.auto_number.clone().or_else(|| self.info.serial.clone())
+        } else {
+            self.naming.as_ref().and_then(|n| n.serial.clone())
+        };
+        match serial {
+            Some(sn) if !self.auto_port => (None, Some(sn)),
+            _ => (Some(self.info.busid.clone()), None),
+        }
+    }
+
+    /// A change to the share list prevents a new connection. An existing one can still be returned.
+    pub fn available_or_connected(&self) -> bool {
+        self.state == DeviceState::Here || self.info.identity.blocked.is_none()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -211,6 +242,8 @@ pub struct Missing {
     pub serial: Option<String>,
     #[serde(default)]
     pub named: Option<MissingName>,
+    #[serde(default)]
+    pub ambiguous: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

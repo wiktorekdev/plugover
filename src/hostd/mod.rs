@@ -10,6 +10,8 @@ use crate::{
     vhci,
 };
 
+mod identity;
+use identity::{DeviceKey, Returned, unique_serial};
 mod reconcile;
 mod relays;
 #[cfg(target_os = "linux")]
@@ -156,16 +158,6 @@ type Slot = (String, String); // (relay id, busid)
 /// outside streams.
 type Plug = (PairedRelay, String, String, Option<String>, catalog::Kind, bool);
 
-fn naming_serial(device: &proto::DeviceInfo, devices: &[proto::DeviceInfo]) -> Option<String> {
-    let serial = crate::sysfs::real_serial(device.serial.as_deref()?)?;
-    (!devices.iter().any(|other| {
-        other.busid != device.busid
-            && other.id == device.id
-            && other.serial.as_deref().is_some_and(|value| value.trim() == serial)
-    }))
-    .then_some(serial)
-}
-
 fn device_name<'a>(
     names: &'a [state::DeviceName],
     relay: &str,
@@ -176,7 +168,7 @@ fn device_name<'a>(
     if let Some(name) = named(None) {
         return (None, Some(name));
     }
-    let serial = naming_serial(device, devices);
+    let serial = unique_serial(device, devices);
     let name = serial.as_deref().and_then(|serial| named(Some(serial)));
     (serial, name)
 }
@@ -184,12 +176,13 @@ fn device_name<'a>(
 /// Whether `d` should be plugged in here now, given its rules, and if so whether it stays outside
 /// streams. Without a rule, a device that came back with another id is followed in the mode the
 /// one before it had.
-fn wanted(rules: &[AutoRule], relay: &str, d: &proto::DeviceInfo, track: Option<&Track>, session: bool, watching: bool) -> Option<bool> {
-    let matched: Vec<&AutoRule> = rules.iter().filter(|a| a.matches(relay, d)).collect();
-    let always = if matched.is_empty() {
-        track.filter(|t| t.follows(d))?.always
+fn wanted(rules: &[AutoRule], slot: &Slot, key: &DeviceKey, d: &proto::DeviceInfo, track: Option<&Track>, session: bool, watching: bool) -> Option<bool> {
+    let always = if let Some(rule) = key.rule(slot, rules) {
+        rule.always(watching)
     } else {
-        matched.iter().any(|a| a.always(watching))
+        let previous = track.filter(|t| t.follows(d))?;
+        let original = previous.origin.clone().unwrap_or_else(|| previous.key());
+        original.rule(slot, rules).map_or(previous.always, |a| a.always(watching))
     };
     (session || always).then_some(always)
 }
@@ -204,6 +197,8 @@ struct RelayError {
 struct Track {
     /// vendor:product it had when it was last plugged in here.
     id: String,
+    /// Identity that selected this device before a driver switched its product id.
+    origin: Option<DeviceKey>,
     /// Its serial number then, if it has one.
     serial: Option<String>,
     /// What kind of device it was then, when known.
@@ -222,12 +217,16 @@ impl Track {
     /// long as it is the same kind of device (a wheel in another mode is still a wheel, a mouse
     /// plugged in instead is not).
     fn follows(&self, d: &proto::DeviceInfo) -> bool {
+        self.switched_to(&d.id, d.serial.as_deref(), d.identity.kind)
+    }
+
+    fn switched_to(&self, id: &str, serial: Option<&str>, kind: catalog::Kind) -> bool {
         let known = |k: catalog::Kind| k != catalog::Kind::Other;
-        let same = match (&self.serial, &d.serial) {
-            (Some(was), Some(is)) => was == is,
-            _ => self.id.get(..4) == d.id.get(..4) && self.kind.is_none_or(|k| !known(k) || !known(d.identity.kind) || k == d.identity.kind),
+        let same = match (&self.serial, serial) {
+            (Some(was), Some(is)) => was == is.trim(),
+            _ => self.id.get(..4) == id.get(..4) && self.kind.is_none_or(|k| !known(k) || !known(kind) || k == kind),
         };
-        self.dropped.is_some_and(|at| at.elapsed() < FOLLOW) && self.id != d.id && same
+        self.dropped.is_some_and(|at| at.elapsed() < FOLLOW) && self.id != id && same
     }
 }
 
@@ -244,7 +243,7 @@ pub struct Daemon {
     attached: Mutex<HashMap<Slot, vhci::Attachment>>,
     /// Detached by hand; not plugged back in until the next stream, or until you plug it in or
     /// turn it on again.
-    held: Mutex<HashSet<Slot>>,
+    held: Mutex<HashSet<Returned>>,
     /// Plugged in by hand; stays until you unplug it or a stream ends.
     manual: Mutex<HashSet<Slot>>,
     /// Why plugging a chosen device in failed, and when, while it keeps failing.
@@ -266,6 +265,7 @@ pub struct Daemon {
     quitting: AtomicBool,
     /// Some lease holds, as last applied.
     session: AtomicBool,
+    plugin_expired: AtomicBool,
     /// Keyboard and mouse nodes passed into a stream's own screen, by node.
     #[cfg(target_os = "linux")]
     routes: Mutex<HashMap<PathBuf, (Slot, crate::route::Forward)>>,
@@ -309,6 +309,7 @@ impl Daemon {
             update: Mutex::default(),
             quitting: AtomicBool::new(false),
             session: AtomicBool::new(false),
+            plugin_expired: AtomicBool::new(false),
             #[cfg(target_os = "linux")]
             routes: Mutex::default(),
             #[cfg(target_os = "linux")]
@@ -367,7 +368,7 @@ impl Daemon {
     pub(crate) fn return_all(&self) -> Result<()> {
         let _pass = self.reconciling.lock().unwrap();
         let all: Vec<Slot> = self.attached.lock().unwrap().keys().cloned().collect();
-        self.held.lock().unwrap().extend(all);
+        self.hold(&all);
         self.unplug(|_| true);
         #[cfg(target_os = "linux")]
         self.remember();

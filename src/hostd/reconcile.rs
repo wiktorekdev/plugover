@@ -10,8 +10,13 @@ impl Daemon {
         let t = tracks.entry(slot.clone()).or_default();
         // An id not known yet (the relay's list lags a device that just came back) keeps the old one.
         if !id.is_empty() {
-            if t.dropped.is_some() && t.id != id && !t.id.is_empty() {
+            if kind.is_some_and(|k| t.switched_to(id, serial.as_deref(), k)) {
                 eprintln!("{} came back as {id}; following it", slot.1);
+                if t.origin.is_none() {
+                    t.origin = Some(t.key());
+                }
+            } else {
+                t.origin = None;
             }
             t.id = id.to_string();
             t.serial = serial;
@@ -27,12 +32,28 @@ impl Daemon {
             return false;
         }
         let (cfg, live) = (self.cfg.lock().unwrap(), self.live.lock().unwrap());
-        let Some(d) = live.get(&slot.0).and_then(|s| s.devices.iter().find(|d| d.busid == slot.1)) else { return false };
-        let rules: Vec<&AutoRule> = cfg.auto.iter().filter(|a| a.matches(&slot.0, d)).collect();
-        if rules.is_empty() {
-            return self.tracks.lock().unwrap().get(slot).is_some_and(|t| t.always);
+        let devices = live.get(&slot.0).map_or(&[][..], |s| &s.devices[..]);
+        let tracks = self.tracks.lock().unwrap();
+        let track = tracks.get(slot);
+        let Some(key) = DeviceKey::attached(slot, devices, track) else { return false };
+        key.active_rule(slot, &cfg.auto, track).map_or_else(|| track.is_some_and(|t| t.always), |a| a.always(watching))
+    }
+
+    /// Return and Return all remember the device, even if it moves to another port.
+    pub(super) fn hold(&self, slots: &[Slot]) {
+        let live = self.live.lock().unwrap();
+        let mut held = self.held.lock().unwrap();
+        let tracks = self.tracks.lock().unwrap();
+        for slot in slots {
+            let devices = live.get(&slot.0).map_or(&[][..], |s| &s.devices[..]);
+            let track = tracks.get(slot);
+            if let Some(key) = DeviceKey::attached(slot, devices, track) {
+                held.insert(key.instance(slot));
+            }
+            if let Some(origin) = track.and_then(|t| t.origin.as_ref()) {
+                held.insert(origin.instance(slot));
+            }
         }
-        rules.iter().any(|a| a.always(watching))
     }
 
     /// Makes reality match the plan: forgets devices the kernel dropped, unplugs devices whose
@@ -71,19 +92,20 @@ impl Daemon {
         let (session, watching) = (self.session.load(Ordering::SeqCst), self.watching());
         // A rule that now wants its device only during streams (its mode changed, or a source
         // started watching) gives it back.
-        let unwanted: Vec<Slot> = {
-            let (attached, manual) = (self.attached.lock().unwrap(), self.manual.lock().unwrap());
-            let candidates: Vec<Slot> = attached.keys().filter(|s| !manual.contains(*s)).cloned().collect();
-            drop((attached, manual));
+        let unwanted: Vec<Slot> = if session {
+            Vec::new()
+        } else {
             let (cfg, live) = (self.cfg.lock().unwrap(), self.live.lock().unwrap());
-            candidates
-                .into_iter()
-                .filter(|(r, busid)| {
-                    let Some(d) = live.get(r).and_then(|s| s.devices.iter().find(|d| d.busid == *busid)) else { return false };
-                    let rules: Vec<&AutoRule> = cfg.auto.iter().filter(|a| a.matches(r, d)).collect();
-                    !session && !rules.is_empty() && !rules.iter().any(|a| a.always(watching))
-                })
-                .collect()
+            let (attached, manual) = (self.attached.lock().unwrap(), self.manual.lock().unwrap());
+            let tracks = self.tracks.lock().unwrap();
+            attached.keys().filter(|slot| {
+                if manual.contains(*slot) { return false; }
+                let devices = live.get(&slot.0).map_or(&[][..], |s| &s.devices[..]);
+                let track = tracks.get(*slot);
+                DeviceKey::attached(slot, devices, track)
+                    .and_then(|key| key.active_rule(slot, &cfg.auto, track))
+                    .is_some_and(|a| !a.always(watching))
+            }).cloned().collect()
         };
         if !unwanted.is_empty() {
             self.unplug(|slot| unwanted.contains(slot));
@@ -92,28 +114,23 @@ impl Daemon {
             let (cfg, live) = (self.cfg.lock().unwrap(), self.live.lock().unwrap());
             let (attached, held, failed) = (self.attached.lock().unwrap(), self.held.lock().unwrap(), self.failed.lock().unwrap());
             let tracks = self.tracks.lock().unwrap();
-            cfg.relay
-                .iter()
-                .filter_map(|r| Some((r, live.get(&r.id)?)))
-                .flat_map(|(relay, snap)| {
-                    snap.devices
-                        .iter()
-                        .filter(|d| {
-                            let slot = (relay.id.clone(), d.busid.clone());
-                            wanted(&cfg.auto, &relay.id, d, tracks.get(&slot), session, watching).is_some()
-                                && d.identity.blocked.is_none()
-                                && d.lent_to.is_none()
-                                && !attached.contains_key(&slot)
-                                && !held.contains(&slot)
-                                && failed.get(&slot).is_none_or(|(_, at)| at.elapsed() >= RETRY)
-                        })
-                        .filter_map(|d| {
-                            let always = wanted(&cfg.auto, &relay.id, d, tracks.get(&(relay.id.clone(), d.busid.clone())), session, watching)?;
-                            Some((relay.clone(), d.busid.clone(), d.id.clone(), d.serial.clone(), d.identity.kind, always))
-                        })
-                        .collect::<Vec<_>>()
-                })
-                .collect()
+            let mut todo = Vec::new();
+            for relay in &cfg.relay {
+                let Some(snap) = live.get(&relay.id) else { continue };
+                for d in &snap.devices {
+                    let slot = (relay.id.clone(), d.busid.clone());
+                    if d.identity.blocked.is_some() || d.lent_to.is_some() || attached.contains_key(&slot)
+                        || failed.get(&slot).is_some_and(|(_, at)| at.elapsed() < RETRY) {
+                        continue;
+                    }
+                    let key = DeviceKey::seen(d, &snap.devices);
+                    if held.contains(&key.instance(&slot)) { continue; }
+                    if let Some(always) = wanted(&cfg.auto, &slot, &key, d, tracks.get(&slot), session, watching) {
+                        todo.push((relay.clone(), d.busid.clone(), key.model, key.serial, d.identity.kind, always));
+                    }
+                }
+            }
+            todo
         };
         // Each relay's devices in turn, relays side by side: one that answers slowly (a weak
         // Wi-Fi link, say) does not hold up the devices of another.

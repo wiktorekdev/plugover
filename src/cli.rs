@@ -148,6 +148,9 @@ fn print_relay(r: &RelayStatus, ours: &str) {
             l.jitter
         );
     }
+    if r.free_only {
+        println!("  {} this computer can use devices when they are free", paint(DIM, "→"));
+    }
     if !r.online {
         let why = r.error.as_deref().unwrap_or("no answer yet");
         println!("  {} {why}", paint(BAD, "✗"));
@@ -164,7 +167,7 @@ fn print_relay(r: &RelayStatus, ours: &str) {
             println!("  {} {} runs Plugover {theirs}; update it to {ours} too ({})", paint(WARN, "!"), r.name, cmd("plugover update"));
         }
     }
-    let (shown, hidden): (Vec<&DeviceStatus>, Vec<&DeviceStatus>) = r.devices.iter().partition(|d| d.info.identity.blocked.is_none());
+    let (shown, hidden): (Vec<&DeviceStatus>, Vec<&DeviceStatus>) = r.devices.iter().partition(|d| d.available_or_connected());
     let titles: Vec<String> = shown.iter().map(|d| short(&d.info.identity.title)).chain(r.missing.iter().map(|m| short(&m.title))).collect();
     let wt = widest(titles.iter().map(String::as_str));
     let wb = widest(shown.iter().map(|d| d.info.busid.as_str()).chain(r.missing.iter().filter_map(|m| m.port.as_deref())));
@@ -199,6 +202,15 @@ fn print_relay(r: &RelayStatus, ours: &str) {
             ),
         };
         println!("  {dot} {}  {}  {}  {state}{battery}{auto}{drops}", cell(BOLD, title, wt), cell(DIM, &d.info.busid, wb), cell(ACCENT, &d.info.id, 9));
+        if d.overlap {
+            println!("    {} port and serial rules both apply", paint(WARN, "!"));
+        }
+        if let Some(model) = &d.auto_model {
+            println!("    {} using the auto-connect rule for {model}", paint(DIM, "→"));
+        }
+        if let Some(why) = &d.info.identity.blocked {
+            println!("    {} {why} after you disconnect", paint(WARN, "!"));
+        }
         if let Some(why) = &d.error {
             println!("    {} could not connect: {why}", paint(BAD, "✗"));
         }
@@ -222,7 +234,7 @@ fn print_relay(r: &RelayStatus, ours: &str) {
             cell(DIM, title, wt),
             cell(DIM, m.port.as_deref().unwrap_or_default(), wb),
             cell(ACCENT, &m.id, 9),
-            paint(DIM, if r.online { "not plugged in  connects with streams" } else { "connects with streams" })
+            paint(DIM, if m.ambiguous { "duplicate serial number, choose --port" } else if r.online { "not plugged in" } else { "waiting for the relay" })
         );
     }
     if r.online && shown.is_empty() && r.missing.is_empty() {
@@ -324,7 +336,8 @@ pub fn print_relay_status(st: Option<&state::RelayState>) {
                     Some(l) if l.is_empty() => format!("  {}", paint(WARN, "may use no devices")),
                     Some(l) => format!("  may use only {}", l.join(", ")),
                 };
-                println!("  {}  {}{may}", cell(BOLD, &h.name, wn), paint(DIM, &h.id));
+                let limit = if h.free_only { "  free devices only" } else { "" };
+                println!("  {}  {}{may}{limit}", cell(BOLD, &h.name, wn), paint(DIM, &h.id));
             }
         }
     }
@@ -366,8 +379,9 @@ pub fn print_share(st: &state::RelayState, only: Option<&str>) {
     let plugged = local_views(&[]).unwrap_or_default();
     let list = |ids: &[String]| {
         for id in ids {
-            let here = plugged.iter().find(|v| v.id == *id);
-            let what = here.map_or(paint(DIM, "not plugged in"), |v| format!("{} {}", paint(BOLD, &v.identity.title), paint(DIM, format!("at {}", v.busid))));
+            let ports: Vec<_> = plugged.iter().filter(|v| v.id == *id).map(|v| v.busid.as_str()).collect();
+            let what = plugged.iter().find(|v| v.id == *id).map_or_else(|| paint(DIM, "not plugged in"), |v|
+                format!("{} {}", paint(BOLD, &v.identity.title), paint(DIM, format!("all of this model, now at {}", ports.join(", ")))));
             println!("  {}  {what}", paint(ACCENT, id));
         }
     };
@@ -388,9 +402,13 @@ pub fn print_share(st: &state::RelayState, only: Option<&str>) {
             }
         }
     }
-    for h in st.hosts.iter().filter(|h| only.map_or(h.share.is_some(), |o| h.name == o || h.id == o)) {
+    for h in st.hosts.iter().filter(|h| only.map_or(h.free_only || h.share.is_some(), |o| h.name == o || h.id == o)) {
+        if h.free_only || only.is_some() {
+            let rule = if h.free_only { "can only connect free devices" } else { "can take over devices in use" };
+            println!("{} {rule}.", paint(BOLD, &h.name));
+        }
         match &h.share {
-            None => println!("{} may use everything {me} shares.", paint(BOLD, &h.name)),
+            None => println!("All models shared by {me} are allowed."),
             Some(ids) => {
                 if ids.is_empty() {
                     println!("{} may use {}.", paint(BOLD, &h.name), paint(WARN, "no devices"));
@@ -398,14 +416,17 @@ pub fn print_share(st: &state::RelayState, only: Option<&str>) {
                     println!("{} may use only:", paint(BOLD, &h.name));
                 }
                 list(ids);
-                println!("{} {}", paint(DIM, "Allow everything again with"), cmd(&format!("plugover share --all --with \"{}\"", h.name)));
+                println!("{} {}", paint(DIM, "Allow every shared model with"), cmd(&format!("plugover share --all --with \"{}\"", h.name)));
             }
         }
     }
 }
 
 /// A device of a paired relay, found by `find_device`.
+#[derive(Default)]
 pub struct Found {
+    pub only_this: (Option<String>, Option<String>),
+    pub auto_model: Option<String>,
     pub relay: String,
     pub busid: String,
     pub id: String,
@@ -422,7 +443,7 @@ pub fn find_device(st: &Status, relay: Option<&str>, query: Option<&str>, models
         .iter()
         .filter(|r| relay.is_none_or(|q| r.id == q || r.name.eq_ignore_ascii_case(q)))
         .flat_map(|r| r.devices.iter().map(move |d| (r, d)))
-        .filter(|(_, d)| d.info.identity.blocked.is_none() && fits(d))
+        .filter(|(_, d)| d.available_or_connected() && fits(d))
         .collect();
     let found: Vec<_> = match query {
         None => devices.clone(),
@@ -447,14 +468,16 @@ pub fn find_device(st: &Status, relay: Option<&str>, query: Option<&str>, models
             .unwrap_or_default()
         }
     };
-    let one = |(r, d): (&RelayStatus, &DeviceStatus)| Found { relay: r.id.clone(), busid: d.info.busid.clone(), id: d.info.id.clone(), title: d.info.identity.title.clone() };
-    let same_model = models && found.windows(2).all(|w| w[0].1.info.id == w[1].1.info.id);
+    let one = |(r, d): (&RelayStatus, &DeviceStatus)| Found { only_this: d.only_this(), auto_model: d.auto_model.clone(), relay: r.id.clone(), busid: d.info.busid.clone(), id: d.info.id.clone(), title: d.info.identity.title.clone() };
+    let same_model = models && found.windows(2).all(|w| w[0].0.id == w[1].0.id && w[0].1.info.id == w[1].1.info.id);
     match found.as_slice() {
         [] => match query {
             Some(q) => bail!("no device here matches {q:?}; {} lists them", cmd("plugover status")),
             None => bail!("no device to choose; {} lists them", cmd("plugover status")),
         },
         [only, ..] if found.len() == 1 || same_model => Ok(one(*only)),
+        _ if models && !std::io::stdin().is_terminal() && found.iter().any(|(r, _)| r.id != found[0].0.id) =>
+            bail!("several relays match; choose one with --relay"),
         _ if !std::io::stdin().is_terminal() => bail!("{} devices match; name one by its port (see {})", found.len(), cmd("plugover status")),
         _ => {
             for (i, (r, d)) in found.iter().enumerate() {
@@ -484,6 +507,16 @@ mod find_tests {
                 dev("1-4", "054c:0ce6", "Sony DualSense", Some("Player 2"), "free"),
             ]}]}))
         .unwrap()
+    }
+
+    #[test]
+    fn identical_models_on_different_relays_need_a_choice() {
+        let mut st = status();
+        let mut second = st.relays[0].clone();
+        second.id = "r2".into();
+        st.relays.push(second);
+        assert!(find_device(&st, None, Some("g29"), true, |_| true).is_err());
+        assert_eq!(find_device(&st, Some("r2"), Some("g29"), true, |_| true).unwrap().relay, "r2");
     }
 
     #[test]

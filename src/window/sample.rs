@@ -12,6 +12,14 @@ type Scene = (&'static str, fn(&mut App));
 
 pub const SCENES: &[Scene] = &[
     ("devices", devices),
+    ("sharing", |s| {
+        devices(s);
+        let relay = &mut s.status.as_mut().unwrap().relays[0];
+        relay.free_only = true;
+        relay.devices[0].naming.as_mut().unwrap().serial = Some("G29-A".into());
+        relay.devices[1].info.identity.blocked = Some("not shared with this computer".into());
+        s.show_details("sim-rig/1-1/046d:c24f");
+    }),
     ("details", |s| {
         devices(s);
         let pad = s.status.as_ref().unwrap().relays[0].devices[2].clone();

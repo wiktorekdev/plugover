@@ -13,6 +13,8 @@ impl Daemon {
     /// after a restart, one did before. One that streamed here and was turned off counts too:
     /// devices that follow streams would otherwise stay, or come back, for good.
     pub(super) fn watching(&self) -> bool {
+        // An expired plugin lease must not make Auto switch to permanent lending a few
+        // seconds later. Wait for the next plugin report or a daemon restart.
         let turned_off = {
             let mut cfg = self.cfg.lock().unwrap();
             let ignored = cfg.ignored.clone();
@@ -20,6 +22,7 @@ impl Daemon {
         };
         turned_off
             || !self.sessions().is_empty()
+            || self.plugin_expired.load(Ordering::SeqCst)
             || self.heard.lock().unwrap().values().any(|at| at.elapsed() < WATCH)
             || (self.started.elapsed() < WATCH && !self.cfg.lock().unwrap().remembered_sources().is_empty())
     }
@@ -41,6 +44,9 @@ impl Daemon {
             }
         }
         let mut leases = self.leases.lock().unwrap();
+        if source == "punktfunk" {
+            self.plugin_expired.store(false, Ordering::SeqCst);
+        }
         if active {
             leases.insert(source.to_string(), ttl.map(|t| Instant::now() + t));
         } else {
@@ -177,7 +183,14 @@ impl Daemon {
     /// Sources whose lease holds, dropping the ones that ran out.
     pub(super) fn sessions(&self) -> Vec<String> {
         let mut leases = self.leases.lock().unwrap();
-        leases.retain(|_, until| until.is_none_or(|u| Instant::now() < u));
+        let now = Instant::now();
+        leases.retain(|source, until| {
+            let expired = until.is_some_and(|u| now >= u);
+            if expired && source == "punktfunk" {
+                self.plugin_expired.store(true, Ordering::SeqCst);
+            }
+            !expired
+        });
         let mut held: Vec<String> = leases.keys().cloned().collect();
         held.sort();
         held

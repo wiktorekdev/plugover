@@ -84,8 +84,13 @@ impl Daemon {
                 json!({"ok":true})
             }
             Request::Forget { relay } => {
+                let _pass = self.reconciling.lock().unwrap();
                 let forgotten = self.pick(Some(&relay))?;
                 let id = forgotten.id;
+                // Keep the pairing and its rules until every connection has actually been returned.
+                self.unplug(|(r, _)| *r == id);
+                anyhow::ensure!(!self.attached.lock().unwrap().keys().any(|(r, _)| *r == id),
+                    "Could not return all devices to {}. The relay is still paired. Try again.", forgotten.name);
                 let mut current = self.cfg.lock().unwrap();
                 let mut cfg = current.clone();
                 cfg.relay.retain(|r| r.id != id);
@@ -94,12 +99,9 @@ impl Daemon {
                 self.commit(&mut current, cfg)?;
                 drop(current);
                 self.relay_event("relay", &forgotten.name, "Removed relay");
-                // Its devices go back too, even mid-stream.
-                let _pass = self.reconciling.lock().unwrap();
-                self.unplug(|(r, _)| *r == id);
                 self.live.lock().unwrap().remove(&id);
                 self.errors.lock().unwrap().remove(&id);
-                self.held.lock().unwrap().retain(|(r, _)| *r != id);
+                self.held.lock().unwrap().retain(|(r, _, _)| *r != id);
                 self.failed.lock().unwrap().retain(|(r, _), _| *r != id);
                 self.tracks.lock().unwrap().retain(|(r, _), _| *r != id);
                 json!({ "ok": true })
@@ -115,9 +117,16 @@ impl Daemon {
                 let live = self.live.lock().unwrap();
                 let devices = live.get(&relay).map_or(&[][..], |s| &s.devices[..]);
                 let one = AutoRule { relay: relay.clone(), device: device.clone(), title: None, port: port.clone(), serial: serial.clone(), mode: state::Mode::Auto };
-                let targets = devices.iter().filter(|d| one.matches(&relay, d));
-                let title = targets.clone().next().map(|d| d.identity.title.clone());
-                let busids: Vec<String> = targets.map(|d| d.busid.clone()).collect();
+                if on && let Some(sn) = &serial {
+                    anyhow::ensure!(devices.iter().filter(|d| d.id == device && d.serial.as_deref().is_some_and(|s| s.trim() == sn)).count() < 2,
+                        "Several devices have that serial number. Choose a port instead.");
+                }
+                let targets: Vec<_> = devices.iter().filter_map(|d| {
+                    let slot = (relay.clone(), d.busid.clone());
+                    let key = DeviceKey::seen(d, devices);
+                    key.matches(&slot, &one).then(|| (d.busid.clone(), key.instance(&slot), d.identity.title.clone()))
+                }).collect();
+                let title = targets.first().map(|(_, _, title)| title.clone());
                 let same_model = cfg.auto.iter().filter(|a| a.relay == relay && a.device == device);
                 anyhow::ensure!(
                     on || !one.narrow() || !same_model.clone().any(|a| !a.narrow()),
@@ -137,35 +146,39 @@ impl Daemon {
                     "mode": if on { Some(mode) } else { None },
                 });
                 state::set_auto(&mut cfg.auto, AutoRule { title, mode, ..one }, on);
-                let released: Vec<Slot> = {
+                let lost_rule = |slot: &Slot, key: &DeviceKey, track: Option<&Track>| {
+                    key.active_rule(slot, &current.auto, track).is_some()
+                        && key.active_rule(slot, &cfg.auto, track).is_none()
+                };
+                let (released, cancelled): (Vec<Slot>, Vec<Slot>) = {
                     let (attached, tracks) = (self.attached.lock().unwrap(), self.tracks.lock().unwrap());
-                    attached.keys().filter(|slot| {
-                        let (r, busid) = slot;
-                        if r != &relay {
-                            return false;
-                        }
-                        // Attachments can outlast an interrupted control connection to the relay.
-                        let track = tracks.get(*slot).filter(|t| !t.id.is_empty());
-                        let live = devices.iter().find(|d| d.busid == *busid);
-                        let id = track.map(|t| t.id.as_str()).or_else(|| live.map(|d| d.id.as_str()));
-                        let sn = track.and_then(|t| t.serial.as_deref()).or_else(|| live.and_then(|d| d.serial.as_deref()));
-                        id == Some(device.as_str())
-                            && current.auto.iter().any(|a| a.matches_one(r, &device, busid, sn))
-                            && !cfg.auto.iter().any(|a| a.matches_one(r, &device, busid, sn))
-                    }).cloned().collect()
+                    let released = attached.keys().filter(|slot| {
+                        let track = tracks.get(*slot);
+                        slot.0 == relay && DeviceKey::attached(slot, devices, track).is_some_and(|key| lost_rule(slot, &key, track))
+                    }).cloned().collect();
+                    // A driver may still be switching modes while the user removes the rule.
+                    let cancelled = tracks.iter().filter(|(slot, t)| {
+                        slot.0 == relay && t.dropped.is_some() && lost_rule(slot, &t.key(), Some(t))
+                    }).map(|(slot, _)| slot.clone()).collect();
+                    (released, cancelled)
                 };
                 drop(live);
                 self.commit(&mut current, cfg)?;
                 drop(current);
+                if !cancelled.is_empty() {
+                    let mut tracks = self.tracks.lock().unwrap();
+                    for slot in cancelled {
+                        if let Some(t) = tracks.get_mut(&slot) { t.dropped = None; }
+                    }
+                }
                 self.push_event("device", if on { "Auto-connect configured" } else { "Auto-connect disabled" }, event);
                 if on {
                     // An explicit enable retries these devices now, even after Return or a recent failure.
                     let mut held = self.held.lock().unwrap();
                     let mut failed = self.failed.lock().unwrap();
-                    for busid in busids {
-                        let slot = (relay.clone(), busid);
-                        held.remove(&slot);
-                        failed.remove(&slot);
+                    for (busid, instance, _) in targets {
+                        held.remove(&instance);
+                        failed.remove(&(relay.clone(), busid));
                     }
                 }
                 // A narrower rule gives back automatic connections outside its scope.
@@ -227,25 +240,32 @@ impl Daemon {
                 json!({ "ok": true })
             }
             Request::Attach { relay, busid, take, expected_owner } => {
+                let _pass = self.reconciling.lock().unwrap();
                 let relay = self.pick(relay.as_deref())?;
+                anyhow::ensure!(!self.quitting.load(Ordering::SeqCst), "Plugover is quitting");
                 if take {
                     host::request(&relay, &proto::RelayRequest::Take { busid: busid.clone(), expected_owner })?;
                 }
-                let _pass = self.reconciling.lock().unwrap();
-                anyhow::ensure!(!self.quitting.load(Ordering::SeqCst), "Plugover is quitting");
                 let slot = (relay.id.clone(), busid);
-                let dev = self.live.lock().unwrap().get(&relay.id).and_then(|s| s.devices.iter().find(|d| d.busid == slot.1).cloned());
+                let dev = self.live.lock().unwrap().get(&relay.id).and_then(|s| {
+                    let mut d = s.devices.iter().find(|d| d.busid == slot.1)?.clone();
+                    d.serial = unique_serial(&d, &s.devices);
+                    Some(d)
+                });
                 // The relay would only say no.
                 if let Some(owner) = dev.as_ref().and_then(|d| d.lent_to.as_ref()).filter(|_| !take && !self.attached.lock().unwrap().contains_key(&slot)) {
+                    if self.live.lock().unwrap().get(&relay.id).is_some_and(|s| s.free_only) {
+                        anyhow::bail!("{owner} has {}. Wait for it to be returned.", slot.1);
+                    }
                     anyhow::bail!("{owner} has {}; take it over with plugover attach --take {}, or in Plugover", slot.1, slot.1);
                 }
                 let (id, serial, kind) = dev.map(|d| (d.id, d.serial, Some(d.identity.kind))).unwrap_or_default();
                 let a = vhci::attach(&self.sys, &relay, &slot.1, vhci::vendor(&id))
                     .inspect_err(|e| self.record("error", format!("Could not connect device: {e:#}"), Some(&slot)))?;
                 let port = a.port;
+                self.held.lock().unwrap().remove(&DeviceKey { model: id.clone(), serial: serial.clone() }.instance(&slot));
                 self.plugged(&slot, &id, serial, kind, false);
                 self.record("device", "Connected manually", Some(&slot));
-                self.held.lock().unwrap().remove(&slot);
                 self.attached.lock().unwrap().insert(slot.clone(), a);
                 self.manual.lock().unwrap().insert(slot);
                 json!({ "ok": true, "port": port })
@@ -260,7 +280,7 @@ impl Daemon {
                 attached.remove(&slot);
                 drop(attached);
                 self.manual.lock().unwrap().remove(&slot);
-                self.held.lock().unwrap().insert(slot);
+                self.hold(&[slot]);
                 json!({ "ok": true })
             }
             Request::BtReconnect { relay, address, on } => self.bluetooth(Some(relay), proto::RelayRequest::BtReconnect { address, on })?,

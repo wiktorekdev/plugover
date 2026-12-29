@@ -73,7 +73,7 @@ fn a_stream_runs_while_any_source_holds_a_lease() {
         d.heard.lock().unwrap().clear();
     }
     d.live.lock().unwrap().insert("r".into(), Snapshot {
-        management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(),
+        free_only: false, management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(),
         devices: vec![device("1-1", "046d:c24f")], version: proto::VERSION.into(),
     });
     let stays = || d.stays(&("r".into(), "1-1".into()), d.watching());
@@ -145,7 +145,7 @@ fn device_names_follow_a_serial_or_stay_with_the_port() {
     daemon.handle(Request::Label { device: model.into(), name: Some("Wheel model".into()), kind: Some(catalog::Kind::Other) }).unwrap();
 
     let serial_pad = |busid: &str| proto::DeviceInfo { serial: Some("ABCD".into()), ..device(busid, model) };
-    let snapshot = |relay: &str, devices: Vec<_>| Snapshot { management: None,
+    let snapshot = |relay: &str, devices: Vec<_>| Snapshot { free_only: false, management: None,
         bluetooth: None, relay_id: relay.into(), relay: relay.into(), devices, version: proto::VERSION.into(),
     };
     let show = |relay, devices| daemon.live.lock().unwrap().insert(relay, devices);
@@ -197,9 +197,9 @@ fn duplicate_and_placeholder_serials_fall_back_to_ports() {
     assert_eq!(device_name(&names, "r", &second, std::slice::from_ref(&second)), (None, Some(&port_name)));
     assert_eq!(device_name(std::slice::from_ref(&port_name), "r", &second, std::slice::from_ref(&second)), (None, Some(&port_name)));
 
-    assert_eq!(naming_serial(&first, std::slice::from_ref(&first)).as_deref(), Some("SAME"));
+    assert_eq!(unique_serial(&first, std::slice::from_ref(&first)).as_deref(), Some("SAME"));
     let placeholder = proto::DeviceInfo { serial: Some(" 00000 ".into()), ..first };
-    assert_eq!(naming_serial(&placeholder, std::slice::from_ref(&placeholder)), None);
+    assert_eq!(unique_serial(&placeholder, std::slice::from_ref(&placeholder)), None);
 }
 
 #[cfg(target_os = "linux")]
@@ -216,7 +216,7 @@ fn narrowing_auto_connect_releases_only_connections_that_lose_their_rule() {
     let devices = (1..=3).map(|p| device(&format!("1-{p}"), id)).collect();
     d.live.lock().unwrap().insert(
         "r".into(),
-        Snapshot { management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(), devices, version: proto::VERSION.into() },
+        Snapshot { free_only: false, management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(), devices, version: proto::VERSION.into() },
     );
     {
         let mut cfg = d.cfg.lock().unwrap();
@@ -264,6 +264,19 @@ fn narrowing_auto_connect_releases_only_connections_that_lose_their_rule() {
     auto("1-2", false, None).unwrap();
     assert_eq!(fs::read_to_string(vhci.join("detach")).unwrap(), "2");
     assert!(!d.attached.lock().unwrap().contains_key(&slot("1-2")));
+
+    // A wheel may switch product ids before the control channel recovers.
+    auto("1-2", true, Some(state::Mode::Always)).unwrap();
+    let wheel = slot("1-2");
+    d.plugged(&wheel, id, None, Some(catalog::Kind::Wheel), true);
+    d.tracks.lock().unwrap().get_mut(&wheel).unwrap().dropped = Some(Instant::now());
+    d.plugged(&wheel, "046d:c260", None, Some(catalog::Kind::Wheel), true);
+    d.attached.lock().unwrap().insert(wheel.clone(), vhci::Attachment { port: 2, devid: 0, hid: None });
+    d.set_session("cli", true, None);
+    d.set_session("cli", false, None);
+    assert!(d.attached.lock().unwrap().contains_key(&wheel), "Always survives a missing snapshot");
+    auto("1-2", false, None).unwrap();
+    assert!(!d.attached.lock().unwrap().contains_key(&wheel), "removing the original rule returns the wheel");
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -271,20 +284,22 @@ fn narrowing_auto_connect_releases_only_connections_that_lose_their_rule() {
 fn modes_decide_when_a_device_is_wanted() {
     use state::Mode::*;
     let d = device("1-2", "046d:c24f");
-    let want = |mode, session, watching| wanted(&[rule("046d:c24f", mode)], "r", &d, None, session, watching);
+    let slot = ("r".into(), d.busid.clone());
+    let key = DeviceKey::seen(&d, std::slice::from_ref(&d));
+    let want = |mode, session, watching| wanted(&[rule("046d:c24f", mode)], &slot, &key, &d, None, session, watching);
     assert_eq!(want(Auto, false, false), Some(true), "nothing reports streams: always");
     assert_eq!(want(Auto, false, true), None, "something does: only during streams");
     assert_eq!(want(Auto, true, true), Some(false));
     assert_eq!(want(Always, false, true), Some(true));
     assert_eq!(want(Session, false, false), None);
     assert_eq!(want(Session, true, false), Some(false));
-    assert_eq!(wanted(&[], "r", &d, None, true, true), None, "no rule, nothing to follow");
+    assert_eq!(wanted(&[], &slot, &key, &d, None, true, true), None, "no rule, nothing to follow");
 
     // The G29 comes back as another product; it keeps the mode it was plugged in with.
-    let track = |always| Track { id: "046d:c294".into(), serial: None, kind: None, dropped: Some(Instant::now()), always, history: api::History::default() };
-    assert_eq!(wanted(&[], "r", &d, Some(&track(true)), false, true), Some(true));
-    assert_eq!(wanted(&[], "r", &d, Some(&track(false)), false, true), None);
-    assert_eq!(wanted(&[], "r", &d, Some(&track(false)), true, true), Some(false));
+    let track = |always| Track { id: "046d:c294".into(), origin: None, serial: None, kind: None, dropped: Some(Instant::now()), always, history: api::History::default() };
+    assert_eq!(wanted(&[], &slot, &key, &d, Some(&track(true)), false, true), Some(true));
+    assert_eq!(wanted(&[], &slot, &key, &d, Some(&track(false)), false, true), None);
+    assert_eq!(wanted(&[], &slot, &key, &d, Some(&track(false)), true, true), Some(false));
 }
 
 #[test]
@@ -300,6 +315,12 @@ fn sources_that_report_streams_are_remembered() {
     let again = Daemon::open(root.join("sys"), root.join("host.toml")).unwrap();
     assert_eq!(again.cfg.lock().unwrap().sources.as_deref(), Some(&["punktfunk".to_string()][..]));
     assert!(again.watching());
+
+    let mut again = again;
+    Arc::get_mut(&mut again).unwrap().started = Instant::now() - WATCH;
+    again.set_session("punktfunk", true, Some(Duration::ZERO));
+    again.heard.lock().unwrap().clear();
+    assert!(!again.status().session && again.watching(), "a lost plugin must not turn Auto into Always");
     let _ = fs::remove_dir_all(root);
 }
 
@@ -317,7 +338,7 @@ fn a_slow_relay_does_not_hold_up_another() {
         let relay = PairedRelay { id: id.into(), name: id.into(), address, named: None, host_id: "00".repeat(8), key: "00".repeat(32) };
         d.cfg.lock().unwrap().relay.push(relay);
         d.cfg.lock().unwrap().auto.push(AutoRule { relay: id.into(), ..rule("046d:c24f", state::Mode::Always) });
-        let snap = Snapshot { management: None, bluetooth: None, relay_id: id.into(), relay: id.into(), devices: vec![device("1-1", "046d:c24f")], version: proto::VERSION.into() };
+        let snap = Snapshot { free_only: false, management: None, bluetooth: None, relay_id: id.into(), relay: id.into(), devices: vec![device("1-1", "046d:c24f")], version: proto::VERSION.into() };
         d.live.lock().unwrap().insert(id.into(), snap);
     }
     let started = Instant::now();
@@ -337,7 +358,7 @@ fn a_rule_for_one_serial_number_follows_that_device_to_any_port() {
     d.cfg.lock().unwrap().relay.push(relay);
     let pad = |busid: &str, serial: &str| proto::DeviceInfo { serial: Some(serial.into()), ..device(busid, "054c:0ce6") };
     let show = |devices| {
-        let snap = Snapshot { management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(), devices, version: proto::VERSION.into() };
+        let snap = Snapshot { free_only: false, management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(), devices, version: proto::VERSION.into() };
         d.live.lock().unwrap().insert("r".into(), snap);
     };
     show(vec![pad("1-1", "AAA"), pad("1-2", "BBB")]);
@@ -351,6 +372,12 @@ fn a_rule_for_one_serial_number_follows_that_device_to_any_port() {
     let r = rows();
     assert!(r.devices[0].auto && r.devices[0].auto_serial && !r.devices[0].auto_port);
     assert!(!r.devices[1].auto, "its twin is not covered");
+
+    show(vec![pad("1-1", "AAA"), pad("1-2", "AAA")]);
+    let conflict = rows();
+    assert!(conflict.devices.iter().all(|d| !d.auto));
+    assert!(conflict.missing[0].ambiguous);
+    assert!(d.handle(auto("AAA", true)).is_err());
 
     // Moved to another port, it is still the one; unplugged, it shows as missing by serial.
     show(vec![pad("1-3", "AAA"), pad("1-2", "BBB")]);
@@ -412,7 +439,7 @@ fn a_stream_ending_keeps_only_what_stays_connected() {
     let devices = vec![device("1-1", "046d:c24f"), device("1-2", "046d:c266"), device("1-3", "0eb7:0e04")];
     d.live.lock().unwrap().insert(
         "r".into(),
-        Snapshot { management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(), devices, version: proto::VERSION.into() },
+        Snapshot { free_only: false, management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(), devices, version: proto::VERSION.into() },
     );
     d.cfg.lock().unwrap().auto = vec![rule("046d:c24f", state::Mode::Always), rule("046d:c266", state::Mode::Auto)];
     for (port, busid) in [(1, "1-1"), (2, "1-2"), (3, "1-3")] {
@@ -454,7 +481,7 @@ fn keyboards_go_into_a_streams_own_screen_only_during_it() {
     d.cfg.lock().unwrap().relay.push(relay);
     let mut kbd = device("1-2", "046d:c31c");
     kbd.identity.kind = catalog::Kind::Keyboard;
-    d.live.lock().unwrap().insert("r".into(), Snapshot { management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(), devices: vec![kbd], version: proto::VERSION.into() });
+    d.live.lock().unwrap().insert("r".into(), Snapshot { free_only: false, management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(), devices: vec![kbd], version: proto::VERSION.into() });
     d.attached.lock().unwrap().insert(("r".into(), "1-2".into()), vhci::Attachment { port: 3, devid: 0x0003_0002, hid: None });
     let status = || d.status().relays[0].devices[0].clone();
 
@@ -489,7 +516,7 @@ fn keyboards_go_into_a_streams_own_screen_only_during_it() {
 #[test]
 fn a_device_that_comes_back_with_another_id_is_followed() {
     let dev = |id: &str| device("1-2", id);
-    let mut t = Track { id: "046d:c294".into(), serial: None, kind: Some(catalog::Kind::Wheel), dropped: Some(Instant::now()), always: false, history: api::History::default() };
+    let mut t = Track { id: "046d:c294".into(), origin: None, serial: None, kind: Some(catalog::Kind::Wheel), dropped: Some(Instant::now()), always: false, history: api::History::default() };
     let of = |id: &str, kind| {
         let mut d = dev(id);
         d.identity.kind = kind;
@@ -539,6 +566,8 @@ fn devices_that_will_not_unplug_stay_tracked_and_forget_unplugs() {
     let req = || Request::Detach { relay: None, busid: "1-2".into() };
     assert!(d.handle(req()).is_err());
     assert!(d.attached.lock().unwrap().contains_key(&slot), "so does a failed detach by hand");
+    assert!(d.handle(Request::Forget { relay: "rig".into() }).is_err());
+    assert_eq!(d.status().relays.len(), 1, "the user can retry the return");
 
     let vhci = sys.join("devices/platform/vhci_hcd.0");
     fs::create_dir_all(&vhci).unwrap();
@@ -641,7 +670,7 @@ fn editing_a_hook_updates_stream_detection_and_rolls_back_on_failure() {
 fn activity_keeps_the_device_name_after_unplugging() {
     let dir = std::env::temp_dir().join(format!("plugover-history-{}", std::process::id()));
     let d = Daemon::open(dir.join("sys"), dir.join("host.toml")).unwrap();
-    d.live.lock().unwrap().insert("r".into(), Snapshot { management: None,
+    d.live.lock().unwrap().insert("r".into(), Snapshot { free_only: false, management: None,
         bluetooth: None, relay_id: "r".into(), relay: "rig".into(),
         devices: vec![device("1-2", "0001:0002")], version: proto::VERSION.into(),
     });
@@ -702,14 +731,14 @@ fn enabling_auto_during_a_stream_retries_the_selected_device_before_replying() {
         id: "r".into(), name: "rig".into(), address: "127.0.0.1:0".into(), named: None, host_id: "00".repeat(8), key: "00".repeat(32),
     });
     daemon.live.lock().unwrap().insert("r".into(), Snapshot {
-        relay_id: "r".into(), relay: "rig".into(), version: proto::VERSION.into(), management: None,
+        relay_id: "r".into(), relay: "rig".into(), version: proto::VERSION.into(), free_only: false, management: None,
         bluetooth: None, devices: vec![device("1-1", model), device("1-2", model)],
     });
     daemon.set_session("punktfunk", true, None);
     let slot = ("r".to_owned(), "1-1".to_owned());
     let other = ("r".to_owned(), "1-2".to_owned());
     for key in [&slot, &other] {
-        daemon.held.lock().unwrap().insert(key.clone());
+        daemon.hold(std::slice::from_ref(key));
         daemon.failed.lock().unwrap().insert(key.clone(), ("old failure".into(), Instant::now()));
     }
     let toggle = |on| daemon.handle(Request::Auto {
@@ -719,8 +748,9 @@ fn enabling_auto_during_a_stream_retries_the_selected_device_before_replying() {
     let rows = &daemon.status().relays[0].devices;
     assert!(rows[0].auto && !rows[1].auto);
     assert!(rows[0].error.as_ref().is_some_and(|e| e != "old failure"));
-    assert!(!daemon.held.lock().unwrap().contains(&slot));
-    assert!(daemon.held.lock().unwrap().contains(&other));
+    let key = DeviceKey { model: model.into(), serial: None };
+    assert!(!daemon.held.lock().unwrap().contains(&key.instance(&slot)));
+    assert!(daemon.held.lock().unwrap().contains(&key.instance(&other)));
     assert_eq!(daemon.failed.lock().unwrap()[&other].0, "old failure");
     toggle(false);
     daemon.set_session("punktfunk", false, None);
@@ -744,7 +774,7 @@ fn auto_during_a_stream_attaches_before_the_next_poll() {
     for (name, value) in [("busnum","1"), ("devnum","5"), ("speed","12"), ("idVendor","046d"), ("idProduct","c24f")] {
         fs::write(device_dir.join(name),value).unwrap();
     }
-    let pc = state::PairedHost {id: "01".repeat(8), key: "09".repeat(32), name: "PC".into(), share: None};
+    let pc = state::PairedHost {id: "01".repeat(8), key: "09".repeat(32), name: "PC".into(), ..Default::default()};
     let path = dir.join("relay.toml");
     state::save(&path, &state::RelayState { id: "r".into(), hosts: vec![pc.clone()], ..Default::default() }).unwrap();
     let relay = crate::relay::Relay::open(sys.clone(), path).unwrap();
@@ -756,7 +786,7 @@ fn auto_during_a_stream_attaches_before_the_next_poll() {
         id:"r".into(), name:"Rig".into(), address, named:None, host_id:pc.id, key:pc.key,
     });
     host.live.lock().unwrap().insert("r".into(),Snapshot {
-        relay_id:"r".into(), relay:"Rig".into(), version:proto::VERSION.into(), management:None,
+        relay_id:"r".into(), relay:"Rig".into(), version:proto::VERSION.into(), free_only:false, management:None,
         bluetooth:None, devices:vec![device("1-2","046d:c24f")],
     });
     host.set_session("punktfunk",true,None);
@@ -789,4 +819,50 @@ fn update_checks_can_be_turned_off_for_good() {
     assert!(!ask(&open(), json!({})), "still off after a restart");
     assert!(ask(&d, json!({ "on": true })));
     let _ = fs::remove_dir_all(root);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn returning_a_restricted_device_follows_it_across_ports() {
+    let dir = std::env::temp_dir().join(format!("plugover-return-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let vhci = dir.join("sys/devices/platform/vhci_hcd.0");
+    fs::create_dir_all(&vhci).unwrap();
+    fs::write(vhci.join("detach"), "").unwrap();
+    let d = Daemon::open(dir.join("sys"), dir.join("host.toml")).unwrap();
+    let model = "046d:c24f";
+    let serial = Some("SN1".to_string());
+    let slot = ("r".to_owned(), "1-1".to_owned());
+    d.cfg.lock().unwrap().relay.push(PairedRelay {
+        id: "r".into(), name: "rig".into(), address: "127.0.0.1:0".into(), named: None, host_id: "00".repeat(8), key: "00".repeat(32),
+    });
+    let show = |busid, blocked| {
+        let mut w = device(busid, model);
+        w.serial = serial.clone();
+        w.identity.blocked = blocked;
+        d.live.lock().unwrap().insert("r".into(), Snapshot {
+            free_only: false, management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(),
+            devices: vec![w], version: proto::VERSION.into(),
+        });
+    };
+    d.cfg.lock().unwrap().auto = vec![
+        AutoRule { port: Some("1-1".into()), ..rule(model, state::Mode::Session) },
+        AutoRule { serial: serial.clone(), ..rule(model, state::Mode::Always) },
+    ];
+    d.plugged(&slot, model, serial.clone(), None, true);
+    d.attached.lock().unwrap().insert(slot.clone(), vhci::Attachment { port: 1, devid: 0, hid: None });
+    show("1-1", Some("not shared with this computer".into()));
+    let status = d.status();
+    let row = &status.relays[0].devices[0];
+    assert!(row.overlap && row.always && row.mode == state::Mode::Always);
+    assert_eq!(row.only_this(), (None, serial.clone()));
+    let found = crate::cli::find_device(&status, None, Some("1-1"), false, |d| d.state == api::DeviceState::Here).unwrap();
+    d.handle(Request::Detach { relay: Some(found.relay), busid: found.busid }).unwrap();
+    show("1-2", None);
+    d.reconcile();
+    assert!(d.status().relays[0].devices[0].error.is_none(), "return holds on the new port");
+    d.set_session("cli", true, None);
+    d.reconcile();
+    assert!(d.status().relays[0].devices[0].error.is_some(), "the next stream retries the closed test port");
+    fs::remove_dir_all(dir).unwrap();
 }
