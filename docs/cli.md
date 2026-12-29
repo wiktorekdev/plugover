@@ -40,6 +40,9 @@ the roles installed on that computer; the others still work.
 Commands that take a device accept its port, its vendor:product id or its name; leave it out and
 they ask which one.
 
-Setup installs tab completion for bash, zsh and fish. It completes commands and options, and the
-names of the devices and relays paired at that moment. On Windows, add it to PowerShell with
-`plugover completions powershell >> $PROFILE`.
+Setup installs tab completion for bash, zsh and fish, and from version 0.14 for PowerShell. It
+completes commands and options, and the names of the devices and relays paired at that moment.
+
+The Windows PowerShell that comes with Windows runs no scripts until you allow it, so setup leaves it
+alone then. PowerShell 7 does, and so does Windows PowerShell after
+`Set-ExecutionPolicy RemoteSigned`; run `plugover setup` again after that.

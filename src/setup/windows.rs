@@ -56,6 +56,45 @@ fn path_script(add: bool) -> String {
     )
 }
 
+/// PowerShell that has every PowerShell here read our tab completion when it starts, or no longer:
+/// a line in the profile all users share. One that runs no scripts, as Windows PowerShell on a
+/// Windows nobody changed, would greet everyone with an error for it, so it is left alone.
+fn completion_script(add: bool) -> String {
+    format!(
+        r#"$file = {file}
+         $line = ". '" + $file.Replace("'", "''") + "' # Plugover's tab completion"
+         # This process was told to run any script, and would pass that on.
+         $env:PSExecutionPolicyPreference = $null
+         foreach ($shell in 'powershell.exe', 'pwsh.exe') {{
+             try {{
+                 $exe = (Get-Command $shell -ErrorAction SilentlyContinue).Source
+                 if (-not $exe) {{ continue }}
+                 $path, $policy = & $exe -NoProfile -NonInteractive -Command '$PROFILE.AllUsersAllHosts; [string](Get-ExecutionPolicy)'
+                 $runs = $policy -in 'RemoteSigned', 'Unrestricted', 'Bypass'
+                 $text = ''; $encoding = [Text.UTF8Encoding]::new($false)
+                 if (Test-Path -LiteralPath $path) {{
+                     $reader = [IO.StreamReader]::new($path, [Text.Encoding]::Default, $true)
+                     try {{ $text = $reader.ReadToEnd(); $encoding = $reader.CurrentEncoding }} finally {{ $reader.Dispose() }}
+                 }}
+                 $rest = $text -replace "(?m)^\. '.*' # Plugover's tab completion\r?\n?", ''
+                 $new = $rest
+                 if ({add} -and $runs) {{
+                     if ($rest -and -not $rest.EndsWith("`n")) {{ $new += "`r`n" }}
+                     $new += "$line`r`n"
+                 }}
+                 if ($new -ceq $text) {{ continue }}
+                 if ($new) {{ [IO.File]::WriteAllText($path, $new, $encoding) }} else {{ Remove-Item -LiteralPath $path }}
+             }} catch {{
+                 # PowerShell from the Microsoft Store keeps its profile where nobody may write.
+                 "$shell has no tab completion: $_"
+             }}
+         }}
+"#,
+        file = q(install_dir().join("completion.ps1")),
+        add = if add { "$true" } else { "$false" },
+    )
+}
+
 /// Runs a PowerShell script. Passed encoded, so no quoting survives the command line by luck.
 fn ps(script: &str) -> Result<String> {
     let script = encode(&format!("$ErrorActionPreference = 'Stop'\n$ProgressPreference = 'SilentlyContinue'\n{script}"));
@@ -441,6 +480,8 @@ fn install_self() -> Result<()> {
         fs::copy(std::env::current_exe()?, installed_exe()).context("copying plugover.exe into Program Files")?;
     }
     ps(&path_script(true)).context("adding Plugover to PATH")?;
+    fs::write(install_dir().join("completion.ps1"), crate::completion(clap_complete::Shell::PowerShell))?;
+    print!("{}", ps(&completion_script(true)).context("adding tab completion to PowerShell")?);
     // Keys and the host daemon's token stay readable by SYSTEM and administrators only. The
     // punktfunk plugin reaches the daemon over its own pipe, so LOCAL SERVICE loses the read on
     // the api folder that older versions gave it.
@@ -792,6 +833,7 @@ fn remove(relay: bool, host: bool, everything: bool, purge: bool) -> Result<()> 
     }
     if everything {
         script += &path_script(false);
+        script += &completion_script(false);
         // Either role adds it.
         script += "Remove-NetFirewallRule -DisplayName 'Plugover (mDNS)' -ErrorAction SilentlyContinue\n";
         script += &format!("Get-Process plugover -ErrorAction SilentlyContinue | Where-Object Id -ne {} | Stop-Process -Force\n", std::process::id());

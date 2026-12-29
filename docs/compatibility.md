@@ -21,4 +21,4 @@ Forwarding USB devices, pairing and auto-connect work the same on both. The rest
 | [Testing the controls](controllers.md#testing-the-controls) | Host | Host, from version 0.14; the feedback test covers PlayStation and Xbox controllers |
 | [Missing force feedback driver](wheels.md) warning | Host | Host, from version 0.14 |
 | [Keyboards and mice in gamescope](keyboards.md) | Host | No gamescope there |
-| Tab completion | Installed by setup | [Added by hand](cli.md) for PowerShell |
+| Tab completion | Installed by setup | Installed by setup [for PowerShell](cli.md), from version 0.14 |

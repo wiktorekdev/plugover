@@ -191,7 +191,8 @@ enum Cmd {
         #[command(flatten)]
         args: window::Args,
     },
-    /// Print tab completion for a shell. Setup installs it for bash, zsh and fish on Linux.
+    /// Print tab completion for a shell. Setup installs it for bash, zsh and fish on Linux, and
+    /// for PowerShell where Windows lets it run scripts.
     ///
     /// For PowerShell: plugover completions powershell >> $PROFILE
     #[command(verbatim_doc_comment, hide = true)]
@@ -339,6 +340,11 @@ enum BluetoothCmd {
 /// hands each Tab back to `plugover` (as `COMPLETE=<shell> plugover -- ...`), which answers from
 /// what it is now: the commands of this version, the devices and relays paired now.
 fn completion(shell: clap_complete::Shell) -> Vec<u8> {
+    // clap's own script evaluates the line as it is typed, so a Tab would already run a $(...) in
+    // it; it also loses names with spaces.
+    if shell == clap_complete::Shell::PowerShell {
+        return include_bytes!("completion.ps1").to_vec();
+    }
     let mut out = Vec::new();
     if let Some(c) = clap_complete::env::Shells::builtins().completer(&shell.to_string()) {
         let _ = c.write_registration("COMPLETE", "plugover", "plugover", "plugover", &mut out);

@@ -43,6 +43,7 @@ go to the journal; `plugover logs` shows them.
 | Relay | Scheduled task **Plugover relay**, run as SYSTEM at startup |
 | Host | Scheduled tasks **Plugover host**, started when you log in, and **Plugover window**, which the Start menu entry runs. Set up with no administrator logged in, the host runs as SYSTEM at startup instead and has no tray icon |
 | Start menu entry | **Plugover** |
+| Tab completion | `completion.ps1` beside the binary, and a line that reads it in the `profile.ps1` of each PowerShell for all users |
 | Settings, pairings and logs | `C:\ProgramData\Plugover\` |
 | USB/IP | usbipd-win on a relay, the usbip-win2 driver on a host. A driver update that has to wait for a restart leaves its installer and `driver-update` in `C:\ProgramData\Plugover\` until then |
 | Firewall, on a relay | Rules **Plugover relay** (TCP 7275), **Plugover (mDNS)** and **Plugover (block usbipd)** |
