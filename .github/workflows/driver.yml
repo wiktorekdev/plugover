@@ -89,7 +89,9 @@ jobs:
         timeout-minutes: 3
         run: |
           $env:Path += ";$env:ProgramFiles\Plugover"
+          Get-Content -Tail 3 "$PSHOME\profile.ps1", "$env:SystemRoot\System32\WindowsPowerShell\v1.0\profile.ps1" -ErrorAction Continue
           foreach ($shell in 'pwsh', 'powershell') {
+            & $shell -NoLogo -NonInteractive -Command 'Get-ExecutionPolicy; $null = TabExpansion2 "plugover sta" 12; $Error'
             foreach ($typed in 'plugover sta', 'plugover ', 'plugover share --', 'plugover $(New-Item ran) sta') {
               $found = & $shell -NoLogo -NonInteractive -Command "(TabExpansion2 '$typed' $($typed.Length)).CompletionMatches.CompletionText"
               "$shell, ${typed}: $found"
@@ -99,7 +101,6 @@ jobs:
             }
           }
           if (Test-Path ran) { 'A Tab ran what was typed'; exit 1 }
-          Get-Content -Tail 3 "$PSHOME\profile.ps1", "$env:SystemRoot\System32\WindowsPowerShell\v1.0\profile.ps1"
       - name: The host replaces the driver after a restart
         if: contains(matrix.from, 'restart')
         shell: pwsh

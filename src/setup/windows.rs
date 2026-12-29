@@ -63,8 +63,10 @@ fn completion_script(add: bool) -> String {
     format!(
         r#"$file = {file}
          $line = ". '" + $file.Replace("'", "''") + "' # Plugover's tab completion"
-         # This process was told to run any script, and would pass that on.
+         # This process was told to run any script, and would pass that on. Started from PowerShell 7,
+         # it would also pass on where that keeps its modules, which Windows PowerShell cannot load.
          $env:PSExecutionPolicyPreference = $null
+         $env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')
          foreach ($shell in 'powershell.exe', 'pwsh.exe') {{
              try {{
                  $exe = (Get-Command $shell -ErrorAction SilentlyContinue).Source
