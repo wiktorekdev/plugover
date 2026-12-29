@@ -44,7 +44,6 @@ pub struct Diagnosis {
 pub struct State {
     pub found: Option<Integrations>,
     scanning: bool,
-    scanned: u64,
     error: Option<String>,
     /// Apps that still run with their old configuration.
     changed: HashSet<String>,
@@ -104,7 +103,7 @@ impl App {
         }
         self.app_action::<Integrations>("integrations", json!({}), |s, answer, _| {
             let at = &mut s.settings;
-            (at.scanning, at.scanned) = (false, state::now());
+            at.scanning = false;
             match answer {
                 Ok(found) => (at.found, at.error) = (Some(found), None),
                 Err(e) => at.error = Some(e),
@@ -271,8 +270,9 @@ fn streams(s: &App, l: &Look, status: &Status) -> El {
             },
         ));
         body = body.child(look::rows(l, l.panel("panel"), rows));
-        let how = if status.watching { "Automatic devices follow your streams." } else { "Automatic devices stay connected until a stream is detected." };
-        body = body.child(text(format!("Scanned at {} · {how}", clock(st.scanned))).key("how").font(look::SMALL).color(l.dim).wrap());
+        if !status.watching {
+            body = body.child(text("Automatic devices stay connected until a stream is detected.").key("how").font(look::SMALL).color(l.dim).wrap());
+        }
     } else if st.error.is_none() {
         body = body.child(l.panel("panel").child(row().key("wait").h(66.0).px(18.0).gap(12.0).center_y().child(look::spinner(l)).child(text("Looking for streaming apps…").key("text").font(look::BODY).color(l.dim))));
     }
@@ -381,7 +381,6 @@ impl State {
         self.autostart = Some(true);
         self.update_checks = Some(true);
         self.alerts = Some(Alerts::default());
-        self.scanned = state::now();
         self.found = Some(Integrations {
             punktfunk: true,
             punktfunk_on: true,

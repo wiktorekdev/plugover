@@ -44,12 +44,10 @@ This identifies the connection, not the USB speed.
   Choose **Auto-reconnect** in a saved device's menu to have the relay retry every 30 seconds
   by default. Change the interval under **Manage relay**. Disconnecting or forgetting the
   device cancels these retries. BlueZ may also connect on its own.
-- The line under the list, such as **2 devices stay on Sim Rig**, opens what the relay does not
-  lend, and why. Hubs, storage and
-  network adapters always stay there. The rest is decided on the relay: see
-  [Choosing what the relay shares](sharing.md).
 - Use the relay's **...** menu to rename it on this host, forget it or open **Manage relay**,
-  which shows its system, uptime, listening port, paired host count and release.
+  which shows its system, uptime, listening port, paired host count and release, and which devices
+  stay there and why. Hubs, storage and network adapters always do; the rest is decided on the
+  relay: see [Choosing what the relay shares](sharing.md).
 - The number beside the relay's name is the current round trip. Choose it for graphs of up to an hour of
   round-trip and jitter samples, kept while the window stays open. P50 shows the median and P95 the 95th percentile of the displayed samples. Unexpected dropouts are listed below.
 - The details of a wireless device show up to seven days of battery levels seen while the window

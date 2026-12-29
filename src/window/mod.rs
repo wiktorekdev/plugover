@@ -440,14 +440,21 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .items_center()
         .scroll(ScrollSpec::default())
         .child(page);
-    let [from, middle, to] = l.frame;
+    let [frame, light] = l.frame;
+    // Even at both sides, so the page's edge looks the same all around. It is brighter while a
+    // stream runs; nothing moves otherwise, so an open window costs a game nothing.
+    let streaming = s.status.as_ref().is_some_and(|s| s.session);
+    let glow = el().key("glow").w_full().h(260.0).absolute(0.0, 0.0).a11y_hidden()
+        .radial_gradient([0.5, 0.0], [l.width.max(1.0) * 0.6, 260.0], [(0.0, light), (1.0, light.alpha(0.0))])
+        .opacity(if streaming { 1.0 } else { 0.5 })
+        .motion(rune::Spring::new(1.2, 0.0));
     let bar = cx.chrome_insets();
     let content = col()
         .w_full()
         .h_full()
-        .fill(middle)
-        .linear_gradient(1.75, [(0.0, from), (0.6, middle), (1.0, to)])
+        .fill(frame)
         .on_layout(|s: &mut App, [_, _, w, _]| s.width = w)
+        .child(glow)
         .child(header(s, l, (bar.leading, bar.trailing)))
         .child(col().key("below").w_full().grow(1.0).min_h(0.0).px(8.0).pb(8.0).child(pane));
     rune_kit::root(content, layer)

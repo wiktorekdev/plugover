@@ -2,7 +2,7 @@
 
 use super::{
     App, icons,
-    look::{self, Look, Tone, button, choice, fact, fact_el, ghost, quiet, switch, tag, when},
+    look::{self, Look, Tone, button, choice, fact, fact_el, ghost, quiet, switch, when},
     network,
 };
 use crate::{
@@ -22,8 +22,6 @@ const LOW_BATTERY: u8 = 15;
 pub struct State {
     /// Rows showing their details.
     open: HashSet<String>,
-    /// Relays showing the devices they keep.
-    kept: HashSet<String>,
     /// The row asking whether to take its device from another host.
     taking: Option<String>,
     /// The row asking whether one device's timing goes to all of its model.
@@ -227,10 +225,6 @@ fn relay(s: &App, l: &Look, status: &Status, r: &RelayStatus, layer: &mut Vec<El
             }
         }
         out = out.child(list);
-        let kept: Vec<&DeviceStatus> = r.devices.iter().filter(|d| !d.available_or_connected()).collect();
-        if r.online && !kept.is_empty() {
-            out = out.child(kept_by_relay(s, l, r, &kept));
-        }
     }
     out
 }
@@ -268,53 +262,6 @@ fn message(l: &Look, key: &str, title: &str, detail: &str, edge: rune::Color) ->
         .border(1.0, edge)
         .child(text(title).key("title").font(look::STRONG).color(l.ink).wrap())
         .child(text(detail).key("detail").font(look::BODY).color(l.dim).wrap())
-}
-
-/// Devices the relay shows but does not lend, and why.
-fn kept_by_relay(s: &App, l: &Look, r: &RelayStatus, kept: &[&DeviceStatus]) -> El {
-    let open = s.devices.kept.contains(&r.id);
-    let id = r.id.clone();
-    let n = kept.len();
-    let what = format!("{n} {} on {}", if n == 1 { "device stays" } else { "devices stay" }, r.name);
-    let head = row()
-        .key("head")
-        .role("button")
-        .label("Devices that stay with the relay")
-        .expanded(open)
-        .focusable(true)
-        .cursor(Cursor::Pointer)
-        .h(32.0)
-        .px(PAD)
-        .gap(6.0)
-        .center_y()
-        .radius(8.0)
-        .hover(l.hover)
-        .on_press(move |s: &mut App| {
-            if !s.devices.kept.remove(&id) {
-                s.devices.kept.insert(id.clone());
-            }
-        })
-        .child(text(what).key("title").font(look::BODY).color(l.dim))
-        .child(chevron(l, open, 14.0));
-    let mut panel = col().key("kept").w_full().items_start().motion(look::SNAP).child(head);
-    if open {
-        for d in kept {
-            let why = d.info.identity.blocked.as_deref().unwrap_or_default();
-            // "USB hub" as the reason a USB hub stays says nothing.
-            let why = if why.eq_ignore_ascii_case(&d.info.identity.title) { "Always local" } else { why };
-            panel = panel.child(
-                row().key(d.info.busid.clone()).w_full().h(54.0).px(PAD).gap(14.0).center_y()
-                    .child(picture(l, d.info.identity.kind, PICTURE).opacity(0.6))
-                    .child(
-                        col().key("text").grow(1.0).gap(2.0)
-                            .child(text(d.info.identity.title.clone()).key("title").font(look::STRONG).color(l.ink))
-                            .child(text(format!("{} · {}", port_label(&d.info.busid), d.info.id)).key("port").font(look::SMALL).color(l.dim)),
-                    )
-                    .child(tag(l, why)),
-            );
-        }
-    }
-    panel
 }
 
 pub fn picture(l: &Look, kind: Kind, size: f32) -> El {

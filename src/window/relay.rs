@@ -61,6 +61,14 @@ pub fn sheet(s: &App, l: &Look, id: &str, layer: &mut Vec<El>) {
             })));
         }
     }
+    // Hubs are left out: they never leave, and nobody looks for them.
+    let kept: Vec<String> = r.devices.iter().filter(|d| !d.available_or_connected()).filter_map(|d| {
+        let i = &d.info.identity;
+        i.blocked.as_ref().filter(|why| *why != "USB hub").map(|why| format!("{} ({why})", i.title))
+    }).collect();
+    if !kept.is_empty() {
+        facts = facts.child(fact(l, "Stays there", kept.join(", ")));
+    }
     let end = if r.management == Some(true) || state.is_some_and(|u| u.running()) {
         l.panel("updates").child(updates::panel(s, l, key, &r.name, r.version.as_deref(), None))
     } else {

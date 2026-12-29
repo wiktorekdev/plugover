@@ -28,8 +28,8 @@ pub struct Look {
     pub violet: Color,
     /// Violet to fill with, under white.
     pub accent: Color,
-    /// The window's frame, from its left edge to its right.
-    pub frame: [Color; 3],
+    /// The window's frame, and the light at its top.
+    pub frame: [Color; 2],
     pub good: Color,
     pub danger: Color,
     pub amber: Color,
@@ -46,7 +46,7 @@ impl Look {
             [0xffffff, 0x1b1922, 0x67636f, 0x6a35d6, 0x7434e6, 0x0b7a55, 0xb3303a, 0x915607]
         }
         .map(c);
-        let frame = if dark { [0x17151b, 0x221440, 0x45209a] } else { [0xf0edf7, 0xe5dbfa, 0xcdb7fa] }.map(c);
+        let frame = if dark { [0x20163a, 0x5a2bc4] } else { [0xe6ddfb, 0xc3a8fa] }.map(c);
         let wash = if dark { Color::WHITE } else { Color::BLACK };
         // Lighter or darker than whatever they lie on, the page or a dialog.
         let [surface, raised, line] = if dark { [0.045, 0.11, 0.09] } else { [0.035, 0.075, 0.09] }.map(|a| wash.alpha(a));
@@ -269,10 +269,6 @@ pub fn done(l: &Look, key: &str, what: &str, style: TextStyle) -> El {
     row().key(key).gap(6.0).center_y()
         .child(el().key("tick").pt(1.5).child(icon(&icons::CHECK, 16.0).key("icon").color(l.good)))
         .child(text(what).key("text").font(style).color(l.good))
-}
-
-pub fn tag(l: &Look, what: &str) -> El {
-    el().key("tag").h(24.0).px(9.0).center().radius(6.0).fill(l.raised).child(text(what).key("text").font(SMALL).color(l.dim))
 }
 
 pub fn spinner(l: &Look) -> El {
