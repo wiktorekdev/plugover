@@ -3,7 +3,7 @@
 use super::{App, icons};
 use std::rc::Rc;
 use rune::{Color, Cursor, Effect, El, Icon, Spring, TextEdit, TextStyle, Transition, Tx, col, el, icon, row, text};
-use rune_kit::{Dialog, Kit, PaletteSeed, Select, SelectAppearance, TextInput};
+use rune_kit::{Dialog, Kit, PaletteFocus, PaletteSeed, Select, SelectAppearance, TextInput};
 
 pub const TITLE: TextStyle = TextStyle::new(21.0, 600.0).tracking(-0.3);
 pub const HEAD: TextStyle = TextStyle::new(15.5, 600.0);
@@ -70,7 +70,7 @@ impl Look {
         let wash = if dark { Color::WHITE } else { Color::BLACK };
         // Lighter or darker than whatever they lie on, the page or a dialog.
         let [surface, raised, line] = if dark { [0.045, 0.11, 0.09] } else { [0.035, 0.075, 0.09] }.map(|a| wash.alpha(a));
-        let k = Kit::from_palette(PaletteSeed { bg: base, fg: ink, accent: violet });
+        let k = Kit::from_palette_focus(PaletteSeed { bg: base, fg: ink, accent: violet }, PaletteFocus::Accent);
         Self { k, dark, width, base, surface, raised, line, ink, dim, violet, accent, frame, good, danger, amber, hover: wash.alpha(0.05), press: wash.alpha(0.1) }
     }
 

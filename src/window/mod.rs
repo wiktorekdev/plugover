@@ -399,6 +399,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         Theme::Dark => true,
     };
     let l = &Look::new(dark, s.width);
+    cx.focus_ring(2.0, 1.0, l.violet);
     let mut layer = Vec::new();
     let body = match (&s.status, s.page) {
         (None, _) => waiting(s, l),

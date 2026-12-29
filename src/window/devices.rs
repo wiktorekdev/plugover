@@ -551,7 +551,8 @@ fn details(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus
             let mode = Mode::from_str(v, true).ok();
             s.act(on.clone(), SAVING, Request::Auto { relay: Some(relay.clone()), device: id.clone(), on: true, port: port.clone(), serial: serial.clone(), mode }, None);
         })));
-        if d.auto_model.is_none() {
+        // With one of its kind there is nothing to tell apart.
+        if d.auto_model.is_none() && (twin || narrowed) {
             let by_port = d.only_this().0.is_some() && !wireless;
             let change = {
                 let (relay, id, on, mode) = (r.id.clone(), d.auto_model.clone().unwrap_or_else(|| info.id.clone()), key.to_string(), d.mode);
@@ -563,10 +564,14 @@ fn details(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus
                 }
             };
             let (press, me) = (change.clone(), key.to_string());
-            let shown = s.turned(key, "only", narrowed);
-            let mut only = col().key("only").gap(10.0).items_start().child(switch(l, "only-switch", if wireless { "Only this Bluetooth device" } else if by_port { "Only on this port" } else { "Only this one, on any port" }, shown, true, move |s, _| {
-                if narrowed && twin { s.devices.widening = Some(me.clone()) } else { press(s, !narrowed) }
-            }));
+            let this = if wireless { "Only this device" } else if by_port { "Only this port" } else { "Only this one" };
+            let shown = if s.turned(key, "only", narrowed) { "one" } else { "model" };
+            let which = choice(s, l, &format!("only-{key}"), "What Auto covers", &[("model", "Every one of this model"), ("one", this)], shown, 240.0, layer, move |s, v, _| match v == "one" {
+                only if only == narrowed => {}
+                false if twin => s.devices.widening = Some(me.clone()),
+                only => press(s, only),
+            });
+            let mut only = col().key("only").gap(10.0).items_start().child(which);
             if s.devices.widening.as_deref() == Some(key) {
                 only = only
                     .child(text(format!("Use this timing for every {title} on this relay? It replaces the rules for each of them.")).key("sure").font(look::SMALL).color(l.ink).wrap().w(240.0))
@@ -576,7 +581,7 @@ fn details(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus
                             .child(button(l, "cancel", "Cancel", None, Tone::Plain).on_press(|s: &mut App| s.devices.widening = None)),
                     );
             }
-            fields = fields.child(field(l, if by_port { "Only this port" } else { "Only this one" }, only));
+            fields = fields.child(field(l, "Auto covers", only));
         }
     }
     fields = fields.child(field(l, "Display name", naming(s, l, r, d, key, layer)));

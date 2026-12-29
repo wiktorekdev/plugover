@@ -2,7 +2,7 @@
 
 use super::{App, Sheet, Theme, activity::clock, icons, look::{self, Look, Tone, button, choice, dialog, line, notice, switch, when}, updates};
 use crate::{api::Status, state::{self, Alerts}};
-use rune::{El, TextStyle, Tx, col, el, icon, row, text};
+use rune::{El, Tx, col, el, icon, row, text};
 use rune_kit::SegmentedControl;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -333,16 +333,48 @@ fn alerts(s: &App, l: &Look, layer: &mut Vec<El>) -> El {
     section(l, "alerts", "Notifications", el().key("end"), look::rows(l, l.panel("panel"), rows))
 }
 
-/// Doctor's one-line findings, without the details under them.
-fn checks(report: &str) -> Vec<&str> {
-    report.lines().map(str::trim).filter(|l| ["✓ ", "! ", "✗ "].iter().any(|m| l.starts_with(m))).collect()
+#[derive(Clone, Copy, PartialEq)]
+enum Outcome {
+    Good,
+    Warning,
+    Broken,
+}
+
+/// One thing doctor looked at.
+struct Check<'a> {
+    outcome: Outcome,
+    what: &'a str,
+    /// What to do about it.
+    hint: Option<&'a str>,
+}
+
+fn checks(report: &str) -> Vec<Check<'_>> {
+    let mut out: Vec<Check> = Vec::new();
+    for line in report.lines().map(str::trim) {
+        let found = [("✓ ", Outcome::Good), ("! ", Outcome::Warning), ("✗ ", Outcome::Broken)].into_iter().find_map(|(mark, outcome)| Some((line.strip_prefix(mark)?, outcome)));
+        if let Some((what, outcome)) = found {
+            out.push(Check { outcome, what, hint: None });
+        } else if let (Some(hint), Some(last)) = (line.strip_prefix("→ "), out.last_mut()) {
+            last.hint = Some(hint);
+        }
+    }
+    out
+}
+
+/// Without the file it was read from, which the copied report has.
+fn briefly(what: &str) -> String {
+    match what.split_once(" (/").and_then(|(before, rest)| Some((before, rest.split_once(')')?.1))) {
+        Some((before, after)) => format!("{before}{after}"),
+        None => what.into(),
+    }
 }
 
 fn verdict(d: &Diagnosis) -> String {
-    match checks(&d.report).iter().filter(|c| !c.starts_with('✓')).count() {
-        0 if d.healthy => "Passed".into(),
+    match checks(&d.report).iter().filter(|c| c.outcome != Outcome::Good).count() {
+        0 if d.healthy => "Everything looks fine".into(),
         0 => "Action needed".into(),
-        n => format!("{n} flagged"),
+        1 => "1 thing needs attention".into(),
+        n => format!("{n} things need attention"),
     }
 }
 
@@ -353,36 +385,50 @@ pub fn report(s: &App, l: &Look, layer: &mut Vec<El>) {
     if let Some(e) = &st.undiagnosed {
         say = "The check failed".into();
         body = body.child(notice(l, "failed", e));
-    } else if let Some((d, _)) = &st.diagnosis {
+    } else if let Some((d, at)) = &st.diagnosis {
         if !st.diagnosing {
-            say = verdict(d);
+            say = format!("{}. Checked at {}.", verdict(d), clock(*at));
         }
-        let mut list = col().key("checks").w_full().gap(9.0);
-        for (i, c) in checks(&d.report).into_iter().enumerate() {
-            let (good, what) = (c.starts_with('✓'), c.chars().skip(2).collect::<String>());
-            list = list.child(
-                row().key(format!("check{i}")).w_full().gap(10.0).items_start()
-                    .child(icon(if good { &icons::CHECK } else { &icons::CIRCLE_ALERT }, 17.0).key("icon").color(if good { l.good } else { l.amber }))
-                    .child(text(what).key("text").font(look::BODY).color(l.ink).grow(1.0).wrap_anywhere()),
-            );
+        let (good, flagged): (Vec<Check>, Vec<Check>) = checks(&d.report).into_iter().partition(|c| c.outcome == Outcome::Good);
+        if good.is_empty() && flagged.is_empty() {
+            body = body.child(notice(l, "said", d.report.trim()));
         }
-        body = body.child(list).child(
-            el().key("full").w_full().max_h(220.0).padding(14.0).radius(8.0).fill(l.base).border(1.0, l.line).scroll(rune::ScrollSpec::default())
-                .child(text(d.report.trim().to_string()).key("report").font(TextStyle::new(12.0, 400.0).mono()).color(l.dim).wrap_anywhere().selectable(true)),
-        );
+        if !flagged.is_empty() {
+            body = body.child(look::rows(l, l.panel("flagged"), flagged.iter().enumerate().map(|(i, c)| {
+                let ink = if c.outcome == Outcome::Broken { l.danger } else { l.amber };
+                let mut words = col().key("words").grow(1.0).shrink().gap(3.0).child(text(c.what.to_string()).key("what").font(look::STRONG).color(l.ink).wrap_anywhere().selectable(true));
+                if let Some(hint) = c.hint {
+                    words = words.child(text(hint.to_string()).key("hint").font(look::SMALL).color(l.dim).wrap_anywhere().selectable(true));
+                }
+                row().key(format!("flag{i}")).w_full().px(16.0).py(13.0).gap(12.0).items_start().child(icon(&icons::CIRCLE_ALERT, 18.0).key("icon").color(ink)).child(words)
+            })));
+        }
+        if !good.is_empty() {
+            body = body.child(col().key("good").w_full().gap(10.0).children(good.iter().enumerate().map(|(i, c)| {
+                row().key(format!("good{i}")).w_full().gap(12.0).items_start()
+                    .child(icon(&icons::CHECK, 16.0).key("icon").color(l.good))
+                    .child(text(briefly(c.what)).key("text").font(look::BODY).color(if flagged.is_empty() { l.ink } else { l.dim }).grow(1.0).wrap_anywhere())
+            })));
+        }
     } else {
         body = body.child(row().key("wait").w_full().h(80.0).center().child(look::spinner(l)));
     }
-    let mut foot = row().key("foot").w_full().justify_between().child(when(!st.diagnosing, button(l, "again", if st.diagnosing { "Running…" } else { "Run again" }, Some(&icons::REFRESH_CW), Tone::Plain), |s, _| s.diagnose()));
-    if st.diagnosis.is_some() {
-        foot = foot.child(button(l, "copy", "Copy report", Some(&icons::COPY), Tone::Plain).on_press(|s: &mut App, tx: &mut Tx| {
+    let mut foot = row().key("foot").w_full().gap(8.0).justify_end();
+    if let Some((d, _)) = st.diagnosis.as_ref().filter(|_| !st.diagnosing) {
+        if !d.healthy || checks(&d.report).iter().any(|c| c.outcome != Outcome::Good) {
+            foot = foot.child(look::ghost(l, "help", "Troubleshooting", &icons::CIRCLE_QUESTION_MARK).on_press(|_: &mut App, tx: &mut Tx| {
+                let _ = tx.open_url(&format!("{}/troubleshooting.html", crate::DOCS.trim_end_matches('/')));
+            }));
+        }
+        foot = foot.child(look::ghost(l, "copy", "Copy report", &icons::COPY).on_press(|s: &mut App, tx: &mut Tx| {
             if let Some((d, _)) = &s.settings.diagnosis {
                 tx.copy(d.report.clone());
                 s.note("Report copied", None);
             }
         }));
     }
-    dialog("report-dialog", "Diagnostics", &say, 640.0).child(look::inside(body.child(foot))).build(&l.k, layer);
+    foot = foot.child(when(!st.diagnosing, button(l, "again", if st.diagnosing { "Checking…" } else { "Check again" }, None, Tone::Plain), |s, _| s.diagnose()));
+    dialog("report-dialog", "Diagnostics", &say, 560.0).child(look::inside(body.child(foot))).build(&l.k, layer);
 }
 
 impl State {
@@ -401,7 +447,7 @@ impl State {
             punktfunk_on: true,
             apps: vec![StreamApp { id: "sunshine".into(), title: "Sunshine".into(), editable: true, enabled: true, automatic: false, flatpak: false }],
         });
-        self.diagnosis = Some((Diagnosis { healthy: false, report: "✓ The host service runs\n! Force feedback: no driver\n    install new-lg4ff\n✓ Sim Rig answers in 1.4 ms".into() }, state::now()));
+        self.diagnosis = Some((Diagnosis { healthy: false, report: "✓ The host service runs\n! Logitech G29 Driving Force no force feedback on this computer\n    → Install new-lg4ff, the driver for this wheel.\n✓ Sunshine streams followed, through its log (/home/me/.config/sunshine.log); experimental\n✓ Sim Rig answers in 1.4 ms".into() }, state::now()));
     }
 }
 
@@ -410,8 +456,12 @@ mod tests {
     #[test]
     fn a_report_is_summed_up_by_its_findings() {
         let d = |healthy, report: &str| super::verdict(&super::Diagnosis { healthy, report: report.into() });
-        assert_eq!(d(true, "✓ one\n  detail ! not a finding\n✓ two"), "Passed");
-        assert_eq!(d(false, "✓ one\n! two\n✗ three"), "2 flagged");
+        assert_eq!(d(true, "✓ one\n  detail ! not a finding\n✓ two"), "Everything looks fine");
+        assert_eq!(d(false, "✓ one\n! two\n    → fix it\n✗ three"), "2 things need attention");
         assert_eq!(d(false, "cannot run"), "Action needed");
+        let found = super::checks("✓ one\n! two\n    → fix it");
+        assert_eq!((found[0].hint, found[1].hint), (None, Some("fix it")));
+        assert_eq!(super::briefly("Streams followed, through its log (/home/me/a.log); experimental"), "Streams followed, through its log; experimental");
+        assert_eq!(super::briefly("Relay home online (fast)"), "Relay home online (fast)");
     }
 }

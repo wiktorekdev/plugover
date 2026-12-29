@@ -26,8 +26,8 @@ six-digit code. To add another computer, choose **Pair relay** in the top bar.
 Each relay has one list for USB and Bluetooth devices: those connected to this computer first,
 then those still on the relay. Choose **Connect** for a one-time connection. **Return** gives the device back until the next stream or
 until you connect it again. Turn on **Auto** to use it automatically.
-Choose a row to change the timing or rename a device. With **Auto** on, choose **Only this one**
-to follow a single device. Where there is no unique serial number, **Only this port** picks the
+Choose a row to change the timing or rename a device. With several of the same model and **Auto** on,
+**Auto covers** can follow **Only this one**. Where there is no unique serial number, **Only this port** picks the
 USB port instead. A computer limited to free devices can see who is using a device but cannot
 take it over. If sharing changes while you use a device, **Return** still works. Choose **This device** for an individual
 name or **All of this model** to change the name or category for a model.

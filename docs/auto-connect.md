@@ -53,8 +53,8 @@ same model:
 - `--serial <serial>` follows one device to whichever port it is in. In the window this is
   **Only this one**. It needs a device with its own serial number.
 
-In the window, expand a device with **Auto** on to see **Only this one** or **Only this port**.
-You can set it before you plug in a second device. If a second device turns up with the same
+In the window, expand a device with **Auto** on and choose **Auto covers**. It is there when the
+relay has more than one of the model, or when the rule is already for one device. If a second device turns up with the same
 serial number, Plugover pauses the serial rule. Choose a port to tell the devices apart.
 
 If the same model is on two relays, use `--relay` to pick one. When a port rule and a serial

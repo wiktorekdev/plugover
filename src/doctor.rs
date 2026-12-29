@@ -130,7 +130,7 @@ fn check_host(endpoint: &Path) -> bool {
     {
         let sys: &Path = SYS.as_ref();
         match crate::sysfs::vhci_free(sys) {
-            Ok((usb2, usb3)) => ok("vhci-hcd", format!("loaded, {usb2} USB 2 and {usb3} USB 3 ports free")),
+            Ok((usb2, usb3)) => ok("Virtual USB ports", format!("ready, {usb2} for USB 2 and {usb3} for USB 3 free")),
             Err(_) => {
                 healthy = false;
                 fail("vhci-hcd", "kernel module not loaded", Some("sudo modprobe vhci-hcd"));
