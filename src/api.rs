@@ -17,7 +17,7 @@ pub struct Status {
     /// Something here reports streams, so devices in auto mode connect only during them.
     #[serde(default)]
     pub watching: bool,
-    /// This host can take a relay's Bluetooth devices (Linux hosts, through uhid).
+    /// This host can take a relay's Bluetooth devices (Linux and Windows hosts).
     #[serde(default)]
     pub bluetooth: bool,
     /// This host passes keyboards and mice into a stream's own screen (Linux hosts, gamescope).

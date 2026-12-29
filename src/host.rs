@@ -128,8 +128,8 @@ pub fn request(relay: &PairedRelay, req: &proto::RelayRequest) -> Result<proto::
 /// Opens the control channel. A relay that hangs up on it runs a Plugover too old for the only
 /// handshake there is, or someone in between is in the way.
 fn open_control(relay: &PairedRelay, id: &auth::HostId) -> Result<(TcpStream, Vec<u8>)> {
-    // Linux hosts can take Bluetooth devices (through uhid), so they ask for them too.
-    let magic = if cfg!(target_os = "linux") { proto::CONTROL_HID } else { proto::CONTROL_ENCRYPTED };
+    // Hosts that can take Bluetooth devices ask for them too.
+    let magic = if cfg!(any(target_os = "linux", windows)) { proto::CONTROL_HID } else { proto::CONTROL_ENCRYPTED };
     let mut s = connect(&relay.address)?;
     match proto::challenge(&mut s, magic, id) {
         Ok(nonce) => Ok((s, nonce)),

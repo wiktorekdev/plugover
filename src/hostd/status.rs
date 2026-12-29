@@ -45,8 +45,11 @@ impl Daemon {
                     #[cfg(windows)]
                     let no_force_feedback = attached.get(&slot).and_then(|a| {
                         let wheel = info.identity.kind == crate::catalog::Kind::Wheel;
-                        let missing;
-                        (info.battery, missing) = a.watch.get(&crate::winhid::Place::Port(a.port), &d.id, wheel);
+                        let (battery, missing) = a.watch.get(&crate::winhid::Place::Port(a.port), &d.id, wheel);
+                        // The relay goes on reading a Bluetooth device's battery itself.
+                        if !crate::hid::is_bluetooth(&d.busid) {
+                            info.battery = battery;
+                        }
                         missing
                     });
                     #[cfg(not(any(target_os = "linux", windows)))]
@@ -118,6 +121,6 @@ impl Daemon {
                 }
             })
             .collect();
-        api::Status { host: self.name.clone(), version: proto::VERSION.into(), session: self.session.load(Ordering::SeqCst), sessions, watching, bluetooth: cfg!(target_os = "linux"), screens: cfg!(target_os = "linux"), tests: cfg!(any(target_os = "linux", windows)), update: self.update.lock().unwrap().clone(), relays, ports, quitting: self.quitting.load(Ordering::SeqCst) }
+        api::Status { host: self.name.clone(), version: proto::VERSION.into(), session: self.session.load(Ordering::SeqCst), sessions, watching, bluetooth: cfg!(any(target_os = "linux", windows)), screens: cfg!(target_os = "linux"), tests: cfg!(any(target_os = "linux", windows)), update: self.update.lock().unwrap().clone(), relays, ports, quitting: self.quitting.load(Ordering::SeqCst) }
     }
 }

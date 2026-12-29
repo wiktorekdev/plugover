@@ -4,8 +4,10 @@
 //! `cargo test` skips it; .github/workflows/driver.yml runs it.
 
 use crate::{
+    auth, hid, proto,
     relay::Relay,
     state::{self, PairedHost, PairedRelay, RelayState},
+    tls,
     usbip::{self, ExportedDevice},
     usbipd, vhci,
     winhid::Place,
@@ -15,8 +17,12 @@ use std::{
     fs,
     io::{Read, Write},
     net::{TcpListener, TcpStream},
+    path::Path,
     process::Command,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -286,6 +292,95 @@ fn controls_work(found: &[(Fake, vhci::Attachment)]) {
     }
 }
 
+/// A Linux relay's side of lending Bluetooth controllers: a DualSense at ...01 and an Xbox one at
+/// ...02, held as the ones on USB are. `QUIET` stops their reports.
+fn lend_bluetooth(mut s: TcpStream, key: &auth::Key) -> anyhow::Result<()> {
+    let mut hello = [0; 48];
+    s.read_exact(&mut hello)?;
+    assert_eq!(hello[..8], [&proto::BOUND[..], proto::HID].concat());
+    let ours = [7; 32];
+    s.write_all(&ours)?;
+    s.read_exact(&mut [0; auth::TAG_LEN])?;
+    let nonce = proto::bound(&ours, hello[16..].try_into()?, proto::HID);
+    let (r, mut w) = tls::wrap(s.try_clone()?, s, key, &nonce, true);
+    let mut r = std::io::BufReader::new(r);
+    let asked: serde_json::Value = proto::recv(&mut r)?;
+    let sony = asked["busid"] == "bt-000000000001";
+    let (vid, pid, descriptor, mut report) = if sony { (0x054c, 0x0ce6, "05010905a101c0", vec![0; 78]) } else { (0x045e, 0x0b13, "05010905a10105091901290fc0", vec![0; 17]) };
+    if sony {
+        report[0] = 0x31;
+        report[2..10].copy_from_slice(&[255, 128, 128, 255, 200, 0, 0, 0x20 | 6]);
+        report[54] = 0x14;
+    } else {
+        report[..].copy_from_slice(&[1, 0xff, 0xff, 0xff, 0x7f, 0, 0x80, 0xff, 0x7f, 0xff, 3, 0, 0, 3, 8, 0, 0]);
+    }
+    let info = hid::Info { name: "Bluetooth controller".into(), uniq: format!("00:00:00:00:00:0{}", if sony { 1 } else { 2 }), bus: 5, vid, pid, country: 0, descriptor: descriptor.into() };
+    hid::send(&mut w, hid::CREATE, &serde_json::to_vec(&info)?)?;
+    let w = Arc::new(Mutex::new(w));
+    let to_host = w.clone();
+    thread::spawn(move || loop {
+        thread::sleep(Duration::from_millis(4));
+        if !QUIET.load(Ordering::SeqCst) && hid::send(&mut *to_host.lock().unwrap(), hid::INPUT, &report).is_err() {
+            return;
+        }
+    });
+    loop {
+        match hid::recv(&mut r)? {
+            (hid::OUTPUT, p) => WRITTEN.lock().unwrap().push((vid, p[1..].to_vec())),
+            (hid::GET, p) => {
+                println!("{vid:04x} was asked for feature report {:#04x}", p[4]);
+                hid::send(&mut *w.lock().unwrap(), hid::GET_REPLY, &[&p[..4], &[0, 0, p[4], 1, 2, 3]].concat())?;
+            }
+            (what, p) => println!("{vid:04x} got frame {what}: {p:?}"),
+        }
+    }
+}
+
+static QUIET: AtomicBool = AtomicBool::new(false);
+
+/// Controllers paired with a Linux relay over Bluetooth.
+fn bluetooth_works(root: &Path, relay: &PairedRelay) {
+    let limit = Duration::from_secs(40);
+    let attach = |busid: &str| {
+        let a = vhci::attach(root, relay, busid, None).unwrap();
+        println!("{busid} at port {}", a.port);
+        a
+    };
+    let held = |a: &vhci::Attachment, id| within(limit, &format!("the controls of {id:04x?} over Bluetooth"), || a.controls.read(a.port, id).unwrap_or_default().into_iter().next().filter(|n| !n.pressed.is_empty()));
+    let axes = |n: &crate::api::InputNode| [0, 1, 2, 3, 4, 5, 16, 17].map(|c| n.axes.iter().find(|a| a.code == c).map_or(i32::MIN, |a| a.value));
+    let written = |vid| WRITTEN.lock().unwrap().iter().filter(|w| w.0 == vid).map(|w| w.1.clone()).collect::<Vec<_>>();
+    WRITTEN.lock().unwrap().clear();
+
+    let (sony, id) = (attach("bt-000000000001"), (0x054c, 0x0ce6));
+    let n = held(&sony, id);
+    assert_eq!((axes(&n), n.pressed), ([255, 128, 200, 128, 255, 0, -1, 0], vec![0x130]));
+    let b = within(limit, "a DualSense's battery over Bluetooth", || sony.watch.get(&Place::Port(sony.port), "054c:0ce6", false).0);
+    assert_eq!((b.percent, b.charging), (45, true));
+    sony.controls.pulse(sony.port, id, 0, 10).unwrap();
+    within(limit, "rumble over Bluetooth", || (written(0x054c).len() == 2).then_some(()));
+    let sent = written(0x054c);
+    assert_eq!((sent[0].len(), &sent[0][..7], &sent[1][..7]), (78, &[0x31, 0, 0x10, 3, 0, 25, 25][..], &[0x31, 0x10, 0x10, 3, 0, 0, 0][..]));
+
+    let xbox = std::env::var_os("PLUGOVER_TEST_XBOX").filter(|v| !v.is_empty()).map(|_| attach("bt-000000000002"));
+    if let Some(xbox) = &xbox {
+        let id = (0x045e, 0x0b13);
+        let n = held(xbox, id);
+        assert_eq!((axes(&n), n.pressed), ([32767, 0, 255, 0, 0, 0, 1, 0], vec![0x134]));
+        xbox.controls.pulse(xbox.port, id, 0, 10).unwrap();
+        within(limit, "Xbox rumble over Bluetooth", || (written(0x045e).len() == 2).then_some(()));
+        assert_eq!(written(0x045e), [[3, 15, 0, 0, 10, 10, 255, 0, 235], [3, 15, 0, 0, 0, 0, 255, 0, 235]]);
+    }
+
+    // Longer than a handshake may take, with nothing sent.
+    QUIET.store(true, Ordering::SeqCst);
+    thread::sleep(Duration::from_secs(8));
+    for a in [Some(sony), xbox].into_iter().flatten() {
+        assert!(vhci::alive(root, &a), "it went away on its own");
+        vhci::detach(root, &a).unwrap();
+        within(Duration::from_secs(10), "the connection ends", || (!vhci::alive(root, &a)).then_some(()));
+    }
+}
+
 fn at<'a>(found: &'a [(Fake, vhci::Attachment)], busid: &str) -> (&'a vhci::Attachment, (u16, u16)) {
     let (f, a) = found.iter().find(|(f, _)| f.busid == busid).unwrap();
     (a, (f.vid, f.pid))
@@ -323,6 +418,13 @@ fn a_device_works_through_the_real_driver() {
         id: "r1".into(), name: "relay".into(), address: listener.local_addr().unwrap().to_string(), named: None, host_id: host.id, key: host.key,
     };
     thread::spawn(move || relay.accept(listener));
+    let (linux, key) = (TcpListener::bind("127.0.0.1:0").unwrap(), [9; 32]);
+    let paired_linux = PairedRelay { address: linux.local_addr().unwrap().to_string(), ..paired.clone() };
+    thread::spawn(move || {
+        for s in linux.incoming().flatten() {
+            thread::spawn(move || println!("a Bluetooth lend ends: {:?}", lend_bluetooth(s, &key)));
+        }
+    });
 
     for round in 1..=3 {
         println!("--- round {round}");
@@ -395,5 +497,6 @@ fn a_device_works_through_the_real_driver() {
     for (_, a) in &found {
         vhci::detach(&root, a).unwrap();
     }
+    bluetooth_works(&root, &paired_linux);
     let _ = fs::remove_dir_all(root);
 }

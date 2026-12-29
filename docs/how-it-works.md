@@ -24,6 +24,10 @@ paired device through hidraw, and a Linux host recreates it with uhid, with the 
 report descriptor. The host's driver then treats it like a controller paired with the host
 itself.
 
+A Windows host (from version 0.14) makes a USB device of it instead, because recreating a Bluetooth
+one takes a driver signed by Microsoft. PlayStation controllers show up as if they were on a cable,
+with their reports translated both ways, and Xbox controllers as a wired Xbox 360 one.
+
 ## Keyboards and mice in gamescope
 
 A headless gamescope reads no input devices. While a stream runs on one, the host daemon takes

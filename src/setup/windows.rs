@@ -326,15 +326,24 @@ fn install_usbip() -> Result<()> {
 }
 
 fn run_usbip_installer(installer: &Path) -> Result<()> {
-    let mut child = Command::new(installer).args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/COMPONENTS=main,client"]).spawn()?;
-    let began = Instant::now();
-    let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
+    let run = || -> Result<std::process::ExitStatus> {
+        let mut child = Command::new(installer).args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/COMPONENTS=main,client"]).spawn()?;
+        let began = Instant::now();
+        loop {
+            if let Some(status) = child.try_wait()? {
+                return Ok(status);
+            }
+            anyhow::ensure!(began.elapsed() < USBIP_PATIENCE, "the usbip-win2 installer hangs; restart Windows and run setup again");
+            thread::sleep(Duration::from_millis(200));
         }
-        anyhow::ensure!(began.elapsed() < USBIP_PATIENCE, "the usbip-win2 installer hangs; restart Windows and run setup again");
-        thread::sleep(Duration::from_millis(200));
     };
+    let mut status = run()?;
+    // Now and then it crashes itself (0xC0000374, a corrupted heap), with nobody knowing how far it
+    // got. Installing over that works.
+    if status.code().is_some_and(|c| c as u32 >= 0xc000_0000) {
+        eprintln!("the usbip-win2 installer crashed ({:#x}), so it runs once more", status.code().unwrap_or_default());
+        status = run()?;
+    }
     anyhow::ensure!(status.success(), "the usbip-win2 installer failed (exit code {:?})", status.code());
     let now = usbip_version().context("usbip.exe is not where it should be after installing usbip-win2")?;
     anyhow::ensure!(!older(Some(&now), USBIP_VERSION), "usbip-win2 is still {now}; restart Windows and run setup again");

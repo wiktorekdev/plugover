@@ -30,6 +30,7 @@ mod sunshine;
 mod sysfs;
 mod term;
 mod tls;
+mod usbhid;
 mod usbip;
 mod usbipd;
 mod vhci;

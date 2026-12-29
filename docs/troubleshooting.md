@@ -38,5 +38,5 @@ longer talk to. Run `plugover update` on it.
 **The wheel works but has no force feedback.** The host is missing its driver; see
 [Wheels](wheels.md).
 
-**A Bluetooth controller does not show up on the host.** Both sides need Linux, and the host needs
-`/dev/uhid`; see [Bluetooth](bluetooth.md).
+**A Bluetooth controller does not show up on the host.** The relay needs Linux. A
+Linux host needs `/dev/uhid`, and a Windows host version 0.14; see [Bluetooth](bluetooth.md).

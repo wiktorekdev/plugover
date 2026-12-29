@@ -1,14 +1,15 @@
 //! Plugging a relay's device into this machine. Linux hands the authenticated socket straight to
 //! the kernel's vhci_hcd. On Windows the usbip-win2 driver insists on opening the connection
 //! itself, so it connects to a loopback proxy that does Plugover's challenge with the relay and
-//! then only copies bytes.
+//! then only copies bytes. Bluetooth devices come as HID: Linux recreates them through uhid, and on
+//! Windows the proxy answers the driver as a USB device made of them.
 
 use crate::state::PairedRelay;
 use anyhow::Result;
 use std::path::Path;
 
 pub struct Attachment {
-    /// Virtual hub port, as the OS numbers it; 0 for a Bluetooth device.
+    /// Virtual hub port, as the OS numbers it; 0 for a Bluetooth device on Linux.
     pub port: u32,
     /// What vhci_hcd knows the device by (`ExportedDevice::devid`), to tell it from whatever
     /// takes the port after it.
@@ -75,7 +76,7 @@ mod imp {
 #[cfg(windows)]
 mod imp {
     use super::*;
-    use crate::{auth, host, net, proto, tls, usbip};
+    use crate::{auth, hid, host, net, proto, tls, usbhid, usbip};
     use anyhow::{Context, bail, ensure};
     use std::{
         env, io,
@@ -145,16 +146,32 @@ mod imp {
     }
 
     pub fn attach(_sys: &Path, relay: &PairedRelay, busid: &str, vid: Option<u16>) -> Result<Attachment> {
+        let (relay2, busid2) = (relay.clone(), busid.to_string());
+        if hid::is_bluetooth(busid) {
+            let lent = hid::borrow(relay, busid)?;
+            return plug_in(relay, busid, move |mut driver| {
+                driver.set_read_timeout(Some(net::HANDSHAKE_TIMEOUT))?;
+                let asked = usbip::read_import_request(&mut driver)?;
+                ensure!(asked == busid2, "the driver asked for {asked} instead of {busid2}");
+                net::tune(&driver)?;
+                Ok(usbhid::serve(&busid2, driver, &lent.info, lent.from_relay, lent.to_relay, lent.stream)?)
+            });
+        }
+        plug_in(relay, busid, move |driver| proxy(driver, &relay2, &busid2, vid))
+    }
+
+    /// Has the driver plug in `busid` and `serve` its connection.
+    fn plug_in(relay: &PairedRelay, busid: &str, serve: impl FnOnce(TcpStream) -> Result<()> + Send + 'static) -> Result<Attachment> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let local = listener.local_addr()?.port().to_string();
         let alive = Arc::new(AtomicBool::new(true));
-        let (relay2, busid2, alive2) = (relay.clone(), busid.to_string(), alive.clone());
+        let (name, busid2, alive2) = (relay.name.clone(), busid.to_string(), alive.clone());
         thread::spawn(move || {
             // `--once` means the driver connects a single time; the listener goes with this thread.
             if let Ok((driver, _)) = listener.accept()
-                && let Err(e) = proxy(driver, &relay2, &busid2, vid)
+                && let Err(e) = serve(driver)
             {
-                eprintln!("{busid2} from {}: {e:#}", relay2.name);
+                eprintln!("{busid2} from {name}: {e:#}");
             }
             alive2.store(false, Ordering::SeqCst);
         });
@@ -215,14 +232,13 @@ pub fn vendor(id: &str) -> Option<u16> {
     u16::from_str_radix(id.get(..4)?, 16).ok()
 }
 
-/// Plugs the relay's device at `busid` in here: USB/IP for USB devices, uhid for Bluetooth ones.
+/// Plugs the relay's device at `busid` in here: on Linux USB/IP for USB devices and uhid for
+/// Bluetooth ones.
 /// `vid` is the maker of the device chosen, when known (see `same_device`).
 pub fn attach(sys: &Path, relay: &PairedRelay, busid: &str, vid: Option<u16>) -> Result<Attachment> {
+    #[cfg(target_os = "linux")]
     if crate::hid::is_bluetooth(busid) {
-        #[cfg(target_os = "linux")]
         return Ok(Attachment { port: 0, devid: 0, hid: Some(crate::hid::attach(relay, busid)?) });
-        #[cfg(not(target_os = "linux"))]
-        anyhow::bail!("Bluetooth devices from a relay reach Linux hosts only, so far");
     }
     imp::attach(sys, relay, busid, vid)
 }
