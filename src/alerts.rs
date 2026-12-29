@@ -152,6 +152,13 @@ mod tests {
         told.news(&status(online, devices), &Alerts::default()).into_iter().map(|a| format!("{}: {}", a.title, a.body)).collect()
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "shows a notification on this desktop"]
+    fn the_desktop_takes_a_notification() {
+        show(&Alert { title: "Low battery".into(), body: "This is only a test of Plugover's notifications.".into() }).unwrap();
+    }
+
     #[test]
     fn a_low_battery_is_told_once_until_it_was_charged() {
         let mut t = Told::default();
