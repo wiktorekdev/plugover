@@ -365,7 +365,7 @@ fn header(s: &App, l: &Look, controls: (f32, f32)) -> El {
         .center_y()
         .justify_between()
         .window_drag()
-        .child(row().key("left").gap(18.0).center_y().child(icon(if l.dark { &icons::MARK_WHITE } else { &icons::MARK_DARK }, 24.0).key("mark").a11y_hidden()).child(tabs))
+        .child(row().key("left").gap(18.0).center_y().child(icon(&icons::MARK_WHITE, 24.0).key("mark").a11y_hidden()).child(tabs))
         .child(right)
 }
 
@@ -474,6 +474,9 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .opacity(if streaming { 1.0 } else { 0.5 })
         .motion(rune::Spring::new(1.2, 0.0));
     let bar = cx.chrome_insets();
+    // The bar is dark in both themes, and so is what stands on it.
+    let on_bar = &Look { dim: rune::Color::srgb(if dark { 0xaaa3bb } else { 0xd6ccf2 }), ..Look::new(true, s.width) };
+    cx.caption_color(on_bar.ink);
     let content = col()
         .w_full()
         .h_full()
@@ -481,7 +484,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .motion(look::SNAP)
         .on_layout(|s: &mut App, [_, _, w, _]| s.width = w)
         .child(glow)
-        .child(header(s, l, (bar.leading, bar.trailing)))
+        .child(header(s, on_bar, (bar.leading, bar.trailing)))
         .child(col().key("below").w_full().grow(1.0).min_h(0.0).px(8.0).pb(8.0).child(pane));
     rune_kit::root(content, layer)
 }

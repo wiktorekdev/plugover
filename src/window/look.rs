@@ -63,14 +63,16 @@ impl Look {
         let [base, ink, dim, violet, accent, good, danger, amber] = if dark {
             [0x131216, 0xededf0, 0xa29eab, 0xb596ff, 0x7c3aed, 0x48cf8f, 0xff8a8a, 0xefbe79]
         } else {
-            [0xffffff, 0x1b1922, 0x67636f, 0x6a35d6, 0x7434e6, 0x0b7a55, 0xb3303a, 0x915607]
+            [0xf5f3fa, 0x1b1922, 0x625d6e, 0x6a35d6, 0x7434e6, 0x0b7a55, 0xb3303a, 0x915607]
         }
         .map(c);
-        let frame = if dark { [0x20163a, 0x5a2bc4] } else { [0xe6ddfb, 0xc3a8fa] }.map(c);
+        let frame = if dark { [0x20163a, 0x5a2bc4] } else { [0x3b2180, 0x7a48f0] }.map(c);
         let wash = if dark { Color::WHITE } else { Color::BLACK };
         // Lighter or darker than whatever they lie on, the page or a dialog.
-        let [surface, raised, line] = if dark { [0.045, 0.11, 0.09] } else { [0.035, 0.075, 0.09] }.map(|a| wash.alpha(a));
-        let k = Kit::from_palette_focus(PaletteSeed { bg: base, fg: ink, accent: violet }, PaletteFocus::Accent);
+        let [raised, line] = if dark { [0.11, 0.09] } else { [0.075, 0.1] }.map(|a| wash.alpha(a));
+        // On a light page a box is a white sheet with an edge; on a dark one it is only lighter.
+        let surface = if dark { wash.alpha(0.045) } else { Color::WHITE };
+        let k = Kit::from_palette_focus(PaletteSeed { bg: if dark { base } else { Color::WHITE }, fg: ink, accent: violet }, PaletteFocus::Accent);
         Self { k, dark, width, base, surface, raised, line, ink, dim, violet, accent, frame, good, danger, amber, hover: wash.alpha(0.05), press: wash.alpha(0.1) }
     }
 
@@ -80,7 +82,8 @@ impl Look {
 
     /// A box for rows.
     pub fn panel(&self, key: &str) -> El {
-        col().key(key).w_full().radius(12.0).fill(self.surface)
+        let panel = col().key(key).w_full().radius(12.0).fill(self.surface);
+        if self.dark { panel } else { panel.border(1.0, self.line) }
     }
 }
 

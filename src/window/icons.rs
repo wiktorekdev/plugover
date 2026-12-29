@@ -229,7 +229,6 @@ static PEDALS_LIGHT: Icon = Icon::svg(
 );
 /// The mark without its tile, for the header.
 pub static MARK_WHITE: Icon = Icon::svg("mark-white", include_str!("../../data/mark-white.svg"));
-pub static MARK_DARK: Icon = Icon::svg("mark-dark", include_str!("../../data/mark-dark.svg"));
 pub static MARK: Icon = Icon::svg("mark", include_str!("../../data/plugover.svg"));
 
 /// The picture of a kind of device.
