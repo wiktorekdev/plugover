@@ -113,7 +113,7 @@ fn advice(vid: u16) -> NoForceFeedback {
 }
 
 #[cfg(windows)]
-pub use imp::{lineage, node, instances, wide, strings, path, Part, Pipe, Place, Watch, interfaces, parts, preparsed};
+pub use imp::{lineage, node, instances, wide, strings, path, part, look, Part, Pipe, Place, Watch, interfaces, parts, preparsed};
 
 /// The numbers in a `vendor:product` id.
 pub fn numbers(id: &str) -> Option<(u16, u16)> {
@@ -320,7 +320,7 @@ mod imp {
     }
 
     /// Asking for no access works even for keyboards, which Windows keeps to itself.
-    fn look(path: &str) -> Option<File> {
+    pub fn look(path: &str) -> Option<File> {
         File::options().access_mode(0).share_mode(3).open(path).ok()
     }
 
@@ -331,7 +331,7 @@ mod imp {
         unsafe { HidD_GetPreparsedData(f.as_raw_handle(), &mut data) }.then_some(data)
     }
 
-    fn part(name: String) -> Option<Part> {
+    pub fn part(name: String) -> Option<Part> {
         let path = path(&name, &GUID_DEVINTERFACE_HID)?;
         let data = preparsed(&path)?;
         let mut caps = HIDP_CAPS::default();
@@ -367,6 +367,16 @@ mod imp {
     pub struct Pipe(File);
 
     impl Pipe {
+        pub fn borrow(path: &str, write: bool) -> io::Result<Self> {
+            // Keep new readers out when Windows permits it. An existing shared
+            // handle (including the system driver) can prevent exclusive access.
+            match File::options().read(true).write(write).share_mode(0).custom_flags(FILE_FLAG_OVERLAPPED).open(path) {
+                Ok(f) => Ok(Self(f)),
+                Err(e) if e.raw_os_error() == Some(32) => Self::open(path,write),
+                Err(e) => Err(e),
+            }
+        }
+
         pub fn open(path: &str, write: bool) -> io::Result<Self> {
             File::options().read(true).write(write).share_mode(3).custom_flags(FILE_FLAG_OVERLAPPED).open(path).map(Self)
         }

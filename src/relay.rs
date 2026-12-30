@@ -94,9 +94,20 @@ pub struct Relay {
     online: Mutex<HashMap<String, usize>>,
     /// What BlueZ last said of Bluetooth batteries, and when.
     bluez_batteries: Mutex<Option<(Instant, HashMap<String, u8>)>>,
+    #[cfg(windows)]
+    batteries: Arc<Mutex<Batteries>>,
     /// Batteries of devices here, by Windows' names for them.
     #[cfg(windows)]
     watched: Mutex<HashMap<String, crate::winhid::Watch>>,
+}
+
+/// Bluetooth batteries as Windows last told them, by address as busids spell it.
+#[cfg(windows)]
+#[derive(Default)]
+struct Batteries {
+    of: HashMap<String, u8>,
+    at: Option<Instant>,
+    busy: bool,
 }
 
 /// How long what BlueZ says of batteries is reused; they drain slowly.
@@ -221,6 +232,8 @@ impl Relay {
             online: Mutex::default(),
             bluez_batteries: Mutex::default(),
             #[cfg(windows)]
+            batteries: Arc::default(),
+            #[cfg(windows)]
             watched: Mutex::default(),
         })
     }
@@ -242,7 +255,7 @@ impl Relay {
             .map_err(|e| eprintln!("not announcing over mDNS: {e:#}"))
             .ok();
         eprintln!("sender {} ({}) {} listening on port {port}", self.name, self.id, proto::VERSION);
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         {
             let path = self.state_path.clone();
             thread::spawn(move || loop {
@@ -607,11 +620,11 @@ impl Relay {
         eprintln!("lent {busid} ({}) to {}", dev.info.name, host.name);
         // Bluetooth lends raise no USB uevent, so hosts hear about them from here.
         self.bump();
-        #[cfg(target_os = "linux")]
+        #[cfg(any(windows, target_os = "linux"))]
         let result = crate::hid::lend(&dev, r, w, s.try_clone()?);
         // The thread that waits for the device's next report holds the connection too.
         let _ = s.shutdown(std::net::Shutdown::Both);
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(windows, target_os = "linux")))]
         let result: Result<()> = {
             let _ = (r, w);
             Err(anyhow!("this sender cannot lend Bluetooth devices"))
@@ -662,7 +675,7 @@ impl Relay {
         allowed(&st)?;
         let mut interval = st.reconnect_seconds.unwrap_or(30);
         let action = if let Action::ReconnectInterval { seconds } = action {
-            ensure!(cfg!(target_os = "linux") && matches!(seconds, 15 | 30 | 60 | 120), "Unsupported Bluetooth retry interval");
+            ensure!(matches!(seconds, 15 | 30 | 60 | 120), "Unsupported Bluetooth retry interval");
             state::update(&self.state_path, |current: &mut RelayState| {
                 allowed(current)?;
                 current.reconnect_seconds = Some(seconds);
@@ -674,9 +687,7 @@ impl Relay {
             action
         };
         let mut info = crate::maintenance::run(action, true)?;
-        if cfg!(target_os = "linux") {
-            info["reconnect_seconds"] = interval.into();
-        }
+        info["reconnect_seconds"] = interval.into();
         info["uptime"] = self.started.elapsed().as_secs().into();
         info["hosts"] = st.hosts.len().into();
         info["port"] = st.port.unwrap_or(proto::DEFAULT_PORT).into();
@@ -780,9 +791,9 @@ impl Relay {
             free_only: st.hosts.iter().any(|h| h.id == host.id && h.free_only),
             management: Some(true),
             relay_id: self.id.clone(), relay: self.name.clone(), devices, version: proto::VERSION.into(),
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             bluetooth: Some(crate::bluetooth::adapter(&self.sys)),
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(not(any(target_os = "linux", windows)))]
             bluetooth: Some(false),
         })
     }
@@ -856,6 +867,9 @@ impl Relay {
                         maker: String::new(),
                         kind: catalog::hid_kind(&d.descriptor()).unwrap_or(catalog::Kind::Other),
                         source: catalog::Source::Device,
+                        #[cfg(windows)]
+                        blocked: d.windows.blocked,
+                        #[cfg(not(windows))]
                         blocked: None,
                     },
                     busid: d.busid,
@@ -885,8 +899,26 @@ impl Relay {
         Some(proto::Battery { percent, charging: false })
     }
 
-    /// Bluetooth devices are forwarded from Linux relays only.
-    #[cfg(not(target_os = "linux"))]
+    /// A Bluetooth device's battery, as Windows shows it. Its Bluetooth service can take long to
+    /// answer or not answer at all, so it is asked on the side.
+    #[cfg(windows)]
+    fn bt_battery(&self, busid: &str) -> Option<proto::Battery> {
+        let address = busid.strip_prefix("bt-")?;
+        let mut all = self.batteries.lock().unwrap();
+        if !all.busy && all.at.is_none_or(|at| at.elapsed() >= BLUEZ_BATTERIES) {
+            all.busy = true;
+            let batteries = self.batteries.clone();
+            thread::spawn(move || {
+                let now = crate::bluetooth::batteries();
+                let mut all = batteries.lock().unwrap();
+                (all.busy, all.at) = (false, Some(Instant::now()));
+                all.of = now.unwrap_or_default();
+            });
+        }
+        Some(proto::Battery { percent: *all.of.get(address)?, charging: false })
+    }
+
+    #[cfg(not(any(target_os = "linux", windows)))]
     fn bt_battery(&self, _busid: &str) -> Option<proto::Battery> {
         None
     }
@@ -1122,9 +1154,9 @@ pub fn open_pairing(state_path: &Path, anywhere: bool) -> Result<String> {
     })
 }
 
-/// Pairing on a host's behalf; the reply lists what BlueZ knows afterwards.
+/// Pairing on a host's behalf; the reply lists what this computer knows afterwards.
 fn bluetooth(req: proto::RelayRequest, host: &str, path: &Path) -> Result<Option<Vec<crate::bluetooth::Nearby>>> {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     {
         use crate::bluetooth as bt;
         let annotate = |mut devices: Vec<bt::Nearby>| -> Result<_> {
@@ -1166,10 +1198,10 @@ fn bluetooth(req: proto::RelayRequest, host: &str, path: &Path) -> Result<Option
         // The operation succeeded even if BlueZ goes away before the follow-up read.
         bt::known().ok().map_or(Ok(None), annotate)
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", windows)))]
     {
         let _ = (req, host, path);
-        bail!("this sender cannot pair Bluetooth devices; only Linux senders can, so far")
+        bail!("this sender cannot pair Bluetooth devices")
     }
 }
 

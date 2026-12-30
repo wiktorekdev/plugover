@@ -24,6 +24,20 @@ pub fn is_bluetooth(busid: &str) -> bool {
     busid.starts_with("bt-")
 }
 
+#[cfg(any(windows, test))]
+#[cfg_attr(not(windows), allow(dead_code))]
+mod descriptor;
+#[cfg(any(windows, test))]
+mod bluetooth;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::{lend, list};
+#[cfg(all(test, windows))]
+pub use windows::check_descriptor;
+#[cfg(not(windows))]
+pub use list_sysfs as list;
+
 const BUS_BLUETOOTH: u16 = 0x05;
 /// Frame kinds. Report types inside them use uhid's numbers: 0 feature, 1 output, 2 input.
 pub const CREATE: u8 = 1;
@@ -60,6 +74,8 @@ pub struct Paired {
     /// Its HID device in sysfs, whose input nodes the relay holds while it lends the device.
     pub sysfs: PathBuf,
     pub info: Info,
+    #[cfg(windows)]
+    pub(crate) windows: windows::Device,
 }
 
 impl Paired {
@@ -69,7 +85,7 @@ impl Paired {
 }
 
 /// Bluetooth HID devices connected here now, from sysfs, one per device.
-pub fn list(sys: &Path) -> Vec<Paired> {
+pub fn list_sysfs(sys: &Path) -> Vec<Paired> {
     let mut found: Vec<Paired> = Vec::new();
     let Ok(dir) = fs::read_dir(sys.join("class/hidraw")) else { return found };
     let mut nodes: Vec<String> = dir.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
@@ -94,6 +110,8 @@ pub fn list(sys: &Path) -> Vec<Paired> {
         let country = fs::read_to_string(dev.join("country")).ok().and_then(|c| u32::from_str_radix(c.trim(), 16).ok()).unwrap_or(0);
         found.push(Paired {
             busid,
+            #[cfg(windows)]
+            windows: Default::default(),
             hidraw: Path::new("/dev").join(&node),
             sysfs: dev.clone(),
             info: Info {
@@ -510,7 +528,7 @@ mod tests {
         };
         node("hidraw3", "DRIVER=playstation\nHID_ID=0005:0000054C:00000CE6\nHID_NAME=DualSense Wireless Controller\nHID_UNIQ=8C:41:F2:97:4F:28\n");
         node("hidraw4", "DRIVER=hid-generic\nHID_ID=0003:0000046D:0000C24F\nHID_NAME=G29\nHID_UNIQ=\n");
-        let found = list(&root);
+        let found = list_sysfs(&root);
         assert_eq!(found.len(), 1, "the USB device is not listed here");
         let d = &found[0];
         assert_eq!((d.busid.as_str(), d.hidraw.as_path()), ("bt-8c41f2974f28", Path::new("/dev").join("hidraw3").as_path()));

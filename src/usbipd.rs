@@ -243,15 +243,17 @@ pub use cm::watch;
 #[cfg(windows)]
 mod cm {
     use super::Classes;
-    use std::{ffi::c_void, io, ptr};
+    use std::{ffi::c_void, io, ptr, sync::Arc};
     use windows_sys::Win32::Devices::{
         DeviceAndDriverInstallation::{
             CM_DRP_COMPATIBLEIDS, CM_Get_Child, CM_Get_DevNode_Registry_PropertyW, CM_Get_Sibling, CM_LOCATE_DEVNODE_NORMAL, CM_Locate_DevNodeW,
             CM_NOTIFY_ACTION, CM_NOTIFY_EVENT_DATA, CM_NOTIFY_FILTER, CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE, CM_Register_Notification, CR_SUCCESS,
             HCMNOTIFICATION,
         },
+        HumanInterfaceDevice::GUID_DEVINTERFACE_HID,
         Usb::GUID_DEVINTERFACE_USB_DEVICE,
     };
+    use windows_sys::core::GUID;
 
     fn compatible_ids(node: u32) -> Vec<String> {
         let mut len = 0u32;
@@ -303,12 +305,20 @@ mod cm {
         0
     }
 
-    /// Calls `on_usb` whenever a USB device arrives or leaves, for as long as the process runs.
-    pub fn watch(on_usb: impl Fn() + Send + Sync + 'static) -> io::Result<()> {
-        let on_usb: OnChange = Box::new(on_usb);
-        let context: *mut OnChange = Box::into_raw(Box::new(on_usb));
+    /// Calls `on_change` whenever a USB device or an input device (Bluetooth ones are only that)
+    /// arrives or leaves, for as long as the process runs.
+    pub fn watch(on_change: impl Fn() + Send + Sync + 'static) -> io::Result<()> {
+        let on_change = Arc::new(on_change);
+        [GUID_DEVINTERFACE_USB_DEVICE, GUID_DEVINTERFACE_HID].into_iter().try_for_each(|class| {
+            let on_change = on_change.clone();
+            watch_class(class, Box::new(move || on_change()))
+        })
+    }
+
+    fn watch_class(class: GUID, on_change: OnChange) -> io::Result<()> {
+        let context: *mut OnChange = Box::into_raw(Box::new(on_change));
         let mut filter = CM_NOTIFY_FILTER { cbSize: size_of::<CM_NOTIFY_FILTER>() as u32, FilterType: CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE, ..Default::default() };
-        filter.u.DeviceInterface.ClassGuid = GUID_DEVINTERFACE_USB_DEVICE;
+        filter.u.DeviceInterface.ClassGuid = class;
         let mut handle: HCMNOTIFICATION = ptr::null_mut();
         // SAFETY: `filter` is filled in; `context` and the registration live as long as the process.
         let r = unsafe { CM_Register_Notification(&filter, context.cast(), Some(changed), &mut handle) };

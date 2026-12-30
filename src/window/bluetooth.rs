@@ -1,7 +1,7 @@
 //! Bluetooth devices around a relay: finding, pairing, reconnecting and forgetting them.
 
 use super::{App, Sheet, devices::picture, icons, look::{self, Look, Tone, button, dialog, notice, quiet, when}};
-use crate::{api::{DeviceState, DeviceStatus, RelayStatus}, bluetooth::{NO_ADAPTER, NO_SERVICE, Nearby}, catalog::Kind, hostd::Request};
+use crate::{api::{DeviceState, DeviceStatus, RelayStatus}, bluetooth::{NO_ADAPTER, NO_SERVICE, Nearby, WINDOWS_NO_SERVICE}, catalog::Kind, hostd::Request};
 use rune::{El, col, el, icon, row, text};
 use rune_kit::{Menu, MenuItem};
 use serde::Deserialize;
@@ -164,6 +164,8 @@ pub fn sheet(s: &App, l: &Look, relay: &str, layer: &mut Vec<El>) {
             Some((format!("{} has no Bluetooth", r.name), "Plug a Bluetooth adapter into it, then check again.", None))
         } else if p.contains(NO_SERVICE) {
             Some((format!("Bluetooth is off on {}", r.name), "Its Bluetooth service, BlueZ, does not run. Install it there, or start it with this command, then check again.", Some("sudo systemctl enable --now bluetooth")))
+        } else if p.contains(WINDOWS_NO_SERVICE) {
+            Some((format!("Bluetooth is off on {}", r.name), "Turn Bluetooth on in the settings of Windows there, then check again.", None))
         } else {
             None
         }

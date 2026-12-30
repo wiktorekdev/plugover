@@ -332,7 +332,7 @@ enum Cmd {
         #[arg(long, default_value_os_t = relay_state())]
         state: PathBuf,
     },
-    /// Pair Bluetooth controllers and keyboards with this sender.
+    /// Pair Bluetooth controllers and other input devices with this sender.
     ///
     /// Receivers use them like USB devices. Receivers can also pair them in Plugover.
     #[command(subcommand)]
@@ -709,7 +709,7 @@ fn run(cli: Cli) -> Result<()> {
             }
             window::run(cli.socket, window_roles(), args)
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         Cmd::Bluetooth(b) => match b {
             BluetoothCmd::Scan { seconds } => {
                 println!("{}", paint(DIM, format!("Looking for {seconds} s; put controllers in pairing mode now.")));
@@ -731,8 +731,8 @@ fn run(cli: Cli) -> Result<()> {
                 done(format!("Forgot {}.", paint(BOLD, &address)));
             }
         },
-        #[cfg(not(target_os = "linux"))]
-        Cmd::Bluetooth(_) => anyhow::bail!("pairing Bluetooth devices with a sender works on Linux senders only, so far"),
+        #[cfg(not(any(target_os = "linux", windows)))]
+        Cmd::Bluetooth(_) => anyhow::bail!("Bluetooth works on Linux and Windows senders"),
         Cmd::Session { state, source, ttl, port, hook } => {
             if let Err(e) = call(Request::Session { active: state == "start", source, ttl, port }) {
                 anyhow::ensure!(hook, e);

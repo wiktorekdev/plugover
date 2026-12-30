@@ -105,7 +105,7 @@ fn switch_rumble(len: usize, level: u8, counter: u8) -> Option<Vec<u8>> {
 mod force;
 
 #[cfg(windows)]
-pub use imp::{Controls, XUSB, XUSB_GET_STATE};
+pub use imp::{Controls, XUSB, XUSB_GET_STATE, XUSB_SET_STATE};
 
 #[cfg(windows)]
 mod imp {
@@ -135,7 +135,7 @@ mod imp {
     const SLICE: Duration = Duration::from_millis(200);
     pub const XUSB: GUID = GUID::from_u128(0xec87f1e3_c13b_4100_b5f7_8b84d54260cb);
     pub const XUSB_GET_STATE: u32 = 0x8000_e00c;
-    const XUSB_SET_STATE: u32 = 0x8000_a010;
+    pub const XUSB_SET_STATE: u32 = 0x8000_a010;
 
     struct Value {
         page: u16,

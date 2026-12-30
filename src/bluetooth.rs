@@ -1,5 +1,6 @@
-//! Pairing Bluetooth devices with the relay, through BlueZ on the system bus: finding them,
-//! pairing, trusting and connecting them, and forgetting them. Forwarding them is `hid`'s job.
+//! Pairing Bluetooth devices with the relay, through BlueZ on the system bus or through Windows:
+//! finding them, pairing, trusting and connecting them, and forgetting them. Forwarding them is
+//! `hid`'s job.
 
 use serde::{Deserialize, Serialize};
 
@@ -22,6 +23,8 @@ pub struct Nearby {
 /// What a relay answers without Bluetooth; its window and hosts know these by their words.
 pub const NO_ADAPTER: &str = "this computer has no Bluetooth adapter";
 pub const NO_SERVICE: &str = "BlueZ is not running";
+#[cfg_attr(not(any(windows, feature = "window")), allow(dead_code))]
+pub const WINDOWS_NO_SERVICE: &str = "Windows' Bluetooth service does not answer";
 
 /// Whether this computer has a Bluetooth adapter now.
 #[cfg(target_os = "linux")]
@@ -39,6 +42,11 @@ pub fn address(input: &str) -> anyhow::Result<String> {
 
 #[cfg(target_os = "linux")]
 pub use linux::{batteries, disconnect, forget, known, pair, reconnect, scan};
+
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::{adapter, batteries, disconnect, forget, known, pair, reconnect, scan};
 
 #[cfg(target_os = "linux")]
 mod linux {
