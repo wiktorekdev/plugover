@@ -48,10 +48,11 @@ do not let apps have any; set the shortcut up in the desktop's own settings with
 - **Connect**, **Disconnect** and **Reconnect** a device. **Reconnect** unplugs it for a second, for one
   that hangs. **Every device** disconnects all of them. The next step waits until the device is there, up to 10 seconds.
 - **If** and **If / else** ask something and do the steps inside only when it is so. A script can answer
-  too: `exit 0` is yes, any other exit code is no. It has 10 seconds.
+  too: it is yes when the script succeeds, and no when it ends with an error (any exit code but 0).
+  It has 10 seconds.
 - **Wait** a while. Type any time, such as `45 s` or `2 min`.
-- **Wait until** something is so, such as a program that is open. It gives up after 5 minutes, or the
-  time you choose, and the steps after it are then not done.
+- **Wait until** something is so, such as a program that is open. It waits 5 minutes at most, or
+  for as long as you choose. If it does not happen by then, the steps after it are not done.
 - **Open** and **Close** a program. Closing asks it to close, so it can still save.
 - **Run a script**, and if you turn that on, another one when the game closes, the device is unplugged
   and so on, after the wait if the card has one.

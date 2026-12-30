@@ -384,12 +384,12 @@ fn state(s: &App, l: &Look, pop: &Pop, when: &When) -> Option<(El, f32)> {
         }
         When::Shortcut { keys } => (shortcut(l, pop, keys), 270.0),
         When::Script(script) => {
-            let words = match s.value_step() {
-                Some(Step::Until { .. }) => [("exit 0", "yes, it goes on"), ("exit 1", "no, it is run again in 5 s")],
-                Some(Step::If { other: Some(_), .. }) => [("exit 0", "yes, the steps inside"), ("exit 1", "no, the steps under else")],
-                _ => [("exit 0", "yes, the steps inside"), ("exit 1", "no, the steps inside are skipped")],
+            let (yes, no) = match s.value_step() {
+                Some(Step::Until { .. }) => ("the next steps are done", "it is run again 5 seconds later"),
+                Some(Step::If { other: Some(_), .. }) => ("the steps inside are done", "the steps under else are done"),
+                _ => ("the steps inside are done", "they are skipped"),
             };
-            (col().gap(8.0).child(script_file(s, l, pop, script)).child(l.rule("rule")).child(self::words(l, &words, "Any number but 0 is no. It has 10 seconds to answer, and what it prints does not matter.")), 310.0)
+            (col().gap(8.0).child(script_file(s, l, pop, script)).child(l.rule("rule")).child(answers(l, yes, no)), 310.0)
         }
         When::Wake | When::Start => return None,
     })
@@ -411,15 +411,17 @@ fn script_file(s: &App, l: &Look, pop: &Pop, script: &Script) -> El {
     c.child(col().key("args").w_full().px(4.0).pb(4.0).gap(6.0).child(field(l, "args-field", "Arguments", "Arguments, if it takes any", edit, access)).children(braces(s, l, pop, true, access)))
 }
 
-/// What the words between a script and Plugover mean.
-fn words(l: &Look, words: &[(&'static str, &str)], more: &str) -> El {
-    col().key("words").w_full().px(8.0).pt(2.0).pb(6.0).gap(7.0)
-        .children(words.iter().map(|(word, means)| {
-            row().key(*word).w_full().gap(10.0)
-                .child(text(*word).key("word").font(TextStyle::new(12.5, 600.0).mono()).color(l.violet).w(48.0))
-                .child(text(*means).key("means").font(look::SMALL).color(l.ink).grow(1.0).shrink().wrap())
-        }))
-        .child(text(more).key("more").font(look::SMALL).color(l.dim).wrap())
+/// What comes of how a script ends.
+fn answers(l: &Look, yes: &str, no: &str) -> El {
+    let line = |key: &'static str, sign: &'static Icon, says: String| {
+        row().key(key).w_full().gap(8.0).center_y()
+            .child(icon(sign, 15.0).key("icon").color(l.dim))
+            .child(text(says).key("says").font(look::SMALL).color(l.ink).grow(1.0).shrink().wrap())
+    };
+    col().key("answers").w_full().px(8.0).pt(2.0).pb(6.0).gap(7.0)
+        .child(line("yes", &icons::CHECK, format!("If it succeeds, {yes}")))
+        .child(line("no", &icons::X, format!("If it fails, {no}")))
+        .child(text("It fails when it ends with an error, such as exit 1. It has 10 seconds to answer.").key("more").font(look::SMALL).color(l.dim).wrap())
 }
 
 /// A script that is run, and for a card that lasts until `over`, another one for then.
@@ -567,11 +569,12 @@ fn asking(s: &App, l: &Look, pop: &Pop) -> El {
     if let Step::Until { limit, .. } = step {
         let chips = [Some(60), Some(300), Some(1800), None].map(|n| {
             let to = pop.clone();
-            let (name, label) = n.map_or(("Never".to_string(), "Never give up".to_string()), |n| (auto::long(n), format!("Give up after {}", auto::long(n))));
+            let (name, label) = n.map_or(("No limit".to_string(), "Wait without a limit".to_string()), |n| (auto::long(n), format!("Wait at most {}", auto::long(n))));
             chip(l, name, *limit == n).label(label).on_press(move |s: &mut App| s.set_step(&to, |step| if let Step::Until { limit, .. } = step { *limit = n }))
         });
-        c = c.child(text("Give up after").key("limit").font(look::SMALL).color(l.dim).px(8.0).pt(4.0))
-            .child(row().key("limits").w_full().px(4.0).pb(4.0).gap(4.0).children(chips))
+        c = c.child(text("Wait at most").key("limit").font(look::SMALL).color(l.dim).px(8.0).pt(4.0))
+            .child(row().key("limits").w_full().px(4.0).gap(4.0).children(chips))
+            .child(text(if limit.is_some() { "After that, the next steps are not done." } else { "It waits for as long as the card is on." }).key("after").font(look::SMALL).color(l.dim).px(8.0).pt(2.0).pb(4.0).wrap())
             .child(l.rule("limit-rule"));
     }
     let Some(ask) = step.ask() else { return c };
