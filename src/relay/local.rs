@@ -251,7 +251,7 @@ impl Link {
         match std::os::unix::net::UnixStream::connect(&at) {
             Ok(s) => Ok(Self { r: BufReader::new(Box::new(s.try_clone()?)), w: Box::new(s), token: None, bridge: None }),
             Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Self::through(bridge.context(LOCKED)?, &["relay-bridge"]),
-            Err(e) => Err(anyhow!(e).context("the sender on this computer does not answer; it may be stopped, or older than 0.14")),
+            Err(e) => Err(anyhow!(e).context("the sender on this computer does not answer; it may be stopped, or older than 0.20")),
         }
     }
 

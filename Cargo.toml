@@ -1,6 +1,6 @@
 [package]
 name = "plugover"
-version = "0.13.0"
+version = "0.20.0"
 edition = "2024"
 description = "Use USB devices plugged into another computer, over the network"
 license = "MIT"

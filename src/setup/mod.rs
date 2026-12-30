@@ -45,7 +45,7 @@ use std::{
 #[derive(clap::Args, Clone, Default)]
 pub struct Args {
     /// Install the receiver (the devices are used here); with --uninstall, remove only the receiver.
-    // The updater of 0.13 and older passes the names from before 0.14 to the new version's setup.
+    // The updater of 0.13 and older passes the names from before 0.20 to the new version's setup.
     #[arg(long = "receiver", alias = "host")]
     pub host: bool,
     /// Install the sender (the devices are plugged in here); with --uninstall, remove only the sender.
@@ -90,7 +90,7 @@ pub enum Role {
 
 impl Role {
     /// What sets it up; None for removing. Going back to an older version runs that one, which may
-    /// know only the names from before 0.14.
+    /// know only the names from before 0.20.
     fn flag(self) -> Option<&'static str> {
         match self {
             Role::Host => Some("--host"),

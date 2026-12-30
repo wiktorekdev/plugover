@@ -55,7 +55,7 @@ cd plugin && bun test && bun run typecheck && bun run build
 - Settings files (`host.toml`, `relay.toml`) from older versions must keep loading.
 - Everything people read says **sender** and **receiver**. The code, the wire format, the API, the
   settings files and the installed services still say `relay` (the sender) and `host` (the receiver),
-  from before 0.14. Keep it that way: updates from older versions look for those services by name,
+  from before 0.20. Keep it that way: updates from older versions look for those services by name,
   and the pairing and encryption labels in `auth.rs` and `tls.rs` must match on both sides.
 - Plugover is for any USB device and for anyone who would otherwise use VirtualHere. Never write a
   text (window, installer, help, docs, package and repository descriptions) as if it were an app for

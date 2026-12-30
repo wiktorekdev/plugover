@@ -444,7 +444,7 @@ fn sample_plan() -> setup::Plan {
             setup::notice(About::Program, "Installs the usbip-win2 driver", "With it, devices from the other computer work as if they were plugged in here."),
             setup::notice(About::Streams, "Adds a command to Sunshine's settings", "Devices then connect by themselves when a stream starts. Restart Sunshine afterwards."),
         ],
-        steps: ["Installing usbip-win2 0.9.8.1", "Installing plugover 0.14.0", "Letting mDNS through the firewall", "Starting the receiver daemon", "Checking that the receiver daemon answers"].map(|t| (t.to_string(), Box::new(|| Ok(())) as setup::Action)).into(),
+        steps: ["Installing usbip-win2 0.9.8.1", "Installing plugover 0.20.0", "Letting mDNS through the firewall", "Starting the receiver daemon", "Checking that the receiver daemon answers"].map(|t| (t.to_string(), Box::new(|| Ok(())) as setup::Action)).into(),
         root: true,
         after: Box::new(|| Ok(())),
     }

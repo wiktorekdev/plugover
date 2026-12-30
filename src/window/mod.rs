@@ -105,7 +105,7 @@ struct Prefs {
     round_corners: bool,
     /// The network graphs under each relay's name.
     graphs: bool,
-    /// Kept by the host since 0.14, which takes them over from here once.
+    /// Kept by the host since 0.20, which takes them over from here once.
     battery_alerts: bool,
     battery_at: u8,
 }
