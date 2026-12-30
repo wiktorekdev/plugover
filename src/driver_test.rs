@@ -393,9 +393,24 @@ fn bluetooth_works(root: &Path, relay: &PairedRelay) {
         let id = (0x045e, 0x0b13);
         let n = held(xbox, id);
         assert_eq!((axes(&n), n.pressed), ([32767, 0, 255, 0, 0, 0, 1, 0], vec![0x134]));
+        // Windows itself stops the motors at first.
+        let ends = |with: [[u8; 4]; 2]| {
+            let expected = with.map(|[a, b, c, d]| vec![3, 15, a, b, c, d, 255, 0, 235]);
+            within(limit, "Xbox rumble over Bluetooth", || {
+                let sent = written(0x045e);
+                println!("{sent:?}");
+                sent.ends_with(&expected).then_some(())
+            });
+        };
         xbox.controls.pulse(xbox.port, id, 0, 10).unwrap();
-        within(limit, "Xbox rumble over Bluetooth", || (written(0x045e).len() == 2).then_some(()));
-        assert_eq!(written(0x045e), [[3, 15, 0, 0, 10, 10, 255, 0, 235], [3, 15, 0, 0, 0, 0, 255, 0, 235]]);
+        ends([[0, 0, 9, 9], [0; 4]]);
+        // Only programs that know Xbox One controllers reach the motors in the triggers.
+        use windows::Gaming::Input::{Gamepad, GamepadVibration};
+        let pad = within(limit, "Windows knows it as a gamepad", || Gamepad::Gamepads().unwrap().into_iter().next());
+        pad.SetVibration(GamepadVibration { LeftMotor: 0.1, RightMotor: 0.2, LeftTrigger: 0.3, RightTrigger: 0.4 }).unwrap();
+        thread::sleep(Duration::from_millis(200));
+        pad.SetVibration(GamepadVibration::default()).unwrap();
+        ends([[30, 40, 10, 20], [0; 4]]);
     }
 
     // Longer than a handshake may take, with nothing sent.

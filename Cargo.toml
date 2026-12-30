@@ -74,3 +74,7 @@ codegen-units = 1
 inherits = "release"
 opt-level = "s"
 panic = "abort"
+
+# The driver test reaches the motors in an Xbox controller's triggers through it.
+[target.'cfg(windows)'.dev-dependencies]
+windows = { version = "0.62.2", features = ["Foundation_Collections", "Gaming_Input"] }

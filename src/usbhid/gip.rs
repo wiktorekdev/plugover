@@ -41,7 +41,9 @@ const OPT_OUT: &str = "7a34ce77-7de2-45c6-8ca4-0042c08bd94a";
 const HELLO_EVERY: Duration = Duration::from_millis(500);
 /// A controller may take itself for started when Windows says nothing for this long.
 const START_WITHIN: Duration = Duration::from_millis(500);
-const STATUS_EVERY: Duration = Duration::from_secs(20);
+/// How often it says how it is, at first and once it has been at it for ten seconds.
+const STATUS_EVERY: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(20)];
+const AT_FIRST: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Stage {
@@ -69,6 +71,7 @@ pub struct Gip {
     stage: Stage,
     /// When the last hello or status went out, or the stage began.
     since: Option<Instant>,
+    started: Instant,
     /// The last number given to a command and to an input report.
     commands: u8,
     inputs: u8,
@@ -129,7 +132,7 @@ impl Gip {
     pub fn new(address: [u8; 6], vid: u16, pid: u16) -> Self {
         // The last four bytes of a controller's own number are fixed.
         let id = [address[5], address[4], address[3], address[2], 0xfb, 0xff, 0, 0];
-        Self { id, vid, pid, metadata: metadata(), stage: Stage::Arriving, since: None, commands: 0, inputs: 0, last: [0; INPUT_LEN], guide: false }
+        Self { id, vid, pid, metadata: metadata(), stage: Stage::Arriving, since: None, started: Instant::now(), commands: 0, inputs: 0, last: [0; INPUT_LEN], guide: false }
     }
 
     fn command(&mut self, message: u8, body: &[u8]) -> Vec<u8> {
@@ -168,7 +171,7 @@ impl Gip {
     }
 
     fn start(&mut self) -> Vec<Vec<u8>> {
-        self.stage = Stage::Active;
+        (self.stage, self.started) = (Stage::Active, Instant::now());
         vec![self.status(true), self.input()]
     }
 
@@ -185,7 +188,9 @@ impl Gip {
                 vec![self.command(HELLO, &hello)]
             }
             Stage::Described if passed(START_WITHIN) => self.start(),
-            Stage::Active if passed(STATUS_EVERY) => vec![self.status(true)],
+            // What is held as it starts comes too early for Windows, so that is said again.
+            Stage::Active if self.started.elapsed() < AT_FIRST && passed(STATUS_EVERY[0]) => vec![self.status(true), self.input()],
+            Stage::Active if passed(STATUS_EVERY[1]) => vec![self.status(true)],
             _ => Vec::new(),
         }
     }

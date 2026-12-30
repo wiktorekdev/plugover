@@ -280,9 +280,10 @@ mod imp {
         present("HID", place, vid).into_iter().filter_map(part).collect()
     }
 
-    /// Paths to a device's driver through its interface `class`.
+    /// Paths to a device's driver through its interface `class`. An Xbox 360 controller has the one
+    /// for XInput itself, newer ones have it on the HID device Windows makes of them.
     pub fn interfaces(place: &Place, vid: u16, class: &GUID) -> Vec<String> {
-        present("USB", place, vid).iter().filter_map(|id| path(id, class)).collect()
+        ["USB", "HID"].iter().flat_map(|branch| present(branch, place, vid)).filter_map(|id| path(&id, class)).collect()
     }
 
     /// What Windows made of the device at `place` in one branch ("HID", "USB") of its device tree.
