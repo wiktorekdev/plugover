@@ -44,8 +44,8 @@ sudo plugover share 0781:5581 on
   **Auto** off for a drive you write to.
 - **Network adapters:** the sender loses the adapter's connection while another computer uses it.
 
-The sender keeps what it needs itself: the drive it runs from, a drive that is mounted there, and
-the adapter that carries the connection to the computer asking.
+The sender keeps what it needs itself: the drive it runs from, a drive in use there (mounted on Linux,
+with something open on Windows), and the adapter that carries the connection to the computer asking.
 
 ## Let a computer use free devices only
 

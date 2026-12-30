@@ -12,7 +12,7 @@ running, so devices stay connected.
 
 - **Add sender** pairs another computer.
 - The number beside the sender's name is how long a trip there and back takes. Choose it for a graph.
-- **Bluetooth** manages the [wireless devices](bluetooth.md) of a Linux sender.
+- **Bluetooth** manages the [wireless devices](bluetooth.md) of a sender.
 - **Test** shows what a [controller, wheel or pedals](controllers.md#testing-the-controls) send.
 - The **...** menu renames or forgets the sender. **Manage sender** updates it, and says which devices
   it keeps to itself and why.

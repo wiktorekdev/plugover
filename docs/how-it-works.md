@@ -20,13 +20,14 @@ port 7275.
 ## Bluetooth
 
 A Bluetooth device is not USB, so it takes a different path. The sender reads and writes the
-paired device through hidraw, and a Linux receiver recreates it with uhid, with the same ids and
+paired device through hidraw, or on Windows through its HID and Xbox controller drivers, and a Linux receiver recreates it with uhid, with the same ids and
 report descriptor. The receiver's driver then treats it like a controller paired with the receiver
 itself.
 
 A Windows receiver makes a USB device of it instead, because recreating a Bluetooth
 one takes a driver signed by Microsoft. PlayStation controllers show up as if they were on a cable,
-with their reports translated both ways, and Xbox controllers as a wired Xbox 360 one.
+with their reports translated both ways, and so do Xbox controllers, which speak Microsoft's
+[own protocol](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gipusb/) there.
 
 ## Keyboards and mice in gamescope
 

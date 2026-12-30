@@ -21,10 +21,12 @@ Only the latest release gets fixes.
   upgrade, can use any device the sender shares, unless `plugover share --with` allows it only
   some. A sender can also limit a receiver to free devices with `plugover share --with NAME --takeover off`.
   The sender enforces this for takeover requests and reports the restriction in its device list.
-  Only the sender itself can change these settings. Over the encrypted connection a receiver can manage Bluetooth input devices on Linux, including
-  disconnecting, forgetting or enabling automatic reconnection. It can read service
+  Only the sender itself can change these settings. Over the encrypted connection a receiver can manage the sender's Bluetooth input devices, including
+  pairing, disconnecting, forgetting or enabling automatic reconnection. It can read service
   details, request the latest signed Plugover release or restore the previously
-  installed signed release. No further approval on the sender is required.
+  installed signed release. No further approval on the sender is required,
+  except that Windows asks there before it pairs a Bluetooth device. When the sender refuses a
+  device, for example a drive in use, it tells a paired receiver why; anyone else learns nothing.
   The sender chooses the download location and verifies the signature and checksum.
   The receiver cannot supply a binary, a URL or an arbitrary older version.
   Hubs stay local. Storage and network adapters do too until someone turns one on at the sender;

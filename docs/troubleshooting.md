@@ -38,5 +38,6 @@ hold all the virtual USB ports. `plugover doctor` lists what holds them.
 **The wheel works but has no force feedback.** The receiver is missing its driver; see
 [Wheels](wheels.md).
 
-**A Bluetooth controller does not show up on the receiver.** The sender needs Linux,
-and a Linux receiver needs `/dev/uhid`; see [Bluetooth](bluetooth.md).
+**A Bluetooth controller does not show up on the receiver.** A Linux receiver needs
+`/dev/uhid`, and a Windows sender cannot share Bluetooth keyboards and mice; see
+[Bluetooth](bluetooth.md).

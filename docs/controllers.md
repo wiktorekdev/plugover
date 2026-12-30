@@ -9,15 +9,16 @@ Controllers that report their battery show it in the Plugover window and in `plu
 and Bluetooth: DualShock 4, DualSense and others whose Linux driver reports a percentage.
 Below 15% it shows as low.
 
-On Windows it works for DualShock 4 and DualSense over USB, and for wireless
-Logitech mice and keyboards through their receiver. So far this was tested with simulated devices,
-not real ones.
+On Windows it works for PlayStation, Xbox, Switch and Steam controllers, for wireless Logitech mice and
+keyboards, for several Corsair and SteelSeries headsets and mice, and for devices that report their
+battery the standard way. Xbox controllers only tell Windows whether it is empty, low, medium or full.
+So far this was tested with simulated devices, not real ones.
 
-Xbox One and Series controllers report it through [xone](https://github.com/dlundqvist/xone) (the
+On Linux, Xbox One and Series controllers report it through [xone](https://github.com/dlundqvist/xone) (the
 wireless adapter) or [xpadneo](https://github.com/atar-axis/xpadneo) (Bluetooth), if the receiver has
 them. Not tested yet.
 
-The Xbox 360 wireless receiver works, but its controllers' battery is not shown yet.
+The Xbox 360 wireless receiver works, but on Linux its controllers' battery is not shown yet.
 
 ## Testing the controls
 
@@ -31,5 +32,5 @@ triggers, pedals and buttons as the receiver reads them.
   the ring is lit.
 - **Report rate** is how often the device reports. Keep moving a control, because many report only
   changes.
-- **Feedback** sends a short pulse. Keep your hands off a wheel first. On Windows it works with
-  PlayStation and Xbox controllers.
+- **Feedback** sends a short pulse. Keep your hands off a wheel first. On Windows a wheel needs
+  [its driver](wheels.md#windows-receivers) for this.
