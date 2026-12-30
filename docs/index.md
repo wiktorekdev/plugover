@@ -45,7 +45,7 @@ punktfunk. Parsec and Steam Remote Play are experimental.
 | | Plugover | VirtualHere | Plain USB/IP |
 |---|---|---|---|
 | Price | Free | Paid for 2+ devices | Free |
-| Open source | MIT | Proprietary | Yes |
+| Open source | GPL-3.0 | Proprietary | Yes |
 | Encryption | Always on | SSL with a server licence | None built in |
 | Stream integration | Built in | Not built in | Not built in |
 | Installation | Same installer | Separate server and client downloads | Manual setup |

@@ -25,7 +25,7 @@ With Sunshine, Apollo or punktfunk, devices connect when a stream starts and ret
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/readme-comparison-dark.webp">
-  <img alt="Plugover, VirtualHere and plain USB/IP compared in that order. Price: free, paid for two or more devices, free. Open source: MIT, proprietary, yes. Encryption: always on, SSL with a licence, none built in. Stream integration: built in, not built in, not built in. Installation: same installer, separate downloads, manual setup." src="docs/img/readme-comparison-light.webp" width="760">
+  <img alt="Plugover, VirtualHere and plain USB/IP compared in that order. Price: free, paid for two or more devices, free. Open source: GPL-3.0, proprietary, yes. Encryption: always on, SSL with a licence, none built in. Stream integration: built in, not built in, not built in. Installation: same installer, separate downloads, manual setup." src="docs/img/readme-comparison-light.webp" width="760">
 </picture>
 
 ## Install
@@ -46,3 +46,9 @@ and open it. If SmartScreen stops it, choose **More info**, then **Run anyway**.
 
 [How releases are made](https://wiktorekdev.github.io/plugover/code-signing.html) ·
 [Privacy policy](https://wiktorekdev.github.io/plugover/privacy.html)
+
+## License
+
+Copyright (C) 2026 wiktorekdev. Plugover is free software under the
+[GNU General Public License](LICENSE), version 3 or later. You can use, change and share it. If you
+share a changed version, its source code has to stay open under the same license.

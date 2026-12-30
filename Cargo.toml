@@ -3,7 +3,7 @@ name = "plugover"
 version = "0.20.0"
 edition = "2024"
 description = "Use USB devices plugged into another computer, over the network"
-license = "MIT"
+license = "GPL-3.0-or-later"
 
 [dependencies]
 # Both already come with clap; listed to color our own output the same way.

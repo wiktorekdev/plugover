@@ -114,7 +114,7 @@ for arch in "${!linux[@]}"; do
     deb_arch=${debian[$arch]} fill packaging/deb/control "$root/DEBIAN/control"
     install -m755 packaging/deb/postinst packaging/deb/prerm "$root/DEBIAN/"
     install -m755 "dist/plugover-$version-linux-$arch" "$root/usr/bin/plugover"
-    install -m644 LICENSE "$root/usr/share/doc/plugover/copyright"
+    { printf "Copyright (C) 2026 wiktorekdev\nLicense: GPL-3.0-or-later\n\n" && cat LICENSE; } >"$root/usr/share/doc/plugover/copyright"
     install -Dm644 data/plugover.desktop "$root/usr/share/applications/plugover.desktop"
     install -Dm644 data/plugover.svg "$root/usr/share/icons/hicolor/scalable/apps/plugover.svg"
     install -Dm644 "$comp/bash" "$root/usr/share/bash-completion/completions/plugover"

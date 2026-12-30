@@ -34,4 +34,4 @@ Leave the version in `Cargo.toml` and `plugin/package.json` as it is; it changes
 - Write for people who use Plugover, not for those who wrote it: in the docs, in error messages and
   in the CLI's help.
 
-By contributing you agree that your work is released under the [MIT license](LICENSE).
+By contributing you agree that your work is released under the [GPL-3.0-or-later license](LICENSE).

@@ -6,7 +6,7 @@ Publisher: wiktorekdev
 PublisherUrl: https://github.com/wiktorekdev
 PackageName: Plugover
 PackageUrl: https://github.com/wiktorekdev/plugover
-License: MIT
+License: GPL-3.0-or-later
 LicenseUrl: https://github.com/wiktorekdev/plugover/blob/main/LICENSE
 ShortDescription: Use USB devices plugged into another computer, over the network.
 Description: Run `plugover setup` after installing to set this computer up as the sender or the receiver.
