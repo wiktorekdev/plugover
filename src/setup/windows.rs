@@ -1056,7 +1056,7 @@ fn remove(relay: bool, host: bool, everything: bool, purge: bool) -> Result<()> 
                 let (state, window) = (crate::relay_state(), crate::state::PairingWindow::path(&crate::relay_state()));
                 vec![state.with_extension("lock"), window.with_extension("lock"), crate::relay::local::endpoint(&state), state, window]
             }
-            (false, false) => vec![data.join("host.toml"), data.join("window.toml"), data.join("battery.toml"), crate::endpoint()],
+            (false, false) => vec![data.join("host.toml"), data.join("host.plugged.toml"), data.join("window.toml"), data.join("battery.toml"), crate::endpoint()],
         };
         for path in gone {
             script += &format!("Remove-Item -Recurse -Force {} -ErrorAction SilentlyContinue\n", q(path));

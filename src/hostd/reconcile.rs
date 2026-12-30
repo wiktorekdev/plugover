@@ -119,6 +119,8 @@ impl Daemon {
         if !unwanted.is_empty() {
             self.unplug(|slot| unwanted.contains(slot));
         }
+        #[cfg(windows)]
+        self.resume();
         let todo: Vec<Plug> = {
             let (cfg, live) = (self.cfg.lock().unwrap(), self.live.lock().unwrap());
             let (attached, held, failed) = (self.attached.lock().unwrap(), self.held.lock().unwrap(), self.failed.lock().unwrap());
@@ -161,10 +163,9 @@ impl Daemon {
             }),
         }
         #[cfg(target_os = "linux")]
-        {
-            self.route();
-            self.remember();
-        }
+        self.route();
+        #[cfg(any(target_os = "linux", windows))]
+        self.remember();
     }
 
     /// Plugs one device in for `reconcile`, and notes how that went.

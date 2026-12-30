@@ -34,7 +34,7 @@ impl Daemon {
             return self.handle_request(req);
         }
         let reply = self.handle_request(req);
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         self.remember();
         reply
     }
@@ -98,6 +98,8 @@ impl Daemon {
                 self.commit(&mut current, cfg)?;
                 drop(current);
                 eprintln!("forgot {}", forgotten.name);
+                #[cfg(windows)]
+                self.resuming.lock().unwrap().retain(|k| k.relay != id);
                 self.live.lock().unwrap().remove(&id);
                 self.errors.lock().unwrap().remove(&id);
                 self.held.lock().unwrap().retain(|(r, _, _)| *r != id);

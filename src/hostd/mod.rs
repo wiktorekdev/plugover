@@ -16,7 +16,7 @@ mod identity;
 use identity::{DeviceKey, Returned, unique_serial};
 mod reconcile;
 mod relays;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod remember;
 mod requests;
 mod routing;
@@ -27,7 +27,7 @@ mod status;
 mod tests;
 
 pub use serve::{ask, call, parse, reply};
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 use remember::Remembered;
 
 use anyhow::{Context, Result, bail};
@@ -291,8 +291,10 @@ pub struct Daemon {
     #[cfg(any(target_os = "linux", windows))]
     automations: automate::Automations,
     /// What `remember` last wrote.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     remembered: Mutex<Option<Remembered>>,
+    #[cfg(windows)]
+    resuming: Mutex<Vec<remember::Kept>>,
 }
 
 impl Daemon {
@@ -332,13 +334,15 @@ impl Daemon {
             #[cfg(target_os = "linux")]
             runtime: crate::route::runtime_dir(),
             reconciling: Mutex::default(),
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             remembered: Mutex::default(),
+            #[cfg(windows)]
+            resuming: Mutex::default(),
         }))
     }
 
     pub fn run(self: Arc<Self>, socket: &Path) -> Result<()> {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         self.adopt();
         let ids: Vec<String> = self.cfg.lock().unwrap().relay.iter().map(|r| r.id.clone()).collect();
         for id in ids {
@@ -395,9 +399,11 @@ impl Daemon {
     pub(crate) fn return_all(&self) -> Result<()> {
         let _pass = self.reconciling.lock().unwrap();
         let all: Vec<Slot> = self.attached.lock().unwrap().keys().cloned().collect();
+        #[cfg(windows)]
+        self.resuming.lock().unwrap().clear();
         self.hold(&all);
         self.unplug(|_| true);
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         self.remember();
         let left = self.attached.lock().unwrap().len();
         anyhow::ensure!(left == 0, "{left} could not be returned");
@@ -411,8 +417,10 @@ impl Daemon {
         let began = Instant::now();
         let returned = {
             let _pass = self.reconciling.lock().unwrap();
+            #[cfg(windows)]
+            self.resuming.lock().unwrap().clear();
             self.unplug(|_| true);
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             self.remember();
             self.attached.lock().unwrap().is_empty()
         };

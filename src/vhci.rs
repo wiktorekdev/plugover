@@ -119,7 +119,7 @@ mod imp {
 
     /// Serves the driver's connection: Plugover's challenge upstream, then a byte pipe that
     /// encrypts towards the relay.
-    fn proxy(mut driver: TcpStream, relay: &PairedRelay, busid: &str, vid: Option<u16>) -> Result<()> {
+    fn proxy(mut driver: TcpStream, relay: &PairedRelay, busid: &str, vid: Option<u16>, pid: Option<u16>) -> Result<()> {
         driver.set_read_timeout(Some(net::HANDSHAKE_TIMEOUT))?;
         let asked = usbip::read_import_request(&mut driver)?;
         ensure!(asked == busid, "the driver asked for {asked} instead of {busid}");
@@ -135,7 +135,11 @@ mod imp {
         // The relay's answer goes to the driver only once it is the device that was asked for.
         let mut answer = |mut from_relay: &mut dyn io::Read| -> Result<()> {
             let dev = usbip::read_import_reply(&mut from_relay);
-            let dev = dev.map_err(anyhow::Error::from).and_then(|d| same_device(&d, busid, vid).map(|()| d));
+            let dev = dev.map_err(anyhow::Error::from).and_then(|d| {
+                same_device(&d, busid, vid)?;
+                ensure!(pid.is_none_or(|p| p == d.pid), "the device at {busid} changed");
+                Ok(d)
+            });
             usbip::write_import_reply(&mut driver, dev.as_ref().ok())?;
             dev.map(drop)
         };
@@ -146,9 +150,14 @@ mod imp {
     }
 
     pub fn attach(_sys: &Path, relay: &PairedRelay, busid: &str, vid: Option<u16>) -> Result<Attachment> {
+        attach_checked(relay, busid, vid, None)
+    }
+
+    pub fn attach_checked(relay: &PairedRelay, busid: &str, vid: Option<u16>, pid: Option<u16>) -> Result<Attachment> {
         let (relay2, busid2) = (relay.clone(), busid.to_string());
         if hid::is_bluetooth(busid) {
             let lent = hid::borrow(relay, busid)?;
+            ensure!(pid.is_none_or(|p| p == lent.info.pid && vid == Some(lent.info.vid)), "the device at {busid} changed");
             return plug_in(relay, busid, move |mut driver| {
                 driver.set_read_timeout(Some(net::HANDSHAKE_TIMEOUT))?;
                 let asked = usbip::read_import_request(&mut driver)?;
@@ -157,7 +166,7 @@ mod imp {
                 Ok(usbhid::serve(&busid2, driver, &lent.info, lent.from_relay, lent.to_relay, lent.stream)?)
             });
         }
-        plug_in(relay, busid, move |driver| proxy(driver, &relay2, &busid2, vid))
+        plug_in(relay, busid, move |driver| proxy(driver, &relay2, &busid2, vid, pid))
     }
 
     /// Has the driver plug in `busid` and `serve` its connection.
@@ -225,6 +234,11 @@ fn same_device(dev: &crate::usbip::ExportedDevice, busid: &str, vid: Option<u16>
         dev.pid
     );
     Ok(())
+}
+
+#[cfg(windows)]
+pub fn restore(relay: &PairedRelay, busid: &str, (vid, pid): (u16, u16)) -> Result<Attachment> {
+    imp::attach_checked(relay, busid, Some(vid), Some(pid))
 }
 
 /// The vendor half of a `vendor:product` id.

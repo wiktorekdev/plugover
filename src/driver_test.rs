@@ -499,6 +499,7 @@ fn a_device_works_through_the_real_driver() {
         vhci::detach(&root, a).unwrap();
     }
     bluetooth_works(&root, &paired_linux);
+    crate::hostd::Daemon::check_restart(&root, &paired, BUSID);
     let _ = fs::remove_dir_all(root);
 }
 
