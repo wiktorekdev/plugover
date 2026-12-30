@@ -1,5 +1,10 @@
 #!/bin/bash
-# Builds the release files into dist/:
+# Builds the release files into dist/. Without arguments it does everything, one program after another.
+# The release workflow builds each program on its own machine and packages them together at the end:
+#   build.sh linux-x86_64     only this program (names are in `programs` below)
+#   build.sh package          the rest, from the programs already in dist/
+#
+# What ends up in dist/:
 #   plugover-<version>-linux-{x86_64,aarch64,armv7}   Linux binaries; `plugover setup` installs the relay or host
 #   plugover-<version>-windows-{x86_64,aarch64}.exe   the same for Windows (double-click runs setup)
 #   installer.sh, installer.ps1              download the binary of this release and run setup
@@ -14,38 +19,72 @@ version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
 plugin_version=$(grep -m1 '"version"' plugin/package.json | cut -d'"' -f4)
 [ "$version" = "$plugin_version" ] || { echo "Cargo.toml is $version but plugin/package.json is $plugin_version"; exit 1; }
 
-(cd plugin && bun install --frozen-lockfile && bun run build && rm -f ./*.tgz && bun pm pack)
-export PLUGOVER_PLUGIN=$PWD/plugin/punktfunk-plugin-plugover-$version.tgz
-# Release files say the plain version, wherever they are built from.
-export PLUGOVER_RELEASE=1
-# Build paths would otherwise end up in panic messages.
-export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=~"
+declare -A linux=([x86_64]=x86_64-unknown-linux-musl [aarch64]=aarch64-unknown-linux-musl [armv7]=armv7-unknown-linux-musleabihf)
+declare -A windows=([x86_64]=x86_64-pc-windows-gnu [aarch64]=aarch64-pc-windows-gnullvm)
+declare -A debian=([x86_64]=amd64 [aarch64]=arm64 [armv7]=armhf)
+programs=(linux-x86_64 linux-aarch64 linux-armv7 windows-x86_64 windows-aarch64)
+
+prepare() {
+    (cd plugin && bun install --frozen-lockfile && bun run build && rm -f ./*.tgz && bun pm pack)
+    export PLUGOVER_PLUGIN=$PWD/plugin/punktfunk-plugin-plugover-$version.tgz
+    # Release files say the plain version, wherever they are built from.
+    export PLUGOVER_RELEASE=1
+    # Build paths would otherwise end up in panic messages.
+    export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=~"
+    # ARM needs a writable zig lib dir because cargo-zigbuild patches a header in it.
+    local zig_lib
+    zig_lib=$(zig env | sed -nE 's/.*lib_dir"? *[:=] *"([^"]*)".*/\1/p')
+    if [ ! -w "$zig_lib" ]; then
+        export ZIG_LIB_DIR=${ZIG_LIB_DIR:-/var/tmp/plugover-zig-lib}
+        [ -d "$ZIG_LIB_DIR" ] || cp -r "$zig_lib" "$ZIG_LIB_DIR"
+    fi
+    mkdir -p dist
+}
+
 # Every Linux release is a static musl build. The window needs the desktop's own graphics drivers,
 # so it is a second build for glibc 2.31 and later, packed inside the first; 32-bit ARM has none.
-# ARM needs a writable zig lib dir because
-# cargo-zigbuild patches a header in it.
-zig_lib=$(zig env | sed -nE 's/.*lib_dir"? *[:=] *"([^"]*)".*/\1/p')
-if [ ! -w "$zig_lib" ]; then
-    export ZIG_LIB_DIR=${ZIG_LIB_DIR:-/var/tmp/plugover-zig-lib}
-    [ -d "$ZIG_LIB_DIR" ] || cp -r "$zig_lib" "$ZIG_LIB_DIR"
-fi
-declare -A linux=([x86_64]=x86_64-unknown-linux-musl [aarch64]=aarch64-unknown-linux-musl [armv7]=armv7-unknown-linux-musleabihf)
-declare -A debian=([x86_64]=amd64 [aarch64]=arm64 [armv7]=armhf)
-for arch in "${!linux[@]}"; do
-    window=
-    if [ "$arch" != armv7 ]; then
-        cargo zigbuild --profile window --features window --target "$arch-unknown-linux-gnu.2.31"
-        window=$PWD/target/$arch-unknown-linux-gnu/window/plugover
-    fi
-    PLUGOVER_WINDOW=$window cargo zigbuild --release --target "${linux[$arch]}"
-done
-cargo zigbuild --release --features window --target x86_64-pc-windows-gnu
-cargo zigbuild --release --features window --target aarch64-pc-windows-gnullvm
+compile() {
+    local arch=${1#*-} window=
+    case $1 in
+    linux-*)
+        if [ "$arch" != armv7 ]; then
+            cargo zigbuild --profile window --features window --target "$arch-unknown-linux-gnu.2.31"
+            window=$PWD/target/$arch-unknown-linux-gnu/window/plugover
+        fi
+        PLUGOVER_WINDOW=$window cargo zigbuild --release --target "${linux[$arch]}"
+        cp "target/${linux[$arch]}/release/plugover" "dist/plugover-$version-$1"
+        ;;
+    windows-*)
+        # On ARM Rust asks for the library that unwinds after a panic with a flag that zig ignores.
+        local unwind=
+        if [ "$arch" = aarch64 ]; then unwind=" -C link-arg=-lunwind"; fi
+        RUSTFLAGS=$RUSTFLAGS$unwind cargo zigbuild --release --features window --target "${windows[$arch]}"
+        cp "target/${windows[$arch]}/release/plugover.exe" "dist/plugover-$version-$1.exe"
+        ;;
+    esac
+}
 
-rm -rf dist && mkdir -p dist/winget
-for arch in "${!linux[@]}"; do cp "target/${linux[$arch]}/release/plugover" "dist/plugover-$version-linux-$arch"; done
-cp target/x86_64-pc-windows-gnu/release/plugover.exe "dist/plugover-$version-windows-x86_64.exe"
-cp target/aarch64-pc-windows-gnullvm/release/plugover.exe "dist/plugover-$version-windows-aarch64.exe"
+case ${1:-} in
+'')
+    rm -rf dist
+    prepare
+    for program in "${programs[@]}"; do compile "$program"; done
+    ;;
+package) ;;
+*)
+    [[ " ${programs[*]} " == *" $1 "* ]] || { echo "unknown program $1, expected one of: ${programs[*]}" >&2; exit 1; }
+    prepare
+    compile "$1"
+    exit
+    ;;
+esac
+
+for arch in "${!linux[@]}"; do
+    # Files passed between jobs lose the executable bit.
+    chmod +x "dist/plugover-$version-linux-$arch"
+done
+for arch in "${!windows[@]}"; do [ -s "dist/plugover-$version-windows-$arch.exe" ] || { echo "dist/ has no Windows $arch program" >&2; exit 1; }; done
+mkdir -p dist/winget
 
 sha() { sha256sum "$1" | cut -d' ' -f1; }
 win_sha=$(sha "dist/plugover-$version-windows-x86_64.exe") win_arm_sha=$(sha "dist/plugover-$version-windows-aarch64.exe")
