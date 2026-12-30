@@ -1188,13 +1188,16 @@ mod tests {
         let d = &b.d;
         let sender = || Some(auto::Named { id: "r".into(), name: "rig".into() });
         d.cfg.lock().unwrap().relay.push(PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), named: None, host_id: "00".repeat(8), key: "00".repeat(32) });
-        let mut off = automation(When::Offline { sender: sender() }, vec![b.script("off")]);
+        // The end and start scripts run concurrently. Windows batch redirection
+        // opens a file for exclusive writing, so give each its own log.
+        let offline = Bench::new("sender-off");
+        let mut off = automation(When::Offline { sender: sender() }, vec![offline.script("off")]);
         off.id = 2;
         let mut seen = Seen::default();
         d.set_automations(vec![automation(When::Online { sender: sender() }, vec![b.script("on")]), off]).unwrap();
         d.look(&mut seen);
         d.look(&mut seen);
-        assert!(b.log().is_empty(), "one that was never there did not go away");
+        assert!(b.log().is_empty() && offline.log().is_empty(), "one that was never there did not go away");
         d.live.lock().unwrap().insert("r".into(), Snapshot { free_only: false, management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(), devices: Vec::new(), version: proto::VERSION.into() });
         d.look(&mut seen);
         b.until("it is there", || b.log() == ["on start"]);
@@ -1202,8 +1205,7 @@ mod tests {
         d.look(&mut seen);
         thread::sleep(GRACE);
         d.look(&mut seen);
-        b.until("it is gone", || b.log().contains(&"off start".into()) && b.log().contains(&"on end".into()));
-        assert_eq!(b.log().len(), 3);
+        b.until("it is gone", || offline.log() == ["off start"] && b.log() == ["on start", "on end"]);
         d.cfg.lock().unwrap().relay.clear();
         assert!(d.is_so(&When::Offline { sender: sender() }).is_err());
     }
