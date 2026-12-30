@@ -30,6 +30,13 @@ html, body { font-family: "Geist", system-ui, sans-serif; }
     background-image: url("../../img/plugover-logo-dark.svg");
 }
 
+/* Pictures of the window come in both themes. The endings are GitHub's own, so the pages look right
+   there as well. */
+.light img[src$="#gh-dark-mode-only"], .rust img[src$="#gh-dark-mode-only"],
+.coal img[src$="#gh-light-mode-only"], .navy img[src$="#gh-light-mode-only"], .ayu img[src$="#gh-light-mode-only"] {
+    display: none;
+}
+
 /* Two themes: light and dark. */
 #mdbook-theme-rust, #mdbook-theme-coal, #mdbook-theme-ayu { display: none; }
 

@@ -8,7 +8,8 @@ Closing the window leaves Plugover running, so devices stay connected.
 
 ## Devices
 
-![The devices of a sender](img/devices.png)
+![The devices of a sender](img/devices-light.png#gh-light-mode-only)
+![The devices of a sender](img/devices-dark.png#gh-dark-mode-only)
 
 The receiver lists every paired sender with its devices.
 
@@ -39,7 +40,8 @@ happens. It has [a page of its own](automations.md).
 
 ## Sharing
 
-![What a sender shares](img/sharing.png)
+![What a sender shares](img/sharing-light.png#gh-light-mode-only)
+![What a sender shares](img/sharing-dark.png#gh-dark-mode-only)
 
 The sender lists what is plugged into it, with a **Shared** switch for each device, and the
 receivers paired with it. **Add receiver** shows a [pairing code](pairing.md). [Sharing](sharing.md)

@@ -23,6 +23,14 @@ jobs:
           echo "3f28de05dafca9d0f2eab99c662116b0e37b89b1d96a08f8f430b9eeae958cd7  mdbook.tar.gz" | sha256sum -c
           tar xzf mdbook.tar.gz
       - run: ./mdbook build
+      # A picture drawn again keeps its name, so its address gets a part that changes with it, or
+      # browsers would go on showing the old one.
+      - name: Picture addresses
+        working-directory: target/book
+        run: |
+          for f in img/*.png; do
+            sed -i "s|src=\"$f\([\"#]\)|src=\"$f?v=$(sha256sum "$f" | cut -c1-8)\1|g" ./*.html
+          done
       # mdBook writes no sitemap, and its sidebar is built by JavaScript, so crawlers that skip it
       # see only the next and previous page from each one.
       - name: Sitemap
