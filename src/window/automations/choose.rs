@@ -132,6 +132,17 @@ impl App {
         (c.find, c.text, c.until) = (TextEdit::default(), TextEdit::new(text), TextEdit::new(until));
     }
 
+    /// Asks for the value of a row that was pressed.
+    pub(super) fn open_row(&mut self, pop: Pop, tx: &mut Tx) {
+        let step = pop.place.as_ref().and_then(|place| plan::step(&self.card(pop.id)?.steps, place));
+        if matches!(step, Some(Step::Script { .. })) {
+            return self.choose_file(pop, tx);
+        }
+        // An If without an answer yet is first asked what it is about.
+        let unasked = matches!(step, Some(Step::If { when, .. }) if !when.ready() || matches!(when, When::Script { .. }));
+        self.open_value(Pop { what: if unasked { What::Question } else { pop.what }, ..pop });
+    }
+
     /// Closes the panel, keeping what was typed in it.
     pub fn close_value(&mut self) {
         let Some(pop) = self.automations.pop.clone() else { return };

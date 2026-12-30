@@ -282,16 +282,17 @@ fn canvas(s: &App, l: &Look) -> El {
     // While something is moved, there is room to move it further.
     let room = if a.moving.is_some() { 400.0 } else { 24.0 };
     let (w, h) = ((right + room).max(a.view[2]), (bottom + room).max(a.view[3]));
+    let drag = |s: &mut App, d: &mut Drag, tx: &mut Tx| {
+        tx.instant();
+        s.drag_canvas(d, tx);
+    };
     let mut all = el().key("all").size(w, h).cursor(Cursor::Grab)
         .pixels_wrap(dots(l), [0.0, 0.0, 20.0, 20.0], PixelsWrap::Repeat)
         .on_layout_tx(|s: &mut App, [x, y, _, _], tx| {
             tx.instant();
             s.automations.origin = [x, y];
         })
-        .on_drag(|s: &mut App, d: &mut Drag, tx: &mut Tx| {
-            tx.instant();
-            s.drag_canvas(d, tx);
-        })
+        .on_drag(drag).claims_drag_axis(true)
         .on_secondary_press(|s: &mut App, p: PointerPress, _: &mut Tx| {
             let at = [p.x, p.y];
             let found = s.card_at(s.on_canvas(at)).map(|(a, y)| (a.id, plan::hit(a, y)));
@@ -307,7 +308,10 @@ fn canvas(s: &App, l: &Look) -> El {
             tx.instant();
             s.automations.view = r;
         })
-        .child(el().key("canvas").w_full().h_full().scroll_xy().child(all))
+        .child(el().key("canvas").w_full().h_full().scroll_xy()
+            // A row is pressed, or dragged once the pointer moves. One element can only take a drag
+            // over from it when it goes sideways, so another takes those up and down.
+            .child(el().key("upright").size(w, h).on_drag(drag).claims_drag_axis(false).child(all)))
         .children(empty.then(|| {
             col().key("empty").absolute(0.0, 0.0).w_full().h_full().center().gap(5.0)
                 .child(text("Nothing happens by itself yet").key("title").font(look::HEAD).color(l.ink))
@@ -345,37 +349,31 @@ fn card(s: &App, l: &Look, a: &Automation) -> El {
     if plan::has_foot(a) {
         let pop = Pop { id: a.id, place: None, what: What::Back };
         c = c.child(l.rule("foot-rule")).child(
-            row().key("foot").w_full().h(FOOT - 1.0).px(14.0).gap(10.0).center_y().opacity(faint)
-                .child(icon(&icons::ROTATE_CCW, 15.0).key("icon").color(l.dim))
-                .child(row().key("words").center_y().gap(3.0).shrink().min_w(0.0)
-                    .child(text(a.when.as_ref().map(over).unwrap_or_default()).key("text").font(look::SMALL).color(l.dim).hit().help("Undoing gives connected devices back, closes the programs it opened and sets the volume as it was."))
-                    .child(value(l, pop, Some((back(a.back), String::new())), look::SMALL))),
+            row().key("foot").w_full().h(FOOT - 1.0).px(PAD).center_y().opacity(faint).child(opens(l, row().w_full().h(FOOT - 9.0).pl(8.0).pr(10.0).gap(8.0).center_y()
+                .child(el().key("sign").size(20.0, 20.0).center().child(icon(&icons::ROTATE_CCW, 15.0).key("icon").color(l.dim)))
+                .child(row().key("words").grow(1.0).center_y().gap(6.0).shrink().min_w(0.0)
+                    .child(text(a.when.as_ref().map(over).unwrap_or_default()).key("text").font(look::SMALL).color(l.dim))
+                    .child(value(l, Some((back(a.back), String::new())), look::SMALL))), pop, "When it is over".into()).help("Undoing gives connected devices back, closes the programs it opened and sets the volume as it was.")),
         );
     }
     c
 }
 
-/// Something that can be chosen, with a small arrow.
-fn value(l: &Look, pop: Pop, now: Option<(String, String)>, font: TextStyle) -> El {
+/// A whole row that opens the choice of its value. All of it lights up, so every row looks alike
+/// however long its words are, and the arrows are under each other.
+fn opens(l: &Look, r: El, pop: Pop, label: String) -> El {
+    r.key(value_key(&pop)).role("button").label(label).focusable(true).cursor(Cursor::Pointer).radius(8.0).hover(l.hover)
+        .on_press(move |s: &mut App, tx: &mut Tx| s.open_row(pop.clone(), tx))
+        .child(icon(&icons::CHEVRON_DOWN, 12.0).key("arrow").color(l.dim.alpha(0.7)))
+}
+
+/// A value, and what follows it that is not cut short.
+fn value(l: &Look, now: Option<(String, String)>, font: TextStyle) -> El {
     let ink = if now.is_some() { l.ink } else { l.violet };
     let (shown, rest) = now.unwrap_or_else(|| ("Choose".into(), String::new()));
-    let key = value_key(&pop);
-    row().key(key).role("button").label(format!("{shown} {rest}").trim_end()).focusable(true).cursor(Cursor::Pointer).h(26.0).px(6.0).gap(3.0).center_y().shrink().min_w(0.0).radius(6.0).hover(l.press)
-        .on_press(move |s: &mut App, tx: &mut Tx| {
-            let script = |s: &App| {
-                let step = s.card(pop.id).and_then(|a| plan::step(&a.steps, pop.place.as_ref()?));
-                matches!(step, Some(Step::Script { .. }))
-            };
-            if script(s) {
-                return s.choose_file(pop.clone(), tx);
-            }
-            // An If without an answer yet is first asked what it is about.
-            let unasked = pop.place.is_some() && matches!(s.card(pop.id).and_then(|a| plan::step(&a.steps, pop.place.as_ref()?)), Some(Step::If { when, .. }) if !when.ready() || matches!(when, When::Script { .. }));
-            s.open_value(Pop { what: if unasked { What::Question } else { pop.what }, ..pop.clone() });
-        })
-        .child(text(shown).key("text").font(font).color(ink).shrink().min_w(0.0).truncate().a11y_hidden())
-        .children((!rest.is_empty()).then(|| text(rest).key("rest").font(font).color(ink).pl(1.0).a11y_hidden()))
-        .child(icon(&icons::CHEVRON_DOWN, 12.0).key("arrow").color(l.dim.alpha(0.7)))
+    row().key("value").center_y().gap(5.0).shrink().min_w(0.0)
+        .child(text(shown).key("text").font(font).color(ink).shrink().min_w(0.0).truncate())
+        .children((!rest.is_empty()).then(|| text(rest).key("rest").font(font).color(ink)))
 }
 
 fn head(s: &App, l: &Look, a: &Automation, when: &When, doing: Option<&Doing>, faint: f32) -> El {
@@ -392,16 +390,16 @@ fn head(s: &App, l: &Look, a: &Automation, when: &When, doing: Option<&Doing>, f
     let problem = doing.and_then(|d| d.problems.iter().find(|(place, _)| place.is_empty())).map(|(_, why)| why.clone());
     let running = doing.is_some_and(|d| d.running);
     let title = match when {
-        When::Wake => text("This PC wakes up").key("title").font(VALUE).color(l.ink).pl(6.0),
-        When::Start => text("You sign in").key("title").font(VALUE).color(l.ink).pl(6.0),
-        _ => value(l, Pop { id: a.id, place: None, what: What::Value }, now.map(|n| (n, String::new())), VALUE),
+        When::Wake => text("This PC wakes up").key("title").font(VALUE).color(l.ink),
+        When::Start => text("You sign in").key("title").font(VALUE).color(l.ink),
+        _ => value(l, now.map(|n| (n, String::new())), VALUE),
     };
     let (note, ink) = match (&problem, running) {
         (Some(why), _) => (why.clone(), l.danger),
         (None, true) => ("Running".into(), l.good),
         (None, false) => (under, l.dim),
     };
-    let mut note = text(note).key("under").font(look::SMALL).color(ink).pl(6.0).truncate();
+    let mut note = text(note).key("under").font(look::SMALL).color(ink).truncate();
     if let Some(why) = problem {
         note = note.hit().help(why);
     }
@@ -416,10 +414,11 @@ fn head(s: &App, l: &Look, a: &Automation, when: &When, doing: Option<&Doing>, f
         );
     }
     buttons = buttons.child(switch(l, "on", if a.on { "Turn off" } else { "Turn on" }, a.on, true, move |s, _| s.change(|list| if let Some(a) = list.iter_mut().find(|a| a.id == id) { a.on = !a.on })));
-    row().key("head").w_full().h(HEAD - 1.0).pl(9.0).pr(11.0).gap(6.0).center_y()
+    let about = row().grow(1.0).shrink().min_w(0.0).h(HEAD - 11.0).pl(4.0).pr(8.0).gap(10.0).center_y()
         .child(cover)
-        .child(col().key("words").grow(1.0).shrink().min_w(0.0).opacity(faint).child(row().key("line").w_full().min_w(0.0).child(title)).child(note))
-        .child(buttons)
+        .child(col().key("words").grow(1.0).shrink().min_w(0.0).gap(1.0).opacity(faint).child(row().key("line").w_full().min_w(0.0).child(title)).child(note));
+    let about = if matches!(when, When::Wake | When::Start) { about.key("about") } else { opens(l, about, Pop { id, place: None, what: What::Value }, name(&load).into()) };
+    row().key("head").w_full().h(HEAD - 1.0).pl(5.0).pr(11.0).gap(6.0).center_y().child(about).child(buttons)
 }
 
 fn slot(l: &Look) -> El {
@@ -462,18 +461,18 @@ fn line(s: &App, l: &Look, step: &Step, pop: Option<Pop>, problem: Option<String
     };
     let sign = own.unwrap_or_else(|| icon(sign(&Load::Step(step.clone())), 17.0).key("icon").color(if group { l.violet } else { l.dim }));
     let now = step_value(step);
-    let mut r = row().key("line").w_full().h(if group { GROUP } else { ROW }).pl(8.0).pr(4.0).gap(8.0).center_y()
+    let mut r = row().key("line").w_full().h(if group { GROUP } else { ROW }).pl(8.0).pr(10.0).gap(8.0).center_y()
         .child(el().key("sign").size(20.0, 20.0).center().child(sign))
-        .child(row().key("words").grow(1.0).shrink().min_w(0.0).gap(3.0).center_y()
+        .child(row().key("words").grow(1.0).shrink().min_w(0.0).gap(6.0).center_y()
             .child(text(word(step)).key("word").font(look::BODY).color(l.dim))
-            .child(match pop {
-                Some(pop) => value(l, pop, now.map(|n| if let Step::If { when, .. } = step { halves(&n, when) } else { (n, String::new()) }), VALUE),
-                None => text(now.unwrap_or_else(|| "…".into())).key("value").font(VALUE).color(l.ink).pl(6.0).shrink().truncate(),
-            }));
+            .child(value(l, now.map(|n| if let Step::If { when, .. } = step { halves(&n, when) } else { (n, String::new()) }), VALUE)));
     if let Some(why) = problem {
         r = r.child(el().key("problem").size(24.0, 24.0).center().hit().label(why.clone()).help(why).child(icon(&icons::CIRCLE_ALERT, 16.0).key("icon").color(l.danger)));
     }
-    r
+    match pop {
+        Some(pop) => opens(l, r, pop, word(step).into()),
+        None => r,
+    }
 }
 
 fn step(s: &App, l: &Look, a: &Automation, step: &Step, place: &mut Place, to: Option<&[usize]>, doing: Option<&Doing>) -> El {

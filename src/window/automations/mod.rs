@@ -684,6 +684,12 @@ mod tests {
         rt.frame(0.3);
         assert!(rt.state.automations.pop.as_ref().is_some_and(|p| p.id == 1 && p.place == Some(vec![3])));
         rt.click("wait-60");
+        rt.frame(0.3);
+        // The last step of a card can be dragged by its words too.
+        let (from, to) = (at(&rt, 120.0, row(4)), at(&rt, 60.0, row(0) - 10.0));
+        drag(&mut rt, from, to);
+        assert_eq!(words(&rt, 1), ["Run a script", "Connect", "Connect", "Open", "Wait"]);
+        rt.key(KeyEvent { key: Key::Command('z'), mods: Mods { ctrl: true, cmd: true, ..Mods::default() } });
         rt.frame(0.1);
         assert_eq!(rt.state.card(1).unwrap().steps[3], Step::Wait { seconds: 60 });
         assert!(rt.state.automations.pop.is_none());
