@@ -29,7 +29,7 @@ jobs:
         working-directory: target/book
         run: |
           for f in img/*.png; do
-            sed -i "s|src=\"$f\([\"#]\)|src=\"$f?v=$(sha256sum "$f" | cut -c1-8)\1|g" ./*.html
+            sed -i -E "s~(src=\"|/plugover/)$f([\"#])~\1$f?v=$(sha256sum "$f" | cut -c1-8)\2~g" ./*.html
           done
       # mdBook writes no sitemap, and its sidebar is built by JavaScript, so crawlers that skip it
       # see only the next and previous page from each one.
