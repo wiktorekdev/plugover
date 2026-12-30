@@ -1,0 +1,32 @@
+# Automations on a real Windows with someone signed in: opening and closing programs, scripts,
+# shortcuts and the volume, with the rights they have there.
+name: Automations
+
+on:
+  push:
+    branches: [main, "windows-*"]
+    paths: [src/automations.rs, src/computer.rs, src/computer/**, src/games.rs, src/games/**, src/winkeys.rs, src/hostd/automate.rs, .github/workflows/automations.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo test --features window --no-run
+      - name: The desktop
+        if: ${{ !cancelled() }}
+        run: cargo test --features window -- --ignored --nocapture --test-threads 1 computer:: games:: shortcuts::
+      - name: Everything else
+        if: ${{ !cancelled() }}
+        run: cargo test --features window

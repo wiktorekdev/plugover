@@ -98,7 +98,7 @@ fn completion_script(add: bool) -> String {
 }
 
 /// Runs a PowerShell script. Passed encoded, so no quoting survives the command line by luck.
-fn ps(script: &str) -> Result<String> {
+pub fn ps(script: &str) -> Result<String> {
     let script = encode(&format!("$ErrorActionPreference = 'Stop'\n$ProgressPreference = 'SilentlyContinue'\n{script}"));
     exec(Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", &script]))
 }

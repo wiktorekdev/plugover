@@ -8,6 +8,8 @@ mod automations;
 mod bluetooth;
 mod catalog;
 mod cli;
+#[cfg(any(target_os = "linux", windows))]
+mod computer;
 mod discovery;
 mod desktop;
 mod tray;
@@ -15,7 +17,7 @@ mod doctor;
 #[cfg(all(test, windows))]
 mod driver_test;
 mod follow;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod games;
 mod hid;
 mod host;
@@ -29,7 +31,8 @@ mod relay;
 #[cfg(target_os = "linux")]
 mod route;
 mod setup;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
+#[cfg_attr(windows, path = "winkeys.rs")]
 mod shortcuts;
 mod state;
 mod sunshine;
@@ -219,9 +222,9 @@ enum Cmd {
     },
     /// List the games installed here, and which of them run.
     ///
-    /// They come from Steam, Heroic, Lutris and the applications menu. Any other program can be
-    /// looked for as well.
-    #[cfg(target_os = "linux")]
+    /// They come from Steam and other stores, and on Linux from the applications menu too. Any other
+    /// program can be looked for as well.
+    #[cfg(any(target_os = "linux", windows))]
     Games {
         /// Also look for these programs: the path of a file, or the name of a process.
         program: Vec<String>,
@@ -235,10 +238,10 @@ enum Cmd {
     /// List the automations of this receiver and what starts each.
     ///
     /// They are put together in the Plugover window.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     Automations,
     /// Start an automation now, for a script or a shortcut of the desktop.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     Run {
         /// Its number, from `plugover automations`.
         number: u32,
@@ -517,11 +520,11 @@ fn run(cli: Cli) -> Result<()> {
                 std::process::exit(1);
             }
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         Cmd::Games { program, programs, watch } => cli::games(&program, programs, watch),
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         Cmd::Automations => cli::automations(&serde_json::from_value::<Vec<automations::Automation>>(call(Request::Automations { set: None })?["automations"].take())?, &status()?),
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         Cmd::Run { number } => {
             call(Request::Automation { id: number, on: true, trial: false })?;
             done(format!("Started automation {number}."));
@@ -732,11 +735,11 @@ fn welcome() {
 /// Commands by where they are used, in the order `plugover --help` lists them.
 const HOST_COMMANDS: &[&str] = &[
     "open", "status", "pair", "discover", "unpair", "attach", "detach", "auto", "label", "desktop", "session",
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     "games",
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     "automations",
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     "run",
     "quit",
 ];

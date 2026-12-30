@@ -44,14 +44,21 @@ impl App {
             tx.instant();
             let c = &mut s.automations.choose;
             c.listing = false;
-            let Ok((games, apps, files)) = answer else { return };
+            let Ok((games, apps, pictures)) = answer else { return };
             (c.games, c.apps, c.listed) = (games, apps, true);
             if c.pictures.is_empty() {
                 let cache = rune::ImageCache::new(Arc::new(move || handle.update(|_: &mut App, tx| tx.instant())));
-                for (id, file) in files {
-                    let image = cache.file(file, 40.0, 2.0);
-                    c.pictures.insert(id, image.pixels().clone());
-                    c._images.push(image);
+                for (id, picture) in pictures {
+                    let pixels = match picture {
+                        Picture::File(file) => {
+                            let image = cache.file(file, 40.0, 2.0);
+                            let pixels = image.pixels().clone();
+                            c._images.push(image);
+                            pixels
+                        }
+                        Picture::Drawn(w, h, colors) => rune::Pixels::from_rgba(w, h, colors),
+                    };
+                    c.pictures.insert(id, pixels);
                 }
             }
         });
@@ -535,7 +542,7 @@ fn programs(s: &App, l: &Look, pop: &Pop, now: Option<&Program>, games: bool) ->
     let mut list = col().key("list").w_full().gap(2.0);
     if games && "any game".contains(&find) {
         let to = pop.clone();
-        list = list.child(option(l, "any-game".into(), Some(glyph(l, &icons::GAMEPAD)), "Any game", "Steam, Heroic, Lutris", now.is_some_and(|n| n.id == Program::ANY), move |s, _| {
+        list = list.child(option(l, "any-game".into(), Some(glyph(l, &icons::GAMEPAD)), "Any game", if cfg!(windows) { "Steam and other stores" } else { "Steam, Heroic, Lutris" }, now.is_some_and(|n| n.id == Program::ANY), move |s, _| {
             s.put_program(&to, Program { id: Program::ANY.into(), name: "any game".into() });
             s.automations.pop = None;
         }));
@@ -694,7 +701,7 @@ fn shortcut(l: &Look, pop: &Pop, keys: &str) -> El {
                 })
                 .child(text(if keys.is_empty() { "Press the keys".into() } else { auto::keys(keys) }).key("now").font(look::HEAD).color(if keys.is_empty() { l.dim } else { l.ink }).a11y_hidden()),
         )
-        .child(text("With Ctrl, Alt or Super, or one of F1 to F24. Your desktop may ask whether Plugover can have them.").key("how").font(look::SMALL).color(l.dim).wrap())
+        .child(text(if cfg!(windows) { "With Ctrl, Alt or the Windows key, or one of F1 to F24." } else { "With Ctrl, Alt or Super, or one of F1 to F24. Your desktop may ask whether Plugover can have them." }).key("how").font(look::SMALL).color(l.dim).wrap())
 }
 
 /// The keys as an automation keeps them, when they make a shortcut that disturbs nobody's typing.
@@ -726,19 +733,29 @@ pub fn chord(ev: &KeyEvent) -> Option<String> {
     Some(held.iter().filter(|(on, _)| *on).map(|(_, n)| *n).chain([name.as_str()]).collect::<Vec<_>>().join("+"))
 }
 
-type Lists = (Vec<Choice>, Vec<Choice>, Vec<(String, std::path::PathBuf)>);
+/// The games, the programs, and the pictures of both.
+type Lists = (Vec<Choice>, Vec<Choice>, Vec<(String, Picture)>);
 
-/// The games and programs here, and the files of their pictures.
-#[cfg(target_os = "linux")]
-fn lists() -> Lists {
-    use crate::games;
-    let (games, apps) = (games::installed(), games::apps());
-    let files = games.iter().chain(&apps).filter_map(|g| Some((g.id.clone(), games::picture(g)?))).collect();
-    let choices = |list: Vec<games::Game>, source: bool| list.into_iter().map(|g| Choice { from: if source { g.source() } else { "" }, program: Program { id: g.id, name: g.name } }).collect();
-    (choices(games, true), choices(apps, false), files)
+enum Picture {
+    File(std::path::PathBuf),
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Drawn(u32, u32, Vec<u8>),
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(any(target_os = "linux", windows))]
+fn lists() -> Lists {
+    use crate::games::{self, Game};
+    let (games, apps) = (games::installed(), games::apps());
+    #[cfg(target_os = "linux")]
+    let drawn = |_: &Game| None;
+    #[cfg(windows)]
+    let drawn = |g: &Game| games::icon(g).map(|(w, h, colors)| Picture::Drawn(w, h, colors));
+    let pictures = games.iter().chain(&apps).filter_map(|g| Some((g.id.clone(), games::picture(g).map(Picture::File).or_else(|| drawn(g))?))).collect();
+    let choices = |list: Vec<Game>, source: bool| list.into_iter().map(|g| Choice { from: if source { g.source() } else { "" }, program: Program { id: g.id, name: g.name } }).collect();
+    (choices(games, true), choices(apps, false), pictures)
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
 fn lists() -> Lists {
     Default::default()
 }

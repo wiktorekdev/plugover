@@ -3,12 +3,12 @@
 
 use super::*;
 use crate::{
-    alerts,
-    automations::{self as auto, Ask, Automation, Device, Doing, Power, Program, Script, Step, When, Which},
+    alerts, computer::{self, Ended, Volume, just_signed_in, today, uptime},
+    automations::{self as auto, Ask, Automation, Device, Doing, Program, Script, Step, When, Which},
     games::{self, Game},
     shortcuts::Shortcuts,
 };
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 const TICK: Duration = Duration::from_secs(1);
 /// How often the process list and the batteries are read.
@@ -80,7 +80,7 @@ enum Undo {
     Connect(Vec<Slot>),
     Close(Game),
     Open(Game),
-    Volume(String),
+    Volume(Volume),
     Script(Script),
 }
 
@@ -216,7 +216,7 @@ impl Automations {
     fn stores(&self) -> Vec<Game> {
         let mut stores = self.stores.lock().unwrap();
         if stores.as_ref().is_none_or(|(at, _)| at.elapsed() >= Duration::from_secs(300)) {
-            let games = games::installed().into_iter().filter(|g| !g.id.starts_with("menu:")).collect();
+            let games = games::installed().into_iter().filter(games::plays).collect();
             *stores = Some((Instant::now(), games));
         }
         stores.as_ref().map(|(_, games)| games.clone()).unwrap_or_default()
@@ -245,35 +245,6 @@ struct Seen {
     low: HashSet<Key>,
     /// Seconds this computer slept since it started.
     slept: Option<u64>,
-}
-
-/// Seconds since this computer started, with and without the time it slept.
-fn uptime() -> (u64, u64) {
-    let read = |clock| {
-        let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
-        // SAFETY: fills `t`.
-        unsafe { libc::clock_gettime(clock, &mut t) };
-        t.tv_sec as u64
-    };
-    (read(libc::CLOCK_BOOTTIME), read(libc::CLOCK_MONOTONIC))
-}
-
-/// Today's number (0 is Monday) and the minute of the day, by this computer's clock.
-fn today() -> (usize, u16) {
-    let now = state::now() as _;
-    // SAFETY: fills `tm`, plain integers and a pointer nobody reads, from a valid time.
-    let tm = unsafe {
-        let mut tm: libc::tm = std::mem::zeroed();
-        libc::localtime_r(&now, &mut tm);
-        tm
-    };
-    ((tm.tm_wday as usize + 6) % 7, (tm.tm_hour * 60 + tm.tm_min) as u16)
-}
-
-/// True once after someone signed in, however often this daemon restarts.
-fn just_signed_in() -> bool {
-    let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") else { return false };
-    fs::OpenOptions::new().write(true).create_new(true).open(Path::new(&dir).join("plugover-signed-in")).is_ok()
 }
 
 impl Daemon {
@@ -626,7 +597,7 @@ impl Daemon {
             }
             Step::Close { program } => {
                 let g = game(program)?;
-                if games::close(&g) && g.start.is_some() {
+                if games::close(&g)? && g.start.is_some() {
                     undo.push(Undo::Open(g));
                 }
             }
@@ -635,12 +606,13 @@ impl Daemon {
                 said(script(&s.path, &self.args(run, s), SCRIPT)?)?;
             }
             Step::Volume { percent } => {
-                undo.push(Undo::Volume(volume()?));
-                set_volume(&if *percent == 0 { "0 muted".into() } else { format!("{:.2}", f32::from(*percent) / 100.0) })?;
+                undo.push(Undo::Volume(computer::volume()?));
+                // Turning the sound off leaves how loud it was.
+                computer::set_volume(&Volume { level: (*percent > 0).then(|| f32::from(*percent) / 100.0), muted: *percent == 0 })?;
             }
             // Trying things out must not turn the computer off.
             Step::Power { .. } if run.trial => {}
-            Step::Power { to } => power(*to)?,
+            Step::Power { to } => computer::power(*to)?,
             // With any device, it says which one.
             Step::Notify { text } => {
                 let says = self.fill(run, text.trim(), |v| v.into());
@@ -650,7 +622,7 @@ impl Daemon {
                 }
             }
             Step::Web { url } => {
-                crate::setup::exec(Command::new("curl").args(["-fsS", "-m", "15", "-o", "/dev/null", "--proto", "=http,https", "--"]).arg(self.fill(run, url, in_address)))?;
+                crate::setup::exec(Command::new("curl").args(["-fsS", "-m", "15", "-o", if cfg!(windows) { "NUL" } else { "/dev/null" }, "--proto", "=http,https", "--"]).arg(self.fill(run, url, in_address)))?;
             }
             Step::Wait { seconds } => _ = run.wait(Duration::from_secs(if run.trial { (*seconds).min(TRIAL_WAIT) } else { *seconds }.into())),
             Step::If { .. } | Step::Until { .. } => unreachable!("steps does these"),
@@ -780,13 +752,10 @@ impl Daemon {
                 Ok(())
             }
             Undo::Connect(slots) => self.connect_again(&slots),
-            Undo::Close(g) => {
-                games::close(&g);
-                Ok(())
-            }
+            Undo::Close(g) => games::close(&g).map(drop),
             Undo::Open(g) if games::running(std::slice::from_ref(&g)) == [true] => Ok(()),
             Undo::Open(g) => games::start(&g),
-            Undo::Volume(was) => set_volume(&was),
+            Undo::Volume(was) => computer::set_volume(&was),
             Undo::Script(s) => script(&s.path, &self.args(run, &s), SCRIPT).and_then(said),
         };
         if let Err(e) = done {
@@ -875,29 +844,8 @@ impl Daemon {
     }
 }
 
-/// Runs a script. None when it still runs after `patience`; it goes on.
-fn script(path: &str, args: &[String], patience: Duration) -> Result<Option<std::process::Output>> {
-    use std::os::unix::fs::PermissionsExt;
-    let file = Path::new(path);
-    let able = fs::metadata(file).with_context(|| format!("{path} is not there"))?.permissions().mode() & 0o111 != 0;
-    let mut cmd = if able { Command::new(file) } else { Command::new("sh") };
-    if !able {
-        cmd.arg(file);
-    }
-    if let Some(dir) = file.parent() {
-        cmd.current_dir(dir);
-    }
-    let child = cmd.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().with_context(|| format!("starting {path}"))?;
-    let (tx, rx) = std::sync::mpsc::channel();
-    thread::spawn(move || _ = tx.send(child.wait_with_output()));
-    match rx.recv_timeout(patience) {
-        Ok(out) => Ok(Some(out?)),
-        Err(_) => Ok(None),
-    }
-}
-
 fn says_yes(path: &str, args: &[String]) -> Result<bool> {
-    Ok(script(path, args, Duration::from_secs(10))?.context("The script took too long to answer")?.status.success())
+    Ok(script(path, args, Duration::from_secs(10))?.context("The script took too long to answer")?.good)
 }
 
 /// A name as it can stand in a web address.
@@ -905,49 +853,26 @@ fn in_address(text: &str) -> String {
     text.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { char::from(b).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
-/// A script's own last words, when it failed.
-fn said(out: Option<std::process::Output>) -> Result<()> {
-    let Some(out) = out.filter(|o| !o.status.success()) else { return Ok(()) };
-    let text = String::from_utf8_lossy(&out.stderr);
-    bail!("The script failed: {}", text.lines().rfind(|l| !l.trim().is_empty()).map_or_else(|| out.status.to_string(), |l| l.trim().chars().take(200).collect()))
+/// Runs a script. None when it still runs after `patience`; it goes on.
+fn script(path: &str, args: &[String], patience: Duration) -> Result<Option<Ended>> {
+    let ends = computer::script(Path::new(path), args)?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    thread::spawn(move || _ = tx.send(ends()));
+    rx.recv_timeout(patience).ok().transpose()
 }
 
-const SOUND: &str = "@DEFAULT_AUDIO_SINK@";
-
-/// `0.45`, or `0.45 muted`.
-fn volume() -> Result<String> {
-    let out = crate::setup::exec(Command::new("wpctl").args(["get-volume", SOUND])).context("Plugover changes the volume through PipeWire (wpctl)")?;
-    let mut words = out.split_whitespace().skip(1);
-    let level = words.next().context("wpctl did not say how loud it is")?;
-    Ok(format!("{level}{}", if words.next().is_some() { " muted" } else { "" }))
-}
-
-fn set_volume(to: &str) -> Result<()> {
-    let (level, muted) = to.split_once(' ').map_or((to, false), |(l, _)| (l, true));
-    // Turning the sound off leaves how loud it was.
-    if to != "0 muted" {
-        crate::setup::exec(Command::new("wpctl").args(["set-volume", SOUND, level]))?;
-    }
-    crate::setup::exec(Command::new("wpctl").args(["set-mute", SOUND, if muted { "1" } else { "0" }])).map(drop)
-}
-
-fn power(to: Power) -> Result<()> {
-    match to {
-        Power::Sleep => crate::setup::exec(Command::new("systemctl").arg("suspend")).map(drop),
-        Power::Off => crate::setup::exec(Command::new("systemctl").arg("poweroff")).map(drop),
-        Power::Lock => {
-            // SAFETY: takes nothing and cannot fail.
-            let me = unsafe { libc::getuid() }.to_string();
-            let session = crate::setup::exec(Command::new("loginctl").args(["show-user", &me, "-p", "Display", "--value"]))?;
-            anyhow::ensure!(!session.trim().is_empty(), "Nobody is signed in on this computer's screen");
-            crate::setup::exec(Command::new("loginctl").args(["lock-session", session.trim()])).map(drop)
-        }
+/// A script's own words, when it failed.
+fn said(ended: Option<Ended>) -> Result<()> {
+    match ended.filter(|e| !e.good) {
+        Some(e) => bail!("The script failed: {}", e.said.chars().take(200).collect::<String>()),
+        None => Ok(()),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::automations::Power;
 
     struct Bench {
         root: PathBuf,
@@ -966,13 +891,22 @@ mod tests {
             Self { root, d }
         }
 
+        fn path(&self, name: &str) -> String {
+            self.root.join(if cfg!(windows) { format!("{name}.bat") } else { name.into() }).to_string_lossy().into_owned()
+        }
+
+        /// A script, as each system wants it.
+        fn write(&self, name: &str, shell: &str, batch: &str) -> String {
+            let path = self.path(name);
+            fs::write(&path, if cfg!(windows) { batch } else { shell }).unwrap();
+            path
+        }
+
         /// A script that writes down that it ran, and another for when it is over.
         fn script(&self, name: &str) -> Step {
-            let [path, then] = ["start", "end"].map(|when| {
-                let path = self.root.join(format!("{name}-{when}"));
-                fs::write(&path, format!("echo {name} {when} >> {}\n", self.root.join("log").display())).unwrap();
-                path.to_string_lossy().into_owned()
-            });
+            let log = self.root.join("log");
+            let log = log.display();
+            let [path, then] = ["start", "end"].map(|when| self.write(&format!("{name}-{when}"), &format!("echo {name} {when} >> {log}\n"), &format!("@>>\"{log}\" echo {name} {when}\r\n")));
             Step::Script { script: Script { path, args: String::new() }, then: Some(Script { path: then, args: String::new() }) }
         }
 
@@ -986,7 +920,7 @@ mod tests {
         }
 
         fn until(&self, what: &str, so: impl Fn() -> bool) {
-            for _ in 0..200 {
+            for _ in 0..400 {
                 if so() {
                     return;
                 }
@@ -1060,7 +994,7 @@ mod tests {
         // Never put back.
         b.stream("cli", false);
         a.back = None;
-        a.steps = vec![b.script("again"), Step::Script { script: Script { path: b.root.join("a-start").to_string_lossy().into(), args: String::new() }, then: None }];
+        a.steps = vec![b.script("again"), Step::Script { script: Script { path: b.path("a-start"), args: String::new() }, then: None }];
         b.d.set_automations(vec![a]).unwrap();
         b.d.look(&mut Seen::default());
         b.stream("cli", true);
@@ -1101,9 +1035,8 @@ mod tests {
     #[test]
     fn a_trial_is_quick_and_says_what_did_not_work() {
         let b = Bench::new("trial");
-        let bad = b.root.join("bad");
-        fs::write(&bad, "echo first >&2; echo no such lamp >&2; exit 3").unwrap();
-        let steps = vec![Step::Power { to: Power::Off }, Step::Connect { device: None }, Step::Script { script: Script { path: bad.to_string_lossy().into(), args: String::new() }, then: None }, Step::Wait { seconds: 3600 }, b.script("last")];
+        let bad = b.write("bad", "echo first >&2; echo no such lamp >&2; exit 3", "@echo first 1>&2\r\n@echo no such lamp 1>&2\r\n@exit /b 3\r\n");
+        let steps = vec![Step::Power { to: Power::Off }, Step::Connect { device: None }, Step::Script { script: Script { path: bad, args: String::new() }, then: None }, Step::Wait { seconds: 3600 }, b.script("last")];
         b.d.set_automations(vec![automation(ANY, steps)]).unwrap();
         b.d.run_automation(1, true, true).unwrap();
         b.until("the last step", || b.log() == ["last start"]);
@@ -1167,10 +1100,10 @@ mod tests {
         d.cfg.lock().unwrap().relay.push(PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), named: None, host_id: "00".repeat(8), key: "00".repeat(32) });
         sees(&[("1-1", 80), ("1-9", 80)]);
         let any = |level| Step::If { ask: Ask::one(When::Battery { device: Some(Which::Same), under: level }), then: vec![b.script("low")], other: Some(vec![b.script("full")]) };
-        let told = b.root.join("told");
-        fs::write(&told, format!("echo \"$#:$1:$2\" >> {}\n", b.root.join("said").display())).unwrap();
-        let tell = |args: &str| Script { path: told.to_string_lossy().into(), args: args.into() };
-        let said = || fs::read_to_string(b.root.join("said")).unwrap_or_default();
+        let said = b.root.join("said");
+        let told = b.write("told", &format!("echo \"$1:$2:$3\" >> {}\n", said.display()), &format!("@>>\"{}\" echo %~1:%~2:%~3\r\n", said.display()));
+        let tell = |args: &str| Script { path: told.clone(), args: args.into() };
+        let said = || fs::read_to_string(&said).unwrap_or_default().lines().map(String::from).collect::<Vec<_>>();
         let plugged = automation(When::Plugged { device: Some(Which::Any) }, vec![Step::Script { script: tell("{device} {battery}%"), then: Some(tell("'{sender} {id}' {battery}")) }, any(50)]);
         let mut low = automation(When::Battery { device: Some(Which::Any), under: 15 }, vec![b.script("battery")]);
         low.id = 2;
@@ -1202,7 +1135,7 @@ mod tests {
         }
         b.until("the second one is over", || b.log().contains(&"low end".into()));
         assert_eq!(b.log().len(), 4, "{:?}", b.log());
-        assert_eq!(said(), "2:Pad 1-2:20%\n2:Pad 1-1:80%\n2:rig 054c:0ce6:20\n", "a name with a space is one argument, and what is gone is still known");
+        assert_eq!(said(), ["Pad 1-2:20%:", "Pad 1-1:80%:", "rig 054c:0ce6:20:"], "a name with a space is one argument, and what is gone is still known");
         assert_eq!(in_address("Żaba 2&x"), "%C5%BBaba%202%26x");
         assert!(d.automations.doing()[0].running, "the first is still there");
         assert!(d.is_so(&When::Battery { device: Some(Which::Any), under: 90 }).unwrap() && !d.is_so(&When::Battery { device: Some(Which::Any), under: 50 }).unwrap());
@@ -1228,6 +1161,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn a_device_stays_for_as_long_as_the_automation_and_no_longer() {
         let b = Bench::new("device");
         let d = &b.d;

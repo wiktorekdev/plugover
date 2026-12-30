@@ -96,7 +96,7 @@ pub fn days(on: &[bool; 7]) -> String {
 /// `ctrl+alt+d` as it is printed on the keys.
 pub fn keys(keys: &str) -> String {
     let name = |k: &str| match k {
-        "super" => "Super".to_string(),
+        "super" => if cfg!(windows) { "Win" } else { "Super" }.to_string(),
         k if k.chars().count() == 1 => k.to_uppercase(),
         k => k.chars().take(1).flat_map(char::to_uppercase).chain(k.chars().skip(1)).collect(),
     };
@@ -104,7 +104,7 @@ pub fn keys(keys: &str) -> String {
 }
 
 /// How long, in the largest unit that fits.
-#[cfg(any(target_os = "linux", feature = "window", test))]
+#[cfg(any(target_os = "linux", windows, feature = "window", test))]
 pub fn long(seconds: u32) -> String {
     match seconds {
         s if s > 0 && s % 3600 == 0 => format!("{} h", s / 3600),
@@ -165,7 +165,7 @@ impl When {
     }
 
     /// The same about another device.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     pub fn about(&self, d: &Device) -> When {
         let mut other = self.clone();
         if let When::Plugged { device } | When::Unplugged { device } | When::Battery { device, .. } | When::Charging { device } = &mut other {
@@ -329,7 +329,7 @@ pub struct Script {
 }
 
 /// The arguments someone typed, one by one.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", windows, test))]
 pub fn split(line: &str) -> Vec<String> {
     let (mut all, mut word, mut quote) = (Vec::new(), None::<String>, None);
     for c in line.chars() {

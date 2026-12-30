@@ -35,7 +35,7 @@ pub struct Status {
     /// other programs hold.
     #[serde(default)]
     pub ports: Vec<u32>,
-    /// How the automations here are doing; none where there are none (Windows, and before 0.14).
+    /// How the automations here are doing; none before 0.14.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub automations: Option<Vec<crate::automations::Doing>>,
     /// Plugover is quitting, so its window closes too.

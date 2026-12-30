@@ -10,7 +10,7 @@ use crate::{
     vhci,
 };
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod automate;
 mod identity;
 use identity::{DeviceKey, Returned, unique_serial};
@@ -288,7 +288,7 @@ pub struct Daemon {
     #[cfg(target_os = "linux")]
     runtime: PathBuf,
     reconciling: Mutex<()>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     automations: automate::Automations,
     /// What `remember` last wrote.
     #[cfg(target_os = "linux")]
@@ -299,7 +299,7 @@ impl Daemon {
     pub fn open(sys: PathBuf, config_path: PathBuf) -> Result<Arc<Self>> {
         Ok(Arc::new(Self {
             sys,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             automations: automate::Automations::load(&config_path),
             cfg: Mutex::new({
                 let mut cfg: HostConfig = state::load(&config_path)?;
@@ -346,7 +346,7 @@ impl Daemon {
         }
         crate::tray::start(self.clone());
         crate::alerts::start(self.clone());
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         self.automate();
         let probe = self.clone();
         thread::spawn(move || probe.probe_hosts());
@@ -380,7 +380,7 @@ impl Daemon {
     fn rules(&self, cfg: &HostConfig) -> Vec<AutoRule> {
         #[allow(unused_mut)]
         let mut rules = cfg.auto.clone();
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         rules.extend(self.automations.rules());
         rules
     }

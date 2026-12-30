@@ -109,7 +109,7 @@ pub fn start(d: Arc<Daemon>) {
 }
 
 /// What an automation was told to say.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub fn say(title: &str, body: &str) -> Result<()> {
     show(&Alert { title: title.into(), body: body.into() })
 }

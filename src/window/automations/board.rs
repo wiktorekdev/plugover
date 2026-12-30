@@ -146,7 +146,7 @@ fn word(s: &Step) -> &'static str {
 }
 
 pub fn file(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
+    path.rsplit(if cfg!(windows) { &['/', '\\'][..] } else { &['/'] }).next().unwrap_or(path)
 }
 
 /// The value of a step as its card shows it; none while nothing is chosen.

@@ -511,7 +511,7 @@ pub fn find_device(st: &Status, relay: Option<&str>, query: Option<&str>, models
 }
 
 /// The `automations` command.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub(crate) fn automations(list: &[crate::automations::Automation], status: &Status) {
     if list.is_empty() {
         println!("No automations yet. Put one together in the window: {}", cmd("plugover open"));
@@ -532,7 +532,7 @@ pub(crate) fn automations(list: &[crate::automations::Automation], status: &Stat
 }
 
 /// The `games` command.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub(crate) fn games(chosen: &[String], programs: bool, watch: bool) {
     use crate::games;
     if programs {

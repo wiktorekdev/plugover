@@ -3,12 +3,12 @@
 use super::*;
 
 impl Daemon {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     fn doing(&self) -> Option<Vec<crate::automations::Doing>> {
         Some(self.automations.doing())
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", windows)))]
     fn doing(&self) -> Option<Vec<crate::automations::Doing>> {
         None
     }
