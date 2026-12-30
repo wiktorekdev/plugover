@@ -29,7 +29,10 @@ Battery level shows in the Plugover window and in `plugover status`.
 ## On a Windows sender
 
 - **Pairing asks on the sender's screen.** Someone has to be signed in there to confirm it.
-- **Keyboards and mice cannot be shared.** Windows keeps the Bluetooth ones for itself.
+- **Keyboards and mice cannot be shared.** Windows keeps the Bluetooth ones for itself. With a USB
+  Bluetooth adapter you can share the whole adapter instead: it shows up among the sender's devices.
+  The receiver then uses it as its own, so pair the keyboard there. The sender has no Bluetooth
+  through it in the meantime.
 - **Xbox controllers** lose their Share button, and what a game sends to the motors in the triggers
   goes to the ones in the grips.
 - **Programs on the sender still see the controller.** Close Steam and games there, or they react to
