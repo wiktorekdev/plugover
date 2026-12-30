@@ -14,8 +14,8 @@ the roles installed on that computer; the others still work.
 | `label` | Fix a model's name or kind |
 | `desktop` | Keep a keyboard or mouse on the desktop during gamescope streams |
 | `session` | Tell Plugover a stream started or stopped |
-| `games` | List the games installed here and which of them run, from version 0.14 on Linux |
-| `automations`, `run` | List the [automations](automations.md) here, or start one now, from version 0.14 on Linux |
+| `games` | List the games installed here and which of them run, from version 0.14 |
+| `automations`, `run` | List the [automations](automations.md) here, export or import them [as text](automation-files.md), or start one now, from version 0.14 |
 | `open` | Open the Plugover window, and start Plugover if it is not running; on a sender from version 0.14 |
 | `quit` | Return every device and stop Plugover |
 

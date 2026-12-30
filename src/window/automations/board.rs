@@ -564,13 +564,19 @@ fn menu(s: &App, l: &Look, layer: &mut Vec<El>) {
     let Some((id, place, at)) = s.automations.menu.clone() else { return };
     let (p1, p2) = (place.clone(), place.clone());
     let what = if place.is_some() { "step" } else { "card" };
-    Menu::new("block-menu").label(format!("Options for this {what}")).at(at[0], at[1]).open(true)
+    let mut menu = Menu::new("block-menu").label(format!("Options for this {what}")).at(at[0], at[1]).open(true)
         .on_close(|s: &mut App| s.automations.menu = None)
         .item(MenuItem::new("Duplicate").icon(&icons::COPY).on_select(move |s: &mut App| {
             s.automations.menu = None;
             s.duplicate(id, p1.as_ref());
-        }))
-        .item(MenuItem::new("Delete").icon(&icons::TRASH_2).danger(true).on_select(move |s: &mut App| {
+        }));
+    if place.is_none() {
+        menu = menu.item(MenuItem::new("Copy as text").icon(&icons::FILE).on_select_tx(move |s: &mut App, tx: &mut Tx| {
+            s.automations.menu = None;
+            s.copy_card(id, tx);
+        }));
+    }
+    menu.item(MenuItem::new("Delete").icon(&icons::TRASH_2).danger(true).on_select(move |s: &mut App| {
             s.automations.menu = None;
             s.remove(id, p2.as_ref());
         }))

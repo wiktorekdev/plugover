@@ -531,6 +531,40 @@ pub(crate) fn automations(list: &[crate::automations::Automation], status: &Stat
     }
 }
 
+/// What names in a text of automations can mean here.
+#[cfg(any(target_os = "linux", windows))]
+fn known(list: &[crate::automations::Automation], status: &Status) -> crate::cards::Known {
+    let programs = crate::games::installed().into_iter().chain(crate::games::apps());
+    crate::cards::Known::new(status, programs.map(|g| crate::automations::Program { id: g.id, name: g.name }).collect(), list)
+}
+
+#[cfg(any(target_os = "linux", windows))]
+pub(crate) fn export(mut list: Vec<crate::automations::Automation>, numbers: &[u32], status: &Status) -> Result<String> {
+    if let Some(n) = numbers.iter().find(|n| !list.iter().any(|a| a.id == **n)) {
+        bail!("there is no automation {n}; {} lists them", cmd("plugover automations"));
+    }
+    list.retain(|a| numbers.is_empty() || numbers.contains(&a.id));
+    crate::cards::write(&list, &known(&list, status))
+}
+
+/// The automations as they will be, and how many were read.
+#[cfg(any(target_os = "linux", windows))]
+pub(crate) fn import(mut list: Vec<crate::automations::Automation>, file: &std::path::Path, replace: bool, status: &Status) -> Result<(Vec<crate::automations::Automation>, String)> {
+    let text = if file.as_os_str() == "-" { std::io::read_to_string(std::io::stdin())? } else { std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))? };
+    let new = crate::cards::read(&text, &known(&list, status))?;
+    let count = if new.len() == 1 { "1 automation".into() } else { format!("{} automations", new.len()) };
+    if replace {
+        // Those without a number come after the rest.
+        let (kept, fresh) = new.into_iter().partition(|a| a.id > 0);
+        list = kept;
+        crate::cards::add(&mut list, fresh);
+    } else {
+        crate::cards::add(&mut list, new);
+    }
+    crate::automations::check(&list)?;
+    Ok((list, count))
+}
+
 /// The `games` command.
 #[cfg(any(target_os = "linux", windows))]
 pub(crate) fn games(chosen: &[String], programs: bool, watch: bool) {

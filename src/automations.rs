@@ -129,7 +129,6 @@ pub fn seconds(typed: &str) -> Option<u32> {
 }
 
 /// Reads a time of day: `18:30`, `7`, `7.05`.
-#[cfg(any(feature = "window", test))]
 pub fn minutes(typed: &str) -> Option<u16> {
     let (h, m) = typed.trim().split_once([':', '.']).unwrap_or((typed.trim(), "0"));
     let (h, m): (u16, u16) = (h.parse().ok()?, m.parse().ok()?);

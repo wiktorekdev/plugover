@@ -49,7 +49,7 @@ go to the journal; `plugover logs` shows them.
 | Receiver | Scheduled tasks **Plugover host**, started when you log in, and **Plugover window**, which the Start menu entry runs. Set up with no administrator logged in, the receiver runs as SYSTEM at startup instead and has no tray icon |
 | Start menu entry | **Plugover**; from version 0.14 on a sender too, with the **Plugover window** task |
 | Tab completion | `completion.ps1` beside the binary, and a line that reads it in the `profile.ps1` of each PowerShell for all users |
-| Settings, pairings and logs | `C:\ProgramData\Plugover\` |
+| Settings, pairings and logs | `C:\ProgramData\Plugover\`, from version 0.14 with `automations.toml` for the automations |
 | USB/IP | usbipd-win on a sender, the usbip-win2 driver on a receiver. A driver update that has to wait for a restart leaves its installer and `driver-update` in `C:\ProgramData\Plugover\` until then |
 | Firewall, on a sender | Rules **Plugover relay** (TCP 7275), **Plugover (mDNS)** and **Plugover (block usbipd)** |
 

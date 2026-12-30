@@ -1135,6 +1135,7 @@ mod tests {
         }
         b.until("the second one is over", || b.log().contains(&"low end".into()));
         assert_eq!(b.log().len(), 4, "{:?}", b.log());
+        b.until("its other script", || said().len() == 3);
         assert_eq!(said(), ["Pad 1-2:20%:", "Pad 1-1:80%:", "rig 054c:0ce6:20:"], "a name with a space is one argument, and what is gone is still known");
         assert_eq!(in_address("Żaba 2&x"), "%C5%BBaba%202%26x");
         assert!(d.automations.doing()[0].running, "the first is still there");

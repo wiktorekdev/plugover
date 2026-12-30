@@ -13,6 +13,7 @@
 - [Connecting devices](connecting.md)
 - [Auto-connect](auto-connect.md)
 - [Automations](automations.md)
+- [Automations as text](automation-files.md)
 - [Names and identical devices](names.md)
 - [Keyboards and mice in games](keyboards.md)
 - [Bluetooth](bluetooth.md)

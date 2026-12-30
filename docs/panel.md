@@ -55,7 +55,7 @@ This identifies the connection, not the USB speed.
 
 ## Automations
 
-From version 0.14, on Linux, the **Automations** tab has the receiver do things by itself, such as
+From version 0.14, the **Automations** tab has the receiver do things by itself, such as
 connecting a wheel when a game starts. See [Automations](automations.md).
 
 ## Testing the controls

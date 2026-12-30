@@ -6,6 +6,7 @@ mod api;
 mod auth;
 mod automations;
 mod bluetooth;
+mod cards;
 mod catalog;
 mod cli;
 #[cfg(any(target_os = "linux", windows))]
@@ -237,9 +238,12 @@ enum Cmd {
     },
     /// List the automations of this receiver and what starts each.
     ///
-    /// They are put together in the Plugover window.
+    /// They are put together in the Plugover window, or written as a text.
     #[cfg(any(target_os = "linux", windows))]
-    Automations,
+    Automations {
+        #[command(subcommand)]
+        what: Option<AutomationsCmd>,
+    },
     /// Start an automation now, for a script or a shortcut of the desktop.
     #[cfg(any(target_os = "linux", windows))]
     Run {
@@ -367,6 +371,27 @@ enum Cmd {
         /// when a command fails. Problems are printed, not returned.
         #[arg(long)]
         hook: bool,
+    },
+}
+
+#[cfg(any(target_os = "linux", windows))]
+#[derive(Subcommand)]
+enum AutomationsCmd {
+    /// Print them as a text to keep, share or change, by hand or with an AI.
+    Export {
+        /// Only these, by their numbers in `plugover automations`.
+        numbers: Vec<u32>,
+    },
+    /// Add the automations of such a text to the ones here.
+    Import {
+        /// The file, or - to read what another program prints.
+        file: PathBuf,
+        /// Have only the ones in the file from now on.
+        #[arg(long)]
+        replace: bool,
+        /// Only say whether they are right.
+        #[arg(long)]
+        check: bool,
     },
 }
 
@@ -523,7 +548,22 @@ fn run(cli: Cli) -> Result<()> {
         #[cfg(any(target_os = "linux", windows))]
         Cmd::Games { program, programs, watch } => cli::games(&program, programs, watch),
         #[cfg(any(target_os = "linux", windows))]
-        Cmd::Automations => cli::automations(&serde_json::from_value::<Vec<automations::Automation>>(call(Request::Automations { set: None })?["automations"].take())?, &status()?),
+        Cmd::Automations { what } => {
+            let all = || -> Result<Vec<automations::Automation>> { Ok(serde_json::from_value(call(Request::Automations { set: None })?["automations"].take())?) };
+            match what {
+                None => cli::automations(&all()?, &status()?),
+                Some(AutomationsCmd::Export { numbers }) => print!("{}", cli::export(all()?, &numbers, &status()?)?),
+                Some(AutomationsCmd::Import { file, replace, check }) => {
+                    let (list, read) = cli::import(all()?, &file, replace, &status()?)?;
+                    if check {
+                        done(format!("{read} can be used here."));
+                        return Ok(());
+                    }
+                    call(Request::Automations { set: Some(list) })?;
+                    done(format!("{} {read}.", if replace { "The automations here are now these" } else { "Added" }));
+                }
+            }
+        }
         #[cfg(any(target_os = "linux", windows))]
         Cmd::Run { number } => {
             call(Request::Automation { id: number, on: true, trial: false })?;

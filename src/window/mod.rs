@@ -532,7 +532,11 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
 fn shaped(cx: &mut Cx<App>, round: bool, content: El) -> El {
     let snug = cx.is_maximized() || cx.is_full_screen() || cx.tiled_edges().is_some_and(|e| e.any());
     let radius = if cfg!(target_os = "linux") && round && !snug { 12.0 } else { 0.0 };
-    el().key("window").w_full().h_full().clip_corners([radius; 4]).child(content)
+    el().key("window").w_full().h_full().clip_corners([radius; 4])
+        .on_paste(|s: &mut App, text: &str, _: &mut Tx| if s.page == Page::Automations {
+            s.paste(text);
+        })
+        .child(content)
 }
 
 fn waiting(s: &App, l: &Look) -> El {

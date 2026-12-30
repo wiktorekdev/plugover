@@ -5,7 +5,7 @@ name: Automations
 on:
   push:
     branches: [main, "windows-*"]
-    paths: [src/automations.rs, src/computer.rs, src/computer/**, src/games.rs, src/games/**, src/winkeys.rs, src/hostd/automate.rs, .github/workflows/automations.yml]
+    paths: [src/automations.rs, src/computer.rs, src/computer/**, src/games.rs, src/games/**, src/winkeys.rs, src/hostd/automate.rs, src/cards.rs, .github/workflows/automations.yml]
   workflow_dispatch:
 
 permissions:
@@ -31,3 +31,80 @@ jobs:
       - name: Everything else
         if: ${{ !cancelled() }}
         run: cargo test --features window
+      - name: A receiver with an automation
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          cargo build --features window
+          ./target/debug/plugover.exe setup --host --yes
+          if ($LASTEXITCODE) { exit 1 }
+          $plugover = "$env:ProgramFiles\Plugover\plugover.exe"
+          $dir = "$env:USERPROFILE\automation"
+          New-Item -ItemType Directory $dir, shots | Out-Null
+          # In the old encoding of Windows PowerShell, which runs it.
+          Set-Content "$dir\say.ps1" 'Add-Content "$PSScriptRoot\said.txt" ($args -join "|")'
+          @"
+          [[automation]]
+          when = { is = "running", program = "Character Map" }
+          back = 0
+          steps = [
+              { do = "script", path = '$dir\say.ps1', args = "'{program}' start", then = { path = '$dir\say.ps1', args = "end" } },
+              { do = "notify", text = "Hello from {program}" },
+              { do = "web", url = "https://example.com" },
+              { do = "until", when = { is = "running", program = "Notepad" }, limit = 60 },
+              { do = "close", program = "Notepad" },
+              { do = "script", path = '$dir\say.ps1', args = "closed" },
+          ]
+          "@ | Set-Content "$dir\cards.toml"
+          & $plugover automations import "$dir\cards.toml"
+          if ($LASTEXITCODE) { exit 1 }
+          & $plugover automations
+          & $plugover automations export
+          & $plugover games --programs
+          function Said($want) {
+            foreach ($n in 1..40) {
+              $said = (Get-Content "$dir\said.txt" -ErrorAction SilentlyContinue) -join ','
+              if ($said -eq $want) { "said $said"; return }
+              Start-Sleep -Milliseconds 500
+            }
+            "said $said, not $want"
+            Get-Content "$env:ProgramData\Plugover\host.log" -Tail 40
+            exit 1
+          }
+          Start-Sleep 4
+          Start-Process charmap
+          Said 'Character Map|start'
+          Start-Process notepad
+          Said 'Character Map|start,closed'
+
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Add-Type -Name Win -Namespace Test -MemberDefinition '[DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, int[] r); [DllImport("user32.dll")] public static extern void mouse_event(int f, int x, int y, int d, int e); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);'
+          function Shot($name) {
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size)
+            $i.Save("$PWD\shots\$name.png")
+          }
+          Start-Process -FilePath conhost.exe -ArgumentList "--headless `"$plugover`" window"
+          Start-Sleep 12
+          $window = (Get-Process plugover | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1).MainWindowHandle
+          $rect = New-Object int[] 4
+          [Test.Win]::GetWindowRect($window, $rect) | Out-Null
+          function Press($x, $y) {
+            [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point ($rect[0] + $x), ($rect[1] + $y)
+            [Test.Win]::mouse_event(2, 0, 0, 0, 0); [Test.Win]::mouse_event(4, 0, 0, 0, 0)
+            Start-Sleep 2
+          }
+          Shot 1-devices
+          Press 200 28; Start-Sleep 4; Shot 2-automations
+          Press 300 98; Shot 3-programs
+
+          Get-Process charmap | ForEach-Object CloseMainWindow
+          Said 'Character Map|start,closed,end'
+          Get-Content "$env:ProgramData\Plugover\host.log" -Tail 20
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: automation-pictures
+          path: shots/

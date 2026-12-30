@@ -12,6 +12,7 @@ pub use board::page;
 
 use super::{App, Page};
 use crate::{
+    cards,
     automations::{Ask, Automation, Doing, Power, Script, Step, When},
     hostd::{self, Request},
 };
@@ -447,6 +448,52 @@ impl App {
         });
     }
 
+    /// What names in a text mean here.
+    fn known(&self) -> cards::Known {
+        let programs = self.automations.choose.games.iter().chain(&self.automations.choose.apps).map(|c| c.program.clone()).collect();
+        self.status.as_ref().map(|s| cards::Known::new(s, programs, &self.automations.list)).unwrap_or_default()
+    }
+
+    /// A card as a text to keep, send to someone or have an AI change.
+    fn copy_card(&mut self, id: u32, tx: &mut Tx) {
+        let Some(a) = self.card(id) else { return };
+        match cards::write(std::slice::from_ref(a), &self.known()) {
+            Ok(text) => {
+                tx.copy(text);
+                self.note("Copied as text", Some("Change it anywhere, then paste it here with Ctrl+V.".into()));
+            }
+            Err(e) => self.problem("This card was not copied", format!("{e:#}")),
+        }
+    }
+
+    /// Puts cards from such a text on the canvas.
+    pub fn paste(&mut self, text: &str) {
+        // An answer of an AI often has the text between lines such as ```toml.
+        let text = match text.split_once("```") {
+            Some((_, rest)) => rest.split_once('\n').map_or("", |(_, t)| t).split("```").next().unwrap_or_default(),
+            None => text,
+        };
+        if !text.contains("[[automation]]") {
+            return;
+        }
+        match cards::read(text, &self.known()) {
+            Ok(new) => {
+                let before = self.automations.list.clone();
+                let [vx, vy, w, _] = self.automations.view;
+                let corner = [vx - self.automations.origin[0], vy - self.automations.origin[1]];
+                for a in new {
+                    let list = &mut self.automations.list;
+                    let id = list.iter().map(|a| a.id).max().unwrap_or(0) + 1;
+                    let at = plan::free_spot(list, corner, w, plan::card_height(&a));
+                    list.push(Automation { id, at, ..a });
+                    self.automations.last = Some(id);
+                }
+                self.changed(before);
+            }
+            Err(e) => self.problem("This text has a mistake", format!("{e:#}")),
+        }
+    }
+
     fn duplicate(&mut self, id: u32, place: Option<&Place>) {
         self.change(|list| {
             let next = list.iter().map(|a| a.id).max().unwrap_or(0) + 1;
@@ -762,6 +809,26 @@ mod tests {
         rt.frame(0.3);
         assert_eq!(asked(&rt).all().count(), 1);
         assert_eq!(asked(&rt).when, before.when);
+    }
+
+    #[test]
+    fn a_card_can_be_pasted_from_a_text() {
+        let mut rt = window(sample::fill);
+        let before = rt.state.automations.list.clone();
+        let text = cards::write(&before[..1], &rt.state.known()).unwrap();
+        rt.paste(format!("Here it is:\n```toml\n{text}```\nEnjoy!"));
+        rt.frame(0.1);
+        let list = &rt.state.automations.list;
+        assert_eq!(list.len(), before.len() + 1);
+        let new = list.last().unwrap();
+        assert_eq!((&new.when, &new.steps), (&before[0].when, &before[0].steps));
+        assert!(new.at != before[0].at && !before.iter().any(|a| a.id == new.id));
+        // Anything else that is pasted is no business of this page, and a mistake adds nothing.
+        rt.paste("hello");
+        rt.paste("[[automation]]\nsteps = [{ do = \"dance\" }]");
+        rt.frame(0.1);
+        assert_eq!(rt.state.automations.list.len(), before.len() + 1);
+        assert!(rt.state.notes.iter().any(|n| n.detail.as_deref().is_some_and(|d| d.contains("step 1: unknown variant `dance`"))));
     }
 
     #[test]
