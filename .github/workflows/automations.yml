@@ -26,7 +26,8 @@ jobs:
       - run: cargo test --features window --no-run
       - name: The desktop
         if: ${{ !cancelled() }}
-        run: cargo test --features window -- --ignored --nocapture --test-threads 1 computer:: games:: shortcuts::
+        run: |
+          cargo test --features window -- --ignored --nocapture --test-threads 1 computer:: games:: shortcuts::
       - name: Everything else
         if: ${{ !cancelled() }}
         run: cargo test --features window
