@@ -468,6 +468,28 @@ impl Daemon {
         self.commit(&mut current, next)
     }
 
+    pub(crate) fn settings(&self) -> state::Portable {
+        state::Portable::of(&self.cfg.lock().unwrap())
+    }
+
+    /// Has the settings be those of another computer. Pairings stay.
+    pub(crate) fn set_settings(&self, new: state::Portable) -> Result<()> {
+        let checks = !new.no_update_checks;
+        {
+            let _pass = self.reconciling.lock().unwrap();
+            let mut current = self.cfg.lock().unwrap();
+            let mut next = current.clone();
+            new.put_into(&mut next);
+            self.commit(&mut current, next)?;
+        }
+        if !checks {
+            *self.update.lock().unwrap() = None;
+        }
+        self.apply_session();
+        eprintln!("the settings are those of a file now");
+        Ok(())
+    }
+
     pub(crate) fn heard_recently(&self, source: &str) -> bool {
         self.heard.lock().unwrap().get(source).is_some_and(|at| at.elapsed() < WATCH)
     }

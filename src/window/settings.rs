@@ -1,12 +1,12 @@
 //! Streaming apps, this computer's Plugover, and how the window looks.
 
 use super::{App, Sheet, Theme, time::clock, icons, look::{self, Look, Tone, button, choice, dialog, line, notice, switch, when}, updates};
-use crate::{api::Status, relay::local::Ask, state::{self, Alerts}};
-use rune::{El, Tx, col, el, icon, row, text};
+use crate::{api::Status, backup::{self, Backup}, relay::local::Ask, state::{self, Alerts}};
+use rune::{El, FileDialogOptions, Tx, col, el, icon, row, text};
 use rune_kit::SegmentedControl;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
 
 #[derive(Clone, Deserialize)]
 pub struct StreamApp {
@@ -58,6 +58,8 @@ pub struct State {
     undiagnosed: Option<String>,
     /// What is being put right.
     fixing: Option<String>,
+    /// What was read from a file and waits for a yes.
+    backup: Option<Arc<Backup>>,
     /// The other role is being set up here.
     adding: bool,
 }
@@ -148,6 +150,50 @@ impl App {
         } else {
             self.app_action("diagnose", json!({}), took);
         }
+    }
+
+    fn save_backup(&mut self, tx: &mut Tx) {
+        let Some((socket, _)) = self.api.clone() else { return };
+        let options = FileDialogOptions { title: "Save the settings".into(), file_name: Some("plugover-settings.toml".into()), ..Default::default() };
+        tx.save_file(options, move |s: &mut App, answer, _| match answer {
+            Ok(Some(file)) => {
+                let name = file.file_name().map(|n| n.to_string_lossy().into_owned());
+                s.aside(move || Ok(std::fs::write(file, backup::write(&socket)?)?), move |s, answer, _| match answer {
+                    Ok(()) => s.note("Settings saved", name),
+                    Err(e) => s.problem("The settings were not saved", e),
+                });
+            }
+            Ok(None) => {}
+            Err(e) => s.problem("The file dialog did not open", e.to_string()),
+        });
+    }
+
+    fn choose_backup(&mut self, tx: &mut Tx) {
+        let options = FileDialogOptions { title: "Choose saved settings".into(), filters: vec![("Settings".into(), vec!["toml".into()])], ..Default::default() };
+        tx.open_file(options, |s: &mut App, answer, _| match answer {
+            Ok(Some(file)) => match std::fs::read_to_string(file).map_err(Into::into).and_then(|t| backup::read(&t)) {
+                Ok(b) => {
+                    s.settings.backup = Some(Arc::new(b));
+                    s.open(Sheet::Restore);
+                }
+                Err(e) => s.problem("The settings were not read", format!("{e:#}")),
+            },
+            Ok(None) => {}
+            Err(e) => s.problem("The file dialog did not open", e.to_string()),
+        });
+    }
+
+    fn restore_backup(&mut self) {
+        let (Some((socket, _)), Some(b)) = (self.api.clone(), self.settings.backup.take()) else { return };
+        self.aside(move || backup::put(&socket, &b), |s, answer, _| match answer {
+            Ok(()) => {
+                s.prefs = state::load(&super::prefs_file()).unwrap_or_default();
+                s.automations = Default::default();
+                s.load_settings();
+                s.note("The settings are those of the file now", None);
+            }
+            Err(e) => s.problem("The settings were not changed", e),
+        });
     }
 
     /// Sets up the role this computer does not have yet.
@@ -251,6 +297,17 @@ pub fn relay_page(s: &App, l: &Look) -> El {
         .child(side("right").child(appearance(s, l)))
 }
 
+fn backup_line(l: &Look) -> El {
+    let end = row().key("end").gap(8.0)
+        .child(button(l, "save", "Save…", None, Tone::Plain).label("Save the settings to a file").on_press(|s: &mut App, tx: &mut Tx| s.save_backup(tx)))
+        .child(button(l, "load", "Load…", None, Tone::Plain).label("Load settings from a file").on_press(|s: &mut App, tx: &mut Tx| s.choose_backup(tx)));
+    line(l, "backup", &icons::FILE, "Copy of the settings", "Without pairings", end)
+}
+
+pub fn restore(l: &Look, layer: &mut Vec<El>) {
+    look::ask(l, "restore", "Replace the settings here?", "Device names, Auto, automations, notifications and appearance become those of the file. Paired senders stay.", "Replace", Tone::Main, layer, |s, _| s.restore_backup());
+}
+
 /// Turns on the role this computer lacks; none when it has both.
 fn other_role(s: &App, l: &Look) -> Option<El> {
     let (glyph, what) = match s.roles {
@@ -319,6 +376,7 @@ fn computer(s: &App, l: &Look, status: &Status) -> El {
             });
         })),
         diagnostics(s, l),
+        backup_line(l),
     ];
     section(l, "computer", &status.host, el().key("end"), look::rows(l, l.panel("panel"), rows.into_iter().chain(other_role(s, l))))
 }

@@ -100,6 +100,14 @@ pub fn run(
             }
             Ok(json!({"ok":true,"set":daemon.alerts(),"chosen":daemon.chosen_alerts().is_some()}))
         }
+        "settings" => {
+            if !body["set"].is_null() {
+                let set: crate::state::Portable = serde_json::from_value(body["set"].clone())?;
+                ensure!(set.alerts.as_ref().is_none_or(|a| (1..=99).contains(&a.battery_at)), "Choose a battery level from 1 to 99 percent");
+                daemon.set_settings(set)?;
+            }
+            Ok(json!({"ok":true,"set":daemon.settings()}))
+        }
         // Asked by a window older than this daemon, which closes once another is on its way.
         "window" => {
             crate::setup::open_window()?;

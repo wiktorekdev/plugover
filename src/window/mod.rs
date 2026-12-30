@@ -78,6 +78,8 @@ enum Sheet {
     Invite,
     /// A computer the relay here is paired with.
     Unpair { id: String },
+    /// Asks before the settings of a file replace those here.
+    Restore,
     /// Asks before this computer is set up as the other role too.
     AddRole,
     Report,
@@ -479,6 +481,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             Sheet::Invite => sharing::invite(s, l, &mut layer),
             Sheet::Unpair { id } => sharing::unpair(s, l, id, &mut layer),
             Sheet::AddRole => settings::add_role(s, l, &mut layer),
+            Sheet::Restore => settings::restore(l, &mut layer),
             Sheet::Report => settings::report(s, l, &mut layer),
             Sheet::Change { relay, name, version } => updates::confirm(l, relay, name, version, &mut layer),
         }

@@ -125,7 +125,7 @@ fn called(all: &[Named], what: &str, name: &str) -> Result<Named> {
     let found = if whole.is_empty() { by(&|n| n.contains(&small)) } else { whole };
     match found[..] {
         [one] => Ok(one.clone()),
-        [] => bail!("there is no {what} {name:?}. Here are {}", some(all.iter().map(|n| n.name.as_str()))),
+        [] => bail!("{name:?} is none of the {what} here: {}", some(all.iter().map(|n| n.name.as_str()))),
         _ => bail!("{name:?} can be {}. Write more of the name, or copy it from plugover automations export", some(found.iter().map(|n| n.name.as_str()))),
     }
 }
@@ -203,7 +203,7 @@ fn names(t: &mut Table, known: &Known) -> Result<bool> {
     }
     for (key, all) in [("sender", &known.senders), ("speakers", &known.speakers)] {
         if let Some(Value::String(name)) = t.get(key) {
-            let one = called(all, key, name)?;
+            let one = called(all, &format!("{}s", key.trim_end_matches('s')), name)?;
             t.insert(key.into(), Value::try_from(one)?);
         }
     }
@@ -381,7 +381,7 @@ fn named(v: Value, known: &Known) -> Value {
             }
             for (key, all) in [("sender", &known.senders), ("speakers", &known.speakers)] {
                 if let Some(one) = t.get(key).and_then(|n| Named::deserialize(n.clone()).ok())
-                    && called(all, key, &one.name).is_ok_and(|found| found.id == one.id)
+                    && called(all, "", &one.name).is_ok_and(|found| found.id == one.id)
                 {
                     t.insert(key.into(), one.name.into());
                 }
@@ -503,7 +503,7 @@ steps = [{ do = "output", speakers = "headphones" }, { do = "output", speakers =
             ("percent = 30", "percents = 30", "missing field `percent`"),
             ("limit = 60", "limt = 60", "automation 1: step 2: nothing is called \"limt\" in \"until\""),
             ("\"SimHub\"", "\"Sim Hub Pro\"", "there is no program \"Sim Hub Pro\". Close to it are \"SimHub\""),
-            ("\"sim rig\"", "\"Laptop\"", "automation 3: when: there is no sender \"Laptop\". Here are \"Sim Rig\""),
+            ("\"sim rig\"", "\"Laptop\"", "automation 3: when: \"Laptop\" is none of the senders here: \"Sim Rig\""),
             ("\"scr\"", "\"pho\"", "automation 3: step 2: \"pho\" can be \"Headphones\", \"Headphones Pro\""),
             ("\"7:30\"", "\"7.30 pm\"", "step 3: when: \"7.30 pm\" is no time"),
             ("\"Friday\"", "\"freitag\"", "\"freitag\" is no day"),

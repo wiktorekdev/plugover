@@ -5,6 +5,7 @@ mod alerts;
 mod api;
 mod auth;
 mod automations;
+mod backup;
 mod bluetooth;
 mod cards;
 mod catalog;
@@ -236,6 +237,14 @@ enum Cmd {
         #[arg(long, short)]
         watch: bool,
     },
+    /// Keep the settings of this receiver in a file, or take them to another computer.
+    ///
+    /// The file has names, automatic connections, automations, notifications and how the window
+    /// looks. Pairings are not in it, so pair again with a code on a new computer.
+    Settings {
+        #[command(subcommand)]
+        what: SettingsCmd,
+    },
     /// List the automations of this receiver and what starts each.
     ///
     /// They are put together in the Plugover window, or written as a text.
@@ -378,6 +387,17 @@ enum Cmd {
         /// when a command fails. Problems are printed, not returned.
         #[arg(long)]
         hook: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum SettingsCmd {
+    /// Print names, automatic connections, automations and the rest, without the pairings.
+    Export,
+    /// Have the settings here be those of such a file. Pairings stay.
+    Import {
+        /// The file, or - to read what another program prints.
+        file: PathBuf,
     },
 }
 
@@ -612,6 +632,11 @@ fn run(cli: Cli) -> Result<()> {
                 }
             }
         }
+        Cmd::Settings { what: SettingsCmd::Export } => print!("{}", backup::write(&cli.socket)?),
+        Cmd::Settings { what: SettingsCmd::Import { file } } => {
+            backup::put(&cli.socket, &backup::read(&cli::text_of(&file)?)?)?;
+            done("The settings here are those of the file now.".into());
+        }
         Cmd::Discover => print_discovered(&hostd::ask(&cli.socket, &Request::Discover)?),
         Cmd::Pair { address, code } => {
             let address = match address {
@@ -792,6 +817,7 @@ const HOST_COMMANDS: &[&str] = &[
     "automations",
     #[cfg(any(target_os = "linux", windows))]
     "run",
+    "settings",
     "quit",
 ];
 const RELAY_COMMANDS: [&str; 7] = ["open", "status", "code", "unpair", "share", "devices", "bluetooth"];

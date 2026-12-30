@@ -553,11 +553,18 @@ pub(crate) fn export(mut list: Vec<crate::automations::Automation>, numbers: &[u
     crate::cards::write(&list, &known(&list, status))
 }
 
+/// What a file has in it, or for `-` what another program prints.
+pub(crate) fn text_of(file: &std::path::Path) -> Result<String> {
+    match file.as_os_str() == "-" {
+        true => Ok(std::io::read_to_string(std::io::stdin())?),
+        false => std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display())),
+    }
+}
+
 /// The automations as they will be, and how many were read.
 #[cfg(any(target_os = "linux", windows))]
 pub(crate) fn import(mut list: Vec<crate::automations::Automation>, file: &std::path::Path, replace: bool, status: &Status) -> Result<(Vec<crate::automations::Automation>, String)> {
-    let text = if file.as_os_str() == "-" { std::io::read_to_string(std::io::stdin())? } else { std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))? };
-    let new = crate::cards::read(&text, &known(&list, status))?;
+    let new = crate::cards::read(&text_of(file)?, &known(&list, status))?;
     let count = if new.len() == 1 { "1 automation".into() } else { format!("{} automations", new.len()) };
     if replace {
         // Those without a number come after the rest.

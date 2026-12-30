@@ -197,6 +197,32 @@ impl Default for Alerts {
     }
 }
 
+/// What of it can go to another computer: neither pairings nor what is installed here.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Portable {
+    pub no_update_checks: bool,
+    pub desktop: Vec<String>,
+    pub ignored: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alerts: Option<Alerts>,
+    pub auto: Vec<AutoRule>,
+    pub label: Vec<Label>,
+    pub device_name: Vec<DeviceName>,
+}
+
+impl Portable {
+    pub fn of(c: &HostConfig) -> Self {
+        let c = c.clone();
+        Self { no_update_checks: c.no_update_checks, desktop: c.desktop, ignored: c.ignored, alerts: c.alerts, auto: c.auto, label: c.label, device_name: c.device_name }
+    }
+
+    pub fn put_into(self, c: &mut HostConfig) {
+        (c.no_update_checks, c.desktop, c.ignored, c.alerts) = (self.no_update_checks, self.desktop, self.ignored, self.alerts);
+        (c.auto, c.label, c.device_name) = (self.auto, self.label, self.device_name);
+    }
+}
+
 impl HostConfig {
     /// The sources, filled in for a config from before 0.7: rules made then were for punktfunk
     /// streams, the only kind there was.
