@@ -214,6 +214,31 @@ pub const SCENES: &[Scene] = &[
         s.note("Connected Logitech G29 Driving Force", None);
         s.problem("That did not work", "the sender refused: Desktop PC has 1-1");
     }),
+    // The pictures in the docs, which scripts/pictures.sh makes.
+    ("docs-devices", plain),
+    ("docs-pair", |s| {
+        plain(s);
+        s.pairing.sample();
+        s.open(Sheet::Pair);
+    }),
+    ("docs-code", |s| {
+        s.prefs.round_corners = false;
+        relay_here(s);
+        s.sharing.sample_code();
+        s.open(Sheet::Invite);
+    }),
+    ("docs-sharing", |s| {
+        s.prefs.round_corners = false;
+        relay_here(s);
+    }),
+    ("docs-test", |s| {
+        pad(s, true);
+        calm(s);
+    }),
+    ("docs-automations", |s| {
+        plain(s);
+        super::automations::sample::fill(s);
+    }),
     ("down", |s| s.down = Some("the receiver daemon is not running".into())),
 ];
 
@@ -229,6 +254,20 @@ fn relay_here(s: &mut App) {
 fn devices(s: &mut App) {
     s.status = Some(status());
     s.network.fill(RELAY);
+}
+
+/// As most people have it: nothing streams and nothing went wrong.
+fn plain(s: &mut App) {
+    devices(s);
+    calm(s);
+}
+
+fn calm(s: &mut App) {
+    s.prefs.round_corners = false;
+    let status = s.status.as_mut().unwrap();
+    (status.session, status.watching, status.automations) = (false, false, Some(Vec::new()));
+    status.sessions.clear();
+    status.relays[0].devices.iter_mut().for_each(|d| d.error = None);
 }
 
 fn pad(s: &mut App, circles: bool) {

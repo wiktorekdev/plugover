@@ -27,11 +27,11 @@ Only the latest release gets fixes.
   installed signed release. No further approval on the sender is required.
   The sender chooses the download location and verifies the signature and checksum.
   The receiver cannot supply a binary, a URL or an arbitrary older version.
-  Hubs stay local. Storage and network adapters do too until someone turns one on at the sender
-  (from version 0.14); the drive the sender runs from, a mounted one and the adapter carrying the
+  Hubs stay local. Storage and network adapters do too until someone turns one on at the sender;
+  the drive the sender runs from, a mounted one and the adapter carrying the
   connection are refused even then. Unpair a receiver on the sender to
   revoke its access.
-- **The window on the sender** (from version 0.14) needs an administrator. On Linux the service listens
+- **The window on the sender** needs an administrator. On Linux the service listens
   on a socket only root can open, and a window run by anyone else has the desktop ask for the
   password (`pkexec plugover relay-bridge`) once each time it opens. On Windows the window
   runs with administrator rights, and the service takes requests on loopback only with a token

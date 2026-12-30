@@ -26,8 +26,7 @@ settings.
 
 Install the maker's driver and app on the receiver, even though the wheel is plugged in elsewhere.
 Logitech (G HUB), Fanatec and Thrustmaster wheels need the driver for force feedback; for most
-direct drive bases it is only the app for settings such as rotation range. From version 0.14,
-Plugover warns about a wheel without force feedback here too. No direct drive wheel has been tried with
+direct drive bases it is only the app for settings such as rotation range. Plugover warns about a wheel without force feedback here too. No direct drive wheel has been tried with
 Plugover yet, so [tell us how it goes](https://github.com/wiktorekdev/plugover/issues/new?template=2-works-with.yml).
 
 ## Firmware

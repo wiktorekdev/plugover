@@ -24,7 +24,7 @@ paired device through hidraw, and a Linux receiver recreates it with uhid, with 
 report descriptor. The receiver's driver then treats it like a controller paired with the receiver
 itself.
 
-A Windows receiver (from version 0.14) makes a USB device of it instead, because recreating a Bluetooth
+A Windows receiver makes a USB device of it instead, because recreating a Bluetooth
 one takes a driver signed by Microsoft. PlayStation controllers show up as if they were on a cable,
 with their reports translated both ways, and Xbox controllers as a wired Xbox 360 one.
 

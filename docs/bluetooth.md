@@ -4,13 +4,16 @@ Bluetooth controllers and keyboards can be paired with the sender, and receivers
 devices. Rumble, lights, motion sensors, touchpads and adaptive triggers work, because the receiver's
 own drivers handle the device.
 
-The sender needs to run Linux and to have a Bluetooth adapter; from version 0.14 the **Bluetooth**
-button shows only when it has one. The receiver can run Linux, or Windows from version 0.14.
+The sender needs to run Linux and to have a Bluetooth adapter. The receiver can run
+Linux or Windows.
 
 On the receiver, choose **Bluetooth** beside the sender. Put the device in pairing
 mode, select **Find devices**, then **Pair**. Once the device connects to the
 sender, choose **Use on PC** to use it on the receiver. For a remembered device,
 choose **Reconnect** instead of pairing again.
+
+A device's menu disconnects or forgets it. With **Auto-reconnect** there, the sender keeps looking for
+it, every 30 seconds unless you change that under **Manage sender**.
 
 You can also pair on the sender:
 

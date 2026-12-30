@@ -30,9 +30,7 @@ plugover auto g29 on --mode always
 
 This part matters only if you stream games from the receiver.
 
-- **punktfunk** reports streams through its plugin, which setup installs. From 0.14 the
-  plugin renews a stream every 10 seconds. If it stops reporting for 40 seconds, its stream
-  ends. Auto keeps waiting for streams until the plugin reports again or you restart Plugover.
+- **punktfunk** reports streams through its plugin, which setup installs.
 - **Sunshine** and the hosts built from it (Apollo, Vibeshine, Vibepollo, Polaris and others):
   setup adds a prep command, so devices are in before the game starts. If the client goes away
   while the game keeps running (Moonlight closed or minimized, the network dropped), devices go
@@ -54,18 +52,10 @@ say stop.
 A rule is for the model by default, so any G29 on that sender connects. If you have several of the
 same model:
 
-- `plugover auto 1-11 on --only-this` picks the device now on port 1-11. It follows the
-  device by its unique serial number, or uses the port if the number is missing or repeated.
-  Use the same option with `off` to remove that individual rule.
-- `--port 1-11` follows the one on that USB port.
-- `--serial <serial>` follows one device to whichever port it is in. In the window this is
-  **Only this one**. It needs a device with its own serial number.
+- `plugover auto 1-11 on --only-this` picks the device now on port 1-11. It follows that device to
+  any port if it has a serial number of its own, and stays with the port if not.
+- `--port 1-11` and `--serial <serial>` choose one of the two yourself.
 
-In the window, expand a device with **Auto** on and choose **Auto covers**. It is there when the
-sender has more than one of the model, or when the rule is already for one device. If a second device turns up with the same
-serial number, Plugover pauses the serial rule. Choose a port to tell the devices apart.
+In the window, open the device's details and choose **Auto covers**.
 
-If the same model is on two senders, use `--sender` to pick one. When a port rule and a serial
-rule both apply, Plugover connects whenever either rule calls for it. `always` takes priority,
-then `auto`, then `session`. The window edits the rule that takes priority.
-For a tie it edits the serial rule. The other rule stays in place if you remove this one.
+If the same model is on two senders, use `--sender` to pick one.

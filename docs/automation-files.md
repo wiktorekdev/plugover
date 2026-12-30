@@ -1,6 +1,6 @@
 # Automations as text
 
-From version 0.14, an automation is also a short text that you can keep, send to someone, or write
+An automation is also a short text that you can keep, send to someone, or write
 yourself or with an AI. Give the AI the address of this page and say what you want.
 
 - In the window, right-click a card and choose **Copy as text**. Paste a text on the canvas with Ctrl+V;
@@ -61,6 +61,7 @@ The format is [TOML](https://toml.io).
 | `plugged`, `unplugged` | `device` | A device is plugged into its sender, or gone from it |
 | `charging` | `device` | |
 | `battery` | `device`, `under` | Its battery is under this many percent |
+| `online`, `offline` | `sender` | This computer is connected to a sender, or lost it |
 | `time` | `from`, `to`, `days` | Between two times. `days` is `"every day"`, `"weekdays"`, `"weekends"` or a list such as `["mon", "fri"]`; without it, every day |
 | `streaming` | `source` | A streaming app streams. Without `source`, any |
 | `shortcut` | `keys` | Such as `"ctrl+alt+d"` or `"super+f9"` |
@@ -74,6 +75,7 @@ The format is [TOML](https://toml.io).
 | `open`, `close` | `program` | |
 | `script` | `path`, `args`, `then` | Runs a file. `then = { path = "…", args = "…" }` runs another when what started it is over |
 | `volume` | `percent` | 0 turns the sound off |
+| `output` | `speakers` | Where sound goes |
 | `notify` | `text` | |
 | `web` | `url` | Opens an `http` or `https` address without showing it |
 | `wait` | `seconds` | |
@@ -92,4 +94,5 @@ ask more: `also = [{ is = … }, { is = … }]`. All have to be so then, or one 
   its `vendor:product` id or its port.
 - `program`: its name as the window shows it, the path of its file, or the name of its process ending in
   `.exe`.
+- `sender`, `speakers`: their name, or a clear part of it.
 - Texts, addresses and arguments can have [words in braces](automations.md#names-and-numbers-in-texts).

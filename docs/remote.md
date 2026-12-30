@@ -1,4 +1,4 @@
-# Playing away from home
+# Over the internet
 
 Plugover is made for a local network, but it works wherever the receiver can reach the sender on TCP
 port 7275. The receiver is the one that connects, so it is the sender's side that has to be reachable.

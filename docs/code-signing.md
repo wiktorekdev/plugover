@@ -1,55 +1,19 @@
-# Code signing policy
+# How releases are made
 
-**Status:** Plugover's Windows builds are not signed with a Windows certificate yet, so Windows may
-warn before it opens them. The [releases page](https://github.com/wiktorekdev/plugover/releases)
-will say which releases are signed once that changes. Until then, `SHA256SUMS` on each release,
-signed with Plugover's own key, says whether a file is the one that was built.
-
-## What will be signed
-
-Only the Windows program of Plugover itself, built from the source code in
-[its repository](https://github.com/wiktorekdev/plugover) by GitHub Actions. Nothing built on
-someone's own computer is signed.
-
-Setup also downloads [usbipd-win](https://github.com/dorssel/usbipd-win) or
-[usbip-win2](https://github.com/vadimgrn/usbip-win2) from their own releases and checks them
-against a checksum fixed in Plugover. They are separate projects, and Plugover does not sign them.
-
-## How a release is made
+Every file is built from the public source code by GitHub Actions, never on someone's own computer.
 
 1. A version tag starts the
-   [release workflow](https://github.com/wiktorekdev/plugover/blob/main/.github/workflows/release.yml),
-   which builds every file from that tag.
-2. Once there is a certificate, an approver checks the build and approves its signing by hand, for
-   every release.
-3. The files are published on the releases page with their checksums and a build attestation.
+   [release workflow](https://github.com/wiktorekdev/plugover/blob/main/.github/workflows/release.yml).
+2. It publishes the files on the [releases page](https://github.com/wiktorekdev/plugover/releases) with
+   a build attestation and `SHA256SUMS`, signed with Plugover's own key.
+3. `plugover update` checks that signature before it installs anything
+   ([Security](security.md)).
 
-`plugover update` also checks Plugover's own signature on the checksums before it installs
-anything, on Windows and Linux ([Security](security.md)).
+The Windows builds have no Windows certificate, so SmartScreen may warn about them.
 
-## Team
+On Windows, setup also downloads [usbipd-win](https://github.com/dorssel/usbipd-win) or
+[usbip-win2](https://github.com/vadimgrn/usbip-win2) from their own releases and checks them against a
+checksum fixed in Plugover.
 
-| Role | Who |
-|---|---|
-| Committers and reviewers | [wiktorekdev](https://github.com/wiktorekdev) |
-| Approvers | [wiktorekdev](https://github.com/wiktorekdev) |
-
-A reviewer checks every change from anyone else before it is merged. Everyone on the team uses
-two-factor authentication for GitHub.
-
-## Privacy
-
-This program will not transfer any information to other networked systems unless specifically
-requested by the user or the person installing or operating it, with one exception: the receiver asks
-GitHub twice a day whether a new version is out, which you can turn off from version
-0.14. See the [privacy policy](privacy.md).
-
-## What it changes on your computer
-
-Setup shows what it will do and changes nothing until you agree. [Files and services](files.md)
-lists everything it adds, and `plugover setup --uninstall` [removes it](install.md#removing).
-
-## Reporting a problem
-
-If a signed file looks wrong or does something this page rules out, report it privately on the
+If a file looks wrong, report it privately on the
 [Security tab](https://github.com/wiktorekdev/plugover/security).

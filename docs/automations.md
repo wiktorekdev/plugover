@@ -1,9 +1,11 @@
 # Automations
 
-From version 0.14, a receiver can do things by itself: connect a wheel when a game starts,
+A receiver can do things by itself: connect a wheel when a game starts,
 turn the volume down in the evening, tell you that a mouse needs charging. You put them together in
 the **Automations** tab of the Plugover window. They run in the background, also while the window is
 closed.
+
+![Cards on the Automations page](img/automations.png)
 
 ## Putting one together
 
@@ -26,6 +28,7 @@ turn the card off and on.
 |---|---|
 | **Plugged in** | A device is plugged into its sender |
 | **Unplugged** | A device is gone from its sender for more than 3 seconds. Not when the sender itself is off |
+| **Sender online**, **Sender offline** | This computer connects to a sender, or has been without it for more than 3 seconds |
 | **Time of day** | Between two times, on the days you choose |
 | **Shortcut** | You press the keys, in any app |
 | **Playing**, **Program open** | A game or another program runs |
@@ -61,7 +64,8 @@ do not let apps have any; set the shortcut up in the desktop's own settings with
 - **Run a script**, and if you turn that on, another one when the game closes, the device is unplugged
   and so on, after the wait if the card has one. On Windows it can be a `.ps1`, `.bat`, `.cmd`, `.py`
   or `.exe` file.
-- **Volume** of the default speakers, on Linux through PipeWire.
+- **Volume** of the default speakers, and **Sound output**, which chooses other ones. On Linux both work
+  through PipeWire.
 - **Notify** shows a notification.
 - **Web request** opens an address, for example of a smart plug at home. On Linux it needs `curl`.
 - **Lock or sleep** locks the screen, puts the computer to sleep or shuts it down.
@@ -79,7 +83,7 @@ A step that does not work is skipped, and a red sign on it says why.
 
 Arguments of a script, a notification and a web address can have words in braces, which Plugover fills
 in: `{device}`, `{battery}`, `{sender}` and `{id}` (such as `054c:0ce6`) in a card that a device starts,
-and `{program}` in one that a game or program starts. So `Charge {device}, {battery}% left` says which
+`{sender}` in one that a sender starts, and `{program}` in one that a game or program starts. So `Charge {device}, {battery}% left` says which
 one. In arguments, a filled in name stays one argument even with spaces in it.
 
 ## Undoing the steps
@@ -94,7 +98,7 @@ a while, so a short break changes nothing. They are then undone from the last to
 | **Disconnect** | The devices it disconnected are connected again |
 | **Open** | The program is asked to close, unless it was open before |
 | **Close** | The program is opened again, if it was open |
-| **Volume** | It is what it was |
+| **Volume**, **Sound output** | They are what they were |
 
 The rest cannot be undone, and without a step that can, the row is not there. If Plugover itself stops
 in the meantime, devices go back to the sender and the other steps stay as they are.

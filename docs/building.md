@@ -27,6 +27,6 @@ cargo run --features window,rune/devtools -- window --snap devices.png --scene d
 ```
 
 The second command draws a screen with sample data into a picture without opening a window;
-`src/window/sample.rs` lists the scenes. Release builds for Linux are static, which graphics
+`src/window/sample.rs` lists the scenes. `scripts/pictures.sh` draws the pictures in these docs again. Release builds for Linux are static, which graphics
 drivers do not work with, so `scripts/build.sh` builds the window separately for glibc and packs
 it inside.

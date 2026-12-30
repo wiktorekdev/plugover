@@ -14,9 +14,10 @@ the roles installed on that computer; the others still work.
 | `label` | Fix a model's name or kind |
 | `desktop` | Keep a keyboard or mouse on the desktop during gamescope streams |
 | `session` | Tell Plugover a stream started or stopped |
-| `games` | List the games installed here and which of them run, from version 0.14 |
-| `automations`, `run` | List the [automations](automations.md) here, export or import them [as text](automation-files.md), or start one now, from version 0.14 |
-| `open` | Open the Plugover window, and start Plugover if it is not running; on a sender from version 0.14 |
+| `games` | List the games installed here and which of them run |
+| `automations`, `run` | List the [automations](automations.md) here, export or import them [as text](automation-files.md), or start one now |
+| `open` | Open the Plugover window, and start Plugover if it is not running |
+| `settings` | Save the settings here to a file, or load them from one, without the pairings |
 | `quit` | Return every device and stop Plugover |
 
 **On the sender**
@@ -42,7 +43,7 @@ the roles installed on that computer; the others still work.
 Commands that take a device accept its port, its vendor:product id or its name; leave it out and
 they ask which one.
 
-Setup installs tab completion for bash, zsh and fish, and from version 0.14 for PowerShell. It
+Setup installs tab completion for bash, zsh, fish and PowerShell. It
 completes commands and options, and the names of the devices and senders paired at that moment.
 
 The Windows PowerShell that comes with Windows runs no scripts until you allow it, so setup leaves it

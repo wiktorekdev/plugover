@@ -17,13 +17,13 @@ it, or turn on [Auto](auto-connect.md) and it is there whenever both computers a
 when a stream starts in Sunshine, Apollo or punktfunk and go back when it ends
 ([the list](auto-connect.md#which-streams-plugover-sees)).
 
-![The Plugover window](img/console.png)
+![The Plugover window](img/devices.png)
 
 ## Works with
 
 - **Devices:** USB devices in general. [What has been tested](compatibility.md) is mostly wheels and
   controllers so far. Drives and network adapters work once you
-  [turn them on](sharing.md#drives-and-network-adapters), from version 0.14.
+  [turn them on](sharing.md#drives-and-network-adapters).
 - **Systems:** Linux and Windows, on both the sender and the receiver. A phone, TV box or Shield can't be
   the sender yet; an [Android sender](https://github.com/wiktorekdev/plugover/issues/13) is being
   looked into.
@@ -48,9 +48,4 @@ A [server licence](https://www.virtualhere.com/purchase) unlocks multiple device
 [certificate-based SSL](https://www.virtualhere.com/ssl_setup). It also offers servers for
 [Android](https://www.virtualhere.com/android) and [macOS](https://www.virtualhere.com/osx_server_software).
 
-Start with [Install](install.md).
-
-## Code signing policy
-
-Windows builds are not signed with a Windows certificate yet. The [code signing policy](code-signing.md) says what will be signed and who
-approves it, and the [privacy policy](privacy.md) what Plugover sends and stores.
+Start with the [First steps](first-steps.md).

@@ -476,8 +476,9 @@ fn plan_relay(found: &Found, ctx: &Ctx) -> Result<Plan> {
 }
 
 fn start_relay() -> Result<()> {
-    // A relay started by hand would hold the port. The pattern cannot match sudo's own command line.
-    let _ = root("pkill", &["-f", "^[^ ]*plugover relay"]);
+    // A relay started by hand would hold the port. The pattern matches neither sudo's own command
+    // line nor relay-bridge, which a window may have asked for this.
+    let _ = root("pkill", &["-f", "^[^ ]*plugover relay( |$)"]);
     if !packaged() {
         let dir = Path::new(relay_bin()).parent().unwrap().to_string_lossy();
         root_write(UPDATE_UNIT, &UPDATE_SERVICE.replace("@BIN@", relay_bin()).replace("@DIR@", &dir))?;

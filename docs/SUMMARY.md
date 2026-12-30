@@ -4,6 +4,7 @@
 
 # Start
 
+- [First steps](first-steps.md)
 - [Install](install.md)
 - [Pairing](pairing.md)
 
@@ -18,7 +19,7 @@
 - [Keyboards and mice in games](keyboards.md)
 - [Bluetooth](bluetooth.md)
 - [Choosing what the sender shares](sharing.md)
-- [Playing away from home](remote.md)
+- [Over the internet](remote.md)
 
 # Devices
 
@@ -36,7 +37,7 @@
 - [How it works](how-it-works.md)
 - [Security](security.md)
 - [Privacy policy](privacy.md)
-- [Code signing policy](code-signing.md)
+- [How releases are made](code-signing.md)
 - [Files and services](files.md)
 - [Command line](cli.md)
 - [Building](building.md)

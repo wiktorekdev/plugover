@@ -5,11 +5,17 @@ on your network. A cable keeps it low and steady; Wi-Fi varies more. `plugover d
 latency to each sender and how much it varies.
 
 **Does it work over the internet or a VPN?** Yes, wherever the receiver can reach the sender's port
-7275: over Tailscale or another VPN, or through a forwarded port. [Playing away from
-home](remote.md) has the steps. Expect more delay than at home.
+7275: over Tailscale or another VPN, or through a forwarded port. [Over the
+internet](remote.md) has the steps. Expect more delay than at home.
 
 **Can two receivers use the same device?** Not at once. A device is on one receiver at a time; another
 receiver can [take it over](connecting.md#taking-a-device-over).
+
+**Can one computer be both a sender and a receiver?** Yes. Turn the other one on in **Settings**; it then
+shares its own devices and uses those of others.
+
+**How do I move to a new computer?** Save the settings with **Copy of the settings** in **Settings**, load them
+on the new one and pair it with a new code.
 
 **Does the maker's software work?** It should, on the receiver: it sees the real device, not a copy.
 It has not been tried with every maker's app yet. Update firmware on the computer the device is
@@ -27,8 +33,7 @@ computer may use. VirtualHere runs on more systems and has been tried with more 
 [what has been tested](compatibility.md) with Plugover is mostly wheels and controllers.
 
 **What are sender and receiver called elsewhere?** The sender is VirtualHere's server and the
-receiver its client. Before version 0.14 Plugover said relay and host. Its services and files keep
-those names, so an update changes nothing on your computer, and `--relay` and `--host` still work.
+receiver its client. In file and service names, `relay` is the sender and `host` the receiver.
 
 **Does it work with Moonlight?** Yes. Moonlight is the client, so the sender usually runs on the
 computer you play on and the receiver on the PC running Sunshine, Apollo or punktfunk. That computer

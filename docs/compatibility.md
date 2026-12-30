@@ -16,9 +16,9 @@ Forwarding USB devices, pairing and auto-connect work the same on both. The rest
 
 | | Linux | Windows |
 |---|---|---|
-| [Bluetooth controllers](bluetooth.md) | Sender and receiver | Receiver, from version 0.14; not tested with real controllers yet |
-| [Battery levels](controllers.md#battery) | Yes | PlayStation and wireless Logitech devices, from version 0.14 |
-| [Testing the controls](controllers.md#testing-the-controls) | Receiver | Receiver, from version 0.14; the feedback test covers PlayStation and Xbox controllers |
-| [Missing force feedback driver](wheels.md) warning | Receiver | Receiver, from version 0.14 |
+| [Bluetooth controllers](bluetooth.md) | Sender and receiver | Receiver; not tested with real controllers yet |
+| [Battery levels](controllers.md#battery) | Yes | PlayStation and wireless Logitech devices |
+| [Testing the controls](controllers.md#testing-the-controls) | Receiver | Receiver; the feedback test covers PlayStation and Xbox controllers |
+| [Missing force feedback driver](wheels.md) warning | Receiver | Receiver |
 | [Keyboards and mice in gamescope](keyboards.md) | Receiver | No gamescope there |
-| Tab completion | Installed by setup | Installed by setup [for PowerShell](cli.md), from version 0.14 |
+| Tab completion | Installed by setup | Installed by setup [for PowerShell](cli.md) |

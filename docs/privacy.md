@@ -4,12 +4,12 @@ Plugover has no accounts, ads, analytics or telemetry. Its developer receives no
 Your USB traffic goes straight from the sender to the receiver, encrypted, and never through a server
 of ours.
 
-*Last changed: 29 December 2026.*
+*Last changed: 30 December 2026.*
 
 ## What leaves your computers
 
 **GitHub, for updates.** The receiver asks GitHub for the number of the latest release a minute after
-it starts and then every 12 hours. From version 0.14 you can turn this off with **Look for updates**
+it starts and then every 12 hours. You can turn this off with **Look for updates**
 in Settings, or with `plugover update --notify off`. Plugover also contacts GitHub when you check
 for updates or install one, on the receiver or a sender. Setup on Windows downloads the USB/IP driver
 from there too. The requests carry nothing about you, your devices or your settings, but GitHub sees
@@ -22,7 +22,7 @@ Plugover's plugin, and punktfunk may download the packages that plugin needs fro
 **Addresses you choose.** An automation with a **Web request** step opens the address you typed there.
 
 Nothing else is sent over the internet unless you use Plugover that way yourself, for example to
-[play away from home](remote.md).
+[connect over the internet](remote.md).
 
 ## Between your own computers
 

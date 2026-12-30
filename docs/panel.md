@@ -1,126 +1,51 @@
 # The Plugover app
 
-On the receiver, start **Plugover** from the app menu (the Start menu on Windows), or run
-`plugover open`. This starts Plugover if it is not running and opens its window. On Linux the
-window needs a desktop with glibc 2.31 or newer on x86_64 or aarch64; everything else works
-without it, from the [command line](cli.md).
+Start **Plugover** from the app menu, or run `plugover open`. Closing the window leaves Plugover
+running, so devices stay connected.
 
-## The tray icon
+## On the receiver
 
-While Plugover runs, its icon sits in the system tray. Closing the window leaves Plugover
-running, so your devices stay connected. Click the icon to open the window again. Its menu has:
+![The devices of a sender](img/devices.png)
 
-- **Return all devices**, which gives them back to the sender until the next stream.
-- **Start at login**, on by default. You can also change it in **Settings**.
-- **Quit Plugover**, which returns every device and stops Plugover. It stays off until you
-  start it again or log in next.
+**Connect** uses a device now and **Return** gives it back. **Auto** connects it by itself; see
+[Auto-connect](auto-connect.md). Choose a row to rename the device or to change when it connects.
 
-GNOME shows tray icons only with an extension such as AppIndicator. Without one, open Plugover
-from the app menu, and stop it with `plugover quit`.
+- **Add sender** pairs another computer.
+- The number beside the sender's name is how long a trip there and back takes. Choose it for a graph.
+- **Bluetooth** manages the [wireless devices](bluetooth.md) of a Linux sender.
+- **Test** shows what a [controller, wheel or pedals](controllers.md#testing-the-controls) send.
+- The **...** menu renames or forgets the sender. **Manage sender** updates it, and says which devices
+  it keeps to itself and why.
+- **Automations** has the receiver [do things by itself](automations.md).
 
-## Devices
+### The tray icon
 
-Choose a sender from the local network or enter its address, then enter its
-six-digit code. To add another computer, choose **Add sender** in the top bar.
-
-Each sender has one list for USB and Bluetooth devices: those connected to this computer first,
-then those still on the sender. Choose **Connect** for a one-time connection. **Return** gives the device back until the next stream or
-until you connect it again. Turn on **Auto** to use it automatically.
-Choose a row to change the timing or rename a device. With several of the same model and **Auto** on,
-**Auto covers** can follow **Only this one**. Where there is no unique serial number, **Only this port** picks the
-USB port instead. A computer limited to free devices can see who is using a device but cannot
-take it over. If sharing changes while you use a device, **Return** still works. Choose **This device** for an individual
-name or **All of this model** to change the name or category for a model.
-
-The USB location belongs to the sender. On Linux, `1-4` means bus 1, port 4.
-A dot adds a step through a hub, so `1-4.2` continues to port 2 on that hub.
-This identifies the connection, not the USB speed.
-
-- **Bluetooth** lists paired input devices on a Linux sender. Choose **Find devices**
-  to look for new ones, then **Pair**. **Use on PC** forwards a connected device
-  to this receiver. **Return** leaves it connected to the sender. Use the device menu after
-  returning it. **Disconnect** drops the Bluetooth connection and keeps the pairing.
-  **Forget device** removes the pairing. Signal strength appears when BlueZ reports it.
-  Choose **Auto-reconnect** in a saved device's menu to have the sender retry every 30 seconds
-  by default. Change the interval under **Manage sender**. Disconnecting or forgetting the
-  device cancels these retries. BlueZ may also connect on its own.
-- Use the sender's **...** menu to rename it on this receiver, forget it or open **Manage sender**,
-  which shows its system, uptime, listening port, paired receiver count and release, and which devices
-  stay there and why. Hubs always do, drives and network adapters until they are turned on. The sender
-  decides: see [Choosing what the sender shares](sharing.md).
-- The number beside the sender's name is the current round trip. Choose it for graphs of up to an hour of
-  round-trip and jitter samples, kept while the window stays open. P50 shows the median and P95 the 95th percentile of the displayed samples. Unexpected dropouts are listed below.
-- The details of a wireless device show up to seven days of battery levels seen while the window
-  was open. The time left needs a drop of three points over ten minutes without charging.
-
-## Automations
-
-From version 0.14, the **Automations** tab has the receiver do things by itself, such as
-connecting a wheel when a game starts. See [Automations](automations.md).
-
-## Testing the controls
-
-On Linux, and on Windows from version 0.14, choose **Test** beside a connected controller, wheel, pedal set,
-shifter or flight stick. Move the controls to see the values reaching the receiver.
-The counter tracks which buttons the receiver has seen pressed since you opened the
-test. Reset it to start another pass.
-
-- **Drift** samples released sticks for three seconds. The dead zone only changes
-  the test threshold. The chart magnifies the center five times
-  and zooms out for larger movements.
-- **Circularity** measures maximum reach in 36 directions. Turn the stick around
-  the outer edge until all sectors light up to see the average radial error.
-- **Report rate** shows how often input reports reach this computer, live. Keep
-  moving a control because the driver may omit unchanged reports. The rate can
-  differ from the physical USB polling frequency.
-- **Feedback** sends a short pulse to drivers with rumble or constant force. Keep hands
-  clear of the wheel first. On Windows it covers PlayStation and Xbox controllers, not wheels.
-
-Close the test to stop reading inputs. Keyboards and mice are excluded.
-
-## Settings
-
-**Diagnostics** runs the same checks as `plugover doctor`. Review the report before
-sharing it because it can contain addresses and device names.
-From version 0.14, a finding Plugover can put right has a **Fix** button: a kernel module that is
-not loaded, a missing permission, a stopped sender, a missing driver or punktfunk plugin. On Linux
-it asks for an administrator's password and does what setup would.
-
-Under **Stream detection**, turn off an app whose streams should not connect devices. The
-first time you turn on Sunshine or one of its forks, restart it if it is running. The first edit
-saves a copy of its configuration next to the original.
-
-The receiver looks for a new release twice a day. From version 0.14, turn off **Look for updates** to
-check only when you ask; `plugover update --notify off` does the same from a terminal.
-
-Under **Notifications** (from version 0.14), choose what this computer tells you through its own
-notifications, also while the window is closed: a battery that runs low, and a device that
-goes away while it is in use, with what happens next. If you stream games from this computer, that
-means during a stream.
-
-On Linux, turn off **Round window corners** (from version 0.14) to give the window square ones, like
-a theme that has them. A maximized window always does.
-
-Use **Check for updates** and **Install update** in Settings for this computer
-or in **Manage sender** for a sender. End active streams first. Older senders need a local setup
-upgrade before remote updates are available. Package installations use their package manager.
+Click it to open the window. Its menu returns all devices, or quits Plugover until you start it or
+sign in again. GNOME shows tray icons only with an extension such as AppIndicator.
 
 ## On the sender
 
-From version 0.14, a sender with a desktop has the window too. Start **Plugover** from the app menu,
-or run `plugover open`. On Linux, choose **Unlock** and enter an administrator's password; it is
-asked for once each time the window opens. A computer that is both a receiver and a sender has a
-**Sharing** tab next to the others.
+![What a sender shares](img/sharing.png)
 
-- **Shared** decides whether paired computers may use a device. Turned off while one uses it, the
-  device stays there until it is returned; **Take back** returns it now.
-- Open a row to choose which of the paired computers may use that device.
-- **Share new devices** says whether devices plugged in later are shared by themselves. Drives and
-  network adapters are always [turned on one by one](sharing.md#drives-and-network-adapters).
-- **Add receiver** shows a code, how long it works, and the address to type if the other
-  computer does not find this one.
-- A paired computer's **...** menu unpairs it, and says whether it may take devices others use.
-- **Settings** has updates, diagnostics and the window's appearance.
+On Linux, choose **Unlock** and enter an administrator's password.
 
-A sender without a desktop does the same from the [command line](cli.md) and from the receiver. The
-sender has no tray icon.
+**Shared** says whether paired computers may use a device. Choose a row to decide it for each of them;
+see [Choosing what the sender shares](sharing.md). **Add receiver** shows a
+[pairing code](pairing.md).
+
+A sender without a desktop does the same from the [command line](cli.md).
+
+## Settings
+
+- **Diagnostics** checks the setup and says what is wrong. **Fix** puts right what Plugover can. The
+  report can have addresses and device names in it, so read it before you share it.
+- **Stream detection** is only for [streaming games](auto-connect.md#which-streams-plugover-sees) from
+  this computer.
+- **Install update** updates this computer. To update a sender, open **Manage sender**. A version
+  from a `.deb` package is updated by the system.
+- **Start at login** has Plugover connect devices and run automations from the moment you sign in. Without
+  it, Plugover starts when you open it.
+- **Copy of the settings** saves names, **Auto**, automations, notifications and appearance to a file, and
+  loads them on another computer. Pairings are not in it: pair there with a new code, and the rest is as it was.
+- **Share devices plugged in here**, or on a sender **Use devices from another computer**, makes this
+  computer both a sender and a receiver.

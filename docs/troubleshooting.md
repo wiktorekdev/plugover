@@ -21,7 +21,7 @@ plugover logs --sender -f # follow the sender's log
 **The receiver does not find the sender.** Discovery works only on the same local network. Pair by
 address: `plugover pair 192.168.1.20`. If that fails too, the sender's firewall may not let your
 network in; run `plugover setup --sender --lan <your network>` on the sender. Over a VPN or the
-internet, see [Playing away from home](remote.md).
+internet, see [Over the internet](remote.md).
 
 **"The sender pairs only with receivers on its own network or a VPN".** The receiver reached the sender from
 an internet address. Get the code with `sudo plugover code --anywhere`, or pair over a VPN.
@@ -32,11 +32,11 @@ hold all the virtual USB ports. `plugover doctor` lists what holds them.
 **A device keeps dropping out.** Almost always the network. Use a cable for both computers;
 `plugover doctor` shows the latency and how much it varies.
 
-**"Hung up on the handshake".** The sender runs a Plugover older than 0.10, which this receiver can no
-longer talk to. Run `plugover update` on it.
+**"Hung up on the handshake".** The Plugover on the sender is too old for this receiver. Run
+`plugover update` there.
 
 **The wheel works but has no force feedback.** The receiver is missing its driver; see
 [Wheels](wheels.md).
 
-**A Bluetooth controller does not show up on the receiver.** The sender needs Linux. A
-Linux receiver needs `/dev/uhid`, and a Windows receiver version 0.14; see [Bluetooth](bluetooth.md).
+**A Bluetooth controller does not show up on the receiver.** The sender needs Linux,
+and a Linux receiver needs `/dev/uhid`; see [Bluetooth](bluetooth.md).
