@@ -11,7 +11,8 @@ running, so devices stay connected.
 [Auto-connect](auto-connect.md). Choose a row to rename the device or to change when it connects.
 
 - **Add sender** pairs another computer.
-- The number beside the sender's name is how long a trip there and back takes. Choose it for a graph.
+- The number beside the sender's name is how long a trip there and back takes. Choose it for a graph
+  of the average and the slowest trips.
 - **Bluetooth** manages the [wireless devices](bluetooth.md) of a sender.
 - **Test** shows what a [controller, wheel or pedals](controllers.md#testing-the-controls) send.
 - The **...** menu renames or forgets the sender. **Manage sender** updates it, and says which devices
@@ -46,5 +47,5 @@ A sender without a desktop does the same from the [command line](cli.md).
   **Manage sender**. A version from a `.deb` package is updated by the system.
 - **Start at login** has Plugover connect devices and run automations from the moment you sign in. Without
   it, Plugover starts when you open it.
-- **Backup** saves names, **Auto**, automations, notifications and appearance to a file, and
+- **Settings file** saves names, **Auto**, automations, notifications and appearance to a file, and
   loads them on another computer. Pairings are not in it: pair there with a new code, and the rest is as it was.

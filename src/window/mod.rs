@@ -7,6 +7,7 @@ mod automations;
 mod battery;
 mod bluetooth;
 mod controls;
+mod curve;
 mod devices;
 mod icons;
 #[cfg(any(windows, test, debug_assertions))]

@@ -28,11 +28,10 @@ turn the card off and on.
 |---|---|
 | **Plugged in** | A device is plugged into its sender |
 | **Unplugged** | A device is gone from its sender for more than 3 seconds. Not when the sender itself is off |
-| **Game or program** | It runs |
+| **App running** | A game or another program runs |
 | **Streaming** | A streaming app streams from this computer. Only there if you use one |
 | **Low battery**, **Charging** | A wireless device says so |
 | **Time of day** | Between two times, on the days you choose |
-| **Shortcut** | You press the keys, in any app |
 
 On Linux, games come from Steam, Heroic, Lutris and the applications menu; on Windows from Steam, Epic
 Games, GOG, Ubisoft Connect, the Xbox app and Heroic. Other programs come from the applications menu or
@@ -42,10 +41,8 @@ also have launchers that run all the time.
 With **Any device**, each device starts the card for itself. Its steps can then be about **The same
 device**, the one that started it, and a notification says its name.
 
-On Windows, a shortcut works at once, unless another app has the same keys; the card then says so. On
-Linux, KDE, GNOME and Hyprland ask once whether Plugover may have the keys. Other desktops
-do not let apps have any; set the shortcut up in the desktop's own settings with
-`plugover run <number>`. `plugover automations` lists the numbers.
+To start one with a key, set up a shortcut in your desktop's settings that runs `plugover run <number>`.
+`plugover automations` lists the numbers.
 
 ## Steps
 

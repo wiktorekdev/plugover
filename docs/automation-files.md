@@ -61,7 +61,6 @@ The format is [TOML](https://toml.io).
 | `battery` | `device`, `under` | Its battery is under this many percent |
 | `time` | `from`, `to`, `days` | Between two times. `days` is `"every day"`, `"weekdays"`, `"weekends"` or a list such as `["mon", "fri"]`; without it, every day |
 | `streaming` | `source` | A streaming app streams. Without `source`, any |
-| `shortcut` | `keys` | Such as `"ctrl+alt+d"` or `"super+f9"` |
 
 ## Steps: `do`
 
@@ -76,7 +75,7 @@ The format is [TOML](https://toml.io).
 | `if` | `when`, `then`, `else` | Does the steps in `then` if it is so, and those in `else`, if there are any, when it is not |
 | `until` | `when`, `limit` | Waits until it is so, for `limit` seconds at most. If it does not happen, the steps after it are not done. Without `limit` it waits for as long as it takes |
 
-`if` and `until` ask one of the things in the table above, except `shortcut`, or
+`if` and `until` ask one of the things in the table above, or
 `{ is = "script", path = "…", args = "…" }`, which is so when the script ends without an error. They can
 ask more: `also = [{ is = … }, { is = … }]`. All have to be so then, or one with `any = true`.
 

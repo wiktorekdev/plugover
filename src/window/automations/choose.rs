@@ -5,7 +5,7 @@ use crate::{
     automations::{self as auto, Device, Program, Script, Step, When, Which},
     window::{devices::picture, icons, look::{self, Look, Tone, button, input, switch}},
 };
-use rune::{Cursor, El, FileDialogOptions, Icon, Key, KeyEvent, ScrollSpec, SurfaceFit, TextEdit, TextStyle, Tx, col, el, icon, row, text};
+use rune::{Cursor, El, FileDialogOptions, Icon, ScrollSpec, SurfaceFit, TextEdit, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::{Popover, TextInput};
 use std::sync::Arc;
 
@@ -369,7 +369,6 @@ fn state(s: &App, l: &Look, pop: &Pop, when: &When) -> Option<(El, f32)> {
             }));
             (col().gap(10.0).padding(4.0).child(times).child(week), 290.0)
         }
-        When::Shortcut { keys } => (shortcut(l, pop, keys), 270.0),
         When::Script(script) => {
             let (yes, no) = match s.value_step() {
                 Some(Step::Until { .. }) => ("the next steps are done", "it is run again 5 seconds later"),
@@ -663,53 +662,6 @@ fn backs(s: &App, l: &Look, pop: &Pop) -> El {
                 .child(text("What was connected or open before stays.").key("only").font(look::SMALL).color(l.dim).wrap()));
     }
     c
-}
-
-fn shortcut(l: &Look, pop: &Pop, keys: &str) -> El {
-    let to = pop.clone();
-    col().padding(4.0).gap(8.0)
-        .child(
-            row().key("keys").role("textbox").label("Press the keys").focusable(true).autofocus().w_full().h(52.0).center().radius(10.0).fill(l.raised).border(1.0, l.violet)
-                .on_key(move |s: &mut App, ev: &KeyEvent, _: &mut Tx| match chord(ev) {
-                    Some(keys) => {
-                        s.change_when(&to, |w| if let When::Shortcut { keys: k } = w { *k = keys });
-                        s.automations.pop = None;
-                        true
-                    }
-                    None => false,
-                })
-                .child(text(if keys.is_empty() { "Press the keys".into() } else { auto::keys(keys) }).key("now").font(look::HEAD).color(if keys.is_empty() { l.dim } else { l.ink }).a11y_hidden()),
-        )
-        .child(text(if cfg!(windows) { "With Ctrl, Alt or the Windows key, or one of F1 to F24." } else { "With Ctrl, Alt or Super, or one of F1 to F24. Your desktop may ask whether Plugover can have them." }).key("how").font(look::SMALL).color(l.dim).wrap())
-}
-
-/// The keys as an automation keeps them, when they make a shortcut that disturbs nobody's typing.
-pub fn chord(ev: &KeyEvent) -> Option<String> {
-    let name = match &ev.key {
-        Key::Command(' ') => "space".to_string(),
-        Key::Command(c) => c.to_lowercase().to_string(),
-        Key::Text(t) if t == " " => "space".into(),
-        Key::Text(t) if t.chars().count() == 1 => t.to_lowercase(),
-        Key::Function(n) => format!("f{n}"),
-        Key::Enter => "enter".into(),
-        Key::Left => "left".into(),
-        Key::Right => "right".into(),
-        Key::Up => "up".into(),
-        Key::Down => "down".into(),
-        Key::Home => "home".into(),
-        Key::End => "end".into(),
-        Key::PageUp => "pageup".into(),
-        Key::PageDown => "pagedown".into(),
-        Key::Insert => "insert".into(),
-        Key::Delete => "delete".into(),
-        _ => return None,
-    };
-    let m = ev.mods;
-    if name == "+" || !(m.ctrl || m.alt || m.logo || matches!(ev.key, Key::Function(_))) {
-        return None;
-    }
-    let held = [(m.ctrl, "ctrl"), (m.alt, "alt"), (m.shift, "shift"), (m.logo, "super")];
-    Some(held.iter().filter(|(on, _)| *on).map(|(_, n)| *n).chain([name.as_str()]).collect::<Vec<_>>().join("+"))
 }
 
 /// The games, the programs, and their pictures.

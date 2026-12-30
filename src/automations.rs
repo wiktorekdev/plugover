@@ -66,8 +66,6 @@ pub enum When {
     },
     /// A script ends without an error.
     Script(Script),
-    /// Keys, such as `ctrl+alt+d`.
-    Shortcut { keys: String },
 }
 
 /// `1110` minutes is 18:30.
@@ -84,16 +82,6 @@ pub fn days(on: &[bool; 7]) -> String {
         [0, 0, 0, 0, 0, 1, 1] => "at weekends".into(),
         _ => NAMES.iter().zip(on).filter(|(_, on)| **on).map(|(n, _)| *n).collect::<Vec<_>>().join(", "),
     }
-}
-
-/// `ctrl+alt+d` as it is printed on the keys.
-pub fn keys(keys: &str) -> String {
-    let name = |k: &str| match k {
-        "super" => if cfg!(windows) { "Win" } else { "Super" }.to_string(),
-        k if k.chars().count() == 1 => k.to_uppercase(),
-        k => k.chars().take(1).flat_map(char::to_uppercase).chain(k.chars().skip(1)).collect(),
-    };
-    keys.split('+').map(name).collect::<Vec<_>>().join(" + ")
 }
 
 /// How long, in the largest unit that fits.
@@ -140,7 +128,6 @@ impl std::fmt::Display for When {
             When::Battery { device: d, under } => write!(f, "{} is under {under}%", device(d)),
             When::Charging { device: d } => write!(f, "{} is charging", device(d)),
             When::Script(s) => write!(f, "{} succeeds", s.path),
-            When::Shortcut { keys: k } => write!(f, "{}", keys(k)),
         }
     }
 }
@@ -175,7 +162,6 @@ impl When {
             When::Running { program } => program.is_some(),
             When::Plugged { device } | When::Unplugged { device } | When::Battery { device, .. } | When::Charging { device } => device.is_some(),
             When::Script(s) => !s.path.is_empty(),
-            When::Shortcut { keys } => !keys.is_empty(),
             When::Time { days, .. } => days.contains(&true),
             When::Streaming { .. } => true,
         }
@@ -484,7 +470,7 @@ pub struct Doing {
     /// The step it is at now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step: Option<Vec<usize>>,
-    /// What did not work the last time; an empty place is what starts it.
+    /// What did not work the last time.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub problems: Vec<(Vec<usize>, String)>,
 }
@@ -539,7 +525,7 @@ mod tests {
                 },
                 Automation { id: 2, on: false, at: [0.0; 2], when: Some(When::Time { from: 1080, to: 60, days: [true; 7] }), back: None, steps: vec![Step::Connect { device: None }] },
                 Automation { id: 4, on: true, at: [0.0; 2], when: Some(When::Battery { device: Some(Which::Any), under: 15 }), back: None, steps: vec![] },
-                Automation { id: 3, on: true, at: [0.0; 2], when: Some(When::Shortcut { keys: "f9".into() }), back: None, steps: vec![] },
+                Automation { id: 3, on: true, at: [0.0; 2], when: Some(When::Script(Script { path: "/a".into(), args: String::new() })), back: None, steps: vec![] },
             ],
         };
         let text = toml::to_string_pretty(&list).unwrap();
@@ -565,7 +551,6 @@ mod tests {
         assert_eq!(["5", "90 s", "2min", "1 H", "x", "2 days", "9999999999"].map(seconds), [Some(5), Some(90), Some(120), Some(3600), None, None, None]);
         assert_eq!(["18:30", "7", "7.05", "24", "7:60", ""].map(minutes), [Some(1110), Some(420), Some(425), None, None, None]);
         assert_eq!([0, 90, 120, 7200].map(long), ["0 s", "90 s", "2 min", "2 h"]);
-        assert_eq!(keys("ctrl+alt+d"), "Ctrl + Alt + D");
         assert_eq!(days(&[true, false, true, false, false, false, false]), "Mon, Wed");
     }
 

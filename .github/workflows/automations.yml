@@ -1,11 +1,11 @@
-# Automations on a real Windows with someone signed in: opening and closing programs, scripts,
-# and shortcuts, with the rights they have there.
+# Automations on a real Windows with someone signed in: opening and closing programs, and
+# scripts, with the rights they have there.
 name: Automations
 
 on:
   push:
     branches: [main, "windows-*"]
-    paths: [src/winhid/**, src/windrive.rs, src/driver_test.rs, src/hostd/remember.rs, src/automations.rs, src/computer.rs, src/computer/**, src/games.rs, src/games/**, src/winkeys.rs, src/hostd/automate.rs, src/cards.rs, src/setup/**, .github/workflows/automations.yml]
+    paths: [src/winhid/**, src/windrive.rs, src/driver_test.rs, src/hostd/remember.rs, src/automations.rs, src/computer.rs, src/computer/**, src/games.rs, src/games/**, src/hostd/automate.rs, src/cards.rs, src/setup/**, .github/workflows/automations.yml]
   workflow_dispatch:
 
 permissions:
@@ -53,7 +53,7 @@ jobs:
       - name: The desktop
         if: ${{ !cancelled() }}
         run: |
-          cargo test --features window -- --ignored --nocapture --test-threads 1 computer:: games:: shortcuts::
+          cargo test --features window -- --ignored --nocapture --test-threads 1 computer:: games::
       - name: Everything else
         if: ${{ !cancelled() }}
         run: cargo test --features window

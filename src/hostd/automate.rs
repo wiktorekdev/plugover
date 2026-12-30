@@ -6,7 +6,6 @@ use crate::{
     alerts, computer::{self, Ended, today},
     automations::{self as auto, Ask, Automation, Device, Doing, Program, Script, Step, When, Which},
     games::{self, Game},
-    shortcuts::Shortcuts,
 };
 use std::process::Command;
 
@@ -44,7 +43,6 @@ pub(super) struct Automations {
     known: Mutex<HashMap<String, (Instant, Option<Game>)>>,
     /// The games of the stores, looked up when any of them counts.
     stores: Mutex<Option<(Instant, Vec<Game>)>>,
-    shortcuts: Shortcuts,
 }
 
 struct Run {
@@ -155,7 +153,7 @@ impl Automations {
             eprintln!("the automations were not read: {e:#}");
             Default::default()
         });
-        Self { path, list: Mutex::new(list.automation), runs: Mutex::default(), asked: Mutex::default(), unready: Mutex::default(), met: Mutex::default(), known: Mutex::default(), stores: Mutex::default(), shortcuts: Shortcuts::default() }
+        Self { path, list: Mutex::new(list.automation), runs: Mutex::default(), asked: Mutex::default(), unready: Mutex::default(), met: Mutex::default(), known: Mutex::default(), stores: Mutex::default() }
     }
 
     /// The devices automations want connected now.
@@ -176,9 +174,6 @@ impl Automations {
                         doing.problems.push(p.clone());
                     }
                 }
-            }
-            if let Some(why) = self.shortcuts.problem(a.id).filter(|_| a.on) {
-                doing.problems.insert(0, (Vec::new(), why));
             }
             doing
         };
@@ -221,14 +216,6 @@ impl Automations {
         stores.as_ref().map(|(_, games)| games.clone()).unwrap_or_default()
     }
 
-    fn bind(&self) {
-        let list = self.list.lock().unwrap();
-        let keys = list.iter().filter(|a| a.on).filter_map(|a| match &a.when {
-            Some(When::Shortcut { keys }) if !keys.is_empty() => Some((a.id, keys.clone())),
-            _ => None,
-        });
-        self.shortcuts.set(keys.collect());
-    }
 }
 
 /// What the ticks remember.
@@ -246,13 +233,6 @@ struct Seen {
 
 impl Daemon {
     pub(super) fn automate(self: &Arc<Self>) {
-        self.automations.bind();
-        let me = self.clone();
-        self.automations.shortcuts.start(move |id| {
-            if let Some(a) = me.automation(id).filter(|a| a.on) {
-                me.begin(((id, String::new()), a), How::Once);
-            }
-        });
         let me = self.clone();
         thread::spawn(move || {
             let mut seen = Seen::default();
@@ -387,7 +367,6 @@ impl Daemon {
             When::Battery { under, .. } => battery().map(|b| !b.charging && b.percent < *under)?,
             When::Charging { .. } => battery()?.charging,
             When::Script(s) => says_yes(&s.path, &auto::split(&s.args))?,
-            When::Shortcut { .. } => false,
         })
     }
 
@@ -790,7 +769,6 @@ impl Daemon {
             }
             !run.ended() || now.is_some_and(|n| run.starts_with(&n.when) && n.steps == run.what.steps)
         });
-        a.bind();
         Ok(())
     }
 
@@ -1033,7 +1011,7 @@ mod tests {
         let either = Ask { any: true, ..both.clone() };
         let run = |d: &Arc<Daemon>, step: Step, trial| {
             fs::remove_file(b.root.join("log")).ok();
-            d.set_automations(vec![automation(When::Shortcut { keys: "f9".into() }, vec![step, b.script("after")])]).unwrap();
+            d.set_automations(vec![automation(When::Battery { device: None, under: 1 }, vec![step, b.script("after")])]).unwrap();
             d.run_automation(1, true, trial).unwrap();
         };
         let ask = |ask: &Ask| Step::If { ask: ask.clone(), then: vec![b.script("yes")], other: Some(vec![b.script("no")]) };

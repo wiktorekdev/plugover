@@ -203,6 +203,8 @@ pub struct Latency {
     pub average: f64,
     /// Slowest minus fastest: how steady the link is, which matters as much for force feedback.
     pub jitter: f64,
+    #[serde(default)]
+    pub slowest: f64,
 }
 
 impl Latency {
@@ -213,7 +215,7 @@ impl Latency {
         }
         let ms: Vec<f64> = samples.iter().map(|d| d.as_secs_f64() * 1000.0).collect();
         let (lo, hi) = ms.iter().fold((f64::MAX, 0f64), |(lo, hi), &m| (lo.min(m), hi.max(m)));
-        Some(Self { average: ms.iter().sum::<f64>() / ms.len() as f64, jitter: hi - lo })
+        Some(Self { average: ms.iter().sum::<f64>() / ms.len() as f64, jitter: hi - lo, slowest: hi })
     }
 
     /// Steady and quick enough for a wheel; spikes hurt force feedback more than the average.

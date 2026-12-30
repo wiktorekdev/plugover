@@ -33,9 +33,6 @@ mod relay;
 #[cfg(target_os = "linux")]
 mod route;
 mod setup;
-#[cfg(any(target_os = "linux", windows))]
-#[cfg_attr(windows, path = "winkeys.rs")]
-mod shortcuts;
 mod state;
 mod sunshine;
 mod sysfs;

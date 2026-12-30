@@ -633,7 +633,7 @@ fn laboratory(l: &Look, lab: &Lab, relay: &str, busid: &str, i: usize, n: &Input
                 col().key(name).gap(3.0).child(text(name).key("name").font(look::SMALL).color(l.dim)).child(text(value).key("value").font(look::STRONG).color(l.ink))
             })));
         if r.trail.len() > 1 {
-            body = body.child(LineChart::new(format!("rate-chart{i}")).label("Report rate in hertz").series_colored("Report rate", r.trail.clone(), l.violet).range(0.0, r.peak * 1.15).height(120.0).format(|v| format!("{v:.0}")).build(&l.k));
+            body = body.child(LineChart::new(format!("rate-chart{i}")).label("Report rate in hertz").series_colored("Report rate", super::curve::smooth(&r.trail), l.violet).range(0.0, r.peak * 1.15).height(120.0).format(|v| format!("{v:.0}")).build(&l.k));
         }
     }
     if let Some(said) = &lab.said {

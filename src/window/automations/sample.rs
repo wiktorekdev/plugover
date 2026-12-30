@@ -23,7 +23,7 @@ pub fn fill(s: &mut App) {
         {"id": 2, "on": true, "at": [324, 16], "back": 120, "when": {"is": "plugged", "device": pad()}, "steps": [
             {"do": "if", "when": {"is": "charging", "device": pad()}, "then": [{"do": "notify", "text": "Charging"}], "else": [{"do": "connect", "device": pad()}, {"do": "open", "program": {"id": "menu:steam.desktop", "name": "Steam"}}]}
         ]},
-        {"id": 3, "on": false, "at": [16, 330], "when": {"is": "shortcut", "keys": "ctrl+alt+d"}, "steps": [{"do": "connect", "device": device("046d:b35b", "Logitech MX Keys", "keyboard")}]},
+        {"id": 3, "on": false, "at": [16, 330], "when": {"is": "time", "from": 1080, "to": 1380, "days": [true, true, true, true, true, true, true]}, "steps": [{"do": "connect", "device": device("046d:b35b", "Logitech MX Keys", "keyboard")}]},
         {"id": 4, "on": true, "at": [324, 372], "when": {"is": "battery", "device": "any", "under": 15}, "steps": [{"do": "disconnect", "device": "same"}, {"do": "notify", "text": "Charge me!"}]}
     ]))
     .expect("the sample is valid");

@@ -12,6 +12,10 @@ type Scene = (&'static str, fn(&mut App));
 
 pub const SCENES: &[Scene] = &[
     ("devices", devices),
+    ("graphs", |s| {
+        devices(s);
+        s.prefs.graphs = true;
+    }),
     ("sharing", |s| {
         devices(s);
         let relay = &mut s.status.as_mut().unwrap().relays[0];
@@ -84,7 +88,7 @@ pub const SCENES: &[Scene] = &[
         scene(s, "automations");
         super::automations::sample::undo(s);
     }),
-    ("automations-keys", |s| {
+    ("automations-time", |s| {
         scene(s, "automations");
         super::automations::sample::open(s, 3, None, false);
     }),
@@ -315,7 +319,7 @@ pub fn status() -> Status {
         "host":"Desktop PC","version":crate::proto::VERSION,"session":true,"sessions":["punktfunk"],"watching":true,"bluetooth":true,"screens":true,"tests":true,
         "relays":[{
             "id":RELAY,"name":"Sim Rig","address":"192.168.1.42:7275","online":true,"management":true,"version":crate::proto::VERSION,"bluetooth":true,
-            "latency":{"average":1.4,"jitter":0.3},"devices":devices,
+            "latency":{"average":1.4,"jitter":0.3,"slowest":1.6},"devices":devices,
             "missing":[{"id":"044f:b66e","title":"Thrustmaster T300RS","port":"1-3"}]
         }]
     }))

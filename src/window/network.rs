@@ -1,17 +1,18 @@
 //! How steady the link to each relay is, as far back as the window has been open.
 
-use super::{App, look::{self, Look}};
+use super::{App, curve::{PIECES, smooth}, look::{self, Look}};
 use crate::{api::Status, state};
-use rune::{El, col, el, row, text};
+use rune::{El, col, row, text};
 use rune_kit::{LineChart, SegmentedControl};
 use std::collections::{HashMap, VecDeque};
 
 const RANGES: [(&str, u64); 4] = [("1m", 60), ("5m", 300), ("15m", 900), ("1h", 3600)];
 /// Points drawn at most; longer ranges show the worst of each stretch.
-const POINTS: usize = 120;
+const POINTS: u64 = 60;
 
 struct Sample {
     at: u64,
+    /// The average, and the slowest.
     latency: Option<(f32, f32)>,
     online: bool,
     /// What dropped out: devices, or the relay. Not what was returned.
@@ -42,7 +43,7 @@ impl State {
                 Some(p) => r.devices.iter().filter(|d| p.drops.iter().any(|(busid, n)| *busid == d.info.busid && *n < d.history.drops)).map(|d| d.info.identity.title.clone()).collect(),
                 None => Vec::new(),
             };
-            let latency = r.latency.filter(|_| r.online).map(|l| (l.average as f32, l.jitter as f32));
+            let latency = r.latency.filter(|_| r.online).map(|l| (l.average as f32, l.slowest.max(l.average) as f32));
             let drops = r.devices.iter().map(|d| (d.info.busid.clone(), d.history.drops)).collect();
             list.push_back(Sample { at, latency, online: r.online, lost, drops });
             while list.front().is_some_and(|s| s.at + 3600 < at) {
@@ -57,28 +58,25 @@ impl State {
         let list = self.samples.entry(relay.into()).or_default();
         list.clear();
         for i in 0..60u64 {
-            let wave = ((i * 7919) % 13) as f32 / 13.0;
-            list.push_back(Sample { at: now - 60 + i, latency: Some((1.2 + wave, 0.2 + wave * 0.5)), online: true, lost: Vec::new(), drops: Vec::new() });
+            let wave = ((i / 7 * 7919) % 13) as f32 / 13.0;
+            let spike = if (31..41).contains(&i) { 2.4 } else { 0.0 };
+            list.push_back(Sample { at: now - 60 + i, latency: Some((1.2 + wave * 0.4 + spike * 0.1, 1.5 + wave * 0.7 + spike)), online: true, lost: Vec::new(), drops: Vec::new() });
         }
     }
 }
 
-/// The worst of each stretch, so a spike stays visible however long the range. Not a number where
-/// the relay did not answer, which leaves a gap.
-fn thin(values: &[f32]) -> Vec<f32> {
-    let step = values.len().div_ceil(POINTS).max(1);
-    values.chunks(step).map(|c| c.iter().copied().fold(f32::NAN, f32::max)).collect()
-}
-
-fn percentile(values: &[f32], p: f32) -> f32 {
-    let mut sorted = values.to_vec();
-    sorted.sort_by(f32::total_cmp);
-    sorted.get(((p * sorted.len() as f32).ceil() as usize).saturating_sub(1)).copied().unwrap_or(0.0)
+/// The worst of each stretch, so a spike stays visible however long the range, and when it began.
+/// Not a number where the relay did not answer, which leaves a gap. Stretches begin at the same
+/// times whenever this is asked, or the lines would tremble as time goes on.
+fn thin(samples: &[&Sample], stretch: u64) -> Vec<(u64, f32, f32)> {
+    let worst = |part: &[&Sample], pick: fn((f32, f32)) -> f32| part.iter().filter_map(|p| p.latency).map(pick).fold(f32::NAN, f32::max);
+    samples.chunk_by(|a, b| a.at / stretch == b.at / stretch).map(|part| (part[0].at, worst(part, |l| l.0), worst(part, |l| l.1))).collect()
 }
 
 pub fn graphs(s: &App, l: &Look, relay: &str) -> El {
     let names: Vec<&str> = RANGES.iter().map(|(n, _)| *n).collect();
-    let since = state::now().saturating_sub(RANGES[s.network.range].1);
+    let length = RANGES[s.network.range].1;
+    let since = state::now().saturating_sub(length);
     let samples: Vec<&Sample> = s.network.samples.get(relay).into_iter().flatten().filter(|p| p.at >= since).collect();
     let drops: Vec<(u64, &String)> = samples.iter().flat_map(|p| p.lost.iter().map(|what| (p.at, what))).collect();
     let lost = drops.len();
@@ -87,43 +85,28 @@ pub fn graphs(s: &App, l: &Look, relay: &str) -> El {
         title = title.child(text(format!("{lost} dropout{}", if lost == 1 { "" } else { "s" })).key("lost").font(look::SMALL).color(l.danger));
     }
     let range = SegmentedControl::new(&names, Some(s.network.range)).label("Time range").on_pick(|s: &mut App, i, _| s.network.range = i).build(&l.k);
-    let plot = |name: &str, jitter: bool| {
-        let pick = |(a, j): (f32, f32)| if jitter { j } else { a };
-        let values: Vec<f32> = samples.iter().filter_map(|p| p.latency).map(pick).collect();
-        let line: Vec<f32> = samples.iter().map(|p| p.latency.map_or(f32::NAN, pick)).collect();
-        let step = line.len().div_ceil(POINTS).max(1);
-        let times: Vec<String> = samples.chunks(step).map(|c| super::time::clock(c[0].at)).collect();
-        let now = values.last().map_or("Measuring…".into(), |v| format!("{v:.1} ms"));
-        let stats = if values.is_empty() { String::new() } else { format!("P50 {:.1} · P95 {:.1} · Max {:.1} ms", percentile(&values, 0.5), percentile(&values, 0.95), percentile(&values, 1.0)) };
-        let top = percentile(&values, 1.0).max(1.0) * 1.15;
-        let hover = s.network.hover.as_ref().filter(|(r, _)| r == relay).map(|(_, i)| *i);
-        let id = relay.to_string();
-        col().key(name).grow(1.0).shrink().gap(8.0)
-            .child(
-                row().key("reading").w_full().center_y().justify_between()
-                    .child(row().key("now").gap(10.0).center_y().child(text(name).key("name").font(look::STRONG).color(l.ink)).child(text(now).key("value").font(look::HEAD).color(l.violet)))
-                    .child(text(stats).key("stats").font(look::SMALL).color(l.dim)),
-            )
-            .child(if values.is_empty() {
-                el().key("empty").w_full().h(84.0)
-            } else {
-                LineChart::new(format!("chart-{jitter}-{relay}"))
-                    .label(format!("{name} in milliseconds"))
-                    .labels(times)
-                    .max_x_labels(3)
-                    .series_colored(name, thin(&line), l.violet)
-                    .range(0.0, top)
-                    .height(84.0)
-                    .format(|v| format!("{v:.1}"))
-                    .hovered(hover)
-                    .on_hover(move |s: &mut App, i| s.network.hover = i.map(|i| (id.clone(), i)))
-                    .build(&l.k)
-            })
-    };
+    let points = thin(&samples, length / POINTS);
+    let top = points.iter().map(|p| p.2).fold(1.0, f32::max) * 1.15;
+    let [average, slowest] = [|p: &(u64, f32, f32)| p.1, |p: &(u64, f32, f32)| p.2].map(|pick| smooth(&points.iter().map(pick).collect::<Vec<_>>()));
+    let times: Vec<String> = (0..average.len()).map(|i| super::time::clock(points[i / PIECES].0)).collect();
+    let id = relay.to_string();
+    let chart = LineChart::new(format!("chart-{relay}"))
+        .label("How long a trip there and back takes, in milliseconds")
+        .labels(times)
+        .max_x_labels(5)
+        .series_colored("Slowest", slowest, l.dim.alpha(0.55))
+        .series_colored("Average", average, l.violet)
+        .range(0.0, top)
+        .height(110.0)
+        .format(|v| if v == 0.0 { "0".into() } else { format!("{v:.1} ms") })
+        .hovered(s.network.hover.as_ref().filter(|(r, _)| r == relay).map(|(_, i)| *i))
+        // Only what was measured, not the line between.
+        .on_hover(move |s: &mut App, i| s.network.hover = i.map(|i| (id.clone(), (i + PIECES / 2) / PIECES * PIECES)))
+        .build(&l.k);
     let when = drops.iter().rev().take(3).map(|(at, what)| format!("{what} at {}", super::time::clock(*at))).collect::<Vec<_>>().join(" · ");
-    let out = col().key("network").w_full().gap(14.0).pt(14.0)
+    let out = col().key("network").w_full().gap(14.0).pt(14.0).pb(12.0)
         .child(row().key("head").w_full().center_y().justify_between().child(title).child(range))
-        .child(row().key("plots").w_full().gap(36.0).items_start().child(plot("Round trip", false)).child(plot("Jitter", true)));
+        .child(chart);
     if when.is_empty() { out } else { out.child(text(format!("Dropped out: {when}")).key("when").font(look::SMALL).color(l.danger).wrap()) }
 }
 
@@ -131,11 +114,14 @@ pub fn graphs(s: &App, l: &Look, relay: &str) -> El {
 mod tests {
     #[test]
     fn spikes_survive_thinning() {
-        let mut values = vec![1.0; 3600];
-        values[1234] = 90.0;
-        let thin = super::thin(&values);
-        assert!(thin.len() <= super::POINTS && thin.contains(&90.0));
-        assert_eq!(super::percentile(&values, 0.95), 1.0);
+        let mut all: Vec<super::Sample> = (0..3600).map(|at| super::Sample { at, latency: Some((1.0, 2.0)), online: true, lost: Vec::new(), drops: Vec::new() }).collect();
+        all[1234].latency = Some((9.0, 90.0));
+        all[60..120].iter_mut().for_each(|p| p.latency = None);
+        let thin = |from: usize| super::thin(&all[from..].iter().collect::<Vec<_>>(), 60);
+        let points = thin(0);
+        assert_eq!((points.len(), points[20]), (60, (1200, 9.0, 90.0)));
+        assert!(points[1].1.is_nan() && points[2].1 == 1.0, "a gap stays one");
+        assert_eq!(thin(7)[2..], points[2..], "they do not move with time");
     }
 
     #[test]

@@ -331,7 +331,7 @@ fn backup_line(l: &Look) -> El {
     let end = row().key("end").gap(8.0)
         .child(button(l, "save", "Save…", None, Tone::Plain).label("Save the settings to a file").on_press(|s: &mut App, tx: &mut Tx| s.save_backup(tx)))
         .child(button(l, "load", "Load…", None, Tone::Plain).label("Load settings from a file").on_press(|s: &mut App, tx: &mut Tx| s.choose_backup(tx)));
-    line(l, "backup", &icons::FILE, "Backup", "", end)
+    line(l, "backup", &icons::FILE, "Settings file", "", end)
 }
 
 pub fn restore(l: &Look, layer: &mut Vec<El>) {

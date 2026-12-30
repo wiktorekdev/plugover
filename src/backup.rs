@@ -97,7 +97,7 @@ mod tests {
             "#,
         )
         .unwrap();
-        let automation: Vec<Automation> = serde_json::from_value(json!([{"id":1,"on":true,"when":{"is":"shortcut","keys":"f9"},"steps":[{"do":"if","when":{"is":"time","from":60,"to":120,"days":[true,true,true,true,true,true,true]},"then":[{"do":"wait","seconds":30}]}]}])).unwrap();
+        let automation: Vec<Automation> = serde_json::from_value(json!([{"id":1,"on":true,"when":{"is":"streaming"},"steps":[{"do":"if","when":{"is":"time","from":60,"to":120,"days":[true,true,true,true,true,true,true]},"then":[{"do":"wait","seconds":30}]}]}])).unwrap();
         let window = toml::from_str("theme = \"dark\"").unwrap();
         let text = toml::to_string_pretty(&Backup { plugover: VERSION.into(), receiver: Portable::of(&here), window, automation: automation.clone() }).unwrap();
         assert!(!text.contains("secret") && !text.contains("192.168"), "{text}");

@@ -202,12 +202,11 @@ fn when(v: Value, known: &Known, asked: bool) -> Result<Value> {
     let kept = Value::try_from(&w)?;
     left_out(&given, &kept)?;
     match w {
-        When::Shortcut { .. } if asked => bail!("a step cannot ask about {}", given["is"]),
         When::Script(_) if !asked => bail!("a script starts nothing by itself; ask it in a step that is an \"if\""),
         _ if !asked && w.device() == Some(&Which::Same) => bail!("\"same\" is only for steps"),
         _ => {}
     }
-    ensure!(blank || w.ready(), "it does not say which {}", match w { When::Running { .. } => "program", When::Script(_) => "path", When::Shortcut { .. } => "keys", _ => "device" });
+    ensure!(blank || w.ready(), "it does not say which {}", match w { When::Running { .. } => "program", When::Script(_) => "path", _ => "device" });
     Ok(kept)
 }
 
@@ -449,7 +448,7 @@ steps = [{ do = "disconnect", device = "same" }, { do = "open", program = "/opt/
             ("\"7:30\"", "\"7.30 pm\"", "step 3: when: \"7.30 pm\" is no time"),
             ("\"Friday\"", "\"freitag\"", "\"freitag\" is no day"),
             ("on = false", "off = true", "automation 2: nothing is called \"off\" here"),
-            ("is = \"plugged\", device = \"any\"", "is = \"shortcut\", keys = \"f9\"", "step 3: also 1: a step cannot ask about \"shortcut\""),
+            ("is = \"plugged\", device = \"any\"", "is = \"noon\"", "step 3: also 1: unknown variant `noon`"),
             (", program = \"SimHub\"", "", "step 2: when: it does not say which program"),
         ] {
             assert!(TEXT.contains(find));

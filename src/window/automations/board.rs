@@ -23,7 +23,7 @@ pub fn value_key(p: &Pop) -> String {
 pub fn name(load: &Load) -> &'static str {
     match load {
         Load::When(w) => match w {
-            When::Running { .. } => "Game or program",
+            When::Running { .. } => "App running",
             When::Streaming { .. } => "Streaming",
             When::Time { .. } => "Time of day",
             When::Plugged { .. } => "Plugged in",
@@ -31,7 +31,6 @@ pub fn name(load: &Load) -> &'static str {
             When::Battery { .. } => "Low battery",
             When::Charging { .. } => "Charging",
             When::Script(_) => "Script",
-            When::Shortcut { .. } => "Shortcut",
         },
         Load::Step(s) => match s {
             Step::Connect { .. } => "Connect",
@@ -62,7 +61,6 @@ pub fn sign(load: &Load) -> &'static Icon {
             When::Battery { .. } => &icons::BATTERY_LOW,
             When::Charging { .. } => &icons::BATTERY_CHARGING,
             When::Script(_) => &icons::TERMINAL,
-            When::Shortcut { .. } => &icons::KEYBOARD,
         },
         Load::Step(s) => match s {
             Step::Connect { .. } => &icons::USB,
@@ -181,7 +179,6 @@ fn start_value(w: &When) -> (Option<String>, String) {
         When::Time { from, to, days } => (Some(format!("{} to {}", auto::clock(*from), auto::clock(*to))), format!("{under}, {}", auto::days(days))),
         When::Plugged { device: d } | When::Unplugged { device: d } | When::Charging { device: d } => (device(d), under),
         When::Battery { device: d, under: level } => (device(d), format!("Under {level}%")),
-        When::Shortcut { keys } => ((!keys.is_empty()).then(|| auto::keys(keys)), under),
         When::Script(s) => ((!s.path.is_empty()).then(|| file(&s.path).into()), under),
     }
 }
@@ -399,18 +396,10 @@ fn head(s: &App, l: &Look, a: &Automation, when: &When, doing: Option<&Doing>, f
         _ => None,
     };
     let cover = el().key("cover").size(36.0, 36.0).radius(8.0).center().fill(l.violet.alpha(0.13)).opacity(faint).child(own.unwrap_or_else(|| icon(sign(&load), 19.0).key("icon").color(l.violet)));
-    let problem = doing.and_then(|d| d.problems.iter().find(|(place, _)| place.is_empty())).map(|(_, why)| why.clone());
     let running = doing.is_some_and(|d| d.running);
     let title = value(l, now.map(|n| (n, String::new())), VALUE);
-    let (note, ink) = match (&problem, running) {
-        (Some(why), _) => (why.clone(), l.danger),
-        (None, true) => ("Running".into(), l.good),
-        (None, false) => (under, l.dim),
-    };
-    let mut note = text(note).key("under").font(look::SMALL).color(ink).truncate();
-    if let Some(why) = problem {
-        note = note.hit().help(why);
-    }
+    let (note, ink) = if running { ("Running".into(), l.good) } else { (under, l.dim) };
+    let note = text(note).key("under").font(look::SMALL).color(ink).truncate();
     let id = a.id;
     let mut buttons = row().key("buttons").gap(6.0).center_y();
     if !a.steps.is_empty() {

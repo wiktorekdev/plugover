@@ -526,7 +526,6 @@ fn blocks(streams: bool) -> Vec<(&'static str, Vec<Load>)> {
         When::Battery { device: None, under: 15 },
         When::Charging { device: None },
         When::Time { from: 18 * 60, to: 23 * 60, days: [true; 7] },
-        When::Shortcut { keys: String::new() },
     ];
     if streams {
         starts.insert(3, When::Streaming { source: None });
@@ -824,14 +823,5 @@ mod tests {
         rt.frame(0.1);
         assert_eq!(rt.state.automations.list.len(), before.len() + 1);
         assert!(rt.state.notes.iter().any(|n| n.detail.as_deref().is_some_and(|d| d.contains("step 1: unknown variant `dance`"))));
-    }
-
-    #[test]
-    fn a_shortcut_needs_a_key_that_is_not_for_typing() {
-        let press = |key, ctrl, shift| choose::chord(&KeyEvent { key, mods: Mods { ctrl, shift, ..Mods::default() } });
-        assert_eq!(press(Key::Command('D'), true, true).as_deref(), Some("ctrl+shift+d"));
-        assert_eq!(press(Key::Function(9), false, false).as_deref(), Some("f9"));
-        assert_eq!(press(Key::Text("d".into()), false, true), None);
-        assert_eq!(press(Key::Escape, true, false), None);
     }
 }

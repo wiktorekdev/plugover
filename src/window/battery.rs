@@ -1,6 +1,6 @@
 //! Battery levels seen while the window was open, for up to a week, and how long one may last.
 
-use super::{time::clock, look::{self, Look}};
+use super::{curve, time::clock, look::{self, Look}};
 use crate::{api::{DeviceStatus, Status}, state};
 use rune::{El, LineCap, Shape, col, el, row, text};
 use serde::{Deserialize, Serialize};
@@ -86,6 +86,12 @@ fn estimate(points: &[Charge]) -> Option<u64> {
     (drop >= 3 && minutes >= 10).then(|| minutes * u64::from(last.percent) / drop)
 }
 
+/// Where the level changed, and both ends: between two of those it went down or up evenly, though it
+/// is only known in whole percents.
+fn bends(run: &[Charge]) -> impl Iterator<Item = &Charge> {
+    run.iter().enumerate().filter(|(i, p)| *i == 0 || i + 1 == run.len() || (run[i - 1].percent, run[i - 1].charging) != (p.percent, p.charging)).map(|(_, p)| p)
+}
+
 pub fn history(s: &State, l: &Look, relay: &str, d: &DeviceStatus) -> Option<El> {
     const SIZE: [f32; 2] = [300.0, 52.0];
     let now = d.info.battery?;
@@ -102,7 +108,7 @@ pub fn history(s: &State, l: &Look, relay: &str, d: &DeviceStatus) -> Option<El>
         shape = shape.line([0.0, y], [SIZE[0], y], 1.0, LineCap::Butt, l.line);
     }
     for run in points.chunk_by(|a, b| b.at - a.at < GAP).filter(|run| run.len() > 1) {
-        shape = shape.stroke(run.iter().map(place).collect::<Vec<_>>(), 2.0, l.good);
+        shape = shape.stroke(curve::through(&bends(run).map(place).collect::<Vec<_>>()), 2.0, l.good);
     }
     let small = |key: &str, what: String| text(what).key(key).font(look::SMALL).color(l.dim);
     out = out
