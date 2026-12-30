@@ -623,7 +623,7 @@ fn windows_volumes() {
     assert_eq!(inspect(&disk).unwrap().len(), 2);
     assert!(prepare(&volumes).is_err());
     drop(open);
-    drop(prepare(&volumes).unwrap());
+    prepare(&volumes).unwrap();
     assert_eq!(fs::read_to_string(path).unwrap(), "saved");
 }
 

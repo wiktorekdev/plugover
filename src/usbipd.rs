@@ -206,11 +206,6 @@ mod imp {
     /// encrypting towards the host through `crypt`.
     pub fn lend(host: TcpStream, dev: &Device, crypt: (tls::Reader<TcpStream>, tls::Writer<TcpStream>)) -> Result<()> {
         let busid = dev.dev.busid.as_str();
-        let _locks = if crate::catalog::risk(&dev.dev) == Some(crate::catalog::Risk::Storage) {
-            crate::windrive::prepare(&crate::windrive::inspect(&dev.instance_id)?)?
-        } else {
-            Vec::new()
-        };
         if !dev.bound {
             run(&["bind", "--busid", busid])?;
         }

@@ -365,7 +365,8 @@ impl Relay {
         let busid = usbip::read_import_request(&mut s)?;
         ensure!(proto::valid_busid(&busid), "{} asked for {busid:?}, which is not a busid", host.name);
         let key = state::decode_key(&host.key)?;
-        let dev = if auth::verify(&key, &nonce, &busid, &tag) {
+        let proven = auth::verify(&key, &nonce, &busid, &tag);
+        let dev = if proven {
             p.proven();
             self.reserve(&busid, &host, &s)
         } else {
@@ -375,7 +376,8 @@ impl Relay {
         let dev = match dev {
             Ok(d) => d,
             Err(e) => {
-                refuse(&s, crypt)?;
+                let why = if proven { e.to_string() } else { String::new() };
+                refuse(&s, crypt, &why)?;
                 return Err(e);
             }
         };
@@ -404,7 +406,7 @@ impl Relay {
                     eprintln!("could not give {busid} back: {e}");
                 }
                 self.lent.lock().unwrap().remove(&busid);
-                let _ = refuse(&s, crypt.filter(|_| !kernel));
+                let _ = refuse(&s, crypt.filter(|_| !kernel), "");
                 return Err(anyhow!(e).context(format!("lending {busid} to {}", host.name)));
             }
             if let Some(l) = self.lent.lock().unwrap().get_mut(&busid) {
@@ -501,6 +503,9 @@ impl Relay {
             Some(Risk::Storage) => {
                 let used = self.in_use_here(&dev)?;
                 ensure!(!used.iter().any(|m| crate::sysfs::part_of_system(m)), "{} runs from this drive", self.name);
+                // Windows mounts every drive, so there only open files are in the way.
+                #[cfg(windows)]
+                crate::windrive::prepare(&crate::windrive::inspect(&dev.instance_id)?)?;
                 #[cfg(not(windows))]
                 ensure!(used.is_empty(), "{} uses this drive itself ({}); unmount it there first", self.name, used.join(", "));
             }
@@ -514,18 +519,13 @@ impl Relay {
         Ok(dev)
     }
 
-    /// Where this computer uses a drive itself. Windows refuses to give up one it runs from.
+    /// Where this computer uses a drive itself; on Windows only whether it runs from it.
     fn in_use_here(&self, dev: &Device) -> Result<Vec<String>> {
         #[cfg(windows)]
         {
             if dev.attached { return Ok(Vec::new()); }
-            let volumes = crate::windrive::inspect(&dev.instance_id)?;
-            let mut used = Vec::new();
-            for v in volumes {
-                if v.system { used.push("Windows".to_owned()); }
-                used.extend(v.mounts);
-            }
-            Ok(used)
+            let system = crate::windrive::inspect(&dev.instance_id)?.iter().any(|v| v.system);
+            Ok(system.then(|| "Windows".to_owned()).into_iter().collect())
         }
         #[cfg(target_os = "linux")]
         {
@@ -1031,12 +1031,12 @@ impl Relay {
     }
 }
 
-/// Tells the host its import failed; through `crypt` when it encrypts and the kernel does not
-/// already.
-fn refuse(s: &TcpStream, crypt: Option<(&auth::Key, &[u8])>) -> std::io::Result<()> {
+/// Tells the host its import failed, and `why` unless that is empty; through `crypt` when it
+/// encrypts and the kernel does not already.
+fn refuse(s: &TcpStream, crypt: Option<(&auth::Key, &[u8])>, why: &str) -> std::io::Result<()> {
     match crypt {
-        Some((key, nonce)) => usbip::write_import_reply(&mut tls::wrap(std::io::empty(), s, key, nonce, true).1, None),
-        None => usbip::write_import_reply(&mut &*s, None),
+        Some((key, nonce)) => usbip::write_refusal(&mut tls::wrap(std::io::empty(), s, key, nonce, true).1, why),
+        None => usbip::write_refusal(&mut &*s, why),
     }
 }
 

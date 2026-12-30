@@ -175,12 +175,14 @@ mod imp {
         let local = listener.local_addr()?.port().to_string();
         let alive = Arc::new(AtomicBool::new(true));
         let (name, busid2, alive2) = (relay.name.clone(), busid.to_string(), alive.clone());
+        let (failed, why) = std::sync::mpsc::channel();
         thread::spawn(move || {
             // `--once` means the driver connects a single time; the listener goes with this thread.
             if let Ok((driver, _)) = listener.accept()
                 && let Err(e) = serve(driver)
             {
                 eprintln!("{busid2} from {name}: {e:#}");
+                let _ = failed.send(e);
             }
             alive2.store(false, Ordering::SeqCst);
         });
@@ -202,7 +204,8 @@ mod imp {
             Err(e) => {
                 // Unblock the proxy thread waiting in accept().
                 let _ = TcpStream::connect_timeout(&format!("127.0.0.1:{local}").parse()?, Duration::from_secs(1));
-                return Err(e);
+                // The sender's own words say more than the driver's.
+                return Err(why.recv_timeout(Duration::from_secs(1)).unwrap_or(e));
             }
         };
         let port = out

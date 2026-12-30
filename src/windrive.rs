@@ -49,6 +49,7 @@ fn query(f: &File, code: u32, buf: &mut [u8]) -> io::Result<usize> {
     Ok(n as usize)
 }
 
+/// None for optical drives, and for a device whose disk Windows has not set up.
 fn disks(usb: &str) -> Result<Vec<u32>> {
     let mut disks = Vec::new();
     for id in instances(DISKS, CM_GETIDLIST_FILTER_CLASS).context("could not list disks")? {
@@ -56,13 +57,13 @@ fn disks(usb: &str) -> Result<Vec<u32>> {
         if !lineage(n).iter().any(|(_, name)| name.eq_ignore_ascii_case(usb)) {
             continue;
         }
-        let name = path(&id, &GUID_DEVINTERFACE_DISK).context("no disk path")?;
+        // Still being set up, so nothing on it is open yet.
+        let Some(name) = path(&id, &GUID_DEVINTERFACE_DISK) else { continue };
         let f = File::options().access_mode(0).open(name)?;
         let mut buf = [0; size_of::<STORAGE_DEVICE_NUMBER>()];
         ensure!(query(&f, IOCTL_STORAGE_GET_DEVICE_NUMBER, &mut buf)? == buf.len(), "no disk number");
         disks.push(u32::from_le_bytes(buf[4..8].try_into().unwrap()));
     }
-    ensure!(!disks.is_empty(), "Windows has not found the disk. Wait for it to appear and try again");
     Ok(disks)
 }
 
@@ -138,11 +139,19 @@ impl Volume {
 
 pub fn inspect(usb: &str) -> Result<Vec<Volume>> {
     let disks = disks(usb)?;
+    if disks.is_empty() {
+        return Ok(Vec::new());
+    }
     let system = system()?;
     let mut found = Vec::new();
     for name in volumes()? {
         let raw = name.trim_end_matches('\\');
-        let f = File::options().access_mode(0).open(raw)?;
+        let f = match File::options().access_mode(0).open(raw) {
+            Ok(f) => f,
+            // Unplugged since the list was made.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e.into()),
+        };
         let mut buf = [0u8; 8192];
         let n = match query(&f, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, &mut buf) {
             Ok(n) => n,
@@ -187,9 +196,11 @@ pub fn inspect(usb: &str) -> Result<Vec<Volume>> {
     Ok(found)
 }
 
-/// Lock all volumes before dismounting any. Closing the handles on any exit lets Windows
-/// mount them again on first access, including when usbipd fails to take the device.
-pub fn prepare(volumes: &[Volume]) -> Result<Vec<File>> {
+/// Makes sure nothing on the drive is open, and writes out what is not saved yet. All volumes are
+/// locked before any is dismounted. The locks end here: Windows does not let go of a drive while
+/// anyone, this program included, has a volume of it open. Until usbipd takes the drive, the next
+/// use of a volume mounts it again.
+pub fn prepare(volumes: &[Volume]) -> Result<()> {
     let mut locks = Vec::new();
     for v in volumes {
         let where_ = v.mounts.join(", ");
@@ -203,5 +214,5 @@ pub fn prepare(volumes: &[Volume]) -> Result<Vec<File>> {
     for f in &locks {
         query(f, FSCTL_DISMOUNT_VOLUME, &mut []).context("could not dismount the drive. Check it on the sender and try again")?;
     }
-    Ok(locks)
+    Ok(())
 }
