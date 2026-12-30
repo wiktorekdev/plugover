@@ -302,7 +302,7 @@ fn headed(l: &Look, key: &str, title: &str, end: Option<El>, body: El) -> El {
 }
 
 pub fn page(s: &App, l: &Look, status: &Status, layer: &mut Vec<El>) -> El {
-    columns(l, [vec![section(l, "computer", &status.host, look::rows(l, l.panel("panel"), [roles(s, l), autostart(s, l)])), updates(s, l, status), streams(s, l, status)], vec![appearance(s, l), alerts(s, l, layer), section(l, "maintenance", "Maintenance", look::rows(l, l.panel("panel"), [diagnostics(s, l), backup_line(l)]))]])
+    columns(l, [vec![section(l, "computer", &status.host, look::rows(l, l.panel("panel"), [updates::panel(s, l, None, &status.host, Some(&status.version), status.update.as_deref()), update_checks(s, l), roles(s, l), autostart(s, l)])), streams(s, l, status)], vec![appearance(s, l), alerts(s, l, layer), section(l, "maintenance", "Maintenance", look::rows(l, l.panel("panel"), [diagnostics(s, l), backup_line(l)]))]])
 }
 
 /// Side by side where there is room.
@@ -315,18 +315,15 @@ fn columns(l: &Look, [left, right]: [Vec<El>; 2]) -> El {
 /// Settings where only a relay runs.
 pub fn relay_page(s: &App, l: &Look) -> El {
     let name = s.sharing.here.as_ref().map_or("This computer", |h| &h.name);
-    let computer = section(l, "computer", name, l.panel("panel").child(roles(s, l)));
-    let rest = match &s.sharing.here {
-        Some(here) => vec![
-            section(l, "updates", "Updates", l.panel("panel").child(updates::panel(s, l, None, &here.name, Some(&here.version), None))),
-            section(l, "maintenance", "Maintenance", l.panel("panel").child(diagnostics(s, l))),
-        ],
-        None => vec![section(l, "updates", "Updates and maintenance", l.panel("panel").child(line(l, "locked", &icons::LOCK, "Unlock this sender to use them", "", button(l, "unlock", "Unlock", None, Tone::Plain).on_press(|s: &mut App| {
+    let maintenance = |row: El| section(l, "maintenance", "Maintenance", l.panel("panel").child(row));
+    let (rows, rest) = match &s.sharing.here {
+        Some(here) => (vec![updates::panel(s, l, None, &here.name, Some(&here.version), None), roles(s, l)], maintenance(diagnostics(s, l))),
+        None => (vec![roles(s, l)], maintenance(line(l, "locked", &icons::LOCK, "Updates and diagnostics", "", button(l, "unlock", "Unlock", None, Tone::Plain).on_press(|s: &mut App| {
             s.go(super::Page::Sharing);
             s.open_relay(true);
-        }))))],
+        })))),
     };
-    columns(l, [std::iter::once(computer).chain(rest).collect(), vec![appearance(s, l)]])
+    columns(l, [vec![section(l, "computer", name, look::rows(l, l.panel("panel"), rows)), rest], vec![appearance(s, l)]])
 }
 
 fn backup_line(l: &Look) -> El {
@@ -400,9 +397,9 @@ fn diagnostics(s: &App, l: &Look) -> El {
     )
 }
 
-fn updates(s: &App, l: &Look, status: &Status) -> El {
+fn update_checks(s: &App, l: &Look) -> El {
     let checks = s.settings.update_checks;
-    let look = line(l, "update-checks", &icons::DOWNLOAD, "Look for updates", "", switch(l, "switch", "Look for updates by itself", checks == Some(true), checks.is_some(), move |s, _| {
+    line(l, "update-checks", &icons::DOWNLOAD, "Look for updates", "", switch(l, "switch", "Look for updates by itself", checks == Some(true), checks.is_some(), move |s, _| {
         let on = checks != Some(true);
         s.settings.update_checks = Some(on);
         s.app_action::<Setting>("update-checks", json!({ "on": on }), move |s, answer, _| match answer {
@@ -412,8 +409,7 @@ fn updates(s: &App, l: &Look, status: &Status) -> El {
                 s.problem("The setting was not changed", e);
             }
         });
-    }));
-    section(l, "updates", "Updates", look::rows(l, l.panel("panel"), [updates::panel(s, l, None, &status.host, Some(&status.version), status.update.as_deref()), look]))
+    }))
 }
 
 fn autostart(s: &App, l: &Look) -> El {
