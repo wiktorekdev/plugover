@@ -13,7 +13,7 @@ pub fn fill(s: &mut App) {
     let pad = || device("054c:0ce6", "DualSense Wireless Controller", "gamepad");
     let hub = json!({"id": "menu:simhub.desktop", "name": "SimHub"});
     let list: Vec<Automation> = serde_json::from_value(json!([
-        {"id": 1, "on": true, "at": [16, 16], "back": 0, "when": {"is": "running", "game": true, "program": {"id": "steam:1849250", "name": "EA SPORTS WRC"}}, "steps": [
+        {"id": 1, "on": true, "at": [16, 16], "back": 0, "when": {"is": "running", "program": {"id": "steam:1849250", "name": "EA SPORTS WRC"}}, "steps": [
             {"do": "connect", "device": wheel()},
             {"do": "connect", "device": device("044f:b371", "Thrustmaster T-LCM", "pedals")},
             {"do": "open", "program": hub},
@@ -21,7 +21,7 @@ pub fn fill(s: &mut App) {
             {"do": "script", "path": "/home/me/fans.sh", "args": "--fast \"{program}\""}
         ]},
         {"id": 2, "on": true, "at": [324, 16], "back": 120, "when": {"is": "plugged", "device": pad()}, "steps": [
-            {"do": "if", "when": {"is": "charging", "device": pad()}, "then": [{"do": "notify", "text": "Charging"}], "else": [{"do": "connect", "device": pad()}, {"do": "volume", "percent": 30}]}
+            {"do": "if", "when": {"is": "charging", "device": pad()}, "then": [{"do": "notify", "text": "Charging"}], "else": [{"do": "connect", "device": pad()}, {"do": "open", "program": {"id": "menu:steam.desktop", "name": "Steam"}}]}
         ]},
         {"id": 3, "on": false, "at": [16, 330], "when": {"is": "shortcut", "keys": "ctrl+alt+d"}, "steps": [{"do": "connect", "device": device("046d:b35b", "Logitech MX Keys", "keyboard")}]},
         {"id": 4, "on": true, "at": [324, 372], "when": {"is": "battery", "device": "any", "under": 15}, "steps": [{"do": "disconnect", "device": "same"}, {"do": "notify", "text": "Charge me!"}]}
@@ -34,7 +34,6 @@ pub fn fill(s: &mut App) {
     let c = &mut s.automations.choose;
     let choice = |id: &str, name: &str, from| super::choose::Choice { program: crate::automations::Program { id: id.into(), name: name.into() }, from };
     c.listed = true;
-    c.speakers = [("hdmi", "Screen"), ("usb", "USB Headphones")].map(|(id, name)| crate::automations::Named { id: id.into(), name: name.into() }).into();
     c.games = vec![choice("steam:1849250", "EA SPORTS WRC", "Steam"), choice("heroic:x", "Euro Truck Simulator 2", "Heroic"), choice("menu:x", "SuperTuxKart", "Applications menu")];
     c.apps = vec![choice("menu:discord.desktop", "Discord", ""), choice("menu:obs.desktop", "OBS Studio", ""), choice("menu:simhub.desktop", "SimHub", "")];
 }
@@ -76,7 +75,7 @@ pub fn script(s: &mut App) {
 pub fn until(s: &mut App) {
     let steps: Vec<crate::automations::Step> = serde_json::from_value(json!([
         {"do": "until", "limit": 300, "any": true, "when": {"is": "plugged", "device": device("046d:c24f", "Logitech G29 Driving Force", "wheel")}, "also": [{"is": "time", "from": 1200, "to": 1380, "days": [true, true, true, true, true, true, true]}]},
-        {"do": "if", "when": {"is": "running", "program": {"id": "x", "name": "SimHub"}}, "also": [{"is": "unplugged", "device": device("054c:0ce6", "DualSense Wireless Controller", "gamepad")}], "then": [{"do": "volume", "percent": 30}]}
+        {"do": "if", "when": {"is": "running", "program": {"id": "x", "name": "SimHub"}}, "also": [{"is": "unplugged", "device": device("054c:0ce6", "DualSense Wireless Controller", "gamepad")}], "then": [{"do": "notify", "text": "Ready"}]}
     ])).expect("valid");
     s.automations.list[0].steps.truncate(1);
     s.automations.list[0].steps.extend(steps);
@@ -95,13 +94,4 @@ pub fn drop(s: &mut App) {
 
 pub fn empty(s: &mut App) {
     s.automations.loaded = true;
-}
-
-/// A card about a sender, choosing where its sound goes.
-pub fn sender(s: &mut App) {
-    let steps: Vec<crate::automations::Step> = serde_json::from_value(json!([{"do": "output"}, {"do": "volume", "percent": 40}])).expect("valid");
-    let first = &mut s.automations.list[0];
-    first.when = Some(crate::automations::When::Online { sender: Some(crate::automations::Named { id: crate::window::sample::RELAY.into(), name: "Sim Rig".into() }) });
-    first.steps = steps;
-    open(s, 1, Some(vec![0]), false);
 }

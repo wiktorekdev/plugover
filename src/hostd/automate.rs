@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::{
-    alerts, computer::{self, Ended, Volume, just_signed_in, today, uptime},
+    alerts, computer::{self, Ended, today},
     automations::{self as auto, Ask, Automation, Device, Doing, Program, Script, Step, When, Which},
     games::{self, Game},
     shortcuts::Shortcuts,
@@ -80,9 +80,6 @@ enum Undo {
     Connect(Vec<Slot>),
     Close(Game),
     Open(Game),
-    Volume(Volume),
-    /// The speakers sound went to.
-    Output(String),
     Script(Script),
 }
 
@@ -115,7 +112,7 @@ impl Run {
 
     /// What started it is over, and has been for as long as it was told to wait.
     fn over(&self) -> bool {
-        let grace = if matches!(self.what.when, Some(When::Running { .. } | When::Plugged { .. } | When::Unplugged { .. } | When::Online { .. } | When::Offline { .. })) { GRACE } else { Duration::ZERO };
+        let grace = if matches!(self.what.when, Some(When::Running { .. } | When::Plugged { .. } | When::Unplugged { .. })) { GRACE } else { Duration::ZERO };
         let wait = Duration::from_secs(self.what.back.unwrap_or(0).into()).max(grace);
         self.stopped.load(Ordering::SeqCst) || (self.held && self.off.lock().unwrap().is_some_and(|at| at.elapsed() >= wait))
     }
@@ -245,8 +242,6 @@ struct Seen {
     gone: HashMap<Key, Instant>,
     /// Automations whose battery was already low.
     low: HashSet<Key>,
-    /// Seconds this computer slept since it started.
-    slept: Option<u64>,
 }
 
 impl Daemon {
@@ -261,9 +256,6 @@ impl Daemon {
         let me = self.clone();
         thread::spawn(move || {
             let mut seen = Seen::default();
-            if just_signed_in() {
-                me.fire(|w| *w == When::Start);
-            }
             loop {
                 me.look(&mut seen);
                 thread::sleep(TICK);
@@ -273,13 +265,6 @@ impl Daemon {
 
     fn automation(&self, id: u32) -> Option<Automation> {
         self.automations.list.lock().unwrap().iter().find(|a| a.id == id).cloned()
-    }
-
-    fn fire(self: &Arc<Self>, which: impl Fn(&When) -> bool) {
-        let due: Vec<Automation> = self.automations.list.lock().unwrap().iter().filter(|a| a.on && a.when.as_ref().is_some_and(&which)).cloned().collect();
-        for a in due {
-            self.begin(((a.id, String::new()), a), How::Once);
-        }
     }
 
     /// Every device of the paired senders that can be used.
@@ -312,14 +297,9 @@ impl Daemon {
     /// One look at everything that starts or ends an automation.
     fn look(self: &Arc<Self>, seen: &mut Seen) {
         let list: Vec<Automation> = self.automations.list.lock().unwrap().iter().filter(|a| a.on && a.when.as_ref().is_some_and(When::ready)).cloned().collect();
-        let (boot, awake) = uptime();
-        let slept = boot - awake.min(boot);
-        if seen.slept.replace(slept).is_some_and(|before| slept > before + 1) {
-            self.fire(|w| *w == When::Wake);
-        }
         if seen.running.0.is_none_or(|at| at.elapsed() >= PROGRAMS) {
             let programs = list.iter().filter_map(|a| match &a.when {
-                Some(When::Running { program, .. }) => program.as_ref(),
+                Some(When::Running { program }) => program.as_ref(),
                 _ => None,
             });
             seen.running = (Some(Instant::now()), self.automations.running(programs));
@@ -329,7 +309,7 @@ impl Daemon {
         for (key, a) in list {
             let when = a.when.as_ref().expect("only those with one were taken");
             let now = match when {
-                When::Running { program, .. } => program.as_ref().is_some_and(|p| seen.running.1.contains(&p.id)),
+                When::Running { program } => program.as_ref().is_some_and(|p| seen.running.1.contains(&p.id)),
                 When::Battery { .. } | When::Charging { .. } => match seen.batteries.get(&key).filter(|(at, _)| at.elapsed() < BATTERIES) {
                     Some((_, now)) => *now,
                     None => {
@@ -338,7 +318,7 @@ impl Daemon {
                         now
                     }
                 },
-                When::Unplugged { .. } | When::Offline { .. } => match self.is_so(when) {
+                When::Unplugged { .. } => match self.is_so(when) {
                     // While the sender of a device is away, nobody knows.
                     Err(_) => continue,
                     Ok(false) => {
@@ -389,7 +369,7 @@ impl Daemon {
             devices.filter(|s| spots.iter().any(|(slot, _)| slot.1 == s.info.busid)).find_map(|s| s.info.battery).with_context(|| format!("{} does not say how full its battery is", d.title))
         };
         Ok(match when {
-            When::Running { program, .. } => !self.automations.running(program.iter()).is_empty(),
+            When::Running { program } => !self.automations.running(program.iter()).is_empty(),
             When::Streaming { source } => match (self.sessions(), source) {
                 (on, None) => !on.is_empty(),
                 (on, Some(source)) => on.contains(source),
@@ -404,16 +384,10 @@ impl Daemon {
                 anyhow::ensure!(self.live.lock().unwrap().contains_key(&d.relay), "The sender of {} does not answer", d.title);
                 self.spots(d).is_empty()
             }
-            When::Online { sender } => sender.as_ref().is_some_and(|s| self.live.lock().unwrap().contains_key(&s.id)),
-            When::Offline { sender } => {
-                let s = sender.as_ref().context("Choose a sender")?;
-                self.relay(&s.id).with_context(|| format!("{} is not paired any more", s.name))?;
-                !self.live.lock().unwrap().contains_key(&s.id)
-            }
             When::Battery { under, .. } => battery().map(|b| !b.charging && b.percent < *under)?,
             When::Charging { .. } => battery()?.charging,
             When::Script(s) => says_yes(&s.path, &auto::split(&s.args))?,
-            When::Shortcut { .. } | When::Wake | When::Start => false,
+            When::Shortcut { .. } => false,
         })
     }
 
@@ -613,23 +587,6 @@ impl Daemon {
                 undo.extend(then.clone().filter(|t| !t.path.is_empty()).map(Undo::Script));
                 said(script(&s.path, &self.args(run, s), SCRIPT)?)?;
             }
-            Step::Volume { percent } => {
-                undo.push(Undo::Volume(computer::volume()?));
-                // Turning the sound off leaves how loud it was.
-                computer::set_volume(&Volume { level: (*percent > 0).then(|| f32::from(*percent) / 100.0), muted: *percent == 0 })?;
-            }
-            Step::Output { speakers } => {
-                let to = speakers.as_ref().context("Choose the speakers")?;
-                let all = computer::outputs()?;
-                anyhow::ensure!(all.iter().any(|o| o.id == to.id), "{} is not connected to this computer", to.name);
-                if let Some(was) = all.into_iter().find(|o| o.now).filter(|o| o.id != to.id) {
-                    undo.push(Undo::Output(was.id));
-                }
-                computer::set_output(&to.id)?;
-            }
-            // Trying things out must not turn the computer off.
-            Step::Power { .. } if run.trial => {}
-            Step::Power { to } => computer::power(*to)?,
             // With any device, it says which one.
             Step::Notify { text } => {
                 let says = self.fill(run, text.trim(), |v| v.into());
@@ -657,10 +614,7 @@ impl Daemon {
             found.extend(battery.map(|b| ("battery", b.percent.to_string())));
             found.extend(self.relay(&d.relay).map(|r| ("sender", r.name)));
         }
-        if let Some(When::Online { sender: Some(s) } | When::Offline { sender: Some(s) }) = &run.what.when {
-            found.push(("sender", s.name.clone()));
-        }
-        if let Some(When::Running { program: Some(p), .. }) = &run.what.when {
+        if let Some(When::Running { program: Some(p) }) = &run.what.when {
             let name = if p.id == Program::ANY {
                 let games = self.automations.stores();
                 games::running(&games).into_iter().zip(games).find(|(on, _)| *on).map(|(_, g)| g.name)
@@ -775,8 +729,6 @@ impl Daemon {
             Undo::Close(g) => games::close(&g).map(drop),
             Undo::Open(g) if games::running(std::slice::from_ref(&g)) == [true] => Ok(()),
             Undo::Open(g) => games::start(&g),
-            Undo::Volume(was) => computer::set_volume(&was),
-            Undo::Output(was) => computer::set_output(&was),
             Undo::Script(s) => script(&s.path, &self.args(run, &s), SCRIPT).and_then(said),
         };
         if let Err(e) = done {
@@ -893,7 +845,6 @@ fn said(ended: Option<Ended>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::automations::Power;
 
     struct Bench {
         root: PathBuf,
@@ -1057,13 +1008,13 @@ mod tests {
     fn a_trial_is_quick_and_says_what_did_not_work() {
         let b = Bench::new("trial");
         let bad = b.write("bad", "echo first >&2; echo no such lamp >&2; exit 3", "@echo first 1>&2\r\n@echo no such lamp 1>&2\r\n@exit /b 3\r\n");
-        let steps = vec![Step::Power { to: Power::Off }, Step::Connect { device: None }, Step::Script { script: Script { path: bad, args: String::new() }, then: None }, Step::Wait { seconds: 3600 }, b.script("last")];
+        let steps = vec![Step::Notify { text: String::new() }, Step::Connect { device: None }, Step::Script { script: Script { path: bad, args: String::new() }, then: None }, Step::Wait { seconds: 3600 }, b.script("last")];
         b.d.set_automations(vec![automation(ANY, steps)]).unwrap();
         b.d.run_automation(1, true, true).unwrap();
         b.until("the last step", || b.log() == ["last start"]);
         let doing = &b.d.automations.doing()[0];
         assert!(doing.running, "it stays until it is ended");
-        assert_eq!(doing.problems, [(vec![1], "Nothing is chosen here yet".to_string()), (vec![2], "The script failed: no such lamp".into())]);
+        assert_eq!(doing.problems, [(vec![0], "Nothing is chosen here yet".to_string()), (vec![1], "Nothing is chosen here yet".to_string()), (vec![2], "The script failed: no such lamp".into())]);
         b.d.run_automation(1, false, true).unwrap();
         b.until("ended", || b.ended());
         assert_eq!(b.log(), ["last start", "last end"]);
@@ -1180,34 +1131,6 @@ mod tests {
         assert_eq!(d.automations.runs.lock().unwrap().keys().filter(|k| k.1 == "r/1-1").count(), 0);
         look(&[("1-1", 80), ("1-2", 20)]);
         b.until("it is back", || b.log() == ["gone start", "gone end"]);
-    }
-
-    #[test]
-    fn a_sender_comes_and_goes() {
-        let b = Bench::new("sender");
-        let d = &b.d;
-        let sender = || Some(auto::Named { id: "r".into(), name: "rig".into() });
-        d.cfg.lock().unwrap().relay.push(PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), named: None, host_id: "00".repeat(8), key: "00".repeat(32) });
-        // The end and start scripts run concurrently. Windows batch redirection
-        // opens a file for exclusive writing, so give each its own log.
-        let offline = Bench::new("sender-off");
-        let mut off = automation(When::Offline { sender: sender() }, vec![offline.script("off")]);
-        off.id = 2;
-        let mut seen = Seen::default();
-        d.set_automations(vec![automation(When::Online { sender: sender() }, vec![b.script("on")]), off]).unwrap();
-        d.look(&mut seen);
-        d.look(&mut seen);
-        assert!(b.log().is_empty() && offline.log().is_empty(), "one that was never there did not go away");
-        d.live.lock().unwrap().insert("r".into(), Snapshot { free_only: false, management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(), devices: Vec::new(), version: proto::VERSION.into() });
-        d.look(&mut seen);
-        b.until("it is there", || b.log() == ["on start"]);
-        d.live.lock().unwrap().clear();
-        d.look(&mut seen);
-        thread::sleep(GRACE);
-        d.look(&mut seen);
-        b.until("it is gone", || offline.log() == ["off start"] && b.log() == ["on start", "on end"]);
-        d.cfg.lock().unwrap().relay.clear();
-        assert!(d.is_so(&When::Offline { sender: sender() }).is_err());
     }
 
     #[test]

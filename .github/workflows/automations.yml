@@ -1,5 +1,5 @@
 # Automations on a real Windows with someone signed in: opening and closing programs, scripts,
-# shortcuts and the volume, with the rights they have there.
+# and shortcuts, with the rights they have there.
 name: Automations
 
 on:

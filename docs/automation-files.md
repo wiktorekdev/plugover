@@ -28,11 +28,9 @@ steps = [
     { do = "connect", device = "Logitech G29" },
     { do = "open", program = "SimHub" },
     { do = "until", when = { is = "running", program = "SimHub" }, limit = 60 },
-    # Quiet in the evening.
+    # The lamp, in the evening.
     { do = "if", when = { is = "time", from = "20:00", to = "07:00" }, then = [
-        { do = "volume", percent = 30 },
-    ], else = [
-        { do = "volume", percent = 70 },
+        { do = "web", url = "http://192.168.1.20/on" },
     ] },
 ]
 
@@ -61,11 +59,9 @@ The format is [TOML](https://toml.io).
 | `plugged`, `unplugged` | `device` | A device is plugged into its sender, or gone from it |
 | `charging` | `device` | |
 | `battery` | `device`, `under` | Its battery is under this many percent |
-| `online`, `offline` | `sender` | This computer is connected to a sender, or lost it |
 | `time` | `from`, `to`, `days` | Between two times. `days` is `"every day"`, `"weekdays"`, `"weekends"` or a list such as `["mon", "fri"]`; without it, every day |
 | `streaming` | `source` | A streaming app streams. Without `source`, any |
 | `shortcut` | `keys` | Such as `"ctrl+alt+d"` or `"super+f9"` |
-| `wake`, `start` | | The computer wakes up, or you sign in |
 
 ## Steps: `do`
 
@@ -74,16 +70,13 @@ The format is [TOML](https://toml.io).
 | `connect`, `disconnect`, `reconnect` | `device` | `disconnect` with `"any"` is every device |
 | `open`, `close` | `program` | |
 | `script` | `path`, `args`, `then` | Runs a file. `then = { path = "…", args = "…" }` runs another when what started it is over |
-| `volume` | `percent` | 0 turns the sound off |
-| `output` | `speakers` | Where sound goes |
 | `notify` | `text` | |
 | `web` | `url` | Opens an `http` or `https` address without showing it |
 | `wait` | `seconds` | |
-| `power` | `to` | `"lock"`, `"sleep"` or `"off"` |
 | `if` | `when`, `then`, `else` | Does the steps in `then` if it is so, and those in `else`, if there are any, when it is not |
 | `until` | `when`, `limit` | Waits until it is so, for `limit` seconds at most. If it does not happen, the steps after it are not done. Without `limit` it waits for as long as it takes |
 
-`if` and `until` ask one of the things in the table above, except `shortcut`, `wake` and `start`, or
+`if` and `until` ask one of the things in the table above, except `shortcut`, or
 `{ is = "script", path = "…", args = "…" }`, which is so when the script ends without an error. They can
 ask more: `also = [{ is = … }, { is = … }]`. All have to be so then, or one with `any = true`.
 
@@ -94,5 +87,4 @@ ask more: `also = [{ is = … }, { is = … }]`. All have to be so then, or one 
   its `vendor:product` id or its port.
 - `program`: its name as the window shows it, the path of its file, or the name of its process ending in
   `.exe`.
-- `sender`, `speakers`: their name, or a clear part of it.
 - Texts, addresses and arguments can have [words in braces](automations.md#names-and-numbers-in-texts).

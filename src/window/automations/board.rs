@@ -2,7 +2,7 @@
 
 use super::{App, Hit, Load, Place, Pop, What, blocks, choose, plan::{self, ELSE, END, FOOT, GAP, GROUP, HEAD, PAD, ROW, WIDTH}};
 use crate::{
-    automations::{self as auto, Automation, Doing, Power, Step, When, Which},
+    automations::{self as auto, Automation, Doing, Step, When, Which},
     window::{devices::picture, icons, look::{self, Look, switch}},
 };
 use rune::{Color, Cursor, Drag, El, Icon, Key, KeyEvent, PixelsWrap, PointerPress, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
@@ -23,20 +23,15 @@ pub fn value_key(p: &Pop) -> String {
 pub fn name(load: &Load) -> &'static str {
     match load {
         Load::When(w) => match w {
-            When::Running { game: true, .. } => "Playing",
-            When::Running { game: false, .. } => "Program open",
+            When::Running { .. } => "Game or program",
             When::Streaming { .. } => "Streaming",
             When::Time { .. } => "Time of day",
             When::Plugged { .. } => "Plugged in",
             When::Unplugged { .. } => "Unplugged",
-            When::Online { .. } => "Sender online",
-            When::Offline { .. } => "Sender offline",
             When::Battery { .. } => "Low battery",
             When::Charging { .. } => "Charging",
             When::Script(_) => "Script",
             When::Shortcut { .. } => "Shortcut",
-            When::Wake => "PC wakes up",
-            When::Start => "Signing in",
         },
         Load::Step(s) => match s {
             Step::Connect { .. } => "Connect",
@@ -45,9 +40,6 @@ pub fn name(load: &Load) -> &'static str {
             Step::Open { .. } => "Open",
             Step::Close { .. } => "Close",
             Step::Script { .. } => "Run a script",
-            Step::Volume { .. } => "Volume",
-            Step::Output { .. } => "Sound output",
-            Step::Power { .. } => "Lock or sleep",
             Step::Notify { .. } => "Notify",
             Step::Web { .. } => "Web request",
             Step::Wait { .. } => "Wait",
@@ -62,20 +54,15 @@ pub fn name(load: &Load) -> &'static str {
 pub fn sign(load: &Load) -> &'static Icon {
     match load {
         Load::When(w) => match w {
-            When::Running { game: true, .. } => &icons::GAMEPAD,
-            When::Running { .. } => &icons::APP_WINDOW,
+            When::Running { .. } => &icons::GAMEPAD,
             When::Streaming { .. } => &icons::RADIO,
             When::Time { .. } => &icons::CLOCK,
             When::Plugged { .. } => &icons::USB,
             When::Unplugged { .. } => &icons::UNPLUG,
-            When::Online { .. } => &icons::SERVER,
-            When::Offline { .. } => &icons::SERVER_OFF,
             When::Battery { .. } => &icons::BATTERY_LOW,
             When::Charging { .. } => &icons::BATTERY_CHARGING,
             When::Script(_) => &icons::TERMINAL,
             When::Shortcut { .. } => &icons::KEYBOARD,
-            When::Wake => &icons::POWER,
-            When::Start => &icons::MONITOR,
         },
         Load::Step(s) => match s {
             Step::Connect { .. } => &icons::USB,
@@ -84,9 +71,6 @@ pub fn sign(load: &Load) -> &'static Icon {
             Step::Open { .. } => &icons::APP_WINDOW,
             Step::Close { .. } => &icons::X,
             Step::Script { .. } => &icons::TERMINAL,
-            Step::Volume { .. } => &icons::VOLUME,
-            Step::Output { .. } => &icons::HEADPHONES,
-            Step::Power { .. } => &icons::MOON,
             Step::Notify { .. } => &icons::BELL,
             Step::Web { .. } => &icons::GLOBE,
             Step::Wait { .. } => &icons::CLOCK,
@@ -122,8 +106,6 @@ pub fn undoing(s: &Step) -> Option<String> {
         Step::Disconnect { .. } => format!("Connects {value} again"),
         Step::Open { .. } => format!("Closes {value}"),
         Step::Close { .. } => format!("Opens {value} again"),
-        Step::Volume { .. } => "Sets the volume as it was".into(),
-        Step::Output { .. } => "Puts the sound back where it was".into(),
         Step::Script { then: Some(then), .. } if !then.path.is_empty() => format!("Runs {}", file(&then.path)),
         _ => return None,
     })
@@ -136,8 +118,6 @@ pub fn over(when: &When) -> String {
         When::Time { to, .. } => format!("At {}", auto::clock(*to)),
         When::Plugged { .. } => "When unplugged".into(),
         When::Unplugged { .. } => "When plugged in".into(),
-        When::Online { .. } => "When it goes offline".into(),
-        When::Offline { .. } => "When it is back".into(),
         When::Charging { .. } => "When charging ends".into(),
         _ => "When it ends".into(),
     }
@@ -148,8 +128,6 @@ fn word(s: &Step) -> &'static str {
     match s {
         Step::Script { .. } => "Run",
         Step::Web { .. } => "Call",
-        Step::Output { .. } => "Sound to",
-        Step::Power { .. } => "PC",
         Step::If { .. } => "If",
         s => name(&Load::Step(s.clone())),
     }
@@ -167,10 +145,6 @@ fn step_value(s: &Step) -> Option<String> {
         Step::Connect { device: d } | Step::Disconnect { device: d } | Step::Reconnect { device: d } => device(d),
         Step::Open { program } | Step::Close { program } => program.as_ref().map(|p| p.name.clone()),
         Step::Script { script, .. } => (!script.path.is_empty()).then(|| file(&script.path).into()),
-        Step::Output { speakers } => speakers.as_ref().map(|s| s.name.clone()),
-        Step::Volume { percent: 0 } => Some("mute".into()),
-        Step::Volume { percent } => Some(format!("{percent}%")),
-        Step::Power { to } => Some(match to { Power::Lock => "Lock the screen", Power::Sleep => "Sleep", Power::Off => "Shut down" }.into()),
         Step::Notify { text } => (!text.is_empty()).then(|| text.clone()),
         Step::Web { url } => (!url.is_empty()).then(|| url.split_once("://").map_or(url.as_str(), |(_, u)| u).into()),
         Step::Wait { seconds } => Some(auto::long(*seconds)),
@@ -183,14 +157,12 @@ fn step_value(s: &Step) -> Option<String> {
 fn asked(when: &When) -> Option<(String, String)> {
     let whole = |s: String| (s, String::new());
     when.ready().then(|| match when {
-        When::Running { program: Some(p), .. } => (p.name.clone(), "is open".into()),
+        When::Running { program: Some(p) } => (p.name.clone(), "is open".into()),
         When::Streaming { source: None } => whole("something streams".into()),
         When::Streaming { source: Some(s) } => whole(format!("{s} streams")),
         When::Time { from, to, days } => whole(format!("{} to {}{}", auto::clock(*from), auto::clock(*to), if *days == [true; 7] { String::new() } else { format!(", {}", auto::days(days)) })),
         When::Script(s) => (file(&s.path).into(), "succeeds".into()),
         When::Battery { device: Some(d), under } => (d.title().into(), format!("under {under}%")),
-        When::Online { sender: Some(s) } => (s.name.clone(), "is online".into()),
-        When::Offline { sender: Some(s) } => (s.name.clone(), "is offline".into()),
         When::Unplugged { device: Some(d) } => (d.title().into(), "is unplugged".into()),
         when => match when.device() {
             Some(d) => (d.title().into(), when.to_string().strip_prefix(d.title()).unwrap_or_default().trim_start().into()),
@@ -204,15 +176,13 @@ fn start_value(w: &When) -> (Option<String>, String) {
     let device = |d: &Option<Which>| d.as_ref().map(|d| d.title().to_string());
     let under = name(&Load::When(w.clone())).to_string();
     match w {
-        When::Running { program, .. } => (program.as_ref().map(|p| p.name.clone()), under),
+        When::Running { program } => (program.as_ref().map(|p| p.name.clone()), under),
         When::Streaming { source } => (Some(source.clone().unwrap_or_else(|| "Any app".into())), under),
         When::Time { from, to, days } => (Some(format!("{} to {}", auto::clock(*from), auto::clock(*to))), format!("{under}, {}", auto::days(days))),
         When::Plugged { device: d } | When::Unplugged { device: d } | When::Charging { device: d } => (device(d), under),
-        When::Online { sender } | When::Offline { sender } => (sender.as_ref().map(|s| s.name.clone()), under),
         When::Battery { device: d, under: level } => (device(d), format!("Under {level}%")),
         When::Shortcut { keys } => ((!keys.is_empty()).then(|| auto::keys(keys)), under),
         When::Script(s) => ((!s.path.is_empty()).then(|| file(&s.path).into()), under),
-        When::Wake | When::Start => (None, "Power".into()),
     }
 }
 
@@ -395,7 +365,7 @@ fn card(s: &App, l: &Look, a: &Automation) -> El {
                 .child(el().key("sign").size(20.0, 20.0).center().child(icon(&icons::ROTATE_CCW, 15.0).key("icon").color(l.dim)))
                 .child(row().key("words").grow(1.0).center_y().gap(6.0).shrink().min_w(0.0)
                     .child(text(a.when.as_ref().map(over).unwrap_or_default()).key("text").font(look::SMALL).color(l.dim))
-                    .child(value(l, Some((back(a.back), String::new())), look::SMALL))), pop, "When it is over".into()).help("Undoing gives connected devices back, closes the programs it opened and sets the volume as it was.")),
+                    .child(value(l, Some((back(a.back), String::new())), look::SMALL))), pop, "When it is over".into()).help("Undoing gives connected devices back and closes the programs it opened.")),
         );
     }
     c
@@ -423,7 +393,7 @@ fn head(s: &App, l: &Look, a: &Automation, when: &When, doing: Option<&Doing>, f
     let now = now.map(|n| if matches!(when.device(), Some(Which::Any)) || matches!(when, When::Running { .. }) { capital(&n) } else { n });
     let load = Load::When(when.clone());
     let own = match when {
-        When::Running { program: Some(p), .. } => choose::program_picture(s, &p.id, if p.id.starts_with("steam:") { 36.0 } else { 26.0 }),
+        When::Running { program: Some(p) } => choose::program_picture(s, &p.id, if p.id.starts_with("steam:") { 36.0 } else { 26.0 }),
         When::Plugged { device: Some(Which::One(d)) } | When::Unplugged { device: Some(Which::One(d)) } | When::Battery { device: Some(Which::One(d)), .. } | When::Charging { device: Some(Which::One(d)) } => Some(picture(l, d.kind, 26.0)),
         When::Streaming { source: Some(source) } => Some(icon(icons::app(source), 24.0).key("app").color(l.ink)),
         _ => None,
@@ -431,11 +401,7 @@ fn head(s: &App, l: &Look, a: &Automation, when: &When, doing: Option<&Doing>, f
     let cover = el().key("cover").size(36.0, 36.0).radius(8.0).center().fill(l.violet.alpha(0.13)).opacity(faint).child(own.unwrap_or_else(|| icon(sign(&load), 19.0).key("icon").color(l.violet)));
     let problem = doing.and_then(|d| d.problems.iter().find(|(place, _)| place.is_empty())).map(|(_, why)| why.clone());
     let running = doing.is_some_and(|d| d.running);
-    let title = match when {
-        When::Wake => text("This PC wakes up").key("title").font(VALUE).color(l.ink),
-        When::Start => text("You sign in").key("title").font(VALUE).color(l.ink),
-        _ => value(l, now.map(|n| (n, String::new())), VALUE),
-    };
+    let title = value(l, now.map(|n| (n, String::new())), VALUE);
     let (note, ink) = match (&problem, running) {
         (Some(why), _) => (why.clone(), l.danger),
         (None, true) => ("Running".into(), l.good),
@@ -459,7 +425,7 @@ fn head(s: &App, l: &Look, a: &Automation, when: &When, doing: Option<&Doing>, f
     let about = row().grow(1.0).shrink().min_w(0.0).h(HEAD - 11.0).pl(4.0).pr(8.0).gap(10.0).center_y()
         .child(cover)
         .child(col().key("words").grow(1.0).shrink().min_w(0.0).gap(1.0).opacity(faint).child(row().key("line").w_full().min_w(0.0).child(title)).child(note));
-    let about = if matches!(when, When::Wake | When::Start) { about.key("about") } else { opens(l, about, Pop { id, place: None, ask: 0, what: What::Value }, name(&load).into()) };
+    let about = opens(l, about, Pop { id, place: None, ask: 0, what: What::Value }, name(&load).into());
     row().key("head").w_full().h(HEAD - 1.0).pl(5.0).pr(11.0).gap(6.0).center_y().child(about).child(buttons)
 }
 

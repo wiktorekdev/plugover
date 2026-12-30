@@ -1,7 +1,7 @@
 # Automations
 
 A receiver can do things by itself: connect a wheel when a game starts,
-turn the volume down in the evening, tell you that a mouse needs charging. You put them together in
+open a program with it, tell you that a mouse needs charging. You put them together in
 the **Automations** tab of the Plugover window. They run in the background, also while the window is
 closed.
 
@@ -28,13 +28,11 @@ turn the card off and on.
 |---|---|
 | **Plugged in** | A device is plugged into its sender |
 | **Unplugged** | A device is gone from its sender for more than 3 seconds. Not when the sender itself is off |
-| **Sender online**, **Sender offline** | This computer connects to a sender, or has been without it for more than 3 seconds |
-| **Time of day** | Between two times, on the days you choose |
-| **Shortcut** | You press the keys, in any app |
-| **Playing**, **Program open** | A game or another program runs |
+| **Game or program** | It runs |
 | **Streaming** | A streaming app streams from this computer. Only there if you use one |
 | **Low battery**, **Charging** | A wireless device says so |
-| **PC wakes up**, **Signing in** | After sleep, and once each time you sign in |
+| **Time of day** | Between two times, on the days you choose |
+| **Shortcut** | You press the keys, in any app |
 
 On Linux, games come from Steam, Heroic, Lutris and the applications menu; on Windows from Steam, Epic
 Games, GOG, Ubisoft Connect, the Xbox app and Heroic. Other programs come from the applications menu or
@@ -64,11 +62,8 @@ do not let apps have any; set the shortcut up in the desktop's own settings with
 - **Run a script**, and if you turn that on, another one when the game closes, the device is unplugged
   and so on, after the wait if the card has one. On Windows it can be a `.ps1`, `.bat`, `.cmd`, `.py`
   or `.exe` file.
-- **Volume** of the default speakers, and **Sound output**, which chooses other ones. On Linux both work
-  through PipeWire.
 - **Notify** shows a notification.
 - **Web request** opens an address, for example of a smart plug at home. On Linux it needs `curl`.
-- **Lock or sleep** locks the screen, puts the computer to sleep or shuts it down.
 
 **If** and **Wait until** can ask more than one thing: press what it asks, then **Ask one more
 thing**, and choose whether all of them have to be so or one is enough.
@@ -83,7 +78,7 @@ A step that does not work is skipped, and a red sign on it says why.
 
 Arguments of a script, a notification and a web address can have words in braces, which Plugover fills
 in: `{device}`, `{battery}`, `{sender}` and `{id}` (such as `054c:0ce6`) in a card that a device starts,
-`{sender}` in one that a sender starts, and `{program}` in one that a game or program starts. So `Charge {device}, {battery}% left` says which
+and `{program}` in one that a game or program starts. So `Charge {device}, {battery}% left` says which
 one. In arguments, a filled in name stays one argument even with spaces in it.
 
 ## Undoing the steps
@@ -98,7 +93,6 @@ a while, so a short break changes nothing. They are then undone from the last to
 | **Disconnect** | The devices it disconnected are connected again |
 | **Open** | The program is asked to close, unless it was open before |
 | **Close** | The program is opened again, if it was open |
-| **Volume**, **Sound output** | They are what they were |
 
 The rest cannot be undone, and without a step that can, the row is not there. If Plugover itself stops
 in the meantime, devices go back to the sender and the other steps stay as they are.
@@ -106,5 +100,5 @@ in the meantime, devices go back to the sender and the other steps stay as they 
 ## Trying one
 
 The play button does the steps now and lights up the one it is at. Waits are at most 2 seconds,
-**Wait until** goes on after 10, and **Lock or sleep** is skipped. A card about something that lasts then stays on; press the
+and **Wait until** goes on after 10. A card about something that lasts then stays on; press the
 button again to undo its steps.

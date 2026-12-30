@@ -1,8 +1,7 @@
 //! Plugover has full rights on Windows. What it starts for someone gets only the rights of whoever
 //! uses the desktop, as if they had started it themselves.
 
-use super::{Ended, Output, Volume};
-use crate::automations::Power;
+use super::Ended;
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     ffi::c_void,
@@ -15,7 +14,6 @@ use std::{
         io::{AsRawHandle, FromRawHandle, OwnedHandle},
     },
     path::Path,
-    process::Command,
     ptr::{null, null_mut},
     thread,
     time::Duration,
@@ -27,21 +25,15 @@ use windows_sys::{
         Security::{DuplicateTokenEx, GetTokenInformation, SecurityImpersonation, TOKEN_ADJUST_DEFAULT, TOKEN_ADJUST_SESSIONID, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation, TokenPrimary},
         Storage::FileSystem::{FILE_FLAG_DELETE_ON_CLOSE, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE},
         System::{
-            Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree},
             Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock},
-            Power::{GetPwrCapabilities, SYSTEM_POWER_CAPABILITIES, SetSuspendState},
-            Registry::{HKEY_CURRENT_USER, KEY_WRITE, REG_CREATED_NEW_KEY, REG_OPTION_VOLATILE, RegCloseKey, RegCreateKeyExW},
-            Shutdown::LockWorkStation,
-            SystemInformation::{GetLocalTime, GetTickCount64},
+            SystemInformation::GetLocalTime,
             Threading::{
                 CREATE_NEW_CONSOLE, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, CreateProcessWithTokenW, GetCurrentProcess, GetExitCodeProcess, INFINITE, OpenProcess, OpenProcessToken, PROCESS_INFORMATION,
                 PROCESS_QUERY_LIMITED_INFORMATION, STARTF_USESHOWWINDOW, STARTF_USESTDHANDLES, STARTUPINFOW, WaitForSingleObject,
             },
-            WindowsProgramming::QueryUnbiasedInterruptTime,
         },
-        UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId, PostMessageW, SC_MONITORPOWER, SW_HIDE, SW_SHOWNORMAL, WM_SYSCOMMAND},
+        UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId, SW_HIDE, SW_SHOWNORMAL},
     },
-    core::{GUID, HRESULT},
 };
 
 pub fn wide(s: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
@@ -53,17 +45,6 @@ fn worked(answer: i32) -> Result<()> {
     if answer == 0 { Err(Error::last_os_error().into()) } else { Ok(()) }
 }
 
-/// Seconds since this computer started, with and without the time it slept.
-pub fn uptime() -> (u64, u64) {
-    let mut awake = 0;
-    // SAFETY: fills `awake`, in units of 100 ns; the other takes nothing.
-    let boot = unsafe {
-        QueryUnbiasedInterruptTime(&mut awake);
-        GetTickCount64()
-    };
-    (boot / 1000, awake / 10_000_000)
-}
-
 /// Today's number (0 is Monday) and the minute of the day, by this computer's clock.
 pub fn today() -> (usize, u16) {
     // SAFETY: fills plain integers.
@@ -73,20 +54,6 @@ pub fn today() -> (usize, u16) {
         t
     };
     ((t.wDayOfWeek as usize + 6) % 7, t.wHour * 60 + t.wMinute)
-}
-
-/// True once after someone signed in, however often this daemon restarts. Windows forgets this key
-/// when they sign out.
-pub fn just_signed_in() -> bool {
-    let (path, mut key, mut made) = (wide(r"Volatile Environment\Plugover"), null_mut(), 0);
-    // SAFETY: `path` is NUL-terminated, and the key is closed when there is one.
-    unsafe {
-        if RegCreateKeyExW(HKEY_CURRENT_USER, path.as_ptr(), 0, null(), REG_OPTION_VOLATILE, KEY_WRITE, null(), &mut key, &mut made) != 0 {
-            return false;
-        }
-        RegCloseKey(key);
-    }
-    made == REG_CREATED_NEW_KEY
 }
 
 // ------------------------------------------------------------- starting things
@@ -307,200 +274,6 @@ fn console(raw: Vec<u8>) -> String {
     })
 }
 
-// ----------------------------------------------------------------------- sound
-
-/// A COM object: a pointer to a pointer to its functions.
-struct Com(*mut *const *const c_void);
-
-impl Com {
-    /// Its function at place `n`.
-    ///
-    /// # Safety
-    /// `F` has to be the type of that function.
-    unsafe fn at<F: Copy>(&self, n: usize) -> F {
-        // SAFETY: the caller knows the interface, and the object lives as long as `self`.
-        unsafe { std::mem::transmute_copy(&*(*self.0).add(n)) }
-    }
-
-    /// Takes what `ask` gives, or what went wrong.
-    fn got(ask: impl FnOnce(*mut *mut c_void) -> HRESULT) -> Result<Com> {
-        let mut object = null_mut();
-        good(ask(&mut object))?;
-        ensure!(!object.is_null(), "Windows gave nothing back");
-        Ok(Com(object.cast()))
-    }
-}
-
-impl Drop for Com {
-    fn drop(&mut self) {
-        // SAFETY: Release is the third function of every COM object.
-        unsafe { self.at::<unsafe extern "system" fn(*mut c_void) -> u32>(2)(self.0.cast()) };
-    }
-}
-
-fn good(r: HRESULT) -> Result<()> {
-    if r < 0 { Err(Error::from_raw_os_error(r).into()) } else { Ok(()) }
-}
-
-/// Everything sound can go to and come from (IMMDeviceEnumerator).
-fn sound() -> Result<Com> {
-    const DEVICES: GUID = GUID::from_u128(0xbcde0395_e52f_467c_8e3d_c4579291692e);
-    const DEVICE_ENUMERATOR: GUID = GUID::from_u128(0xa95664d2_9614_4f35_a746_de8db63617e6);
-    // SAFETY: plain values, and `to` takes the object.
-    unsafe {
-        // Already done on this thread is fine.
-        CoInitializeEx(null(), COINIT_MULTITHREADED as u32);
-        Com::got(|to| CoCreateInstance(&DEVICES, null_mut(), CLSCTX_ALL, &DEVICE_ENUMERATOR, to))
-    }
-}
-
-/// The default speakers (IMMDevice).
-fn default_speakers(devices: &Com) -> Result<Com> {
-    type GetDefault = unsafe extern "system" fn(*mut c_void, i32, i32, *mut *mut c_void) -> HRESULT;
-    // SAFETY: the place and type are those of mmdeviceapi.h: what plays (0) for the default use (0).
-    Com::got(|to| unsafe { devices.at::<GetDefault>(4)(devices.0.cast(), 0, 0, to) }).context("This computer has no speakers")
-}
-
-/// The volume of the default speakers (IAudioEndpointVolume).
-fn speakers() -> Result<Com> {
-    const VOLUME: GUID = GUID::from_u128(0x5cdf2c82_841e_4546_9722_0cf74078229a);
-    type Activate = unsafe extern "system" fn(*mut c_void, *const GUID, u32, *const c_void, *mut *mut c_void) -> HRESULT;
-    let speakers = default_speakers(&sound()?)?;
-    // SAFETY: the place and type are those of mmdeviceapi.h.
-    Com::got(|to| unsafe { speakers.at::<Activate>(3)(speakers.0.cast(), &VOLUME, CLSCTX_ALL, null(), to) })
-}
-
-/// Takes a text Windows made, and frees it.
-///
-/// # Safety
-/// `from` is null or a text that ends with a zero, made with CoTaskMemAlloc.
-unsafe fn taken(from: *mut u16) -> String {
-    if from.is_null() {
-        return String::new();
-    }
-    // SAFETY: the caller promises that.
-    unsafe {
-        let n = (0..).take_while(|&i| *from.add(i) != 0).count();
-        let text = String::from_utf16_lossy(std::slice::from_raw_parts(from, n));
-        CoTaskMemFree(from.cast());
-        text
-    }
-}
-
-fn speakers_id(device: &Com) -> Result<String> {
-    let mut id = null_mut();
-    // SAFETY: GetId, by mmdeviceapi.h.
-    unsafe {
-        good(device.at::<unsafe extern "system" fn(*mut c_void, *mut *mut u16) -> HRESULT>(5)(device.0.cast(), &mut id))?;
-        Ok(taken(id))
-    }
-}
-
-/// What Windows calls them, such as `Headphones (USB Audio)`.
-fn speakers_name(device: &Com) -> Result<String> {
-    /// PROPERTYKEY and PROPVARIANT of propidlbase.h, the latter for a text only.
-    #[repr(C)]
-    struct Property(GUID, u32);
-    #[repr(C)]
-    struct Variant {
-        kind: u16,
-        _unused: [u16; 3],
-        text: *mut u16,
-        _more: usize,
-    }
-    const NAME: Property = Property(GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0), 14);
-    const TEXT: u16 = 31;
-    type Store = unsafe extern "system" fn(*mut c_void, u32, *mut *mut c_void) -> HRESULT;
-    type GetValue = unsafe extern "system" fn(*mut c_void, *const Property, *mut Variant) -> HRESULT;
-    let mut v = Variant { kind: 0, _unused: [0; 3], text: null_mut(), _more: 0 };
-    // SAFETY: OpenPropertyStore for reading (0), by mmdeviceapi.h, and GetValue, by propsys.h.
-    unsafe {
-        let store = Com::got(|to| device.at::<Store>(4)(device.0.cast(), 0, to))?;
-        good(store.at::<GetValue>(5)(store.0.cast(), &NAME, &mut v))?;
-        ensure!(v.kind == TEXT, "these speakers have no name");
-        Ok(taken(v.text))
-    }
-}
-
-pub fn outputs() -> Result<Vec<Output>> {
-    const ACTIVE: u32 = 1;
-    type Enum = unsafe extern "system" fn(*mut c_void, i32, u32, *mut *mut c_void) -> HRESULT;
-    type Item = unsafe extern "system" fn(*mut c_void, u32, *mut *mut c_void) -> HRESULT;
-    let devices = sound()?;
-    let now = default_speakers(&devices).and_then(|d| speakers_id(&d)).ok();
-    let (mut n, mut all) = (0u32, Vec::new());
-    // SAFETY: EnumAudioEndpoints, GetCount and Item, by mmdeviceapi.h.
-    unsafe {
-        let list = Com::got(|to| devices.at::<Enum>(3)(devices.0.cast(), 0, ACTIVE, to))?;
-        good(list.at::<unsafe extern "system" fn(*mut c_void, *mut u32) -> HRESULT>(3)(list.0.cast(), &mut n))?;
-        for i in 0..n {
-            let d = Com::got(|to| list.at::<Item>(4)(list.0.cast(), i, to))?;
-            let id = speakers_id(&d)?;
-            all.push(Output { name: speakers_name(&d).unwrap_or_else(|_| id.clone()), now: now.as_ref() == Some(&id), id });
-        }
-    }
-    Ok(all)
-}
-
-/// Windows documents no way for this. Everything that switches speakers uses this one
-/// (IPolicyConfig), which has stayed the same since Windows 7.
-pub fn set_output(id: &str) -> Result<()> {
-    const POLICY: GUID = GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
-    const POLICY_CONFIG: GUID = GUID::from_u128(0xf8679f50_850a_41cf_9c72_430f290290c8);
-    type SetDefault = unsafe extern "system" fn(*mut c_void, *const u16, i32) -> HRESULT;
-    let id = wide(id);
-    // SAFETY: SetDefaultEndpoint takes a text that ends with a zero, and a use.
-    unsafe {
-        CoInitializeEx(null(), COINIT_MULTITHREADED as u32);
-        let policy = Com::got(|to| CoCreateInstance(&POLICY, null_mut(), CLSCTX_ALL, &POLICY_CONFIG, to))?;
-        // Sounds (0) and music (1). Calls (2) have speakers of their own.
-        for role in [0, 1] {
-            good(policy.at::<SetDefault>(13)(policy.0.cast(), id.as_ptr(), role))?;
-        }
-    }
-    Ok(())
-}
-
-pub fn volume() -> Result<Volume> {
-    let (speakers, mut level, mut muted) = (speakers()?, 0f32, 0i32);
-    // SAFETY: GetMasterVolumeLevelScalar and GetMute, by endpointvolume.h.
-    unsafe {
-        good(speakers.at::<unsafe extern "system" fn(*mut c_void, *mut f32) -> HRESULT>(9)(speakers.0.cast(), &mut level))?;
-        good(speakers.at::<unsafe extern "system" fn(*mut c_void, *mut i32) -> HRESULT>(15)(speakers.0.cast(), &mut muted))?;
-    }
-    Ok(Volume { level: Some(level), muted: muted != 0 })
-}
-
-pub fn set_volume(to: &Volume) -> Result<()> {
-    let speakers = speakers()?;
-    // SAFETY: SetMasterVolumeLevelScalar and SetMute, by endpointvolume.h; nobody needs to know who
-    // changed it.
-    unsafe {
-        if let Some(level) = to.level {
-            good(speakers.at::<unsafe extern "system" fn(*mut c_void, f32, *const GUID) -> HRESULT>(7)(speakers.0.cast(), level.clamp(0.0, 1.0), null()))?;
-        }
-        good(speakers.at::<unsafe extern "system" fn(*mut c_void, i32, *const GUID) -> HRESULT>(14)(speakers.0.cast(), i32::from(to.muted), null()))
-    }
-}
-
-pub fn power(to: Power) -> Result<()> {
-    // SAFETY: these take plain values, and `can` is filled in.
-    unsafe {
-        match to {
-            Power::Lock => worked(LockWorkStation()),
-            Power::Off => crate::setup::exec(Command::new("shutdown.exe").args(["/s", "/t", "0"])).map(drop),
-            Power::Sleep => {
-                let mut can: SYSTEM_POWER_CAPABILITIES = zeroed();
-                // Newer laptops have no other sleep than the one that follows their screen.
-                if GetPwrCapabilities(&mut can) && can.AoAc {
-                    return worked(PostMessageW(GetShellWindow(), WM_SYSCOMMAND, SC_MONITORPOWER as usize, 2));
-                }
-                worked(SetSuspendState(false, false, false).into())
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -544,8 +317,8 @@ mod tests {
 
     #[test]
     fn the_clock_makes_sense() {
-        let ((boot, awake), (day, minute)) = (uptime(), today());
-        assert!(boot > 0 && awake <= boot + 1 && day < 7 && minute < 24 * 60);
+        let (day, minute) = today();
+        assert!(day < 7 && minute < 24 * 60);
     }
 
     /// Run by driver.yml, on a computer where someone is signed in.
@@ -553,28 +326,7 @@ mod tests {
     #[ignore = "opens a program, and needs a desktop"]
     fn what_is_opened_runs_with_the_rights_of_the_desktop() {
         let full = full_rights().unwrap();
-        std::println!("full rights: {full}, desktop: {:?}", desktop().map(drop));
-        just_signed_in();
-        assert!(!just_signed_in(), "only once");
-        match volume() {
-            Ok(was) => {
-                set_volume(&Volume { level: Some(0.3), muted: false }).unwrap();
-                let now = volume().unwrap();
-                assert!((now.level.unwrap() - 0.3).abs() < 0.02 && !now.muted);
-                set_volume(&Volume { level: None, muted: true }).unwrap();
-                assert!(volume().unwrap().muted);
-                set_volume(&was).unwrap();
-            }
-            Err(e) => std::println!("volume: {e:#}"),
-        }
-        match outputs() {
-            Ok(all) => {
-                std::println!("speakers: {all:?}");
-                if let Some(now) = all.iter().find(|o| o.now) {
-                    set_output(&now.id).unwrap();
-                }
-            }
-            Err(e) => std::println!("speakers: {e:#}"),
-        }
+        std::println!("full rights: {full}");
+        desktop().unwrap();
     }
 }

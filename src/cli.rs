@@ -531,17 +531,11 @@ pub(crate) fn automations(list: &[crate::automations::Automation], status: &Stat
     }
 }
 
-/// Where sound can go here, by the names automations know them by.
-#[cfg(any(target_os = "linux", windows))]
-pub(crate) fn speakers() -> Vec<crate::automations::Named> {
-    crate::computer::outputs().unwrap_or_default().into_iter().map(|o| crate::automations::Named { id: o.id, name: o.name }).collect()
-}
-
 /// What names in a text of automations can mean here.
 #[cfg(any(target_os = "linux", windows))]
 fn known(list: &[crate::automations::Automation], status: &Status) -> crate::cards::Known {
     let programs = crate::games::installed().into_iter().chain(crate::games::apps());
-    crate::cards::Known::new(status, programs.map(|g| crate::automations::Program { id: g.id, name: g.name }).collect(), speakers(), list)
+    crate::cards::Known::new(status, programs.map(|g| crate::automations::Program { id: g.id, name: g.name }).collect(), list)
 }
 
 #[cfg(any(target_os = "linux", windows))]

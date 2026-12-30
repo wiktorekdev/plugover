@@ -3,7 +3,7 @@
 
 use crate::{
     api::Status,
-    automations::{self as auto, Automation, Device, Named, Program, Step, When, Which},
+    automations::{self as auto, Automation, Device, Program, Step, When, Which},
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
@@ -18,15 +18,12 @@ pub struct Known {
     pub devices: Vec<Device>,
     /// Games come first.
     pub programs: Vec<Program>,
-    pub senders: Vec<Named>,
-    pub speakers: Vec<Named>,
 }
 
 impl Known {
     /// The devices senders have now, and those and the programs that automations here are about.
-    pub fn new(status: &Status, programs: Vec<Program>, speakers: Vec<Named>, list: &[Automation]) -> Known {
-        let senders = status.relays.iter().map(|r| Named { id: r.id.clone(), name: r.name.clone() }).collect();
-        let mut known = Known { devices: Vec::new(), programs, senders, speakers };
+    pub fn new(status: &Status, programs: Vec<Program>, list: &[Automation]) -> Known {
+        let mut known = Known { devices: Vec::new(), programs };
         for r in &status.relays {
             for d in r.devices.iter().filter(|d| d.available_or_connected()) {
                 let twin = r.devices.iter().any(|o| o.info.busid != d.info.busid && o.info.id == d.info.id);
@@ -43,8 +40,7 @@ impl Known {
 
     fn learn(&mut self, when: &When) {
         match when {
-            When::Running { program: Some(p), .. } => self.learn_program(p),
-            When::Online { sender: Some(s) } | When::Offline { sender: Some(s) } => learn(&mut self.senders, s),
+            When::Running { program: Some(p) } => self.learn_program(p),
             when => self.learn_device(when.device()),
         }
     }
@@ -68,7 +64,6 @@ impl Known {
             match s {
                 Step::Connect { device } | Step::Disconnect { device } | Step::Reconnect { device } => self.learn_device(device.as_ref()),
                 Step::Open { program: Some(p) } | Step::Close { program: Some(p) } => self.learn_program(p),
-                Step::Output { speakers: Some(s) } => learn(&mut self.speakers, s),
                 Step::If { ask, .. } | Step::Until { ask, .. } => ask.all().for_each(|w| self.learn(w)),
                 _ => {}
             }
@@ -108,25 +103,6 @@ impl Known {
         let close: Vec<&str> = self.programs.iter().map(|p| p.name.as_str()).filter(|p| p.to_lowercase().contains(&small) || small.split_whitespace().any(|w| w.len() > 2 && p.to_lowercase().contains(w))).collect();
         ensure!(close.is_empty(), "there is no program {name:?}. Close to it are {}", some(close.into_iter()));
         bail!("there is no program {name:?}; write its name as the window shows it, or the path of its file")
-    }
-}
-
-fn learn(all: &mut Vec<Named>, one: &Named) {
-    if !all.iter().any(|k| k.id == one.id) {
-        all.push(one.clone());
-    }
-}
-
-/// The one of these that goes by `name`, or by a part of it when no other does.
-fn called(all: &[Named], what: &str, name: &str) -> Result<Named> {
-    let small = name.to_lowercase();
-    let by = |fits: &dyn Fn(&str) -> bool| all.iter().filter(|n| fits(&n.name.to_lowercase()) || n.id == name).collect::<Vec<_>>();
-    let whole = by(&|n| n == small);
-    let found = if whole.is_empty() { by(&|n| n.contains(&small)) } else { whole };
-    match found[..] {
-        [one] => Ok(one.clone()),
-        [] => bail!("{name:?} is none of the {what} here: {}", some(all.iter().map(|n| n.name.as_str()))),
-        _ => bail!("{name:?} can be {}. Write more of the name, or copy it from plugover automations export", some(found.iter().map(|n| n.name.as_str()))),
     }
 }
 
@@ -188,7 +164,7 @@ fn fields(t: &Table, all: &[&str]) -> Result<()> {
 /// a card that is not finished.
 fn names(t: &mut Table, known: &Known) -> Result<bool> {
     let blank = t.values().any(|v| v.as_str() == Some(""));
-    for key in ["device", "program", "sender", "speakers"] {
+    for key in ["device", "program"] {
         if t.get(key).and_then(Value::as_str) == Some("") {
             t.remove(key);
         }
@@ -200,12 +176,6 @@ fn names(t: &mut Table, known: &Known) -> Result<bool> {
     if let Some(Value::String(name)) = t.get("program") {
         let program = known.program(name)?;
         t.insert("program".into(), Value::try_from(program)?);
-    }
-    for (key, all) in [("sender", &known.senders), ("speakers", &known.speakers)] {
-        if let Some(Value::String(name)) = t.get(key) {
-            let one = called(all, &format!("{}s", key.trim_end_matches('s')), name)?;
-            t.insert(key.into(), Value::try_from(one)?);
-        }
     }
     Ok(blank)
 }
@@ -227,27 +197,18 @@ fn when(v: Value, known: &Known, asked: bool) -> Result<Value> {
         };
         t.insert("days".into(), Value::try_from(on)?);
     }
-    if t.get("is").and_then(Value::as_str) == Some("running") && !t.contains_key("game") {
-        t.insert("game".into(), Value::Boolean(plays(&t)));
-    }
     let given = t.clone();
     let w = When::deserialize(Value::Table(t))?;
     let kept = Value::try_from(&w)?;
     left_out(&given, &kept)?;
     match w {
-        When::Shortcut { .. } | When::Wake | When::Start if asked => bail!("a step cannot ask about {}", given["is"]),
+        When::Shortcut { .. } if asked => bail!("a step cannot ask about {}", given["is"]),
         When::Script(_) if !asked => bail!("a script starts nothing by itself; ask it in a step that is an \"if\""),
         _ if !asked && w.device() == Some(&Which::Same) => bail!("\"same\" is only for steps"),
         _ => {}
     }
-    ensure!(blank || w.ready(), "it does not say which {}", match w { When::Running { .. } => "program", When::Online { .. } | When::Offline { .. } => "sender", When::Script(_) => "path", When::Shortcut { .. } => "keys", _ => "device" });
+    ensure!(blank || w.ready(), "it does not say which {}", match w { When::Running { .. } => "program", When::Script(_) => "path", When::Shortcut { .. } => "keys", _ => "device" });
     Ok(kept)
-}
-
-/// Whether what runs is most likely a game, which changes only the words for it.
-fn plays(t: &Table) -> bool {
-    let id = t.get("program").and_then(|p| p.get("id")).and_then(Value::as_str).unwrap_or_default();
-    !id.starts_with("menu:") && !id.starts_with("program:")
 }
 
 fn days(v: &Value) -> Result<[bool; 7]> {
@@ -304,7 +265,7 @@ fn step(v: Value, known: &Known) -> Result<Value> {
     let kept = Value::try_from(&s)?;
     left_out(&given, &kept)?;
     // What it asks was looked at already.
-    ensure!(blank || matches!(s, Step::If { .. } | Step::Until { .. }) || s.ready(), "it does not say {}", match s { Step::Web { .. } => "an address that starts with http:// or https://", Step::Open { .. } | Step::Close { .. } => "which program", Step::Output { .. } => "which speakers", _ => "which device" });
+    ensure!(blank || matches!(s, Step::If { .. } | Step::Until { .. }) || s.ready(), "it does not say {}", match s { Step::Web { .. } => "an address that starts with http:// or https://", Step::Open { .. } | Step::Close { .. } => "which program", _ => "which device" });
     Ok(kept)
 }
 
@@ -364,26 +325,16 @@ fn named(v: Value, known: &Known) -> Value {
                 t.insert("device".into(), one.title.clone().into());
             }
             let what = t.get("do").or_else(|| t.get("is")).and_then(Value::as_str).unwrap_or_default();
-            for (key, those) in [("device", &["connect", "disconnect", "reconnect", "plugged", "unplugged", "battery", "charging"][..]), ("program", &["open", "close", "running"][..]), ("sender", &["online", "offline"][..]), ("speakers", &["output"][..])] {
+            for (key, those) in [("device", &["connect", "disconnect", "reconnect", "plugged", "unplugged", "battery", "charging"][..]), ("program", &["open", "close", "running"][..])] {
                 if those.contains(&what) && !t.contains_key(key) {
                     t.insert(key.into(), "".into());
                     break;
                 }
             }
-            if t.get("game").and_then(Value::as_bool).is_some_and(|g| g == plays(&t)) {
-                t.remove("game");
-            }
             if let Some(p) = t.get("program").and_then(|p| Program::deserialize(p.clone()).ok()) {
                 let name = if p.id == Program::ANY { p.id.clone() } else { p.id.strip_prefix("program:").unwrap_or(&p.name).to_string() };
                 if known.program(&name).is_ok_and(|found| found.id == p.id) {
                     t.insert("program".into(), name.into());
-                }
-            }
-            for (key, all) in [("sender", &known.senders), ("speakers", &known.speakers)] {
-                if let Some(one) = t.get(key).and_then(|n| Named::deserialize(n.clone()).ok())
-                    && called(all, "", &one.name).is_ok_and(|found| found.id == one.id)
-                {
-                    t.insert(key.into(), one.name.into());
                 }
             }
             if t.get("is").and_then(Value::as_str) == Some("time") {
@@ -417,7 +368,7 @@ fn inline(v: &Value, deep: usize) -> String {
         }
         Value::Array(list) => format!("[{}]", list.iter().map(|v| inline(v, deep)).collect::<Vec<_>>().join(", ")),
         Value::Table(t) => {
-            const FIRST: [&str; 8] = ["do", "is", "device", "program", "sender", "speakers", "path", "when"];
+            const FIRST: [&str; 6] = ["do", "is", "device", "program", "path", "when"];
             const LAST: [&str; 2] = ["then", "else"];
             let place = |k: &str| FIRST.iter().position(|f| *f == k).unwrap_or_else(|| 10 + LAST.iter().position(|l| *l == k).map_or(0, |n| n + 1));
             let mut all: Vec<_> = t.iter().collect();
@@ -439,8 +390,6 @@ mod tests {
         Known {
             devices: vec![device("Logitech G29", "046d:c24f", None), device("DualSense", "054c:0ce6", Some("1-1")), device("DualSense", "054c:0ce6", Some("1-2"))],
             programs: vec![program("steam:1849250", "EA SPORTS WRC"), program("menu:simhub.desktop", "SimHub")],
-            senders: vec![Named { id: "aa".into(), name: "Sim Rig".into() }],
-            speakers: vec![Named { id: "hdmi".into(), name: "Screen".into() }, Named { id: "usb.1".into(), name: "Headphones".into() }, Named { id: "usb.2".into(), name: "Headphones Pro".into() }],
         }
     }
 
@@ -453,7 +402,7 @@ steps = [
     { do = "until", when = { is = "running", program = "SimHub" }, limit = 60 },
     # Quiet in the evening.
     { do = "if", when = { is = "time", from = "20:00", to = "7:30", days = ["mon", "Friday"] }, any = true, also = [{ is = "plugged", device = "any" }], then = [
-        { do = "volume", percent = 30 },
+        { do = "notify", text = "Late" },
     ], else = [
         { do = "script", path = "/home/a/b.sh", args = "'{program}' \"x\"" },
     ] },
@@ -463,10 +412,6 @@ steps = [
 on = false
 when = { is = "battery", device = "1-2", under = 15 }
 steps = [{ do = "disconnect", device = "same" }, { do = "open", program = "/opt/x/run" }]
-
-[[automation]]
-when = { is = "online", sender = "sim rig" }
-steps = [{ do = "output", speakers = "headphones" }, { do = "output", speakers = "scr" }]
 "#;
 
     #[test]
@@ -474,16 +419,14 @@ steps = [{ do = "output", speakers = "headphones" }, { do = "output", speakers =
         let known = known();
         let mut list = Vec::new();
         add(&mut list, read(TEXT, &known).unwrap());
-        assert_eq!(list.iter().map(|a| (a.id, a.on)).collect::<Vec<_>>(), [(1, true), (2, false), (3, true)]);
-        assert!(matches!(&list[0].when, Some(When::Running { program: Some(p), .. }) if p.id == "steam:1849250"));
+        assert_eq!(list.iter().map(|a| (a.id, a.on)).collect::<Vec<_>>(), [(1, true), (2, false)]);
+        assert!(matches!(&list[0].when, Some(When::Running { program: Some(p) }) if p.id == "steam:1849250"));
         assert!(matches!(&list[1].when, Some(When::Battery { device: Some(Which::One(d)), under: 15 }) if d.port.as_deref() == Some("1-2")));
         assert!(matches!(&list[1].steps[1], Step::Open { program: Some(p) } if p.id == "program:/opt/x/run" && p.name == "run"));
         let text = write(&list, &known).unwrap();
         assert!(text.contains(r#"{ do = "connect", device = "Logitech G29" }"#), "{text}");
         assert!(text.contains(r#"when = { is = "time", days = ["mon", "fri"], from = "20:00", to = "07:30" }"#), "{text}");
         assert!(text.contains(r#"port = "1-2""#), "a name that two have is not enough: {text}");
-        assert!(text.contains(r#"when = { is = "online", sender = "Sim Rig" }"#), "{text}");
-        assert!(text.contains(r#"{ do = "output", speakers = "Screen" }"#), "{text}");
         assert_eq!(read(&text, &known).unwrap(), list, "{text}");
         // A card that is not finished stays that way.
         let half = vec![Automation { id: 3, on: true, at: [0.0; 2], when: Some(When::Charging { device: None }), back: None, steps: vec![Step::Open { program: None }, Step::If { ask: auto::Ask::one(When::Script(Default::default())), then: vec![], other: Some(vec![]) }] }];
@@ -499,16 +442,14 @@ steps = [{ do = "output", speakers = "headphones" }, { do = "output", speakers =
         for (find, put, want) in [
             ("\"g29\"", "\"G92\"", "automation 1: step 1: there is no device \"G92\". Here are"),
             ("\"g29\"", "\"DualSense\"", "step 1: \"DualSense\" can be"),
-            ("\"volume\"", "\"volum\"", "automation 1: step 3: then: step 1: unknown variant `volum`, expected one of `connect`"),
-            ("percent = 30", "percents = 30", "missing field `percent`"),
+            ("\"notify\"", "\"notfy\"", "automation 1: step 3: then: step 1: unknown variant `notfy`, expected one of `connect`"),
+            ("text = \"Late\"", "texts = \"Late\"", "missing field `text`"),
             ("limit = 60", "limt = 60", "automation 1: step 2: nothing is called \"limt\" in \"until\""),
             ("\"SimHub\"", "\"Sim Hub Pro\"", "there is no program \"Sim Hub Pro\". Close to it are \"SimHub\""),
-            ("\"sim rig\"", "\"Laptop\"", "automation 3: when: \"Laptop\" is none of the senders here: \"Sim Rig\""),
-            ("\"scr\"", "\"pho\"", "automation 3: step 2: \"pho\" can be \"Headphones\", \"Headphones Pro\""),
             ("\"7:30\"", "\"7.30 pm\"", "step 3: when: \"7.30 pm\" is no time"),
             ("\"Friday\"", "\"freitag\"", "\"freitag\" is no day"),
             ("on = false", "off = true", "automation 2: nothing is called \"off\" here"),
-            ("is = \"plugged\", device = \"any\"", "is = \"wake\"", "step 3: also 1: a step cannot ask about \"wake\""),
+            ("is = \"plugged\", device = \"any\"", "is = \"shortcut\", keys = \"f9\"", "step 3: also 1: a step cannot ask about \"shortcut\""),
             (", program = \"SimHub\"", "", "step 2: when: it does not say which program"),
         ] {
             assert!(TEXT.contains(find));

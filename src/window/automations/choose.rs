@@ -2,7 +2,7 @@
 
 use super::{App, Load, Pictures, Pop, What, plan};
 use crate::{
-    automations::{self as auto, Device, Named, Power, Program, Script, Step, When, Which},
+    automations::{self as auto, Device, Program, Script, Step, When, Which},
     window::{devices::picture, icons, look::{self, Look, Tone, button, input, switch}},
 };
 use rune::{Cursor, El, FileDialogOptions, Icon, Key, KeyEvent, ScrollSpec, SurfaceFit, TextEdit, TextStyle, Tx, col, el, icon, row, text};
@@ -19,7 +19,6 @@ pub struct Choice {
 pub struct State {
     pub games: Vec<Choice>,
     pub apps: Vec<Choice>,
-    pub speakers: Vec<Named>,
     pub listed: bool,
     listing: bool,
     pictures: Pictures,
@@ -45,8 +44,8 @@ impl App {
             tx.instant();
             let c = &mut s.automations.choose;
             c.listing = false;
-            let Ok((games, apps, speakers, pictures)) = answer else { return };
-            (c.games, c.apps, c.speakers, c.listed) = (games, apps, speakers, true);
+            let Ok((games, apps, pictures)) = answer else { return };
+            (c.games, c.apps, c.listed) = (games, apps, true);
             if c.pictures.is_empty() {
                 let cache = rune::ImageCache::new(Arc::new(move || handle.update(|_: &mut App, tx| tx.instant())));
                 for (id, picture) in pictures {
@@ -117,7 +116,7 @@ impl App {
 
     fn put_program(&mut self, pop: &Pop, p: Program) {
         if self.value_when().is_some() {
-            return self.change_when(pop, |w| if let When::Running { program, .. } = w { *program = Some(p) });
+            return self.change_when(pop, |w| if let When::Running { program } = w { *program = Some(p) });
         }
         self.set_step(pop, |s| if let Step::Open { program } | Step::Close { program } = s { *program = Some(p) });
     }
@@ -323,31 +322,6 @@ fn value(s: &App, l: &Look, pop: &Pop, step: &Step) -> Option<(El, f32)> {
             });
             (col().gap(6.0).child(field(l, "how-long", "How long", "45 s", &s.automations.choose.text, |s| &mut s.automations.choose.text)).child(col().key("list").w_full().gap(2.0).children(list)), 170.0)
         }
-        Step::Volume { percent } => {
-            let list = [0u8, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100].map(|n| {
-                let to = pop.clone();
-                option(l, format!("volume-{n}"), None, &if n == 0 { "Mute".into() } else { format!("{n}%") }, "", n == *percent, move |s, _| {
-                    s.set_step(&to, |step| if let Step::Volume { percent } = step { *percent = n });
-                    s.automations.pop = None;
-                })
-            });
-            (scrolled(col().key("list").w_full().gap(2.0).children(list)), 130.0)
-        }
-        Step::Output { speakers } => {
-            let c = &s.automations.choose;
-            let empty = if c.listed { "No speakers were found here." } else { "Looking…" };
-            (named(l, &c.speakers, speakers.as_ref(), &icons::HEADPHONES, empty, pop, |s, pop, one| s.set_step(pop, |step| if let Step::Output { speakers } = step { *speakers = Some(one) })), 340.0)
-        }
-        Step::Power { to: now } => {
-            let list = [(Power::Lock, "Lock the screen", &icons::LOCK), (Power::Sleep, "Sleep", &icons::MOON), (Power::Off, "Shut down", &icons::POWER)].map(|(p, name, i)| {
-                let to = pop.clone();
-                option(l, name.into(), Some(glyph(l, i)), name, "", p == *now, move |s, _| {
-                    s.set_step(&to, |step| if let Step::Power { to } = step { *to = p });
-                    s.automations.pop = None;
-                })
-            });
-            (col().gap(2.0).children(list), 200.0)
-        }
         Step::Script { script, then } => {
             let when = s.card(pop.id)?.when.as_ref().filter(|w| w.lasts()).map(super::board::over);
             (run(s, l, pop, script, then.as_ref(), when), 320.0)
@@ -369,11 +343,7 @@ fn state(s: &App, l: &Look, pop: &Pop, when: &When) -> Option<(El, f32)> {
             }));
             (col().gap(8.0).child(devices(s, l, pop, device.as_ref(), true, ANY).key("devices").w_full().shrink().min_h(0.0)).child(levels), 300.0)
         }
-        When::Online { sender } | When::Offline { sender } => {
-            let all: Vec<Named> = s.status.iter().flat_map(|s| &s.relays).map(|r| Named { id: r.id.clone(), name: r.name.clone() }).collect();
-            (named(l, &all, sender.as_ref(), &icons::SERVER, "Add a sender first.", pop, |s, pop, one| s.change_when(pop, |w| if let When::Online { sender } | When::Offline { sender } = w { *sender = Some(one) })), 240.0)
-        }
-        When::Running { program, game } => (programs(s, l, pop, program.as_ref(), *game), 320.0),
+        When::Running { program } => (programs(s, l, pop, program.as_ref(), true), 320.0),
         When::Streaming { source } => {
             let known = s.stream_sources();
             let list = std::iter::once((None, "Any app".to_string(), &icons::RADIO)).chain(known.into_iter().map(|(id, name)| (Some(id.clone()), name, icons::app(&id)))).map(|(id, name, i)| {
@@ -408,7 +378,6 @@ fn state(s: &App, l: &Look, pop: &Pop, when: &When) -> Option<(El, f32)> {
             };
             (col().gap(8.0).child(script_file(s, l, pop, script)).child(l.rule("rule")).child(answers(l, yes, no)), 310.0)
         }
-        When::Wake | When::Start => return None,
     })
 }
 
@@ -542,27 +511,14 @@ fn devices(s: &App, l: &Look, pop: &Pop, now: Option<&Which>, batteries: bool, a
     scrolled(list)
 }
 
-/// The senders or the speakers to choose from.
-fn named(l: &Look, all: &[Named], now: Option<&Named>, sign: &'static Icon, empty: &str, pop: &Pop, put: fn(&mut App, &Pop, Named)) -> El {
-    let gone = now.filter(|n| !all.iter().any(|o| o.id == n.id));
-    let list = all.iter().map(|o| (o, "")).chain(gone.map(|n| (n, "Not here now"))).map(|(one, note)| {
-        let (to, chosen) = (pop.clone(), one.clone());
-        option(l, one.id.clone(), Some(glyph(l, sign)), &one.name, note, now.is_some_and(|n| n.id == one.id), move |s, _| {
-            put(s, &to, chosen.clone());
-            s.automations.pop = None;
-        })
-    });
-    let none = all.is_empty() && now.is_none();
-    scrolled(col().key("list").w_full().gap(2.0).children(list).children(none.then(|| self::note(l, empty))))
-}
-
+/// The programs to choose from. With `games`, those come first.
 fn programs(s: &App, l: &Look, pop: &Pop, now: Option<&Program>, games: bool) -> El {
     let c = &s.automations.choose;
     let find = c.find.text.trim().to_lowercase();
-    let all = if games { &c.games } else { &c.apps };
-    let mut found: Vec<&Choice> = all.iter().filter(|p| p.program.name.to_lowercase().contains(&find)).collect();
+    let all = || c.games.iter().filter(|_| games).map(|p| (p, &icons::GAMEPAD)).chain(c.apps.iter().filter(|p| !games || !c.games.iter().any(|g| g.program.id == p.program.id || g.program.name.eq_ignore_ascii_case(&p.program.name))).map(|p| (p, &icons::APP_WINDOW)));
+    let mut found: Vec<(&Choice, &'static Icon)> = all().filter(|(p, _)| p.program.name.to_lowercase().contains(&find)).collect();
     // What starts with the words first.
-    found.sort_by_key(|p| !p.program.name.to_lowercase().starts_with(&find));
+    found.sort_by_key(|(p, _)| !p.program.name.to_lowercase().starts_with(&find));
     let mut list = col().key("list").w_full().gap(2.0);
     if games && "any game".contains(&find) {
         let to = pop.clone();
@@ -571,22 +527,22 @@ fn programs(s: &App, l: &Look, pop: &Pop, now: Option<&Program>, games: bool) ->
             s.automations.pop = None;
         }));
     }
-    if let Some(n) = now.filter(|n| find.is_empty() && n.id != Program::ANY && !all.iter().any(|p| p.program.id == n.id)) {
+    if let Some(n) = now.filter(|n| find.is_empty() && n.id != Program::ANY && !all().any(|(p, _)| p.program.id == n.id)) {
         list = list.child(option(l, "chosen".into(), Some(glyph(l, &icons::APP_WINDOW)), &n.name, "", true, |s, _| s.automations.pop = None));
     }
-    for p in found.iter().take(60) {
+    for &(p, sign) in found.iter().take(60) {
         let (to, program) = (pop.clone(), p.program.clone());
-        let lead = program_picture(s, &p.program.id, 20.0).unwrap_or_else(|| glyph(l, if games { &icons::GAMEPAD } else { &icons::APP_WINDOW }));
+        let lead = program_picture(s, &p.program.id, 20.0).unwrap_or_else(|| glyph(l, sign));
         list = list.child(option(l, p.program.id.clone(), Some(lead), &p.program.name, p.from, now.is_some_and(|n| n.id == p.program.id), move |s, _| {
             s.put_program(&to, program.clone());
             s.automations.pop = None;
         }));
     }
     if found.is_empty() {
-        list = list.child(note(l, if !c.listed { "Looking…" } else if find.is_empty() { "No games were found here." } else { "Nothing is called that." }));
+        list = list.child(note(l, if !c.listed { "Looking…" } else if find.is_empty() { "Nothing was found here." } else { "Nothing is called that." }));
     }
     let to = pop.clone();
-    let search = TextInput::new(&c.find).label("Search").placeholder(if games { "Search games" } else { "Search programs" }).large().on_edit(|s: &mut App| &mut s.automations.choose.find).build(&l.k).key("find").w_full().border(1.0, l.edge());
+    let search = TextInput::new(&c.find).label("Search").placeholder(if games { "Search games and programs" } else { "Search programs" }).large().on_edit(|s: &mut App| &mut s.automations.choose.find).build(&l.k).key("find").w_full().border(1.0, l.edge());
     col().gap(6.0).child(search)
         .child(scrolled(list).key("found").shrink())
         .child(l.rule("rule"))
@@ -639,22 +595,19 @@ fn questions(s: &App, l: &Look, pop: &Pop) -> El {
     let mut kinds = vec![
         When::Plugged { device: None },
         When::Unplugged { device: None },
-        When::Online { sender: None },
-        When::Offline { sender: None },
-        When::Charging { device: None },
+        When::Running { program: None },
         When::Battery { device: None, under: 15 },
-        When::Running { program: None, game: true },
-        When::Running { program: None, game: false },
+        When::Charging { device: None },
         When::Time { from: 18 * 60, to: 23 * 60, days: [true; 7] },
         When::Script(Script::default()),
     ];
     if s.streams() {
-        kinds.insert(8, When::Streaming { source: None });
+        kinds.insert(3, When::Streaming { source: None });
     }
     col().gap(2.0).children(kinds.into_iter().map(|kind| {
         let load = Load::When(kind.clone());
         let name = if matches!(kind, When::Script(_)) { "A script succeeds" } else { super::board::name(&load) };
-        let same = now.as_ref().is_some_and(|n| std::mem::discriminant(n) == std::mem::discriminant(&kind) && !matches!((n, &kind), (When::Running { game: a, .. }, When::Running { game: b, .. }) if a != b));
+        let same = now.as_ref().is_some_and(|n| std::mem::discriminant(n) == std::mem::discriminant(&kind));
         let to = pop.clone();
         let ready = now.as_ref().is_some_and(When::ready);
         option(l, format!("{name}-kind"), Some(glyph(l, super::board::sign(&load))), name, "", same && ready, move |s, _| {
@@ -759,8 +712,8 @@ pub fn chord(ev: &KeyEvent) -> Option<String> {
     Some(held.iter().filter(|(on, _)| *on).map(|(_, n)| *n).chain([name.as_str()]).collect::<Vec<_>>().join("+"))
 }
 
-/// The games, the programs, where sound can go, and the pictures of the first two.
-type Lists = (Vec<Choice>, Vec<Choice>, Vec<Named>, Vec<(String, Picture)>);
+/// The games, the programs, and their pictures.
+type Lists = (Vec<Choice>, Vec<Choice>, Vec<(String, Picture)>);
 
 enum Picture {
     File(std::path::PathBuf),
@@ -778,7 +731,7 @@ fn lists() -> Lists {
     let drawn = |g: &Game| games::icon(g).map(|(w, h, colors)| Picture::Drawn(w, h, colors));
     let pictures = games.iter().chain(&apps).filter_map(|g| Some((g.id.clone(), games::picture(g).map(Picture::File).or_else(|| drawn(g))?))).collect();
     let choices = |list: Vec<Game>, source: bool| list.into_iter().map(|g| Choice { from: if source { g.source() } else { "" }, program: Program { id: g.id, name: g.name } }).collect();
-    (choices(games, true), choices(apps, false), crate::cli::speakers(), pictures)
+    (choices(games, true), choices(apps, false), pictures)
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]

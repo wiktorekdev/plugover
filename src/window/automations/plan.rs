@@ -161,17 +161,21 @@ pub fn free_spot(list: &[Automation], from: [f32; 2], width: f32, height: f32) -
 mod tests {
     use super::*;
 
+    fn when() -> When {
+        When::Charging { device: None }
+    }
+
     fn wait(seconds: u32) -> Step {
         Step::Wait { seconds }
     }
 
     fn card(steps: Vec<Step>) -> Automation {
-        Automation { id: 1, on: true, at: [0.0; 2], when: Some(When::Wake), back: None, steps }
+        Automation { id: 1, on: true, at: [0.0; 2], when: Some(when()), back: None, steps }
     }
 
     #[test]
     fn what_is_under_the_pointer_and_where_a_step_lands() {
-        let both = Step::If { ask: Ask::one(When::Wake), then: vec![wait(1), wait(2)], other: Some(vec![]) };
+        let both = Step::If { ask: Ask::one(when()), then: vec![wait(1), wait(2)], other: Some(vec![]) };
         let a = card(vec![wait(0), both, wait(3)]);
         let top = HEAD + PAD;
         let then = top + ROW + GAP + GROUP;
@@ -184,7 +188,7 @@ mod tests {
         }
         // One more thing asked moves what is inside down by a row.
         let mut more = a.clone();
-        more.steps[1].ask_mut().unwrap().also.push(When::Start);
+        more.steps[1].ask_mut().unwrap().also.push(when());
         assert_eq!(card_height(&more), card_height(&a) + ROW);
         assert_eq!((hit(&more, then + 5.0), hit(&more, then + ROW + 5.0)), (Hit::Step(vec![1]), Hit::Step(vec![1, 0, 0])));
         assert_eq!(landing(&more, then + ROW + 3.0), [1, 0, 0]);
@@ -192,7 +196,7 @@ mod tests {
 
     #[test]
     fn a_step_is_taken_out_and_put_back_anywhere() {
-        let mut a = card(vec![wait(0), Step::If { ask: Ask::one(When::Wake), then: vec![wait(1)], other: None }]);
+        let mut a = card(vec![wait(0), Step::If { ask: Ask::one(when()), then: vec![wait(1)], other: None }]);
         let before = a.clone();
         let taken = take(&mut a.steps, &[1, 0, 0]).unwrap();
         assert_eq!(taken, wait(1));
