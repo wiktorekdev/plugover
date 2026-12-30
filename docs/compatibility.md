@@ -3,7 +3,7 @@
 **Works:** Linux sender and receiver, Windows receiver, punktfunk, Sunshine on Linux, Logitech G29,
 DualShock 4 over USB and Bluetooth.
 
-**Not tested yet:** printers, scanners, cameras, audio devices, USB keys, Raspberry Pi, Windows sender, Sunshine on Windows, Parsec, Steam Remote Play,
+**Not tested yet:** printers, scanners, cameras, audio devices, USB keys, Raspberry Pi, Steam Deck, Windows sender, Sunshine on Windows, Parsec, Steam Remote Play,
 direct drive wheels.
 
 Tried something from the second list, or a device not mentioned here?
