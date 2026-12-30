@@ -4,7 +4,7 @@
 use super::*;
 use crate::{
     alerts,
-    automations::{self as auto, Automation, Device, Doing, Power, Program, Step, When},
+    automations::{self as auto, Automation, Device, Doing, Power, Program, Step, When, Which},
     games::{self, Game},
     shortcuts::Shortcuts,
 };
@@ -22,21 +22,28 @@ const SCRIPT: Duration = Duration::from_secs(60);
 /// How long a step waits at most when an automation is only tried.
 const TRIAL_WAIT: u32 = 2;
 
+/// An automation's number, and when it is about any device, which of them this is.
+type Key = (u32, String);
+
 pub(super) struct Automations {
     path: PathBuf,
     list: Mutex<Vec<Automation>>,
-    runs: Mutex<HashMap<u32, Arc<Run>>>,
+    runs: Mutex<HashMap<Key, Arc<Run>>>,
     /// Devices that automations keep connected, by automation.
-    asked: Mutex<HashMap<u32, Vec<AutoRule>>>,
+    asked: Mutex<HashMap<Key, Vec<AutoRule>>>,
     /// Automations made or changed while what starts them was so already. They wait for the next
     /// time, or one being put together would run half finished.
-    unready: Mutex<HashSet<u32>>,
+    unready: Mutex<HashSet<Key>>,
     /// Programs looked up lately; reading every store's lists takes a while.
     known: Mutex<HashMap<String, (Instant, Option<Game>)>>,
+    /// The games of the stores, looked up when any of them counts.
+    stores: Mutex<Option<(Instant, Vec<Game>)>>,
     shortcuts: Shortcuts,
 }
 
 struct Run {
+    key: Key,
+    /// With the device it is about, also when any would do.
     what: Automation,
     /// Started by its Try it button.
     trial: bool,
@@ -70,6 +77,27 @@ enum Undo {
 }
 
 impl Run {
+    fn device(&self) -> Option<&Device> {
+        match self.what.when.as_ref()?.device()? {
+            Which::One(d) => Some(d),
+            _ => None,
+        }
+    }
+
+    /// The device a step is about.
+    fn chosen(&self, d: &Option<Which>) -> Result<Device> {
+        match d {
+            Some(Which::One(d)) => Ok(d.clone()),
+            Some(Which::Same) => self.device().cloned().context("No device started this"),
+            _ => bail!("Choose a device"),
+        }
+    }
+
+    /// Whether this is what would start it.
+    fn starts_with(&self, when: &Option<When>) -> bool {
+        *when == self.what.when || matches!((when, self.device()), (Some(w), Some(d)) if w.device() == Some(&Which::Any) && Some(w.about(d)) == self.what.when)
+    }
+
     fn set(&self, on: bool) {
         let mut off = self.off.lock().unwrap();
         *off = if on { None } else { off.or_else(|| Some(Instant::now())) };
@@ -120,7 +148,7 @@ impl Automations {
             eprintln!("the automations were not read: {e:#}");
             Default::default()
         });
-        Self { path, list: Mutex::new(list.automation), runs: Mutex::default(), asked: Mutex::default(), unready: Mutex::default(), known: Mutex::default(), shortcuts: Shortcuts::default() }
+        Self { path, list: Mutex::new(list.automation), runs: Mutex::default(), asked: Mutex::default(), unready: Mutex::default(), known: Mutex::default(), stores: Mutex::default(), shortcuts: Shortcuts::default() }
     }
 
     /// The devices automations want connected now.
@@ -131,8 +159,17 @@ impl Automations {
     pub(super) fn doing(&self) -> Vec<Doing> {
         let runs = self.runs.lock().unwrap();
         let of = |a: &Automation| {
-            let mut doing = runs.get(&a.id).map(|r| Doing { running: !r.ended(), ..r.doing.lock().unwrap().clone() }).unwrap_or_default();
-            doing.id = a.id;
+            let mut doing = Doing { id: a.id, ..Default::default() };
+            for r in runs.values().filter(|r| r.key.0 == a.id) {
+                let its = r.doing.lock().unwrap();
+                doing.running |= !r.ended();
+                doing.step = doing.step.or_else(|| its.step.clone());
+                for p in &its.problems {
+                    if !doing.problems.contains(p) {
+                        doing.problems.push(p.clone());
+                    }
+                }
+            }
             if let Some(why) = self.shortcuts.problem(a.id).filter(|_| a.on) {
                 doing.problems.insert(0, (Vec::new(), why));
             }
@@ -154,11 +191,27 @@ impl Automations {
 
     /// Which of these programs run, by id.
     fn running<'a>(&self, programs: impl Iterator<Item = &'a Program>) -> HashSet<String> {
-        let wanted: Vec<Game> = programs.filter_map(|p| self.game(&p.id)).collect();
+        let mut any = false;
+        let mut wanted: Vec<Game> = programs.filter(|p| { any |= p.id == Program::ANY; p.id != Program::ANY }).filter_map(|p| self.game(&p.id)).collect();
+        let chosen = wanted.len();
+        if any {
+            wanted.extend(self.stores());
+        }
         if wanted.is_empty() {
             return HashSet::new();
         }
-        games::running(&wanted).into_iter().zip(wanted).filter(|(on, _)| *on).map(|(_, g)| g.id).collect()
+        let on = games::running(&wanted);
+        let any = on[chosen..].contains(&true).then(|| Program::ANY.to_string());
+        on[..chosen].iter().zip(&wanted).filter(|(on, _)| **on).map(|(_, g)| g.id.clone()).chain(any).collect()
+    }
+
+    fn stores(&self) -> Vec<Game> {
+        let mut stores = self.stores.lock().unwrap();
+        if stores.as_ref().is_none_or(|(at, _)| at.elapsed() >= Duration::from_secs(300)) {
+            let games = games::installed().into_iter().filter(|g| !g.id.starts_with("menu:")).collect();
+            *stores = Some((Instant::now(), games));
+        }
+        stores.as_ref().map(|(_, games)| games.clone()).unwrap_or_default()
     }
 
     fn bind(&self) {
@@ -176,9 +229,9 @@ impl Automations {
 struct Seen {
     /// Programs that run, and when that was looked up.
     running: (Option<Instant>, HashSet<String>),
-    batteries: HashMap<u32, (Instant, bool)>,
+    batteries: HashMap<Key, (Instant, bool)>,
     /// Automations whose battery was already low.
-    low: HashSet<u32>,
+    low: HashSet<Key>,
     /// Seconds this computer slept since it started.
     slept: Option<u64>,
 }
@@ -218,7 +271,7 @@ impl Daemon {
         let me = self.clone();
         self.automations.shortcuts.start(move |id| {
             if let Some(a) = me.automation(id).filter(|a| a.on) {
-                me.begin(a, How::Once);
+                me.begin(((id, String::new()), a), How::Once);
             }
         });
         let me = self.clone();
@@ -241,8 +294,30 @@ impl Daemon {
     fn fire(self: &Arc<Self>, which: impl Fn(&When) -> bool) {
         let due: Vec<Automation> = self.automations.list.lock().unwrap().iter().filter(|a| a.on && a.when.as_ref().is_some_and(&which)).cloned().collect();
         for a in due {
-            self.begin(a, How::Once);
+            self.begin(((a.id, String::new()), a), How::Once);
         }
+    }
+
+    /// Every device of the paired senders that can be used.
+    fn devices(&self) -> Vec<Device> {
+        let of = |r: api::RelayStatus| {
+            let devices = r.devices.into_iter().filter(|d| d.info.identity.blocked.is_none());
+            devices.map(move |d| Device { relay: r.id.clone(), device: d.info.id, title: d.info.identity.title, kind: d.info.identity.kind, port: Some(d.info.busid), serial: None }).collect::<Vec<_>>()
+        };
+        self.status().relays.into_iter().flat_map(of).collect()
+    }
+
+    /// An automation about any device is one for each of them.
+    fn each(&self, a: &Automation) -> Vec<(Key, Automation)> {
+        let Some(when) = a.when.as_ref().filter(|w| w.device() == Some(&Which::Any)) else { return vec![((a.id, String::new()), a.clone())] };
+        let mut devices = self.devices();
+        // One that is gone still has its things to put back.
+        for d in self.automations.runs.lock().unwrap().values().filter(|r| r.key.0 == a.id && !r.ended()).filter_map(|r| r.device()) {
+            if !devices.iter().any(|o| (&o.relay, &o.port) == (&d.relay, &d.port)) {
+                devices.push(d.clone());
+            }
+        }
+        devices.iter().map(|d| ((a.id, format!("{}/{}", d.relay, d.port.as_deref().unwrap_or_default())), Automation { when: Some(when.about(d)), ..a.clone() })).collect()
     }
 
     /// One look at everything that starts or ends an automation.
@@ -260,15 +335,17 @@ impl Daemon {
             });
             seen.running = (Some(Instant::now()), self.automations.running(programs));
         }
-        for a in list {
+        let list: Vec<(Key, Automation)> = list.iter().flat_map(|a| self.each(a)).collect();
+        self.automations.unready.lock().unwrap().retain(|k| k.1.is_empty() || list.iter().any(|(key, _)| key == k));
+        for (key, a) in list {
             let when = a.when.as_ref().expect("only those with one were taken");
             let now = match when {
                 When::Running { program, .. } => program.as_ref().is_some_and(|p| seen.running.1.contains(&p.id)),
-                When::Battery { .. } | When::Charging { .. } => match seen.batteries.get(&a.id).filter(|(at, _)| at.elapsed() < BATTERIES) {
+                When::Battery { .. } | When::Charging { .. } => match seen.batteries.get(&key).filter(|(at, _)| at.elapsed() < BATTERIES) {
                     Some((_, now)) => *now,
                     None => {
                         let now = self.is_so(when).unwrap_or(false);
-                        seen.batteries.insert(a.id, (Instant::now(), now));
+                        seen.batteries.insert(key.clone(), (Instant::now(), now));
                         now
                     }
                 },
@@ -276,21 +353,21 @@ impl Daemon {
                 _ => continue,
             };
             if !now {
-                self.automations.unready.lock().unwrap().remove(&a.id);
+                self.automations.unready.lock().unwrap().remove(&key);
             }
-            let waits = self.automations.unready.lock().unwrap().contains(&a.id);
+            let waits = self.automations.unready.lock().unwrap().contains(&key);
             if !when.lasts() {
                 if !now {
-                    seen.low.remove(&a.id);
-                } else if !waits && seen.low.insert(a.id) {
-                    self.begin(a, How::Once);
+                    seen.low.remove(&key);
+                } else if !waits && seen.low.insert(key.clone()) {
+                    self.begin((key, a), How::Once);
                 }
                 continue;
             }
-            let run = self.automations.runs.lock().unwrap().get(&a.id).filter(|r| !r.ended()).cloned();
+            let run = self.automations.runs.lock().unwrap().get(&key).filter(|r| !r.ended()).cloned();
             match run {
-                Some(run) if !run.trial && run.what.when == a.when => run.set(now),
-                None if now && !waits => self.begin(a, How::Held),
+                Some(run) if !run.trial => run.set(now),
+                None if now && !waits => self.begin((key, a), How::Held),
                 _ => {}
             }
         }
@@ -298,8 +375,14 @@ impl Daemon {
 
     /// Whether something is so now. Fails when that cannot be known.
     fn is_so(&self, when: &When) -> Result<bool> {
-        let battery = |d: &Option<Device>| -> Result<proto::Battery> {
-            let d = d.as_ref().context("Choose a device")?;
+        let device = match when.device() {
+            Some(Which::Any) => return Ok(self.devices().iter().any(|d| self.is_so(&when.about(d)).unwrap_or(false))),
+            Some(Which::Same) => bail!("No device started this"),
+            Some(Which::One(d)) => Some(d),
+            None => None,
+        };
+        let battery = || -> Result<proto::Battery> {
+            let d = device.context("Choose a device")?;
             let spots = self.spots(d);
             let status = self.status();
             let devices = status.relays.iter().filter(|r| r.id == d.relay).flat_map(|r| &r.devices);
@@ -315,9 +398,9 @@ impl Daemon {
                 let (day, minute) = today();
                 When::covers(*from, *to, days, day, minute)
             }
-            When::Plugged { device } => device.as_ref().is_some_and(|d| !self.spots(d).is_empty()),
-            When::Battery { device, under } => battery(device).map(|b| !b.charging && b.percent < *under)?,
-            When::Charging { device } => battery(device)?.charging,
+            When::Plugged { .. } => device.is_some_and(|d| !self.spots(d).is_empty()),
+            When::Battery { under, .. } => battery().map(|b| !b.charging && b.percent < *under)?,
+            When::Charging { .. } => battery()?.charging,
             When::Script { path } => script(path, "ask", Duration::from_secs(10))?.context("The script took too long to answer")?.status.success(),
             When::Shortcut { .. } | When::Wake | When::Start => false,
         })
@@ -343,18 +426,20 @@ impl Daemon {
     }
 
     /// Starts an automation unless it runs already.
-    fn begin(self: &Arc<Self>, what: Automation, how: How) {
+    fn begin(self: &Arc<Self>, (key, what): (Key, Automation), how: How) {
         if what.steps.is_empty() || self.quitting.load(Ordering::SeqCst) {
             return;
         }
         let held = how == How::Held || (how == How::Trial && what.when.as_ref().is_some_and(When::lasts));
         let run = {
             let mut runs = self.automations.runs.lock().unwrap();
-            if runs.get(&what.id).is_some_and(|r| !r.ended()) {
+            if runs.get(&key).is_some_and(|r| !r.ended()) {
                 return;
             }
-            let run = Arc::new(Run { trial: how == How::Trial, held, off: Mutex::default(), stopped: AtomicBool::new(false), ended: AtomicBool::new(false), doing: Mutex::default(), what });
-            runs.insert(run.what.id, run.clone());
+            // What went wrong before is no longer news.
+            runs.retain(|k, r| k.0 != key.0 || !r.ended());
+            let run = Arc::new(Run { key: key.clone(), trial: how == How::Trial, held, off: Mutex::default(), stopped: AtomicBool::new(false), ended: AtomicBool::new(false), doing: Mutex::default(), what });
+            runs.insert(key, run.clone());
             run
         };
         let because = run.what.when.as_ref().map(|w| format!(" ({w})")).unwrap_or_default();
@@ -379,13 +464,13 @@ impl Daemon {
             if run.what.back.is_some() || run.trial {
                 eprintln!("automation {} is over; putting things back", run.what.id);
                 for u in undo.into_iter().rev() {
-                    self.put_back(run.what.id, u);
+                    self.put_back(&run.key, u);
                 }
             } else {
                 eprintln!("automation {} is over", run.what.id);
             }
         }
-        self.leave(run.what.id);
+        self.leave(&run.key);
     }
 
     /// Does the steps in turn. False when it was over before the last one.
@@ -398,7 +483,7 @@ impl Daemon {
             run.at(place);
             let done = match step {
                 _ if !step.ready() => Err(anyhow::anyhow!("Nothing is chosen here yet")),
-                Step::If { when, then, other } => match self.is_so(when) {
+                Step::If { when, then, other } => match self.is_so(&run.device().filter(|_| when.device() == Some(&Which::Same)).map_or_else(|| when.clone(), |d| when.about(d))) {
                     Ok(yes) => {
                         place.push(usize::from(!yes));
                         let part = if yes { Some(then) } else { other.as_ref() };
@@ -426,7 +511,7 @@ impl Daemon {
             let p = p.as_ref().context("Choose a program")?;
             self.automations.game(&p.id).with_context(|| format!("{} is not installed here", p.name))
         };
-        let chosen = |d: &Option<Device>| d.clone().context("Choose a device");
+        let chosen = |d: &Option<Which>| run.chosen(d);
         match step {
             Step::Connect { device } => {
                 let d = chosen(device)?;
@@ -436,7 +521,10 @@ impl Daemon {
                 self.want(run, &d)?;
             }
             Step::Disconnect { device } => {
-                let here = self.here(&chosen(device)?);
+                let here = match device {
+                    Some(Which::Any) => self.attached.lock().unwrap().keys().cloned().collect(),
+                    device => self.here(&chosen(device)?),
+                };
                 for (relay, busid) in &here {
                     self.handle(Request::Detach { relay: Some(relay.clone()), busid: busid.clone() })?;
                 }
@@ -478,7 +566,11 @@ impl Daemon {
             // Trying things out must not turn the computer off.
             Step::Power { .. } if run.trial => {}
             Step::Power { to } => power(*to)?,
-            Step::Notify { text } => alerts::say(text.trim())?,
+            // With any device, it says which one.
+            Step::Notify { text } => match run.device().filter(|_| !run.key.1.is_empty()) {
+                Some(d) => alerts::say(&d.title, text.trim())?,
+                None => alerts::say(text.trim(), "")?,
+            },
             Step::Web { url } => {
                 crate::setup::exec(Command::new("curl").args(["-fsS", "-m", "15", "-o", "/dev/null", "--proto", "=http,https", "--"]).arg(url))?;
             }
@@ -493,7 +585,7 @@ impl Daemon {
         let rule = d.rule();
         {
             let mut asked = self.automations.asked.lock().unwrap();
-            let its = asked.entry(run.what.id).or_default();
+            let its = asked.entry(run.key.clone()).or_default();
             if !its.contains(&rule) {
                 its.push(rule);
             }
@@ -532,8 +624,8 @@ impl Daemon {
     }
 
     /// What nothing puts back stays connected, as if someone had connected it.
-    fn leave(&self, id: u32) {
-        let Some(rules) = self.automations.asked.lock().unwrap().remove(&id) else { return };
+    fn leave(&self, key: &Key) {
+        let Some(rules) = self.automations.asked.lock().unwrap().remove(key) else { return };
         let _pass = self.reconciling.lock().unwrap();
         for slot in self.only_wanted_by(&rules) {
             self.manual.lock().unwrap().insert(slot);
@@ -556,11 +648,11 @@ impl Daemon {
         attached.keys().filter(only).cloned().collect()
     }
 
-    fn put_back(self: &Arc<Self>, id: u32, undo: Undo) {
+    fn put_back(self: &Arc<Self>, key: &Key, undo: Undo) {
         let done = match undo {
             Undo::Return(d) => {
                 let rule = d.rule();
-                if let Some(its) = self.automations.asked.lock().unwrap().get_mut(&id) {
+                if let Some(its) = self.automations.asked.lock().unwrap().get_mut(key) {
                     its.retain(|r| *r != rule);
                 }
                 let _pass = self.reconciling.lock().unwrap();
@@ -578,7 +670,7 @@ impl Daemon {
             Undo::Script(path) => script(&path, "end", SCRIPT).and_then(said),
         };
         if let Err(e) = done {
-            eprintln!("automation {id}, putting things back: {e:#}");
+            eprintln!("automation {}, putting things back: {e:#}", key.0);
         }
     }
 
@@ -605,15 +697,16 @@ impl Daemon {
     pub(super) fn set_automations(&self, list: Vec<Automation>) -> Result<()> {
         auto::check(&list)?;
         let a = &self.automations;
+        let each: HashMap<u32, Vec<Key>> = list.iter().map(|n| (n.id, self.each(n).into_iter().map(|(key, _)| key).collect())).collect();
         {
             let mut current = a.list.lock().unwrap();
             let mut unready = a.unready.lock().unwrap();
             for n in list.iter().filter(|n| n.on) {
                 match current.iter().find(|o| o.id == n.id) {
                     // Turned on by hand, it starts at once.
-                    Some(o) if !o.on => _ = unready.remove(&n.id),
+                    Some(o) if !o.on => unready.retain(|k| k.0 != n.id),
                     Some(o) if o.when == n.when && o.steps == n.steps => {}
-                    _ => _ = unready.insert(n.id),
+                    _ => unready.extend(each[&n.id].iter().cloned()),
                 }
             }
             drop(unready);
@@ -621,12 +714,12 @@ impl Daemon {
             *current = list.clone();
         }
         // One that is on its way goes on as it was; what no longer starts it ends it.
-        a.runs.lock().unwrap().retain(|id, run| {
-            let now = list.iter().find(|n| n.id == *id);
-            if !run.ended() && !now.is_some_and(|n| run.trial || (n.on && n.when == run.what.when)) {
+        a.runs.lock().unwrap().retain(|key, run| {
+            let now = list.iter().find(|n| n.id == key.0);
+            if !run.ended() && !now.is_some_and(|n| run.trial || (n.on && run.starts_with(&n.when))) {
                 run.stop();
             }
-            !run.ended() || now.is_some_and(|n| n.when == run.what.when && n.steps == run.what.steps)
+            !run.ended() || now.is_some_and(|n| run.starts_with(&n.when) && n.steps == run.what.steps)
         });
         a.bind();
         Ok(())
@@ -636,13 +729,17 @@ impl Daemon {
     pub(super) fn run_automation(self: &Arc<Self>, id: u32, on: bool, trial: bool) -> Result<()> {
         let a = self.automation(id).context("no such automation; plugover automations lists them")?;
         if !on {
-            if let Some(run) = self.automations.runs.lock().unwrap().get(&id) {
+            for run in self.automations.runs.lock().unwrap().values().filter(|r| r.key.0 == id) {
                 run.stop();
             }
             return Ok(());
         }
         anyhow::ensure!(!a.steps.is_empty(), "this automation has no steps yet");
-        self.begin(a, if trial { How::Trial } else { How::Once });
+        // With any device, it is done with one that could have started it, or the first there is.
+        let mut each = self.each(&a);
+        let first = each.iter().position(|(_, a)| a.when.as_ref().is_some_and(|w| self.is_so(w).unwrap_or(false))).unwrap_or(0);
+        let one = if first < each.len() { each.swap_remove(first) } else { ((id, String::new()), a) };
+        self.begin(one, if trial { How::Trial } else { How::Once });
         Ok(())
     }
 
@@ -884,6 +981,52 @@ mod tests {
     }
 
     #[test]
+    fn any_device_starts_it_for_itself() {
+        let b = Bench::new("any");
+        let d = &b.d;
+        let sees = |ports: &[(&str, u8)]| {
+            let info = |(busid, battery): &(&str, u8)| -> proto::DeviceInfo {
+                serde_json::from_value(json!({"title":format!("Pad {busid}"),"name":"Pad","maker":"","kind":"gamepad","source":"catalog","blocked":if *busid == "1-9" { json!("hub") } else { json!(null) },"lent_to":null,"id":"054c:0ce6","busid":busid,"battery":{"percent":battery,"charging":false}})).unwrap()
+            };
+            d.live.lock().unwrap().insert("r".into(), Snapshot { free_only: false, management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(), devices: ports.iter().map(info).collect(), version: proto::VERSION.into() });
+        };
+        d.cfg.lock().unwrap().relay.push(PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), named: None, host_id: "00".repeat(8), key: "00".repeat(32) });
+        sees(&[("1-1", 80), ("1-9", 80)]);
+        let any = |level| Step::If { when: When::Battery { device: Some(Which::Same), under: level }, then: vec![b.script("low")], other: Some(vec![b.script("full")]) };
+        let plugged = automation(When::Plugged { device: Some(Which::Any) }, vec![any(50)]);
+        let mut low = automation(When::Battery { device: Some(Which::Any), under: 15 }, vec![b.script("battery")]);
+        low.id = 2;
+        d.set_automations(vec![plugged.clone(), low]).unwrap();
+        let mut seen = Seen::default();
+        let mut look = |ports: &[(&str, u8)]| {
+            sees(ports);
+            seen.batteries.clear();
+            d.look(&mut seen);
+        };
+        look(&[("1-1", 80), ("1-9", 80)]);
+        assert!(d.automations.runs.lock().unwrap().is_empty(), "the one that was there waits, and a hub never counts");
+        look(&[("1-1", 80), ("1-2", 20)]);
+        b.until("the second pad", || b.log() == ["low start"]);
+        look(&[("1-1", 80), ("1-2", 10)]);
+        b.until("its battery", || b.log().contains(&"battery start".into()));
+        look(&[("1-1", 80), ("1-2", 10)]);
+        // The first one goes and comes back, then the second one goes.
+        look(&[("1-2", 10)]);
+        look(&[("1-1", 80), ("1-2", 10)]);
+        b.until("the first pad", || b.log().contains(&"full start".into()));
+        look(&[("1-1", 80)]);
+        for run in d.automations.runs.lock().unwrap().values().filter(|r| r.key.0 == 1) {
+            assert_eq!(run.off.lock().unwrap().is_some(), run.key.1 == "r/1-2", "{:?}", run.key);
+        }
+        b.until("the second one is over", || b.log().contains(&"low end".into()));
+        assert_eq!(b.log().len(), 4, "{:?}", b.log());
+        assert!(d.automations.doing()[0].running, "the first is still there");
+        assert!(d.is_so(&When::Battery { device: Some(Which::Any), under: 90 }).unwrap() && !d.is_so(&When::Battery { device: Some(Which::Any), under: 50 }).unwrap());
+        d.set_automations(vec![Automation { on: false, ..plugged }]).unwrap();
+        b.until("ended", || b.ended());
+    }
+
+    #[test]
     fn a_device_stays_for_as_long_as_the_automation_and_no_longer() {
         let b = Bench::new("device");
         let d = &b.d;
@@ -895,8 +1038,8 @@ mod tests {
         let wheel = Device { relay: "r".into(), device: "046d:c24f".into(), title: "G29".into(), kind: catalog::Kind::Wheel, port: Some("1-1".into()), serial: None };
         let slot: Slot = ("r".into(), "1-1".into());
         assert_eq!(d.spots(&wheel).len(), 1, "only the one at its port");
-        assert!(d.is_so(&When::Plugged { device: Some(wheel.clone()) }).unwrap());
-        d.set_automations(vec![automation(ANY, vec![Step::Connect { device: Some(wheel) }, b.script("next")])]).unwrap();
+        assert!(d.is_so(&When::Plugged { device: Some(Which::One(wheel.clone())) }).unwrap());
+        d.set_automations(vec![automation(ANY, vec![Step::Connect { device: Some(Which::One(wheel)) }, b.script("next")])]).unwrap();
         d.look(&mut Seen::default());
         let plug = |slot: &Slot| {
             d.plugged(slot, "046d:c24f", None, Some(catalog::Kind::Wheel), true);

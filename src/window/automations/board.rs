@@ -2,7 +2,7 @@
 
 use super::{App, Hit, Load, Place, Pop, What, blocks, choose, plan::{self, ELSE, END, FOOT, GAP, GROUP, HEAD, PAD, ROW, WIDTH}};
 use crate::{
-    automations::{self as auto, Automation, Device, Doing, Power, Step, When},
+    automations::{self as auto, Automation, Doing, Power, Step, When, Which},
     window::{devices::picture, icons, look::{self, Look, switch}},
 };
 use rune::{Color, Cursor, Drag, El, Icon, Key, KeyEvent, PixelsWrap, PointerPress, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
@@ -88,9 +88,26 @@ pub fn sign(load: &Load) -> &'static Icon {
 
 pub fn back(b: Option<u32>) -> String {
     match b {
-        None => "never".into(),
-        Some(0) => "right away".into(),
-        Some(s) => format!("after {}", auto::long(s)),
+        None => "leave it as it is".into(),
+        Some(0) => "undo right away".into(),
+        Some(s) => format!("undo after {}", auto::long(s)),
+    }
+}
+
+/// With a capital letter, where it begins something.
+pub fn capital(words: &str) -> String {
+    let mut rest = words.chars();
+    rest.next().map(|c| c.to_uppercase().chain(rest).collect()).unwrap_or_default()
+}
+
+/// When what started a card is over.
+fn over(when: &When) -> String {
+    match when {
+        When::Running { .. } => "When it closes".into(),
+        When::Time { to, .. } => format!("At {}", auto::clock(*to)),
+        When::Plugged { .. } => "When unplugged".into(),
+        When::Charging { .. } => "When charging ends".into(),
+        _ => "When it ends".into(),
     }
 }
 
@@ -111,8 +128,9 @@ fn file(path: &str) -> &str {
 
 /// The value of a step as its card shows it; none while nothing is chosen.
 fn step_value(s: &Step) -> Option<String> {
-    let device = |d: &Option<Device>| d.as_ref().map(|d| d.title.clone());
+    let device = |d: &Option<Which>| d.as_ref().map(|d| d.title().to_string());
     match s {
+        Step::Disconnect { device: Some(Which::Any) } => Some("every device".into()),
         Step::Connect { device: d } | Step::Disconnect { device: d } | Step::Reconnect { device: d } => device(d),
         Step::Open { program } | Step::Close { program } => program.as_ref().map(|p| p.name.clone()),
         Step::Script { path } => (!path.is_empty()).then(|| file(path).into()),
@@ -128,7 +146,7 @@ fn step_value(s: &Step) -> Option<String> {
             When::Streaming { source: Some(s) } => format!("{s} streams"),
             When::Time { from, to, days } => format!("{} to {}{}", auto::clock(*from), auto::clock(*to), if *days == [true; 7] { String::new() } else { format!(", {}", auto::days(days)) }),
             When::Script { path } => format!("{} says yes", file(path)),
-            When::Battery { device: Some(d), under } => format!("{} under {under}%", d.title),
+            When::Battery { device: Some(d), under } => format!("{} under {under}%", d.title()),
             when => when.to_string(),
         }),
     }
@@ -136,7 +154,7 @@ fn step_value(s: &Step) -> Option<String> {
 
 /// The value of what starts a card, and the smaller words under it.
 fn start_value(w: &When) -> (Option<String>, String) {
-    let device = |d: &Option<Device>| d.as_ref().map(|d| d.title.clone());
+    let device = |d: &Option<Which>| d.as_ref().map(|d| d.title().to_string());
     let under = name(&Load::When(w.clone())).to_string();
     match w {
         When::Running { program, .. } => (program.as_ref().map(|p| p.name.clone()), under),
@@ -198,7 +216,7 @@ pub fn page(s: &App, l: &Look, layer: &mut Vec<El>) -> El {
 /// The value in two: a device's name, which may be cut short, and what is asked about it, which may not.
 fn halves(shown: &str, when: &When) -> (String, String) {
     let (When::Plugged { device: Some(d) } | When::Charging { device: Some(d) } | When::Battery { device: Some(d), .. }) = when else { return (shown.into(), String::new()) };
-    shown.strip_prefix(d.title.as_str()).map_or_else(|| (shown.into(), String::new()), |rest| (d.title.clone(), rest.trim_start().into()))
+    shown.strip_prefix(d.title()).map_or_else(|| (shown.into(), String::new()), |rest| (d.title().into(), rest.trim_start().into()))
 }
 
 /// What can be put on the canvas.
@@ -329,8 +347,8 @@ fn card(s: &App, l: &Look, a: &Automation) -> El {
         c = c.child(l.rule("foot-rule")).child(
             row().key("foot").w_full().h(FOOT - 1.0).px(14.0).gap(10.0).center_y().opacity(faint)
                 .child(icon(&icons::ROTATE_CCW, 15.0).key("icon").color(l.dim))
-                .child(row().key("words").center_y().gap(0.0).shrink().min_w(0.0)
-                    .child(text("Put back").key("text").font(look::SMALL).color(l.dim))
+                .child(row().key("words").center_y().gap(3.0).shrink().min_w(0.0)
+                    .child(text(a.when.as_ref().map(over).unwrap_or_default()).key("text").font(look::SMALL).color(l.dim).hit().help("Undoing gives connected devices back, closes the programs it opened and sets the volume as it was."))
                     .child(value(l, pop, Some((back(a.back), String::new())), look::SMALL))),
         );
     }
@@ -362,10 +380,11 @@ fn value(l: &Look, pop: Pop, now: Option<(String, String)>, font: TextStyle) -> 
 
 fn head(s: &App, l: &Look, a: &Automation, when: &When, doing: Option<&Doing>, faint: f32) -> El {
     let (now, under) = start_value(when);
+    let now = now.map(|n| if matches!(when.device(), Some(Which::Any)) || matches!(when, When::Running { .. }) { capital(&n) } else { n });
     let load = Load::When(when.clone());
     let own = match when {
         When::Running { program: Some(p), .. } => choose::program_picture(s, &p.id, if p.id.starts_with("steam:") { 36.0 } else { 26.0 }),
-        When::Plugged { device: Some(d) } | When::Battery { device: Some(d), .. } | When::Charging { device: Some(d) } => Some(picture(l, d.kind, 26.0)),
+        When::Plugged { device: Some(Which::One(d)) } | When::Battery { device: Some(Which::One(d)), .. } | When::Charging { device: Some(Which::One(d)) } => Some(picture(l, d.kind, 26.0)),
         When::Streaming { source: Some(source) } => Some(icon(icons::app(source), 24.0).key("app").color(l.ink)),
         _ => None,
     };
@@ -437,7 +456,7 @@ fn list(s: &App, l: &Look, a: &Automation, steps: &[Step], place: &mut Place, to
 fn line(s: &App, l: &Look, step: &Step, pop: Option<Pop>, problem: Option<String>) -> El {
     let group = matches!(step, Step::If { .. });
     let own = match step {
-        Step::Connect { device: Some(d) } | Step::Disconnect { device: Some(d) } | Step::Reconnect { device: Some(d) } => Some(picture(l, d.kind, 20.0)),
+        Step::Connect { device: Some(Which::One(d)) } | Step::Disconnect { device: Some(Which::One(d)) } | Step::Reconnect { device: Some(Which::One(d)) } => Some(picture(l, d.kind, 20.0)),
         Step::Open { program: Some(p) } | Step::Close { program: Some(p) } => choose::program_picture(s, &p.id, 20.0),
         _ => None,
     };
@@ -445,7 +464,7 @@ fn line(s: &App, l: &Look, step: &Step, pop: Option<Pop>, problem: Option<String
     let now = step_value(step);
     let mut r = row().key("line").w_full().h(if group { GROUP } else { ROW }).pl(8.0).pr(4.0).gap(8.0).center_y()
         .child(el().key("sign").size(20.0, 20.0).center().child(sign))
-        .child(row().key("words").grow(1.0).shrink().min_w(0.0).center_y()
+        .child(row().key("words").grow(1.0).shrink().min_w(0.0).gap(3.0).center_y()
             .child(text(word(step)).key("word").font(look::BODY).color(l.dim))
             .child(match pop {
                 Some(pop) => value(l, pop, now.map(|n| if let Step::If { when, .. } = step { halves(&n, when) } else { (n, String::new()) }), VALUE),
@@ -466,7 +485,7 @@ fn step(s: &App, l: &Look, a: &Automation, step: &Step, place: &mut Place, to: O
     let key = format!("step-{}", place.last().copied().unwrap_or(0));
     let parts = step.parts();
     if parts.is_empty() {
-        let e = el().key(key).w_full().h(ROW).radius(8.0).hover(l.hover).child(line);
+        let e = el().key(key).w_full().h(ROW).radius(8.0).child(line);
         return if now { e.fill(lit).border(1.5, l.violet) } else { e };
     }
     let mut c = col().key("group").w_full().radius(10.0).fill(if now { lit } else { l.ink.alpha(0.045) }).pb(END).child(line);

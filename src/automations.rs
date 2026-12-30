@@ -51,16 +51,16 @@ pub enum When {
     /// A sender has the device, whoever uses it.
     Plugged {
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        device: Option<Device>,
+        device: Option<Which>,
     },
     Battery {
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        device: Option<Device>,
+        device: Option<Which>,
         under: u8,
     },
     Charging {
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        device: Option<Device>,
+        device: Option<Which>,
     },
     /// A script ends without an error.
     Script { path: String },
@@ -133,7 +133,7 @@ pub fn minutes(typed: &str) -> Option<u16> {
 
 impl std::fmt::Display for When {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let device = |d: &Option<Device>| d.as_ref().map_or("a device", |d| d.title.as_str()).to_string();
+        let device = |d: &Option<Which>| d.as_ref().map_or("a device", Which::title).to_string();
         match self {
             When::Running { program, game } => write!(f, "{} {}", if *game { "playing" } else { "using" }, program.as_ref().map_or("a program", |p| &p.name)),
             When::Streaming { source } => write!(f, "streaming with {}", source.as_deref().unwrap_or("any app")),
@@ -150,6 +150,24 @@ impl std::fmt::Display for When {
 }
 
 impl When {
+    /// The device it is about.
+    pub fn device(&self) -> Option<&Which> {
+        match self {
+            When::Plugged { device } | When::Battery { device, .. } | When::Charging { device } => device.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// The same about another device.
+    #[cfg(target_os = "linux")]
+    pub fn about(&self, d: &Device) -> When {
+        let mut other = self.clone();
+        if let When::Plugged { device } | When::Battery { device, .. } | When::Charging { device } = &mut other {
+            *device = Some(Which::One(d.clone()));
+        }
+        other
+    }
+
     /// It is so for a while, so things can be put back when it is over.
     pub fn lasts(&self) -> bool {
         matches!(self, When::Running { .. } | When::Streaming { .. } | When::Time { .. } | When::Plugged { .. } | When::Charging { .. })
@@ -183,16 +201,16 @@ impl When {
 pub enum Step {
     Connect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        device: Option<Device>,
+        device: Option<Which>,
     },
     Disconnect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        device: Option<Device>,
+        device: Option<Which>,
     },
     /// Out and in again, for a device that hangs.
     Reconnect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        device: Option<Device>,
+        device: Option<Which>,
     },
     Open {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -222,6 +240,16 @@ pub enum Step {
 }
 
 impl Step {
+    /// There is something to undo when its automation is over.
+    #[cfg(feature = "window")]
+    pub fn undone(&self) -> bool {
+        match self {
+            Step::Connect { .. } | Step::Disconnect { .. } | Step::Open { .. } | Step::Close { .. } | Step::Script { .. } | Step::Volume { .. } => true,
+            Step::If { .. } => self.parts().into_iter().flatten().any(Step::undone),
+            _ => false,
+        }
+    }
+
     pub fn ready(&self) -> bool {
         match self {
             Step::Connect { device } | Step::Disconnect { device } | Step::Reconnect { device } => device.is_some(),
@@ -265,6 +293,67 @@ pub enum Power {
 pub struct Program {
     pub id: String,
     pub name: String,
+}
+
+impl Program {
+    /// Any game of the stores; the applications menu also has launchers that always run.
+    pub const ANY: &str = "any";
+}
+
+/// The device something is about.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(from = "Written", into = "Written")]
+pub enum Which {
+    /// Any of them; to disconnect, every one.
+    Any,
+    /// The one that started the automation.
+    Same,
+    One(Device),
+}
+
+/// `Which` as it is kept: a word, or the device.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+enum Written {
+    Word(Word),
+    One(Device),
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Word {
+    Any,
+    Same,
+}
+
+impl From<Written> for Which {
+    fn from(w: Written) -> Self {
+        match w {
+            Written::Word(Word::Any) => Which::Any,
+            Written::Word(Word::Same) => Which::Same,
+            Written::One(d) => Which::One(d),
+        }
+    }
+}
+
+impl From<Which> for Written {
+    fn from(w: Which) -> Self {
+        match w {
+            Which::Any => Written::Word(Word::Any),
+            Which::Same => Written::Word(Word::Same),
+            Which::One(d) => Written::One(d),
+        }
+    }
+}
+
+impl Which {
+    pub fn title(&self) -> &str {
+        match self {
+            Which::Any => "any device",
+            Which::Same => "the same device",
+            Which::One(d) => &d.title,
+        }
+    }
 }
 
 fn other() -> crate::catalog::Kind {
@@ -343,9 +432,10 @@ mod tests {
                     when: Some(When::Running { program: Some(Program { id: "steam:730".into(), name: "Counter-Strike 2".into() }), game: true }),
                     back: Some(30),
                     steps: vec![
-                        Step::Connect { device: Some(device.clone()) },
+                        Step::Connect { device: Some(Which::One(device.clone())) },
+                        Step::Reconnect { device: Some(Which::Same) },
                         Step::If {
-                            when: When::Charging { device: Some(device) },
+                            when: When::Charging { device: Some(Which::One(device)) },
                             then: vec![Step::Wait { seconds: 5 }, Step::Open { program: Some(program) }],
                             other: Some(vec![Step::If { when: When::Streaming { source: None }, then: vec![], other: None }]),
                         },
@@ -353,6 +443,7 @@ mod tests {
                     ],
                 },
                 Automation { id: 2, on: false, at: [0.0; 2], when: Some(When::Time { from: 1080, to: 60, days: [true; 7] }), back: None, steps: vec![Step::Connect { device: None }] },
+                Automation { id: 4, on: true, at: [0.0; 2], when: Some(When::Battery { device: Some(Which::Any), under: 15 }), back: None, steps: vec![] },
                 Automation { id: 3, on: true, at: [0.0; 2], when: Some(When::Wake), back: None, steps: vec![] },
             ],
         };

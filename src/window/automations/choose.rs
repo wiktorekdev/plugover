@@ -2,7 +2,7 @@
 
 use super::{App, Load, Pictures, Pop, What, plan};
 use crate::{
-    automations::{self as auto, Device, Power, Program, Step, When},
+    automations::{self as auto, Device, Power, Program, Step, When, Which},
     window::{devices::picture, icons, look::{self, Look, Tone, button, input}},
 };
 use rune::{Cursor, El, FileDialogOptions, Icon, Key, KeyEvent, ScrollSpec, SurfaceFit, TextEdit, Tx, col, el, icon, row, text};
@@ -95,12 +95,19 @@ impl App {
     }
 
     /// The device, or the program, this value is about.
-    fn put_device(&mut self, pop: &Pop, d: Device) {
+    fn put_device(&mut self, pop: &Pop, d: Which) {
         let put = |to: &mut When| if let When::Plugged { device } | When::Battery { device, .. } | When::Charging { device } = to { *device = Some(d.clone()) };
         if self.value_when().is_some() {
             return self.change_when(pop, put);
         }
         self.set_step(pop, |s| if let Step::Connect { device } | Step::Disconnect { device } | Step::Reconnect { device } = s { *device = Some(d) });
+    }
+
+    /// Closes the panel, unless a level is to be chosen next to the device.
+    fn device_chosen(&mut self, batteries: bool) {
+        if !batteries || !matches!(self.value_when(), Some(When::Battery { .. })) {
+            self.automations.pop = None;
+        }
     }
 
     fn put_program(&mut self, pop: &Pop, p: Program) {
@@ -230,7 +237,7 @@ fn note(l: &Look, what: &str) -> El {
 
 fn body(s: &App, l: &Look, pop: &Pop) -> Option<(El, f32)> {
     match pop.what {
-        What::Back => Some((backs(s, l, pop), 190.0)),
+        What::Back => Some((backs(s, l, pop), 210.0)),
         What::Question => Some((questions(s, l, pop), 230.0)),
         What::Value => match s.value_step() {
             Some(Step::If { .. }) | None => {
@@ -260,7 +267,10 @@ fn body(s: &App, l: &Look, pop: &Pop) -> Option<(El, f32)> {
 
 fn value(s: &App, l: &Look, pop: &Pop, step: &Step) -> Option<(El, f32)> {
     Some(match step {
-        Step::Connect { device } | Step::Disconnect { device } | Step::Reconnect { device } => (devices(s, l, pop, device.as_ref(), false), 290.0),
+        Step::Connect { device } | Step::Disconnect { device } | Step::Reconnect { device } => {
+            let every = matches!(step, Step::Disconnect { .. }).then_some("Every device");
+            (devices(s, l, pop, device.as_ref(), false, every), 290.0)
+        }
         Step::Open { program } | Step::Close { program } => (programs(s, l, pop, program.as_ref(), false), 320.0),
         Step::Notify { .. } => (typed(s, l, "What it says", "Time to charge the pad"), 300.0),
         Step::Web { .. } => (typed(s, l, "Address", "http://192.168.1.20/on"), 340.0),
@@ -301,14 +311,14 @@ fn value(s: &App, l: &Look, pop: &Pop, step: &Step) -> Option<(El, f32)> {
 /// What an If or a start is about.
 fn state(s: &App, l: &Look, pop: &Pop, when: &When) -> Option<(El, f32)> {
     Some(match when {
-        When::Plugged { device } => (devices(s, l, pop, device.as_ref(), false), 290.0),
-        When::Charging { device } => (devices(s, l, pop, device.as_ref(), true), 290.0),
+        When::Plugged { device } => (devices(s, l, pop, device.as_ref(), false, ANY), 290.0),
+        When::Charging { device } => (devices(s, l, pop, device.as_ref(), true, ANY), 290.0),
         When::Battery { device, under } => {
             let levels = row().key("levels").w_full().px(2.0).gap(4.0).children([5u8, 10, 15, 20, 30, 50].map(|n| {
                 let to = pop.clone();
                 chip(l, format!("{n}%"), n == *under).label(format!("Under {n}%")).on_press(move |s: &mut App| s.change_when(&to, |w| if let When::Battery { under, .. } = w { *under = n }))
             }));
-            (col().gap(8.0).child(devices(s, l, pop, device.as_ref(), true).key("devices").w_full().shrink().min_h(0.0)).child(levels), 300.0)
+            (col().gap(8.0).child(devices(s, l, pop, device.as_ref(), true, ANY).key("devices").w_full().shrink().min_h(0.0)).child(levels), 300.0)
         }
         When::Running { program, game } => (programs(s, l, pop, program.as_ref(), *game), 320.0),
         When::Streaming { source } => {
@@ -361,8 +371,22 @@ fn typed(s: &App, l: &Look, label: &str, hint: &str) -> El {
         .child(button(l, "done", "Done", None, Tone::Main).on_press(|s: &mut App| s.close_value()))
 }
 
-fn devices(s: &App, l: &Look, pop: &Pop, now: Option<&Device>, batteries: bool) -> El {
+const ANY: Option<&str> = Some("Any device");
+
+/// The devices to choose from, after what is not one device: `any`, when that makes sense here, and
+/// inside a card that any device starts, the one that did.
+fn devices(s: &App, l: &Look, pop: &Pop, now: Option<&Which>, batteries: bool, any_name: Option<&str>) -> El {
     let mut list = col().key("list").w_full().gap(2.0);
+    let started = pop.place.is_some() && s.card(pop.id).and_then(|a| a.when.as_ref()?.device()) == Some(&Which::Any);
+    let general = [(any_name, "", Which::Any), (started.then_some("The same device"), "That started this", Which::Same)];
+    for (name, note, which) in general.into_iter().filter_map(|(name, note, which)| Some((name?, note, which))) {
+        let to = pop.clone();
+        list = list.child(option(l, name.into(), Some(glyph(l, &icons::USB)), name, note, now == Some(&which), move |s, _| {
+            s.put_device(&to, which.clone());
+            s.device_chosen(batteries);
+        }));
+    }
+    let now = now.and_then(|n| if let Which::One(d) = n { Some(d) } else { None });
     let mut any = false;
     let mut known = false;
     for r in s.status.iter().flat_map(|s| &s.relays) {
@@ -376,11 +400,8 @@ fn devices(s: &App, l: &Look, pop: &Pop, now: Option<&Device>, batteries: bool) 
             let to = pop.clone();
             let place = if twin { d.info.busid.clone() } else if s.status.as_ref().is_some_and(|s| s.relays.len() > 1) { r.name.clone() } else { String::new() };
             list = list.child(option(l, format!("{}/{}", r.id, d.info.busid), Some(picture(l, chosen.kind, 20.0)), &chosen.title.clone(), &place, on, move |s, _| {
-                s.put_device(&to, chosen.clone());
-                // A level is chosen next to the device.
-                if !batteries || !matches!(s.value_when(), Some(When::Battery { .. })) {
-                    s.automations.pop = None;
-                }
+                s.put_device(&to, Which::One(chosen.clone()));
+                s.device_chosen(batteries);
             }));
         }
     }
@@ -402,7 +423,14 @@ fn programs(s: &App, l: &Look, pop: &Pop, now: Option<&Program>, games: bool) ->
     // What starts with the words first.
     found.sort_by_key(|p| !p.program.name.to_lowercase().starts_with(&find));
     let mut list = col().key("list").w_full().gap(2.0);
-    if let Some(n) = now.filter(|n| find.is_empty() && !all.iter().any(|p| p.program.id == n.id)) {
+    if games && "any game".contains(&find) {
+        let to = pop.clone();
+        list = list.child(option(l, "any-game".into(), Some(glyph(l, &icons::GAMEPAD)), "Any game", "Steam, Heroic, Lutris", now.is_some_and(|n| n.id == Program::ANY), move |s, _| {
+            s.put_program(&to, Program { id: Program::ANY.into(), name: "any game".into() });
+            s.automations.pop = None;
+        }));
+    }
+    if let Some(n) = now.filter(|n| find.is_empty() && n.id != Program::ANY && !all.iter().any(|p| p.program.id == n.id)) {
         list = list.child(option(l, "chosen".into(), Some(glyph(l, &icons::APP_WINDOW)), &n.name, "", true, |s, _| s.automations.pop = None));
     }
     for p in found.iter().take(60) {
@@ -463,7 +491,7 @@ fn backs(s: &App, l: &Look, pop: &Pop) -> El {
     let now = s.card(pop.id).and_then(|a| a.back);
     col().gap(2.0).children(BACKS.map(|b| {
         let id = pop.id;
-        option(l, format!("back-{b:?}"), None, &super::board::back(b), "", b == now, move |s, _| {
+        option(l, format!("back-{b:?}"), None, &super::board::capital(&super::board::back(b)), "", b == now, move |s, _| {
             s.change(|list| if let Some(a) = list.iter_mut().find(|a| a.id == id) { a.back = b });
             s.automations.pop = None;
         })

@@ -33,9 +33,9 @@ pub fn step_height(s: &Step) -> f32 {
     GAP * 2.0 + GROUP + END + ELSE * (parts.len() - 1) as f32 + parts.iter().map(|p| list_height(p)).sum::<f32>()
 }
 
-/// It has a last row that says when things are put back.
+/// It has a last row that says when its steps are undone, when there is something to undo.
 pub fn has_foot(a: &Automation) -> bool {
-    a.when.as_ref().is_some_and(When::lasts)
+    a.when.as_ref().is_some_and(When::lasts) && a.steps.iter().any(Step::undone)
 }
 
 pub fn card_height(a: &Automation) -> f32 {

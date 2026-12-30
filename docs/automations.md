@@ -32,6 +32,11 @@ turn the card off and on.
 | **PC wakes up**, **Signing in** | After sleep, and once each time you sign in |
 
 Games come from Steam, Heroic, Lutris and the applications menu. For anything else, choose its file.
+**Any game** means those of Steam, Heroic and Lutris; the applications menu also has launchers that run
+all the time.
+
+With **Any device**, each device starts the card for itself. Its steps can then be about **The same
+device**, the one that started it, and a notification says its name.
 
 For a shortcut, KDE, GNOME and Hyprland ask once whether Plugover may have the keys. Other desktops
 do not let apps have any; set the shortcut up in the desktop's own settings with
@@ -40,12 +45,12 @@ do not let apps have any; set the shortcut up in the desktop's own settings with
 ## Steps
 
 - **Connect**, **Disconnect** and **Reconnect** a device. **Reconnect** unplugs it for a second, for one
-  that hangs. The next step waits until the device is there, up to 10 seconds.
+  that hangs. **Every device** disconnects all of them. The next step waits until the device is there, up to 10 seconds.
 - **If** and **If / else** ask something and do the steps inside only when it is so. A script can answer
   too: it is run with the word `ask`, and says yes by ending without an error.
 - **Wait** a while. Type any time, such as `45 s` or `2 min`.
 - **Open** and **Close** a program. Closing asks it to close, so it can still save.
-- **Run a script**. It gets the word `start`, and `end` when things are put back.
+- **Run a script**. It gets the word `start`, and `end` when the steps are undone.
 - **Volume** of the default speakers, through PipeWire.
 - **Notify** shows a notification.
 - **Web request** opens an address, for example of a smart plug at home. It needs `curl`.
@@ -53,17 +58,18 @@ do not let apps have any; set the shortcut up in the desktop's own settings with
 
 A step that does not work is skipped, and a red sign on it says why.
 
-## Putting things back
+## Undoing the steps
 
-A card whose start lasts a while, such as a game that runs, has a **Put back** row. When the game
-ends, Plugover undoes the steps from the last to the first: devices it connected go back to the
-sender, programs it opened close, and the volume is what it was. What was already so before stays as
-it is: a device you connected yourself stays connected.
+A card whose start lasts a while, such as a game that runs, has a last row that says what happens when
+it is over: **When it closes, undo right away**. Plugover then undoes the steps from the last to the
+first: devices it connected go back to the sender, programs it opened close, and the volume is what it
+was. What was already so before stays as it is: a device you connected yourself stays connected.
 
-**Put back** can also wait, so a short break changes nothing, or never happen.
+It can also wait, so a short break changes nothing, or leave everything as it is. The row is only there
+when a step can be undone; a notification cannot.
 
 ## Trying one
 
 The play button does the steps now and lights up the one it is at. Waits are at most 2 seconds, and
-**Lock or sleep** is skipped. A card with a **Put back** row then stays on; press the button again
-to put things back.
+**Lock or sleep** is skipped. A card about something that lasts then stays on; press the
+button again to undo its steps.
