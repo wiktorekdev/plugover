@@ -255,7 +255,6 @@ fn within<T>(limit: Duration, what: &str, mut f: impl FnMut() -> Option<T>) -> T
             return v;
         }
         if start.elapsed() > limit {
-            println!("{}", powershell(r"reg query HKLM\SYSTEM\CurrentControlSet\Control\MediaProperties\PrivateProperties\Joystick\OEM /s"));
             println!("{}", powershell("Get-PnpDevice | Where-Object InstanceId -like '*VID_*' | Format-List InstanceId,Status,Problem,ProblemDescription"));
             panic!("{what}: not within {limit:?}");
         }
@@ -512,15 +511,17 @@ fn a_device_works_through_the_real_driver() {
     }
     controls_work(&found);
     // What a driver from the maker leaves in the registry is enough.
-    let key = r"HKLM\SYSTEM\CurrentControlSet\Control\MediaProperties\PrivateProperties\Joystick\OEM\VID_046D&PID_C24F";
-    assert!(Command::new("reg").args(["add", &format!(r"{key}\OEMForceFeedback"), "/v", "CLSID", "/d", "{00000000-0000-0000-0000-000000000001}", "/f"]).status().unwrap().success());
+    let key = r"HKLM\SYSTEM\CurrentControlSet\Control\MediaProperties\PrivateProperties\Joystick\OEM\VID_046D&PID_C24F\OEMForceFeedback";
+    assert!(Command::new("reg").args(["add", key, "/v", "CLSID", "/d", "{00000000-0000-0000-0000-000000000001}", "/f"]).status().unwrap().success());
     let again = crate::winhid::Watch::default();
     let (_, wheel) = found.iter().find(|(f, _)| f.busid == "1-5").unwrap();
     for _ in 0..25 {
         assert!(again.get(&Place::Port(wheel.port), "046d:c24f", true).1.is_none(), "its driver is there now");
         thread::sleep(Duration::from_millis(200));
     }
-    Command::new("reg").args(["delete", key, "/f"]).status().unwrap();
+    // The next run must not find it. DirectInput made the key above and lets nobody delete it.
+    let gone = Command::new("reg").args(["delete", key, "/v", "CLSID", "/f"]).output().unwrap();
+    assert!(gone.status.success(), "{}", String::from_utf8_lossy(&gone.stderr));
     for (_, a) in &found {
         vhci::detach(&root, a).unwrap();
     }
