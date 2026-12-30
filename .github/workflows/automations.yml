@@ -107,7 +107,7 @@ jobs:
           # The other role, from Settings. The receiver and its window stay as they are.
           $before = (Get-CimInstance Win32_Process -Filter "Name='plugover.exe'" | Where-Object CommandLine -match 'exe"? host$').ProcessId
           Press 700 600; Press 287 28; Start-Sleep 4; Shot 4-settings
-          Press 446 270; Shot 5-ask
+          Press 446 215; Shot 5-ask
           Press 676 408; Start-Sleep 3; Shot 6-working
           foreach ($n in 1..90) {
             if (Get-NetTCPConnection -LocalPort 7275 -State Listen -ErrorAction SilentlyContinue) { break }

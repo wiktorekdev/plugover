@@ -730,10 +730,8 @@ mod tests {
         let mut rt = rune::Runtime::new(s, view, SIZE, rune::Env { system_dark: true, scale: 1.0 });
         rt.frame(0.1);
         rt.click("autostart/switch");
-        rt.click("update-checks/switch");
         rt.click("punktfunk/switch");
         assert_eq!(rt.state.settings.autostart, Some(false));
-        assert_eq!(rt.state.settings.update_checks, Some(false));
         assert!(!rt.state.settings.follows("punktfunk"));
     }
 

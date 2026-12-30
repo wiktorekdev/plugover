@@ -9,8 +9,7 @@ of ours.
 ## What leaves your computers
 
 **GitHub, for updates.** The receiver asks GitHub for the number of the latest release a minute after
-it starts and then every 12 hours. You can turn this off with **Look for updates**
-in Settings, or with `plugover update --notify off`. Plugover also contacts GitHub when you check
+it starts and then every 12 hours. You can turn this off with `plugover update --notify off`. Plugover also contacts GitHub when you check
 for updates or install one, on the receiver or a sender. Setup on Windows downloads the USB/IP driver
 from there too. The requests carry nothing about you, your devices or your settings, but GitHub sees
 your IP address, as any website does. See

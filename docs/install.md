@@ -61,8 +61,7 @@ plugover update
 
 Run it on the receiver and on every sender. Pairings and settings stay. It only installs a release with
 a valid signature. The receiver also looks for new releases twice a day and tells you, but installs
-nothing by itself. Turn off **Look for updates** in Settings, or run `plugover update --notify off`, to
-stop that.
+nothing by itself. `plugover update --notify off` stops that.
 
 If the new version does not run, the one from before comes back, and Plugover says what went wrong.
 

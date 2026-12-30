@@ -42,8 +42,8 @@ A sender without a desktop does the same from the [command line](cli.md).
   report can have addresses and device names in it, so read it before you share it.
 - **Stream detection** is only for [streaming games](auto-connect.md#which-streams-plugover-sees) from
   this computer.
-- **Install update** updates this computer. To update a sender, open **Manage sender**. A version
-  from a `.deb` package is updated by the system.
+- **Check for updates** turns into **Update** when there is a newer version. To update a sender, open
+  **Manage sender**. A version from a `.deb` package is updated by the system.
 - **Start at login** has Plugover connect devices and run automations from the moment you sign in. Without
   it, Plugover starts when you open it.
 - **Backup** saves names, **Auto**, automations, notifications and appearance to a file, and

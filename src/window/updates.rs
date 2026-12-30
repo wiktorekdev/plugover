@@ -47,6 +47,8 @@ pub struct State {
     /// The version being installed, and since when.
     target: Option<(String, Instant)>,
     finished: Option<String>,
+    /// What to call it when asking to update, once the check it waits for says which version is the newest.
+    offer: Option<String>,
 }
 
 impl State {
@@ -88,6 +90,14 @@ impl App {
         self.manage(Some(relay.into()), "reconnect_interval", json!({ "seconds": seconds }));
     }
 
+    /// Looks again first: the version shown can be half a day old.
+    fn offer_update(&mut self, relay: Option<String>, name: String) {
+        self.manage(relay.clone(), "check", json!({}));
+        if let Some(u) = self.updates.get_mut(&relay).filter(|u| u.asking == Some("check")) {
+            u.offer = Some(name);
+        }
+    }
+
     fn manage(&mut self, relay: Option<String>, action: &'static str, mut body: Value) {
         let u = self.updates.entry(relay.clone()).or_default();
         if u.asking.is_some() {
@@ -116,10 +126,13 @@ impl App {
     fn managed(&mut self, relay: Option<String>, action: &str, version: Option<String>, answer: Result<Info, String>) {
         let Some(u) = self.updates.get_mut(&relay) else { return };
         u.asking = None;
+        let offer = u.offer.take();
+        let mut ask = None;
         match answer {
             Ok(mut new) => {
                 if action == "check" {
                     u.checked = Some(state::now());
+                    ask = offer.zip(new.latest.clone().filter(|_| new.available == Some(true)));
                 }
                 if new.stage == "failed" && action != "check" {
                     (u.error, u.target) = (Some(new.failure.clone().unwrap_or_else(|| "The update failed".into())), None);
@@ -143,7 +156,9 @@ impl App {
             Err(_) if u.target.is_some() => u.give_up(),
             Err(e) => u.error = Some(e),
         }
-        if u.running() {
+        if let Some((name, version)) = ask {
+            self.open(Sheet::Change { relay, name, version });
+        } else if u.running() {
             self.later(POLL, move |s, _| s.look_up(relay));
         }
     }
@@ -181,7 +196,12 @@ pub fn panel(s: &App, l: &Look, relay: Option<String>, name: &str, current: Opti
     } else if let Some(done) = &u.finished {
         done.clone()
     } else if let Some(v) = latest {
-        format!("Version {v} available")
+        let how = match info {
+            Some(i) if i.packaged => ". Update with your package manager.",
+            Some(i) if !i.installable => ". Run setup on that computer to enable updates.",
+            _ => "",
+        };
+        format!("Version {v} available{how}")
     } else if u.checked.is_some() {
         "Up to date".into()
     } else {
@@ -189,8 +209,10 @@ pub fn panel(s: &App, l: &Look, relay: Option<String>, name: &str, current: Opti
     };
     let end = if busy {
         look::spinner(l)
+    } else if latest.is_some() && info.is_some_and(|i| i.installable && !i.packaged) {
+        let name = name.to_string();
+        button(l, "install", "Update", Some(&icons::DOWNLOAD), Tone::Main).on_press(move |s: &mut App| s.offer_update(relay.clone(), name.clone()))
     } else {
-        let relay = relay.clone();
         button(l, "check", if u.checked.is_some() { "Check again" } else { "Check for updates" }, Some(&icons::REFRESH_CW), Tone::Plain).on_press(move |s: &mut App| s.manage(relay.clone(), "check", json!({})))
     };
     let mut out = col().key("update-panel").w_full().child(
@@ -209,27 +231,6 @@ pub fn panel(s: &App, l: &Look, relay: Option<String>, name: &str, current: Opti
     }
     if let Some(e) = u.error.as_ref().filter(|_| !running) {
         out = out.child(el().key("failed").w_full().px(18.0).pb(14.0).child(notice(l, "error", e)));
-    }
-    let extra = |key: &str| row().key(key).w_full().min_h(52.0).px(18.0).py(8.0).center_y().justify_between();
-    if let Some(v) = latest.filter(|_| !running) {
-        let (url, version) = (format!("https://github.com/wiktorekdev/plugover/releases/tag/v{v}"), v.to_string());
-        let mut line = extra("release").child(
-            text(format!("What's new in {v}")).key("notes").role("link").focusable(true).cursor(rune::Cursor::Pointer).font(look::BODY).color(l.violet).on_press(move |_: &mut App, tx: &mut Tx| {
-                let _ = tx.open_url(&url);
-            }),
-        );
-        let small = |what: &str| text(what).key("cannot").font(look::SMALL).color(l.dim);
-        if let Some(i) = info.filter(|i| i.available == Some(true)) {
-            line = line.child(if i.packaged {
-                small("Update with your package manager.")
-            } else if !i.installable {
-                small("Run setup on that computer to enable updates.")
-            } else {
-                let (relay, name) = (relay.clone(), name.to_string());
-                button(l, "install", "Install update", Some(&icons::DOWNLOAD), Tone::Main).on_press(move |s: &mut App| s.open(Sheet::Change { relay: relay.clone(), name: name.clone(), version: version.clone() }))
-            });
-        }
-        out = out.child(l.rule("release-rule")).child(line);
     }
     out
 }
@@ -254,6 +255,26 @@ mod tests {
 
     fn info(current: &str, stage: &str) -> Info {
         Info { current: current.into(), stage: stage.into(), ..Info::default() }
+    }
+
+    #[test]
+    fn update_offers_the_newest_version_and_not_the_one_seen_before() {
+        let mut s = App::new(None, (true, false));
+        let found = |latest: &str| Info { latest: Some(latest.into()), available: Some(latest != "1.0.0"), installable: true, ..info("1.0.0", "idle") };
+        s.updates.insert(None, State { info: Some(found("2.0.0")), ..State::default() });
+        let press = |s: &mut App, answer| {
+            let u = s.updates.get_mut(&None).unwrap();
+            (u.asking, u.offer) = (Some("check"), Some("Desktop PC".into()));
+            s.managed(None, "check", None, answer);
+        };
+        press(&mut s, Err("no network".into()));
+        press(&mut s, Ok(found("1.0.0")));
+        assert!(s.sheets.is_empty(), "nothing to offer");
+        press(&mut s, Ok(found("3.0.0")));
+        assert!(s.sheets.contains(&Sheet::Change { relay: None, name: "Desktop PC".into(), version: "3.0.0".into() }));
+        s.sheets.clear();
+        s.managed(None, "check", None, Ok(found("3.0.0")));
+        assert!(s.sheets.is_empty(), "looking alone does not ask");
     }
 
     #[test]
