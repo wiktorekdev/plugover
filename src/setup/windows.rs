@@ -274,7 +274,7 @@ $v = [Environment]::OSVersion.Version
 "arm=$((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment').PROCESSOR_ARCHITECTURE -eq 'ARM64')"
 "os=$((Get-CimInstance Win32_OperatingSystem).Caption)"
 $u = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
-    Where-Object { $_.DisplayName -like 'USBip*' } | Select-Object -First 1
+    Where-Object { $_.DisplayName -like 'USBip*' -and $_.DisplayName -notlike 'usbipd*' } | Select-Object -First 1
 if ($u) { "usbip=$($u.DisplayVersion)" }
 $pf = (Get-Command punktfunk-host -ErrorAction SilentlyContinue).Source
 if (-not $pf) {
@@ -871,7 +871,7 @@ fn update_notice(installed: &Option<String>) -> Option<Notice> {
 /// Plugover talks to it, over loopback, which Windows Firewall does not filter.
 fn relay_firewall(open: &Opened) -> Result<()> {
     let exe = q(installed_exe());
-    let remote = open.lan.iter().chain(&open.remote).map(q).collect::<Vec<_>>().join(",");
+    let remote = open.lan.iter().chain(&open.remote).flat_map(|n| for_windows(n)).map(q).collect::<Vec<_>>().join(",");
     let mut script = String::from("Get-NetFirewallRule -DisplayName 'usbipd' -ErrorAction SilentlyContinue | Disable-NetFirewallRule\n");
     script += &firewall_rule("Plugover (block usbipd)", "-Protocol TCP -LocalPort 3240 -Action Block");
     script += &firewall_rule("Plugover (mDNS)", &format!("-Program {exe} -Protocol UDP -LocalPort 5353 -Action Allow"));
@@ -883,6 +883,15 @@ fn relay_firewall(open: &Opened) -> Result<()> {
         warn("Windows Firewall is off for some networks", "there, usbipd's port 3240 is reachable without pairing", None);
     }
     Ok(())
+}
+
+/// Windows Firewall takes no network of every address, but does take its two halves.
+fn for_windows(network: &str) -> Vec<&str> {
+    match network {
+        "0.0.0.0/0" => vec!["0.0.0.0/1", "128.0.0.0/1"],
+        "::/0" => vec!["::/1", "8000::/1"],
+        n => vec![n],
+    }
 }
 
 fn restart_note(what: &str) {

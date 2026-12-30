@@ -106,6 +106,10 @@ jobs:
           ./plugover-new.exe setup --sender --yes
           Has 'LocalSubnet', '10\.8\.0\.0', '100\.64\.0\.0', 'fd7a:115c:a1e0'
           ./plugover-new.exe setup --sender --yes --remote 0.0.0.0/0,::/0
-          Has 'LocalSubnet', '0\.0\.0\.0'
+          Has 'LocalSubnet', '0\.0\.0\.0/', '128\.0\.0\.0/', '8000::/1'
+          # With usbipd-win here, whose name begins like the driver's.
+          ./plugover-new.exe setup --receiver --yes
+          if (-not (Test-Path "$env:ProgramFiles\USBip\usbip.exe")) { throw 'no driver' }
+          & "$env:ProgramFiles\Plugover\plugover.exe" doctor
           ./plugover-new.exe setup --uninstall --yes
           if (Test-Path "$env:ProgramData\Plugover\firewall") { throw 'the record stayed' }
