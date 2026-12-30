@@ -447,6 +447,8 @@ pub fn print_share(st: &state::RelayState, only: Option<&str>) {
 pub struct Found {
     pub only_this: (Option<String>, Option<String>),
     pub auto_model: Option<String>,
+    /// Its own serial number, when no other device here has the same.
+    pub serial: Option<String>,
     pub relay: String,
     pub busid: String,
     pub id: String,
@@ -488,7 +490,7 @@ pub fn find_device(st: &Status, relay: Option<&str>, query: Option<&str>, models
             .unwrap_or_default()
         }
     };
-    let one = |(r, d): (&RelayStatus, &DeviceStatus)| Found { only_this: d.only_this(), auto_model: d.auto_model.clone(), relay: r.id.clone(), busid: d.info.busid.clone(), id: d.info.id.clone(), title: d.info.identity.title.clone() };
+    let one = |(r, d): (&RelayStatus, &DeviceStatus)| Found { only_this: d.only_this(), auto_model: d.auto_model.clone(), relay: r.id.clone(), busid: d.info.busid.clone(), id: d.info.id.clone(), title: d.info.identity.title.clone(), serial: d.naming.as_ref().and_then(|n| n.serial.clone()) };
     let same_model = models && found.windows(2).all(|w| w[0].0.id == w[1].0.id && w[0].1.info.id == w[1].1.info.id);
     match found.as_slice() {
         [] => match query {
@@ -529,6 +531,16 @@ pub(crate) fn automations(list: &[crate::automations::Automation], status: &Stat
         let steps = if a.steps.len() == 1 { "1 step".to_string() } else { format!("{} steps", a.steps.len()) };
         println!("{:>3} {dot} {}  {}", a.id, cell(if a.on { BOLD } else { DIM }, starts, width), paint(DIM, format!("{steps}{state}")));
     }
+}
+
+/// Turns the automations with these numbers on or off.
+#[cfg(any(target_os = "linux", windows))]
+pub(crate) fn turn(mut list: Vec<crate::automations::Automation>, numbers: &[u32], on: bool) -> Result<Vec<crate::automations::Automation>> {
+    for n in numbers {
+        let a = list.iter_mut().find(|a| a.id == *n).with_context(|| format!("there is no automation {n}; {} lists them", cmd("plugover automations")))?;
+        a.on = on;
+    }
+    Ok(list)
 }
 
 /// What names in a text of automations can mean here.

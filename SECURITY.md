@@ -53,9 +53,5 @@ Only the latest release gets fixes.
 - **Not hidden:** that two machines run Plugover, which sender port a receiver asks for, and how much
   traffic flows when. Someone on the network can also cut a connection; they cannot read or change
   it.
-
-
-The standalone receiver page can request a short feedback test on an attached game
-device. The receiver limits this to 180 ms at up to 15% strength. The plugin cannot
-send feedback or request software installation. Report-rate measurements return
-aggregate timing statistics only.
+- **The input test** can send a short force feedback pulse to a connected controller or wheel. The
+  receiver limits it to 180 ms at 15% strength. The punktfunk plugin can only report streams.

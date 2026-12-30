@@ -144,7 +144,9 @@ enum Cmd {
         #[arg(long, value_enum)]
         mode: Option<state::Mode>,
     },
-    /// Fix a device model's name or kind.
+    /// Fix a device's name or kind.
+    ///
+    /// It is for every device of that model, unless --only-this says so.
     Label {
         /// A port on the sender (1-4), vendor:product, or a name, as `plugover status` shows them.
         #[arg(add = ArgValueCandidates::new(cli::complete::devices))]
@@ -158,6 +160,9 @@ enum Cmd {
         /// Go back to what Plugover detects.
         #[arg(long, conflicts_with_all = ["name", "kind"])]
         reset: bool,
+        /// Name just this device, by its serial number, or by its port if it has none of its own.
+        #[arg(long, conflicts_with = "kind")]
+        only_this: bool,
     },
     /// Connect a device from the sender now.
     Attach {
@@ -405,6 +410,18 @@ enum SettingsCmd {
 #[cfg(any(target_os = "linux", windows))]
 #[derive(Subcommand)]
 enum AutomationsCmd {
+    /// Turn automations on.
+    On {
+        /// Their numbers in `plugover automations`.
+        #[arg(required = true)]
+        numbers: Vec<u32>,
+    },
+    /// Turn automations off. One that runs is over then.
+    Off {
+        /// Their numbers in `plugover automations`.
+        #[arg(required = true)]
+        numbers: Vec<u32>,
+    },
     /// Print them as a text to keep, share or change, by hand or with an AI.
     Export {
         /// Only these, by their numbers in `plugover automations`.
@@ -584,6 +601,16 @@ fn run(cli: Cli) -> Result<()> {
             let all = || -> Result<Vec<automations::Automation>> { Ok(serde_json::from_value(call(Request::Automations { set: None })?["automations"].take())?) };
             match what {
                 None => cli::automations(&all()?, &status()?),
+                Some(what @ (AutomationsCmd::On { .. } | AutomationsCmd::Off { .. })) => {
+                    let (on, numbers) = match what {
+                        AutomationsCmd::On { numbers } => (true, numbers),
+                        AutomationsCmd::Off { numbers } => (false, numbers),
+                        _ => unreachable!(),
+                    };
+                    let list = cli::turn(all()?, &numbers, on)?;
+                    call(Request::Automations { set: Some(list.clone()) })?;
+                    cli::automations(&list, &status()?);
+                }
                 Some(AutomationsCmd::Export { numbers }) => print!("{}", cli::export(all()?, &numbers, &status()?)?),
                 Some(AutomationsCmd::Import { file, replace, check }) => {
                     let (list, read) = cli::import(all()?, &file, replace, &status()?)?;
@@ -652,9 +679,15 @@ fn run(cli: Cli) -> Result<()> {
             done(format!("Paired with {}.", paint(BOLD, v["relay"]["name"].as_str().unwrap_or("the sender"))));
             println!("{} {}", paint(DIM, "Next, pick devices:"), cmd("plugover status"));
         }
-        Cmd::Label { device, name, kind, reset } => {
+        Cmd::Label { device, name, kind, reset, only_this } => {
             if !reset && name.is_none() && kind.is_none() {
                 anyhow::bail!("pass --name, --kind or --reset");
+            }
+            if only_this {
+                let d = cli::find_device(&status()?, None, Some(&device), false, |_| true)?;
+                call(Request::DeviceName { relay: d.relay, device: d.id, busid: d.busid.clone(), serial: d.serial, name: name.clone() })?;
+                done(format!("{} now shows as {}.", paint(ACCENT, &d.busid), name.map_or_else(|| "its model does".into(), |n| paint(BOLD, n))));
+                return Ok(());
             }
             let device = if is_id(&device) { device } else { cli::find_device(&status()?, None, Some(&device), true, |_| true)?.id };
             call(Request::Label { device: device.clone(), name: name.clone(), kind })?;

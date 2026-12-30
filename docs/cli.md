@@ -11,11 +11,11 @@ the roles installed on that computer; the others still work.
 | `pair`, `unpair`, `discover` | Pair with a sender, remove one, find them on the network |
 | `attach`, `detach` | Connect a device now, or give it back |
 | `auto` | Connect a device by itself, always or during streams |
-| `label` | Fix a model's name or kind |
+| `label` | Fix a model's name or kind, or name one device |
 | `desktop` | Keep a keyboard or mouse on the desktop during gamescope streams |
 | `session` | Tell Plugover a stream started or stopped |
 | `games` | List the games installed here and which of them run |
-| `automations`, `run` | List the [automations](automations.md) here, export or import them [as text](automation-files.md), or start one now |
+| `automations`, `run` | List the [automations](automations.md) here, turn them on or off, export or import them [as text](automation-files.md), or start one now |
 | `open` | Open the Plugover window, and start Plugover if it is not running |
 | `settings` | Save the settings here to a file, or load them from one, without the pairings |
 | `quit` | Return every device and stop Plugover |

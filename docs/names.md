@@ -16,4 +16,9 @@ The kind sets the icon and decides a few things, such as the force feedback chec
 
 Two identical pads are two separate devices. In the Plugover window, give each its own name (Player 1,
 Player 2) and its own auto-connect rule. If they have their own serial numbers, **Only this one**
-follows each pad to any port; if not, the rule follows the port.
+follows each pad to any port; if not, the rule follows the port. In a terminal:
+
+```sh
+plugover label 1-4 --only-this --name "Player 1"
+plugover auto 1-4 on --only-this
+```

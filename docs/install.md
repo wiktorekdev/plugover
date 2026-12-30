@@ -2,8 +2,7 @@
 
 Run the installer on both computers. It downloads and checks the release, then asks which
 role this computer has: **sender** where the devices are plugged in, **receiver** where you use them.
-You can choose both,
-or change it later in **Settings**.
+You can choose both, or change it later in **Settings**.
 
 **Linux** (x86_64, aarch64 and armv7, so a Raspberry Pi works too):
 
@@ -39,7 +38,7 @@ devices in and use Bluetooth devices and keyboards from a sender; after joining 
 and back in. It adds Plugover to the app menu, a plugin to punktfunk that tells it when a stream runs, and a prep command to Sunshine and
 its forks, if it finds them.
 
-On Linux it also installs tab completion for bash, zsh and fish. [Files and services](files.md)
+It also installs tab completion for bash, zsh, fish and [PowerShell](cli.md). [Files and services](files.md)
 lists everything it touches.
 
 To skip the questions:
