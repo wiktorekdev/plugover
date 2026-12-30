@@ -27,7 +27,10 @@ mod imp {
     use std::{net::IpAddr, ptr};
     use windows_sys::Win32::{
         Devices::DeviceAndDriverInstallation::{CM_GETIDLIST_FILTER_CLASS, CM_Open_DevNode_Key, CM_REGISTRY_SOFTWARE, CR_SUCCESS, RegDisposition_OpenExisting},
-        NetworkManagement::IpHelper::{ConvertInterfaceGuidToLuid, ConvertInterfaceLuidToIndex, FreeMibTable, GetIfStackTable},
+        NetworkManagement::{
+            IpHelper::{ConvertInterfaceGuidToLuid, ConvertInterfaceLuidToIndex, FreeMibTable, GetIfEntry2, GetIfStackTable, MIB_IF_ROW2},
+            Ndis::IfOperStatusUp,
+        },
         System::{
             Com::CLSIDFromString,
             Registry::{KEY_QUERY_VALUE, RRF_RT_REG_SZ, RegCloseKey, RegGetValueW},
@@ -111,28 +114,39 @@ mod imp {
         }
     }
 
+    fn row(index: u32) -> Option<MIB_IF_ROW2> {
+        let mut row = MIB_IF_ROW2 { InterfaceIndex: index, ..Default::default() };
+        // SAFETY: the index says which row to fill in.
+        (unsafe { GetIfEntry2(&mut row) } == 0).then_some(row)
+    }
+
+    /// Whether the connection at `ip` runs over the network adapter that is the USB device.
     pub fn reached(ip: IpAddr, usb: &str) -> Result<bool> {
         if ip.to_canonical().is_loopback() {
             return Ok(false);
         }
-        // Losing the connection also loses the way to return the device. Refuse an
-        // unidentified adapter, including one Windows is still setting up.
+        // Losing the connection also loses the way to return the device, so one that may carry it
+        // stays here. An adapter without a driver cannot.
         let why = "cannot tell which network adapter connects these computers. Check the sender's network connection and try again";
-        let local: Vec<_> = if_addrs::get_if_addrs()?
+        let addresses = if_addrs::get_if_addrs()?;
+        let local: Vec<_> = addresses
             .iter()
             .filter(|a| a.ip() == ip.to_canonical())
             .filter_map(|a| a.index)
             .collect();
         ensure!(!local.is_empty(), why);
         let used = below(local, &stack().context(why)?);
-        let mut found = false;
+        // The first bit says that an interface is hardware.
+        let made_up = !used.iter().any(|&i| row(i).is_some_and(|r| r.InterfaceAndOperStatusFlags._bitfield & 1 == 1));
         for a in adapters()?.iter().filter(|a| on(a, usb)) {
-            found = true;
-            if used.contains(&node(a).and_then(index).context(why)?) {
+            let i = node(a).and_then(index).context(why)?;
+            if used.contains(&i) {
                 return Ok(true);
             }
+            // A virtual switch takes its adapter's addresses, and the stack does not tell of it.
+            let bare = !addresses.iter().any(|x| x.index == Some(i));
+            ensure!(!(made_up && bare && row(i).is_some_and(|r| r.OperStatus == IfOperStatusUp)), why);
         }
-        ensure!(found, why);
         Ok(false)
     }
 
