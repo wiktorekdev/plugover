@@ -420,8 +420,7 @@ impl App {
                 _ => return,
             },
             Some(place) => match plan::step(&a.steps, place) {
-                // A script is a file, and its dialog only opens when asked for.
-                Some(Step::Script { .. }) | None => return,
+                None => return,
                 Some(Step::If { .. }) => What::Question,
                 Some(s) if !s.ready() => What::Value,
                 Some(_) => return,
@@ -693,6 +692,24 @@ mod tests {
         rt.frame(0.1);
         assert_eq!(rt.state.card(1).unwrap().steps[3], Step::Wait { seconds: 60 });
         assert!(rt.state.automations.pop.is_none());
+    }
+
+    #[test]
+    fn undoing_is_chosen_first_and_then_when() {
+        let mut rt = window(sample::fill);
+        let back = |rt: &Runtime<App>| rt.state.card(1).unwrap().back;
+        for (open, want) in [("leave", None), ("undo", Some(0))] {
+            rt.click(&board::value_key(&Pop { id: 1, place: None, what: What::Back }));
+            rt.frame(0.3);
+            rt.click(open);
+            rt.frame(0.3);
+            assert_eq!(back(&rt), want);
+        }
+        assert!(rt.find("undo-3").is_some(), "it says what each of the four steps comes to");
+        rt.click("2 min");
+        rt.frame(0.3);
+        assert_eq!(back(&rt), Some(120));
+        assert!(rt.state.automations.pop.is_some());
     }
 
     #[test]

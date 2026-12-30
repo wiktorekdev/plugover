@@ -5,7 +5,7 @@ use crate::{
     automations::{self as auto, Device, Power, Program, Step, When, Which},
     window::{devices::picture, icons, look::{self, Look, Tone, button, input}},
 };
-use rune::{Cursor, El, FileDialogOptions, Icon, Key, KeyEvent, ScrollSpec, SurfaceFit, TextEdit, Tx, col, el, icon, row, text};
+use rune::{Cursor, El, FileDialogOptions, Icon, Key, KeyEvent, ScrollSpec, SurfaceFit, TextEdit, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::{Popover, TextInput};
 use std::sync::Arc;
 
@@ -31,7 +31,7 @@ pub struct State {
 }
 
 const WAITS: [u32; 8] = [5, 10, 30, 60, 300, 900, 1800, 3600];
-const BACKS: [Option<u32>; 6] = [Some(0), Some(30), Some(120), Some(600), Some(3600), None];
+const BACKS: [u32; 5] = [0, 30, 120, 600, 3600];
 
 impl App {
     /// Looks up the games and programs here, once for each time the page is opened.
@@ -133,13 +133,10 @@ impl App {
     }
 
     /// Asks for the value of a row that was pressed.
-    pub(super) fn open_row(&mut self, pop: Pop, tx: &mut Tx) {
+    pub(super) fn open_row(&mut self, pop: Pop) {
         let step = pop.place.as_ref().and_then(|place| plan::step(&self.card(pop.id)?.steps, place));
-        if matches!(step, Some(Step::Script { .. })) {
-            return self.choose_file(pop, tx);
-        }
         // An If without an answer yet is first asked what it is about.
-        let unasked = matches!(step, Some(Step::If { when, .. }) if !when.ready() || matches!(when, When::Script { .. }));
+        let unasked = matches!(step, Some(Step::If { when, .. }) if !when.ready());
         self.open_value(Pop { what: if unasked { What::Question } else { pop.what }, ..pop });
     }
 
@@ -248,7 +245,7 @@ fn note(l: &Look, what: &str) -> El {
 
 fn body(s: &App, l: &Look, pop: &Pop) -> Option<(El, f32)> {
     match pop.what {
-        What::Back => Some((backs(s, l, pop), 210.0)),
+        What::Back => Some((backs(s, l, pop), 280.0)),
         What::Question => Some((questions(s, l, pop), 230.0)),
         What::Value => match s.value_step() {
             Some(Step::If { .. }) | None => {
@@ -315,7 +312,15 @@ fn value(s: &App, l: &Look, pop: &Pop, step: &Step) -> Option<(El, f32)> {
             });
             (col().gap(2.0).children(list), 200.0)
         }
-        Step::Script { .. } | Step::If { .. } => return None,
+        Step::Script { path } => {
+            let a = s.card(pop.id)?;
+            let mut words = vec![("start", "when this step is done")];
+            if a.when.as_ref().is_some_and(When::lasts) {
+                words.push(("end", if a.back.is_some() { "when it is undone" } else { "when it is undone, which this card does not do" }));
+            }
+            (script(l, pop, path, &words, "The word is its first argument, $1."), 300.0)
+        }
+        Step::If { .. } => return None,
     })
 }
 
@@ -358,8 +363,29 @@ fn state(s: &App, l: &Look, pop: &Pop, when: &When) -> Option<(El, f32)> {
             (col().gap(10.0).padding(4.0).child(times).child(week), 290.0)
         }
         When::Shortcut { keys } => (shortcut(l, pop, keys), 270.0),
-        When::Script { .. } | When::Wake | When::Start => return None,
+        When::Script { path } => {
+            let other = matches!(s.value_step(), Some(Step::If { other: Some(_), .. }));
+            let words = [("exit 0", "yes, the steps inside"), ("exit 1", if other { "no, the steps under else" } else { "no, the steps inside are skipped" })];
+            (script(l, pop, path, &words, "Any number but 0 is no. It has 10 seconds to answer, and what it prints does not matter."), 310.0)
+        }
+        When::Wake | When::Start => return None,
     })
+}
+
+/// A script to choose, and what its words mean.
+fn script(l: &Look, pop: &Pop, path: &str, words: &[(&'static str, &'static str)], more: &str) -> El {
+    let to = pop.clone();
+    let (name, change) = if path.is_empty() { ("Choose a file…", "") } else { (super::board::file(path), "Change") };
+    let table = col().key("words").w_full().px(8.0).gap(7.0).children(words.iter().map(|(word, means)| {
+        row().key(*word).w_full().gap(10.0)
+            .child(text(*word).key("word").font(TextStyle::new(12.5, 600.0).mono()).color(l.violet).w(48.0))
+            .child(text(*means).key("means").font(look::SMALL).color(l.ink).grow(1.0).shrink().wrap())
+    }));
+    col().gap(8.0)
+        .child(option(l, "file".into(), Some(glyph(l, &icons::FILE)), name, change, false, move |s, tx| s.choose_file(to.clone(), tx)))
+        .child(l.rule("rule"))
+        .child(table.pt(2.0))
+        .child(text(more).key("more").font(look::SMALL).color(l.dim).wrap().px(8.0).pb(6.0))
 }
 
 fn chip(l: &Look, name: String, on: bool) -> El {
@@ -479,34 +505,63 @@ fn questions(s: &App, l: &Look, pop: &Pop) -> El {
     }
     col().gap(2.0).children(kinds.into_iter().map(|kind| {
         let load = Load::When(kind.clone());
-        let name = if matches!(kind, When::Script { .. }) { "A script says yes" } else { super::board::name(&load) };
+        let name = if matches!(kind, When::Script { .. }) { "A script succeeds" } else { super::board::name(&load) };
         let same = now.as_ref().is_some_and(|n| std::mem::discriminant(n) == std::mem::discriminant(&kind) && !matches!((n, &kind), (When::Running { game: a, .. }, When::Running { game: b, .. }) if a != b));
         let to = pop.clone();
         let ready = now.as_ref().is_some_and(When::ready);
-        option(l, format!("{name}-kind"), Some(glyph(l, super::board::sign(&load))), name, "", same && ready, move |s, tx| {
+        option(l, format!("{name}-kind"), Some(glyph(l, super::board::sign(&load))), name, "", same && ready, move |s, _| {
             if !same {
                 let kind = kind.clone();
                 s.change_when(&to, |w| *w = kind);
             }
             let next = Pop { what: What::Value, ..to.clone() };
-            if matches!(s.value_when(), Some(When::Script { .. })) {
-                s.choose_file(next, tx);
-            } else {
-                s.open_value(next);
-            }
+            s.open_value(next);
         })
     }))
 }
 
+/// How many of the things that are undone are written out.
+const MOST: usize = 7;
+
 fn backs(s: &App, l: &Look, pop: &Pop) -> El {
     let now = s.card(pop.id).and_then(|a| a.back);
-    col().gap(2.0).children(BACKS.map(|b| {
+    // What it comes to on this very card, in the order it is done.
+    fn all(steps: &[Step], found: &mut Vec<(&'static Icon, String)>) {
+        for s in steps.iter().rev() {
+            s.parts().into_iter().for_each(|part| all(part, found));
+            found.extend(super::board::undoing(s).map(|what| (super::board::sign(&Load::Step(s.clone())), what)));
+        }
+    }
+    let mut found = Vec::new();
+    all(s.card(pop.id).map_or(&[][..], |a| &a.steps), &mut found);
+    let set = |back: Option<u32>| {
         let id = pop.id;
-        option(l, format!("back-{b:?}"), None, &super::board::capital(&super::board::back(b)), "", b == now, move |s, _| {
-            s.change(|list| if let Some(a) = list.iter_mut().find(|a| a.id == id) { a.back = b });
+        move |s: &mut App| s.change(|list| if let Some(a) = list.iter_mut().find(|a| a.id == id) { a.back = back })
+    };
+    let (leave, undo) = (set(None), set(now.or(Some(0))));
+    let mut c = col().gap(2.0)
+        .child(option(l, "leave".into(), None, "Leave it as it is", "", now.is_none(), move |s, _| {
+            leave(s);
             s.automations.pop = None;
-        })
-    }))
+        }))
+        .child(option(l, "undo".into(), None, "Undo it", "", now.is_some(), move |s, _| undo(s)));
+    if now.is_some() {
+        let more = found.len().saturating_sub(MOST);
+        c = c.child(row().key("after").w_full().px(2.0).pt(4.0).gap(4.0).children(BACKS.map(|n| {
+                let name = if n == 0 { "Now".to_string() } else { auto::long(n) };
+                chip(l, name, now == Some(n)).label(super::board::capital(&super::board::back(Some(n)))).on_press(set(Some(n)))
+            })))
+            .child(l.rule("rule").mt(8.0))
+            .child(col().key("undoing").w_full().px(8.0).pt(6.0).pb(6.0).gap(7.0)
+                .children(found.into_iter().take(MOST).enumerate().map(|(i, (sign, what))| {
+                    row().key(format!("undo-{i}")).w_full().gap(8.0).center_y()
+                        .child(el().key("sign").size(18.0, 16.0).center().child(icon(sign, 15.0).key("icon").color(l.dim)))
+                        .child(text(what).key("what").font(look::SMALL).color(l.ink).shrink().truncate())
+                }))
+                .children((more > 0).then(|| text(format!("and {more} more")).key("more").font(look::SMALL).color(l.dim)))
+                .child(text("What was connected or open before stays.").key("only").font(look::SMALL).color(l.dim).wrap()));
+    }
+    c
 }
 
 fn shortcut(l: &Look, pop: &Pop, keys: &str) -> El {

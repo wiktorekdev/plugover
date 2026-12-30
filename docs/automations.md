@@ -47,7 +47,7 @@ do not let apps have any; set the shortcut up in the desktop's own settings with
 - **Connect**, **Disconnect** and **Reconnect** a device. **Reconnect** unplugs it for a second, for one
   that hangs. **Every device** disconnects all of them. The next step waits until the device is there, up to 10 seconds.
 - **If** and **If / else** ask something and do the steps inside only when it is so. A script can answer
-  too: it is run with the word `ask`, and says yes by ending without an error.
+  too: `exit 0` is yes, any other exit code is no. It is run with the word `ask` and has 10 seconds.
 - **Wait** a while. Type any time, such as `45 s` or `2 min`.
 - **Open** and **Close** a program. Closing asks it to close, so it can still save.
 - **Run a script**. It gets the word `start`, and `end` when the steps are undone.

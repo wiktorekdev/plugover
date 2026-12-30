@@ -64,6 +64,18 @@ pub const SCENES: &[Scene] = &[
         scene(s, "automations");
         super::automations::sample::open(s, 2, Some(vec![0]), true);
     }),
+    ("automations-script", |s| {
+        scene(s, "automations");
+        super::automations::sample::open(s, 1, Some(vec![4]), false);
+    }),
+    ("automations-ask", |s| {
+        scene(s, "automations");
+        super::automations::sample::ask_script(s);
+    }),
+    ("automations-undo", |s| {
+        scene(s, "automations");
+        super::automations::sample::undo(s);
+    }),
     ("automations-keys", |s| {
         scene(s, "automations");
         super::automations::sample::open(s, 3, None, false);

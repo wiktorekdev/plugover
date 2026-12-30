@@ -57,6 +57,17 @@ pub fn drag(s: &mut App) {
     s.automations.moving = Some(super::Moving { load: super::Load::Step(step), fresh: false, before: Vec::new(), grip: super::GRIP, at: [600.0, 330.0], to: Some((2, vec![0, 1, 1])) });
 }
 
+pub fn ask_script(s: &mut App) {
+    if let crate::automations::Step::If { when, .. } = &mut s.automations.list[1].steps[0] {
+        *when = crate::automations::When::Script { path: "/home/me/tv-on.sh".into() };
+    }
+    open(s, 2, Some(vec![0]), false);
+}
+
+pub fn undo(s: &mut App) {
+    s.open_value(Pop { id: 1, place: None, what: What::Back });
+}
+
 /// A whole card on its way to be deleted.
 pub fn drop(s: &mut App) {
     s.automations.view = [168.0, 54.0, 872.0, 646.0];

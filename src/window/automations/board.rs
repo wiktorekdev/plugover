@@ -100,6 +100,23 @@ pub fn capital(words: &str) -> String {
     rest.next().map(|c| c.to_uppercase().chain(rest).collect()).unwrap_or_default()
 }
 
+/// What undoing a step does; none when there is nothing to undo.
+pub fn undoing(s: &Step) -> Option<String> {
+    if !s.ready() {
+        return None;
+    }
+    let value = step_value(s)?;
+    Some(match s {
+        Step::Connect { .. } => format!("Returns {value}"),
+        Step::Disconnect { .. } => format!("Connects {value} again"),
+        Step::Open { .. } => format!("Closes {value}"),
+        Step::Close { .. } => format!("Opens {value} again"),
+        Step::Volume { .. } => "Sets the volume as it was".into(),
+        Step::Script { .. } => format!("Runs {value} with end"),
+        _ => return None,
+    })
+}
+
 /// When what started a card is over.
 fn over(when: &When) -> String {
     match when {
@@ -122,7 +139,7 @@ fn word(s: &Step) -> &'static str {
     }
 }
 
-fn file(path: &str) -> &str {
+pub fn file(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
@@ -145,7 +162,7 @@ fn step_value(s: &Step) -> Option<String> {
             When::Streaming { source: None } => "something streams".into(),
             When::Streaming { source: Some(s) } => format!("{s} streams"),
             When::Time { from, to, days } => format!("{} to {}{}", auto::clock(*from), auto::clock(*to), if *days == [true; 7] { String::new() } else { format!(", {}", auto::days(days)) }),
-            When::Script { path } => format!("{} says yes", file(path)),
+            When::Script { path } => format!("{} succeeds", file(path)),
             When::Battery { device: Some(d), under } => format!("{} under {under}%", d.title()),
             when => when.to_string(),
         }),
@@ -363,7 +380,7 @@ fn card(s: &App, l: &Look, a: &Automation) -> El {
 /// however long its words are, and the arrows are under each other.
 fn opens(l: &Look, r: El, pop: Pop, label: String) -> El {
     r.key(value_key(&pop)).role("button").label(label).focusable(true).cursor(Cursor::Pointer).radius(8.0).hover(l.hover)
-        .on_press(move |s: &mut App, tx: &mut Tx| s.open_row(pop.clone(), tx))
+        .on_press(move |s: &mut App| s.open_row(pop.clone()))
         .child(icon(&icons::CHEVRON_DOWN, 12.0).key("arrow").color(l.dim.alpha(0.7)))
 }
 

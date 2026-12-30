@@ -141,7 +141,7 @@ impl std::fmt::Display for When {
             When::Plugged { device: d } => write!(f, "{} is plugged in", device(d)),
             When::Battery { device: d, under } => write!(f, "{} is under {under}%", device(d)),
             When::Charging { device: d } => write!(f, "{} is charging", device(d)),
-            When::Script { path } => write!(f, "{path} says yes"),
+            When::Script { path } => write!(f, "{path} succeeds"),
             When::Shortcut { keys: k } => write!(f, "{}", keys(k)),
             When::Wake => write!(f, "this computer wakes up"),
             When::Start => write!(f, "you sign in"),
