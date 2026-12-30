@@ -61,12 +61,20 @@ A step that does not work is skipped, and a red sign on it says why.
 ## Undoing the steps
 
 A card whose start lasts a while, such as a game that runs, has a last row that says what happens when
-it is over: **When it closes, undo right away**. Plugover then undoes the steps from the last to the
-first: devices it connected go back to the sender, programs it opened close, and the volume is what it
-was. What was already so before stays as it is: a device you connected yourself stays connected.
+it is over. At first that is **leave it as it is**. Choose to undo the steps instead, right away or after
+a while, so a short break changes nothing. They are then undone from the last to the first:
 
-It can also wait, so a short break changes nothing, or leave everything as it is. The row is only there
-when a step can be undone; a notification cannot.
+| Step | Undone |
+|---|---|
+| **Connect** | The device goes back to its sender, unless it was connected before |
+| **Disconnect** | The devices it disconnected are connected again |
+| **Open** | The program is asked to close, unless it was open before |
+| **Close** | The program is opened again, if it was open |
+| **Volume** | It is what it was |
+| **Run a script** | The script runs again with the word `end` |
+
+The rest cannot be undone, and without a step that can, the row is not there. If Plugover itself stops
+in the meantime, devices go back to the sender and the other steps stay as they are.
 
 ## Trying one
 

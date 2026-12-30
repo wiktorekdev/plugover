@@ -665,6 +665,7 @@ impl Daemon {
                 games::close(&g);
                 Ok(())
             }
+            Undo::Open(g) if games::running(std::slice::from_ref(&g)) == [true] => Ok(()),
             Undo::Open(g) => games::start(&g),
             Undo::Volume(was) => set_volume(&was),
             Undo::Script(path) => script(&path, "end", SCRIPT).and_then(said),
@@ -674,24 +675,31 @@ impl Daemon {
         }
     }
 
-    /// Connects devices that were just disconnected. One with a rule goes back under that rule.
+    /// Connects devices that were disconnected. One that a rule wants now goes back under that rule.
     fn connect_again(self: &Arc<Self>, slots: &[Slot]) -> Result<()> {
+        let mut failed = None;
         for slot in slots {
-            let ruled = {
-                let (cfg, live) = (self.cfg.lock().unwrap(), self.live.lock().unwrap());
-                let devices = live.get(&slot.0).map_or(&[][..], |s| &s.devices[..]);
-                let rules = self.rules(&cfg);
-                let tracks = self.tracks.lock().unwrap();
-                let key = devices.iter().find(|d| d.busid == slot.1).map(|d| DeviceKey::seen(d, devices));
-                key.filter(|key| key.active_rule(slot, &rules, tracks.get(slot)).is_some())
-            };
-            match ruled {
-                Some(key) => self.release(slot, &key),
-                None => _ = self.handle(Request::Attach { relay: Some(slot.0.clone()), busid: slot.1.clone(), take: false, expected_owner: None })?,
+            if self.attached.lock().unwrap().contains_key(slot) {
+                continue;
+            }
+            if let Some(key) = self.wanted_by_rule(slot) {
+                self.release(slot, &key);
+            } else if let Err(e) = self.handle(Request::Attach { relay: Some(slot.0.clone()), busid: slot.1.clone(), take: false, expected_owner: None }) {
+                failed = failed.or(Some(e));
             }
         }
         self.reconcile();
-        Ok(())
+        failed.map_or(Ok(()), Err)
+    }
+
+    /// The device there, when a rule has it connected now.
+    fn wanted_by_rule(&self, slot: &Slot) -> Option<DeviceKey> {
+        let (session, watching) = (self.session.load(Ordering::SeqCst), self.watching());
+        let (cfg, live) = (self.cfg.lock().unwrap(), self.live.lock().unwrap());
+        let devices = &live.get(&slot.0)?.devices;
+        let key = DeviceKey::seen(devices.iter().find(|d| d.busid == slot.1)?, devices);
+        let tracks = self.tracks.lock().unwrap();
+        key.active_rule(slot, &self.rules(&cfg), tracks.get(slot)).is_some_and(|r| session || r.always(watching)).then_some(key)
     }
 
     pub(super) fn set_automations(&self, list: Vec<Automation>) -> Result<()> {
@@ -1053,6 +1061,13 @@ mod tests {
         b.stream("cli", false);
         b.until("ended", || b.ended());
         assert!(!d.attached.lock().unwrap().contains_key(&slot) && d.automations.rules().is_empty());
+
+        // A rule brings a device back only when it wants it now.
+        for (mode, wanted) in [(state::Mode::Session, false), (state::Mode::Always, true)] {
+            d.cfg.lock().unwrap().auto = vec![AutoRule { relay: "r".into(), device: "046d:c24f".into(), title: None, port: None, serial: None, mode }];
+            assert_eq!(d.wanted_by_rule(&slot).is_some(), wanted);
+        }
+        d.cfg.lock().unwrap().auto.clear();
 
         // One that was connected before stays.
         plug(&slot);

@@ -370,7 +370,7 @@ impl App {
     fn add_card(&mut self, when: Option<When>, at: [f32; 2]) -> u32 {
         let list = &mut self.automations.list;
         let id = list.iter().map(|a| a.id).max().unwrap_or(0) + 1;
-        list.push(Automation { id, on: true, at, when, back: Some(0), steps: Vec::new() });
+        list.push(Automation { id, on: true, at, when, back: None, steps: Vec::new() });
         id
     }
 
