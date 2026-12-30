@@ -14,17 +14,24 @@ pub(super) struct Remembered {
 
 #[cfg(windows)]
 pub(super) fn boot_id() -> String {
-    use windows_sys::Wdk::System::SystemInformation::NtQuerySystemInformation;
-    // SystemBootEnvironmentInformation starts with this boot's GUID. A clock
-    // adjustment can change an estimate made from uptime, even within a boot.
-    let mut info = [0u64; 4];
-    let mut n = 0;
-    // SAFETY: aligned output of the stated size, and a writable length.
-    let status = unsafe { NtQuerySystemInformation(90, info.as_mut_ptr().cast(), size_of_val(&info) as u32, &mut n) };
-    if status < 0 || n < 16 || info[..2] == [0, 0] {
-        return String::new();
+    use crate::winhid::wide;
+    use windows_sys::Win32::System::Registry::*;
+    // Windows has no number for a boot, but a volatile key is gone after one.
+    let (mut key, mut id, mut n) = (std::ptr::null_mut(), [0u8; 16], 16);
+    let name = wide("Boot");
+    // SAFETY: the names end with a NUL, and `id` holds the `n` bytes it says. The key is closed.
+    unsafe {
+        if RegCreateKeyExW(HKEY_LOCAL_MACHINE, wide(r"SOFTWARE\Plugover").as_ptr(), 0, std::ptr::null(), REG_OPTION_VOLATILE, KEY_QUERY_VALUE | KEY_SET_VALUE, std::ptr::null(), &mut key, std::ptr::null_mut()) != 0 {
+            return String::new();
+        }
+        let mut known = RegQueryValueExW(key, name.as_ptr(), std::ptr::null(), std::ptr::null_mut(), id.as_mut_ptr(), &mut n) == 0 && n == 16;
+        if !known {
+            id = crate::auth::random();
+            known = RegSetValueExW(key, name.as_ptr(), 0, REG_BINARY, id.as_ptr(), 16) == 0;
+        }
+        RegCloseKey(key);
+        if known { hex::encode(id) } else { String::new() }
     }
-    format!("{:016x}{:016x}", info[0], info[1])
 }
 
 #[cfg(target_os = "linux")]
@@ -135,38 +142,51 @@ impl Daemon {
         self.remember();
     }
 
-    /// Consume each request on the first snapshot. Never wait for another owner to
-    /// return a device or for a replacement to arrive on a now empty port.
+    /// Plugs in again what an earlier run had. The sender may need a moment to notice that the
+    /// connection broke and to take the device back, so this goes on for `RESUME`. It ends at once
+    /// when someone else has the device or another one is on its port.
     #[cfg(windows)]
     pub(super) fn resume(&self) {
         let mut ready = Vec::new();
+        if self.started.elapsed() > RESUME {
+            self.resuming.lock().unwrap().clear();
+        }
         {
             let (cfg, live) = (self.cfg.lock().unwrap(), self.live.lock().unwrap());
+            let (attached, failed) = (self.attached.lock().unwrap(), self.failed.lock().unwrap());
             self.resuming.lock().unwrap().retain(|k| {
                 let Some(relay) = cfg.relay.iter().find(|r| r.id == k.relay) else { return false };
                 let Some(snap) = live.get(&k.relay) else { return true };
-                if let Some(d) = snap.devices.iter().find(|d| d.busid == k.busid)
-                    && d.lent_to.is_none() && d.identity.blocked.is_none()
-                    && d.id == k.id && unique_serial(d, &snap.devices) == k.serial
-                    && (k.serial.is_some() || crate::hid::is_bluetooth(&k.busid))
-                {
-                    ready.push((relay.clone(), k.clone(), d.identity.kind));
+                let slot = (k.relay.clone(), k.busid.clone());
+                if attached.contains_key(&slot) { return false; }
+                let Some(d) = snap.devices.iter().find(|d| d.busid == k.busid) else { return true };
+                if d.identity.blocked.is_some() || d.id != k.id || unique_serial(d, &snap.devices) != k.serial { return false; }
+                match &d.lent_to {
+                    Some(owner) => *owner == self.name,
+                    None => {
+                        if failed.get(&slot).is_none_or(|(_, at)| at.elapsed() >= RETRY) {
+                            ready.push((relay.clone(), k.clone(), d.identity.kind));
+                        }
+                        true
+                    }
                 }
-                false
             });
         }
         for (relay, k, kind) in ready {
             let slot = (k.relay, k.busid);
-            if self.attached.lock().unwrap().contains_key(&slot) { continue; }
             let Some(ids) = crate::winhid::numbers(&k.id) else { continue };
             match vhci::restore(&relay, &slot.1, ids) {
                 Ok(a) => {
                     self.plugged(&slot, &k.id, k.serial, Some(kind), k.always);
                     if let Some(t) = self.tracks.lock().unwrap().get_mut(&slot) { t.origin = k.origin; }
                     if k.manual { self.manual.lock().unwrap().insert(slot.clone()); }
+                    self.failed.lock().unwrap().remove(&slot);
                     self.attached.lock().unwrap().insert(slot, a);
                 }
-                Err(e) => eprintln!("could not reconnect {} from {}: {e:#}", slot.1, relay.name),
+                Err(e) => {
+                    eprintln!("could not reconnect {} from {}: {e:#}", slot.1, relay.name);
+                    self.failed.lock().unwrap().insert(slot, (format!("{e:#}"), Instant::now()));
+                }
             }
         }
     }
@@ -194,14 +214,14 @@ impl Daemon {
         let d = Daemon::open(root.into(), config).unwrap();
         d.adopt();
         assert_eq!(d.resuming.lock().unwrap().len(), 1);
+        // The first list may still have the device as lent to the run before.
         host::watch(relay, |snap| {
-            if snap.devices.iter().any(|dev| dev.busid == busid && dev.lent_to.is_none()) {
-                d.live.lock().unwrap().insert(relay.id.clone(), snap);
-                return false;
-            }
-            true
+            d.live.lock().unwrap().insert(relay.id.clone(), snap);
+            d.reconcile();
+            !d.attached.lock().unwrap().contains_key(&slot)
         }, |_| {}).unwrap();
-        d.reconcile();
+        assert_eq!(boot_id(), boot_id());
+        assert!(!boot_id().is_empty());
         assert!(d.manual.lock().unwrap().contains(&slot));
         assert_eq!(d.tracks.lock().unwrap()[&slot].origin, Some(origin));
         assert!(vhci::alive(root, &d.attached.lock().unwrap()[&slot]));

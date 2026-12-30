@@ -50,6 +50,7 @@ go to the journal; `plugover logs` shows them.
 | Start menu entry | **Plugover**, and on a sender the **Plugover window** task it runs |
 | Tab completion | `completion.ps1` beside the binary, and a line that reads it in the `profile.ps1` of each PowerShell for all users |
 | Settings, pairings and logs | `C:\ProgramData\Plugover\`, with `automations.toml` for the automations |
+| Restarts | `HKLM\SOFTWARE\Plugover`, until the computer restarts, so that devices come back only when Plugover alone did |
 | USB/IP | usbipd-win on a sender, the usbip-win2 driver on a receiver. A driver update that has to wait for a restart leaves its installer and `driver-update` in `C:\ProgramData\Plugover\` until then |
 | Firewall, on a sender | Rules **Plugover relay** (TCP 7275), **Plugover (mDNS)** and **Plugover (block usbipd)** |
 

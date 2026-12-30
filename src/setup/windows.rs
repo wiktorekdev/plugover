@@ -1062,6 +1062,9 @@ fn remove(relay: bool, host: bool, everything: bool, purge: bool) -> Result<()> 
             script += &format!("Remove-Item -Recurse -Force {} -ErrorAction SilentlyContinue\n", q(path));
         }
     }
+    if host {
+        script += "Remove-Item 'HKLM:\\SOFTWARE\\Plugover' -ErrorAction SilentlyContinue\n";
+    }
     ps(&script)?;
     if !everything {
         return Ok(());

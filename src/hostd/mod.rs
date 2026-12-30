@@ -50,6 +50,9 @@ use std::{
 const SAMPLES: usize = 10;
 /// A device that failed to connect is tried again after this long, not on every snapshot.
 const RETRY: Duration = Duration::from_secs(5);
+/// How long after a start what was plugged in before may take to come back.
+#[cfg(windows)]
+const RESUME: Duration = Duration::from_secs(60);
 /// How long after a device vanished one with the same maker on its port counts as the same one.
 const FOLLOW: Duration = Duration::from_secs(20);
 /// A source that reported streams this recently still watches them, so devices in auto mode
@@ -293,6 +296,7 @@ pub struct Daemon {
     /// What `remember` last wrote.
     #[cfg(any(target_os = "linux", windows))]
     remembered: Mutex<Option<Remembered>>,
+    /// What an earlier run had plugged in and this one has not yet.
     #[cfg(windows)]
     resuming: Mutex<Vec<remember::Kept>>,
 }
