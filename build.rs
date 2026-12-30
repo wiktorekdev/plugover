@@ -101,7 +101,7 @@ fn version_info() -> Vec<u8> {
         ("FileDescription", "Plugover"),
         ("FileVersion", &version),
         ("InternalName", "plugover"),
-        ("LegalCopyright", "Copyright (c) 2026 wiktorekdev, MIT License"),
+        ("LegalCopyright", "Copyright (c) 2026 wiktorekdev, GPL-3.0-or-later"),
         ("OriginalFilename", "plugover.exe"),
         ("ProductName", "Plugover"),
         ("ProductVersion", &version),

@@ -49,7 +49,7 @@ LUCIDE = {
 
 ROWS = [
     ("Price", ("yes", "yes", "Free"), ("tag", "muted", "Paid for 2+ devices"), ("yes", "yes", "Free")),
-    ("Open source", ("code", "yes", "MIT"), ("no", "muted", "Proprietary"), ("code", "yes", "Yes")),
+    ("Open source", ("code", "yes", "GPL-3.0"), ("no", "muted", "Proprietary"), ("code", "yes", "Yes")),
     ("Encryption", ("lock", "yes", "Always on"), ("lock", "muted", "SSL with licence"), ("no", "muted", "None built in")),
     ("Stream integration", ("yes", "yes", "Built in"), ("no", "muted", "Not built in"), ("no", "muted", "Not built in")),
     ("Installation", ("download", "yes", "Same installer"), ("download", "muted", "Separate downloads"), ("terminal", "muted", "Manual setup")),
