@@ -574,7 +574,7 @@ fn asking(s: &App, l: &Look, pop: &Pop) -> El {
         });
         c = c.child(text("Wait at most").key("limit").font(look::SMALL).color(l.dim).px(8.0).pt(4.0))
             .child(row().key("limits").w_full().px(4.0).gap(4.0).children(chips))
-            .child(text(if limit.is_some() { "After that, the next steps are not done." } else { "It waits for as long as the card is on." }).key("after").font(look::SMALL).color(l.dim).px(8.0).pt(2.0).pb(4.0).wrap())
+            .child(text(if limit.is_some() { "After that, the next steps are not done." } else { "It waits for as long as it takes." }).key("after").font(look::SMALL).color(l.dim).px(8.0).pt(2.0).pb(4.0).wrap())
             .child(l.rule("limit-rule"));
     }
     let Some(ask) = step.ask() else { return c };
