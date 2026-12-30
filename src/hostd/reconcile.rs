@@ -194,6 +194,12 @@ impl Daemon {
         }
     }
 
+    /// The device was unplugged here a moment ago and its relay has yet to notice.
+    pub(super) fn leaving(&self, slot: &Slot, d: &proto::DeviceInfo) -> bool {
+        !d.reserved && d.lent_to.as_deref().is_some_and(|o| o == self.name || o == proto::OTHER_CLIENT)
+            && self.left.lock().unwrap().get(slot).is_some_and(|at| at.elapsed() < LEAVING)
+    }
+
     /// Unplugs the attached devices `which` picks. One that will not unplug stays tracked, so it
     /// still shows and can be unplugged again.
     pub(super) fn unplug(&self, which: impl Fn(&Slot) -> bool) {
@@ -204,6 +210,7 @@ impl Daemon {
             match vhci::detach(&self.sys, a) {
                 Ok(()) => {
                     eprintln!("unplugged {}", slot.1);
+                    self.left.lock().unwrap().insert(slot.clone(), Instant::now());
                     self.manual.lock().unwrap().remove(slot);
                     false
                 }

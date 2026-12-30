@@ -250,6 +250,13 @@ impl Daemon {
                     host::request(&relay, &proto::RelayRequest::Take { busid: busid.clone(), expected_owner })?;
                 }
                 let slot = (relay.id.clone(), busid);
+                let leaving = || {
+                    let live = self.live.lock().unwrap();
+                    live.get(&relay.id).and_then(|s| s.devices.iter().find(|d| d.busid == slot.1)).is_some_and(|d| self.leaving(&slot, d))
+                };
+                while leaving() {
+                    thread::sleep(Duration::from_millis(50));
+                }
                 let dev = self.live.lock().unwrap().get(&relay.id).and_then(|s| {
                     let mut d = s.devices.iter().find(|d| d.busid == slot.1)?.clone();
                     d.serial = unique_serial(&d, &s.devices);
@@ -281,6 +288,7 @@ impl Daemon {
                 vhci::detach(&self.sys, a).inspect_err(|e| eprintln!("could not unplug {}: {e:#}", slot.1))?;
                 eprintln!("unplugged {} by hand", slot.1);
                 attached.remove(&slot);
+                self.left.lock().unwrap().insert(slot.clone(), Instant::now());
                 drop(attached);
                 self.manual.lock().unwrap().remove(&slot);
                 self.hold(&[slot]);

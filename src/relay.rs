@@ -836,7 +836,7 @@ impl Relay {
                     id,
                     identity,
                     // Attached but not by us: WSL or another USB/IP client on Windows.
-                    lent_to: lent.get(&d.busid).map(|(name, _)| name.clone()).or_else(|| attached.then(|| "another USB/IP client".into())),
+                    lent_to: lent.get(&d.busid).map(|(name, _)| name.clone()).or_else(|| attached.then(|| proto::OTHER_CLIENT.into())),
                     reserved: lent.get(&d.busid).is_some_and(|(_, reserved)| *reserved),
                     serial: d.serial.clone(),
                     risk,

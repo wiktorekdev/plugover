@@ -53,6 +53,8 @@ const RETRY: Duration = Duration::from_secs(5);
 /// How long after a start what was plugged in before may take to come back.
 #[cfg(windows)]
 const RESUME: Duration = Duration::from_secs(60);
+/// How long a relay may take to notice that a device was unplugged here.
+const LEAVING: Duration = Duration::from_secs(5);
 /// How long after a device vanished one with the same maker on its port counts as the same one.
 const FOLLOW: Duration = Duration::from_secs(20);
 /// A source that reported streams this recently still watches them, so devices in auto mode
@@ -260,6 +262,8 @@ pub struct Daemon {
     /// Detached by hand; not plugged back in until the next stream, or until you plug it in or
     /// turn it on again.
     held: Mutex<HashSet<Returned>>,
+    /// When devices were unplugged here. Their relay goes on saying for a moment that this host has them.
+    left: Mutex<HashMap<Slot, Instant>>,
     /// Plugged in by hand; stays until you unplug it or a stream ends.
     manual: Mutex<HashSet<Slot>>,
     /// Why plugging a chosen device in failed, and when, while it keeps failing.
@@ -318,6 +322,7 @@ impl Daemon {
             errors: Mutex::default(),
             attached: Mutex::default(),
             held: Mutex::default(),
+            left: Mutex::default(),
             manual: Mutex::default(),
             failed: Mutex::default(),
             rtt: Mutex::default(),

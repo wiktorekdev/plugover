@@ -38,6 +38,10 @@ impl Daemon {
                     let matched = key.active_rule(slot, &cfg.auto, track);
                     let overlap = rules.iter().filter(|a| key.matches(slot, a)).nth(1).is_some();
                     let mut info = d.clone();
+                    if !here && self.leaving(slot, d) {
+                        info.lent_to = None;
+                    }
+                    let elsewhere = info.lent_to.is_some();
                     // Plugged in here, its driver runs here, not on the relay.
                     #[cfg(target_os = "linux")]
                     if let Some(a) = attached.get(slot) {
@@ -74,7 +78,7 @@ impl Daemon {
                         route_error,
                         desktop: cfg.desktop.contains(&d.id),
                         info,
-                        state: if here { api::DeviceState::Here } else if d.lent_to.is_some() { api::DeviceState::Elsewhere } else { api::DeviceState::Free },
+                        state: if here { api::DeviceState::Here } else if elsewhere { api::DeviceState::Elsewhere } else { api::DeviceState::Free },
                         auto: matched.is_some(),
                         auto_port: matched.is_some_and(|a| a.port.is_some()),
                         auto_serial: matched.is_some_and(|a| a.serial.is_some()),
@@ -83,7 +87,7 @@ impl Daemon {
                         overlap,
                         mode: matched.map(|a| a.mode).unwrap_or_default(),
                         always: matched.is_some_and(|a| a.always(watching)),
-                        error: (!here && d.lent_to.is_none() && matched.is_some()).then(|| failed.get(slot).map(|(why, _)| why.clone())).flatten(),
+                        error: (!here && !elsewhere && matched.is_some()).then(|| failed.get(slot).map(|(why, _)| why.clone())).flatten(),
                         history: tracks.get(slot).map(|t| t.history.clone()).unwrap_or_default(),
                         naming: Some(api::DeviceNaming { model_title, model_name, model_kind, instance_name, serial }),
                         no_force_feedback,

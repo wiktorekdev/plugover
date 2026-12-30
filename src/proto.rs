@@ -185,6 +185,9 @@ pub enum PairReply {
     Refused { reason: String },
 }
 
+/// Who has a device that some other USB/IP program on the relay lent out.
+pub const OTHER_CLIENT: &str = "another USB/IP client";
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DeviceInfo {
     pub busid: String,

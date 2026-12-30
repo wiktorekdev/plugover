@@ -832,6 +832,48 @@ fn returning_a_restricted_device_follows_it_across_ports() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn a_returned_device_is_free_before_its_relay_says_so() {
+    let dir = std::env::temp_dir().join(format!("plugover-leaving-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let vhci = dir.join("sys/devices/platform/vhci_hcd.0");
+    fs::create_dir_all(&vhci).unwrap();
+    fs::write(vhci.join("detach"), "").unwrap();
+    let d = Daemon::open(dir.join("sys"), dir.join("host.toml")).unwrap();
+    d.cfg.lock().unwrap().relay.push(PairedRelay {
+        id: "r".into(), name: "rig".into(), address: "127.0.0.1:0".into(), named: None, host_id: "00".repeat(8), key: "00".repeat(32),
+    });
+    let slot = ("r".to_owned(), "1-1".to_owned());
+    let has = |who: Option<&str>| {
+        let mut pad = device("1-1", "045e:0719");
+        pad.lent_to = who.map(Into::into);
+        d.live.lock().unwrap().insert("r".into(), Snapshot {
+            free_only: false, management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(),
+            devices: vec![pad], version: proto::VERSION.into(),
+        });
+    };
+    let row = || d.status().relays.remove(0).devices.remove(0);
+    has(Some(&d.name));
+    assert_eq!(row().state, api::DeviceState::Elsewhere, "nothing was returned here");
+    d.attached.lock().unwrap().insert(slot, vhci::Attachment { port: 1, devid: 0, hid: None });
+    d.handle(Request::Detach { relay: None, busid: "1-1".into() }).unwrap();
+    assert_eq!((row().state, row().info.lent_to), (api::DeviceState::Free, None));
+    has(Some("laptop"));
+    assert_eq!(row().state, api::DeviceState::Elsewhere, "someone else was faster");
+    // Connecting it again waits for the relay and is not refused as one that someone has.
+    has(Some(&d.name));
+    let again = thread::scope(|s| {
+        let again = s.spawn(|| d.handle(Request::Attach { relay: None, busid: "1-1".into(), take: false, expected_owner: None }));
+        thread::sleep(Duration::from_millis(200));
+        assert!(!again.is_finished());
+        has(None);
+        format!("{:#}", again.join().unwrap().unwrap_err())
+    });
+    assert!(!again.contains("take it over"), "it was tried: {again}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn a_wheel_that_switched_modes_keeps_the_rule_it_was_chosen_by() {
     let dir = std::env::temp_dir().join(format!("plugover-switched-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);

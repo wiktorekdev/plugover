@@ -371,7 +371,7 @@ fn device(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus,
     let model_rule = d.auto && !d.auto_port && !d.auto_serial && twin;
 
     let owner = match d.state {
-        DeviceState::Elsewhere if !info.reserved && !r.free_only => info.lent_to.clone().filter(|o| o != "another USB/IP client"),
+        DeviceState::Elsewhere if !info.reserved && !r.free_only => info.lent_to.clone().filter(|o| o != crate::proto::OTHER_CLIENT),
         _ => None,
     };
     // The heading above says whether it is connected; a row only adds what differs from that.
@@ -553,6 +553,9 @@ fn details(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus
     } else {
         fact(l, "Location", port_label(&info.busid))
     });
+    if let Some(serial) = info.serial.as_ref().filter(|_| !wireless) {
+        facts = facts.child(fact(l, "Serial number", serial.clone()));
+    }
     let h = &d.history;
     if h.drops > 0 {
         let times = if h.drops == 1 { "Once".into() } else { format!("{} times", h.drops) };
