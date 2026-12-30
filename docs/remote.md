@@ -15,8 +15,9 @@ people.
 
 1. Install Tailscale on the sender and the receiver and sign in to the same account.
 2. Set up Plugover on the sender. It lets receivers in over Tailscale if Tailscale is running at
-   that moment. If you installed Tailscale later, run `plugover setup --sender` again.
-3. On the sender, choose **Add receiver** to get a code.
+   that moment.
+3. On the sender, choose **Add receiver** to get a code. If you installed Tailscale after Plugover,
+   choose **Allow** beside **Over Tailscale** there first.
 4. On the receiver, choose **Add sender**, type the sender's Tailscale name under **Connect by
    address**, such as `rig.tail1234.ts.net`, and then the code.
 
@@ -28,6 +29,8 @@ Other VPNs work the same way, except that you give setup the VPN's network:
 ```sh
 plugover setup --sender --remote 10.8.0.0/24
 ```
+
+Setup and updates keep these networks. `--remote none` closes the sender to them again.
 
 ## With an open port
 

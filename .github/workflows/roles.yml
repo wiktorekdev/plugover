@@ -62,3 +62,50 @@ jobs:
           sudo ~/.local/bin/plugover setup --uninstall --sender --yes
           test ! -e /usr/local/bin/plugover
           systemctl --user is-active plugover-host
+      - name: The firewall keeps what it was opened for, and lets Tailscale in later
+        run: |
+          sudo ufw --force enable
+          sudo ./target/debug/plugover setup --sender --yes --lan 192.168.50.0/24 --remote 10.8.0.0/24
+          shut() { echo '{"op":"status"}' | sudo /usr/local/bin/plugover relay-bridge | grep -o '"tailscale_shut":[a-z]*'; }
+          shut | grep false
+          sudo ip link add tailscale0 type dummy && sudo ip link set tailscale0 up
+          shut | grep true
+          sudo /usr/local/bin/plugover fix tailscale
+          shut | grep false
+          sudo ./target/debug/plugover setup --sender --yes
+          sudo ufw status | tee rules
+          for n in 192.168.50.0/24 10.8.0.0/24 100.64.0.0/10 fd7a:115c:a1e0::/48; do grep "7275/tcp.*$n" rules; done
+          test "$(grep -c 5353/udp rules)" = 1
+          sudo ./target/debug/plugover setup --sender --yes --remote none
+          ! sudo ufw status | grep -E '10\.8\.0\.0|100\.64'
+          sudo ufw --force disable
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo build
+      - name: The firewall keeps what it was opened for, and lets Tailscale in later
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          function Opened { "$((Get-NetFirewallRule -DisplayName 'Plugover relay' | Get-NetFirewallAddressFilter).RemoteAddress)" }
+          function Has($what) { $now = Opened; "now: $now"; foreach ($w in $what) { if ($now -notmatch $w) { throw "no $w" } } }
+          copy target/debug/plugover.exe plugover-new.exe
+          ./plugover-new.exe setup --sender --yes --remote 10.8.0.0/24
+          Has 'LocalSubnet', '10\.8\.0\.0'
+          ./plugover-new.exe fix tailscale
+          Has 'LocalSubnet', '10\.8\.0\.0', '100\.64\.0\.0', 'fd7a:115c:a1e0'
+          ./plugover-new.exe setup --sender --yes
+          Has 'LocalSubnet', '10\.8\.0\.0', '100\.64\.0\.0', 'fd7a:115c:a1e0'
+          ./plugover-new.exe setup --sender --yes --remote 0.0.0.0/0,::/0
+          Has 'LocalSubnet', '0\.0\.0\.0'
+          ./plugover-new.exe setup --uninstall --yes
+          if (Test-Path "$env:ProgramData\Plugover\firewall") { throw 'the record stayed' }

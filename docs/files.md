@@ -18,7 +18,7 @@ add `--purge`, and the USB drivers setup installed on Windows.
 | Update request and progress | `/var/lib/plugover/relay-update.toml` and `relay-update.lock` |
 | Socket for the Plugover app | `/var/lib/plugover/relay.sock`, only for root |
 | Kernel modules loaded at boot | `/etc/modules-load.d/plugover-usbip-host.conf` |
-| Firewall rules for TCP 7275 and mDNS | In firewalld, ufw or `/etc/nftables.conf`, whose original is kept as `nftables.conf.plugover-backup`. `/var/lib/plugover/firewall` records them for uninstalling |
+| Firewall rules for TCP 7275 and mDNS | In firewalld, ufw or `/etc/nftables.conf`, whose original is kept as `nftables.conf.plugover-backup`. `/var/lib/plugover/firewall` records them for updates and uninstalling |
 | App menu entry and icon | The same as on a receiver, if the sender has a desktop |
 | Tab completion | In `/usr/local/share`, for bash, zsh and fish |
 
@@ -56,6 +56,7 @@ The `.deb` package puts the program in `/usr/bin` and the menu entry, icon and t
 | Start menu entry | **Plugover**, which opens the app through the scheduled task **Plugover window** |
 | USB drivers | usbipd-win on a sender, usbip-win2 on a receiver |
 | Firewall rules | **Plugover (mDNS)**, and on a sender **Plugover relay** for TCP 7275 and **Plugover (block usbipd)** |
+| Networks the firewall is open to | `C:\ProgramData\Plugover\firewall` |
 | Registry | `HKLM\SOFTWARE\Plugover`, which tells a restart of Plugover from one of Windows |
 | Sunshine, its forks and punktfunk | A prep command or a plugin, as on Linux |
 

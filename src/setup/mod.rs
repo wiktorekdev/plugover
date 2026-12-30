@@ -7,7 +7,7 @@ mod linux;
 #[cfg(not(windows))]
 use linux as os;
 #[cfg(not(windows))]
-pub use linux::{add_launcher, firewall_networks, input_readable, punktfunk_lacks_plugin};
+pub use linux::{add_launcher, input_readable, punktfunk_lacks_plugin};
 pub use os::{autostart, fix, installed, open, open_window, set_autostart};
 #[cfg(windows)]
 pub use windows::{finish_usbip, notify, ps, supervise, usbip_outdated, usbip_postponed, usbip_version};
@@ -63,7 +63,7 @@ pub struct Args {
     pub lan: Option<String>,
     /// Networks further away the sender's firewall lets receivers in from, such as a VPN
     /// (100.64.0.0/10,fd7a:115c:a1e0::/48 for Tailscale) or 0.0.0.0/0,::/0 for any address.
-    /// Only Plugover's port is opened for them, not mDNS.
+    /// Only Plugover's port is opened for them, not mDNS. `none` closes it to all of them again.
     #[arg(long, value_name = "CIDR")]
     pub remote: Option<String>,
     /// Do not ask for confirmation.
@@ -556,16 +556,70 @@ pub fn networks(input: &str) -> Result<Vec<String>> {
 /// The networks Tailscale gives out addresses from.
 pub const TAILSCALE: &str = "100.64.0.0/10,fd7a:115c:a1e0::/48";
 
-/// The networks hosts may come from besides the LAN: `--remote`, or Tailscale's when it runs here
-/// and the user agrees.
-pub fn remote_networks(ctx: &Ctx) -> Result<Vec<String>> {
-    if let Some(r) = &ctx.args.remote {
-        return networks(r);
+/// What setup opened the sender's port for, as it wrote down: which firewall and the local networks
+/// on the first line, those further away on the second.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Opened {
+    pub firewall: String,
+    pub lan: Vec<String>,
+    pub remote: Vec<String>,
+}
+
+impl Opened {
+    /// None when there is no record, or this process may not read it.
+    pub fn read() -> Option<Self> {
+        fs::read_to_string(os::firewall_record()).ok().map(|text| Self::parse(&text))
     }
-    if crate::net::tailscale() && (ctx.args.yes || (ctx.interactive && ctx.confirm("Tailscale runs here. Let receivers in over it too?", true)?)) {
-        return networks(TAILSCALE);
+
+    /// Before 0.20 all networks were on one line.
+    fn parse(text: &str) -> Self {
+        let words = |line: &str| line.split_whitespace().map(str::to_string).collect::<Vec<_>>();
+        let (first, second) = text.split_once('\n').unwrap_or((text, ""));
+        let mut first = words(first).into_iter();
+        let firewall = first.next().unwrap_or_default();
+        let (mut remote, lan): (Vec<_>, _) = first.partition(|n| TAILSCALE.split(',').any(|t| t == n) || open_to_all(std::slice::from_ref(n)));
+        remote.extend(words(second));
+        Self { firewall, lan, remote }
     }
-    Ok(Vec::new())
+
+    fn text(&self) -> String {
+        format!("{} {}\n{}\n", self.firewall, self.lan.join(" "), self.remote.join(" "))
+    }
+
+    pub fn to_all(&self) -> bool {
+        open_to_all(&self.lan) || open_to_all(&self.remote)
+    }
+
+    fn has_tailscale(&self) -> bool {
+        self.to_all() || TAILSCALE.split(',').all(|t| self.lan.iter().chain(&self.remote).any(|n| n == t))
+    }
+
+    /// The same with Tailscale's networks.
+    fn and_tailscale(mut self) -> Self {
+        self.remote.extend(TAILSCALE.split(',').map(str::to_string));
+        self.remote.dedup();
+        self
+    }
+}
+
+/// Whether Tailscale runs here and the firewall keeps its computers out: it came after setup.
+pub fn tailscale_shut() -> bool {
+    Opened::read().is_some_and(|o| !o.has_tailscale()) && crate::net::tailscale()
+}
+
+/// The networks hosts may come from besides the LAN: `--remote`, or else those from the setup
+/// before, and Tailscale's when it runs here and the user agrees.
+pub fn remote_networks(ctx: &Ctx, before: &Option<Opened>) -> Result<Vec<String>> {
+    match ctx.args.remote.as_deref() {
+        Some("none") => return Ok(Vec::new()),
+        Some(r) => return networks(r),
+        None => {}
+    }
+    let before = before.clone().unwrap_or_default();
+    if !before.has_tailscale() && crate::net::tailscale() && (ctx.args.yes || (ctx.interactive && ctx.confirm("Tailscale runs here. Let receivers in over it too?", true)?)) {
+        return Ok(before.and_tailscale().remote);
+    }
+    Ok(before.remote)
 }
 
 /// Whether a host anywhere on the internet may connect.
@@ -918,6 +972,26 @@ mod tests {
         assert!(networks("fd00::/129").is_err());
         assert!(networks("lan; rm -rf /").is_err());
         assert!(networks(" ").is_err());
+    }
+
+    #[test]
+    fn what_was_opened_is_known_later() {
+        let text = |s: &str| s.split(' ').filter(|w| !w.is_empty()).map(str::to_string).collect::<Vec<_>>();
+        let old = Opened::parse("ufw 192.168.1.0/24 10.0.0.0/24 100.64.0.0/10 fd7a:115c:a1e0::/48\n");
+        assert_eq!((old.firewall.as_str(), &old.lan, &old.remote), ("ufw", &text("192.168.1.0/24 10.0.0.0/24"), &text("100.64.0.0/10 fd7a:115c:a1e0::/48")));
+        assert!(old.has_tailscale() && !old.to_all());
+        assert!(Opened::parse("firewalld 192.168.1.0/24 0.0.0.0/0 ::/0\n").has_tailscale());
+
+        let own = Opened { firewall: "nftables".into(), lan: text("192.168.1.0/24"), remote: text("10.8.0.0/24") };
+        assert_eq!(Opened::parse(&own.text()), own);
+        let ctx = |remote: Option<&str>| Ctx { interactive: false, args: Args { remote: remote.map(str::to_string), ..Default::default() } };
+        assert_eq!(remote_networks(&ctx(None), &Some(own.clone())).unwrap(), text("10.8.0.0/24"), "an update keeps them");
+        assert_eq!(remote_networks(&ctx(Some("10.9.0.0/24")), &Some(own.clone())).unwrap(), text("10.9.0.0/24"));
+        assert!(remote_networks(&ctx(Some("none")), &Some(own.clone())).unwrap().is_empty());
+        assert!(!own.has_tailscale());
+        let more = own.and_tailscale();
+        assert_eq!(more.remote, text("10.8.0.0/24 100.64.0.0/10 fd7a:115c:a1e0::/48"));
+        assert!(more.has_tailscale());
     }
 
     #[test]

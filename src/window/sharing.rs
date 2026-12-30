@@ -27,6 +27,8 @@ pub struct State {
     error: Option<String>,
     /// Nobody answers, so there is nothing to unlock.
     stopped: bool,
+    /// The firewall is being opened for Tailscale.
+    letting: bool,
     /// Switches pressed and not answered yet, and where they were put.
     turned: HashMap<String, bool>,
     /// Devices showing their details.
@@ -204,6 +206,25 @@ impl App {
                     s.sharing.turned.remove(&key);
                 }
             });
+        });
+    }
+
+    /// Has the firewall let receivers in over Tailscale, for which the desktop may ask for a password.
+    fn let_tailscale_in(&mut self) {
+        if std::mem::replace(&mut self.sharing.letting, true) {
+            return;
+        }
+        self.aside(|| crate::setup::run_fix("tailscale"), |s, answer, _| {
+            s.sharing.letting = false;
+            match answer {
+                Ok(_) => {
+                    if let Some(here) = &mut s.sharing.here {
+                        here.tailscale_shut = false;
+                    }
+                    s.note("Receivers can connect over Tailscale", None);
+                }
+                Err(e) => s.problem("The firewall was not changed", e),
+            }
         });
     }
 
@@ -456,9 +477,15 @@ pub fn invite(s: &App, l: &Look, layer: &mut Vec<El>) {
     if !here.addresses.is_empty() && open.is_some() {
         body = body.child(look::relay_addresses(l, &here.addresses));
     }
-    body = body.child(l.panel("reach").child(look::line(l, "anywhere", &icons::RADIO, "From the internet too", "For a computer outside this network and your VPN.", switch(l, "switch", "Pair from the internet too", anywhere, open.is_some(), move |s, _| {
+    let mut reach = Vec::new();
+    if here.tailscale_shut || s.sharing.letting {
+        let letting = s.sharing.letting;
+        reach.push(look::line(l, "tailscale", &icons::LOCK, "Over Tailscale", "The firewall here does not let it in yet.", when(!letting, button(l, "allow", if letting { "Allowing…" } else { "Allow" }, None, Tone::Tint), |s, _| s.let_tailscale_in())));
+    }
+    reach.push(look::line(l, "anywhere", &icons::RADIO, "From the internet too", "For a computer outside this network and your VPN.", switch(l, "switch", "Pair from the internet too", anywhere, open.is_some(), move |s, _| {
         s.tell_relay(Some(("anywhere".into(), !anywhere)), Ask::Code { anywhere: !anywhere }, None);
-    }))));
+    })));
+    body = body.child(look::rows(l, l.panel("reach"), reach));
     let foot = row().key("foot").w_full().gap(10.0).justify_end()
         .child(button(l, "new", "New code", Some(&icons::REFRESH_CW), Tone::Plain).on_press(move |s: &mut App| s.tell_relay(None, Ask::Code { anywhere }, None)))
         .child(button(l, "done", "Done", None, Tone::Main).on_press(|s: &mut App| s.close()));

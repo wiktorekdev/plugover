@@ -161,6 +161,12 @@ pub const SCENES: &[Scene] = &[
         s.sharing.sample_code();
         s.open(Sheet::Invite);
     }),
+    ("relay-tailscale", |s| {
+        relay_here(s);
+        s.sharing.sample_code();
+        s.sharing.here.as_mut().unwrap().tailscale_shut = true;
+        s.open(Sheet::Invite);
+    }),
     ("relay-locked", |s| (s.roles, s.page) = ((false, true), Page::Sharing)),
     ("relay-settings", |s| {
         relay_here(s);

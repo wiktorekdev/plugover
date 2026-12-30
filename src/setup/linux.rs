@@ -166,10 +166,8 @@ pub fn input_readable() -> bool {
     user_in_group("input") || Path::new(INPUT_RULE).exists()
 }
 
-/// The networks setup opened the relay's port for, from its record; `None` when it cannot be read.
-pub fn firewall_networks() -> Option<Vec<String>> {
-    let record = fs::read_to_string(FIREWALL_RECORD).ok()?;
-    Some(record.split_whitespace().skip(1).map(str::to_string).collect())
+pub fn firewall_record() -> PathBuf {
+    FIREWALL_RECORD.into()
 }
 
 /// punktfunk is here without our plugin, so its streams go unseen: it came after Plugover's setup.
@@ -425,12 +423,16 @@ fn plan_relay(found: &Found, ctx: &Ctx) -> Result<Plan> {
         line(Mark::Todo, "Load usbip-host and tls", "now and at every boot; tls lets the kernel encrypt")
     });
     let firewall = Firewall::detect();
+    let before = Opened::read();
     let lan = match (firewall, &ctx.args.lan) {
         (Firewall::None, _) => None,
         (_, Some(l)) => Some(networks(l)?),
-        _ => Some(networks(&ctx.ask("Let receivers in from which networks? (comma-separated)", &guess_lan())?)?),
+        _ => {
+            let known = before.as_ref().map(|o| o.lan.join(",")).filter(|l| !l.is_empty()).unwrap_or_else(guess_lan);
+            Some(networks(&ctx.ask("Let receivers in from which networks? (comma-separated)", &known)?)?)
+        }
     };
-    let remote = if lan.is_some() { remote_networks(ctx)? } else { Vec::new() };
+    let remote = if lan.is_some() { remote_networks(ctx, &before)? } else { Vec::new() };
     match &lan {
         None => lines.push(line(Mark::Ok, "Firewall", format!("none running, port {PORT} is reachable"))),
         Some(l) => lines.push(line(Mark::Todo, format!("Open TCP {PORT} and mDNS in {}", firewall.name()), format!("for {}", l.join(", ")))),
@@ -528,7 +530,7 @@ fn open_firewall(firewall: Firewall, lan: &[String], remote: &[String]) -> Resul
     root("mkdir", &["-p", RELAY_STATE])?;
     // A run before may have opened it for other networks; only the record knows those rules.
     let _ = close_firewall();
-    root_write(FIREWALL_RECORD, &format!("{} {}\n", firewall.name(), [lan, remote].concat().join(" ")))?;
+    root_write(FIREWALL_RECORD, &Opened { firewall: firewall.name().into(), lan: lan.into(), remote: remote.into() }.text())?;
     match firewall {
         Firewall::None => {}
         Firewall::Firewalld => {
@@ -804,6 +806,10 @@ pub fn fix(what: &str) -> Result<&'static str> {
             return Ok("Log out and back in, then devices can be plugged in here.");
         }
         "rules" => remove_rules()?,
+        "tailscale" => {
+            let to = Opened::read().context("setup has not opened a firewall here")?.and_tailscale();
+            open_firewall(Firewall::parse(&to.firewall), &to.lan, &to.remote)?;
+        }
         "punktfunk" => add_plugin()?,
         _ => bail!("nothing to fix is called {what}"),
     }

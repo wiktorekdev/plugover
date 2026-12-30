@@ -27,6 +27,13 @@ const HOST_TASK: &str = "Plugover host";
 const WINDOW_TASK: &str = "Plugover window";
 const START_MENU: &str = r"Microsoft\Windows\Start Menu\Programs\Plugover.lnk";
 
+/// What Windows Firewall calls the network this computer is on.
+const LOCAL: &str = "LocalSubnet";
+
+pub fn firewall_record() -> PathBuf {
+    crate::program_data().join("firewall")
+}
+
 fn install_dir() -> PathBuf {
     std::env::var_os("ProgramFiles").map(PathBuf::from).unwrap_or_else(|| r"C:\Program Files".into()).join("Plugover")
 }
@@ -739,6 +746,7 @@ pub fn fix(what: &str) -> Result<&'static str> {
         }
         "usbipd" => install_usbipd()?,
         "usbip" => install_usbip()?,
+        "tailscale" => relay_firewall(&Opened::read().context("setup has not opened the firewall here")?.and_tailscale())?,
         _ => bail!("nothing to fix is called {what}"),
     }
     Ok(if RESTART.load(Ordering::SeqCst) { "Restart Windows once to finish it." } else { "" })
@@ -793,11 +801,14 @@ fn plan_relay(found: &Found, d: &Detected, ctx: &Ctx) -> Result<Plan> {
     });
     lines.push(install_line(&found.relay, "sender"));
     // Windows knows the local network by itself; --lan narrows or widens it.
-    let lan = ctx.args.lan.as_deref().map(networks).transpose()?;
-    let further = remote_networks(ctx)?;
-    let all = [lan.unwrap_or_else(|| vec!["LocalSubnet".into()]), further.clone()].concat();
-    let from = all.join(", ").replace("LocalSubnet", "the local network");
-    let remote = all.iter().map(|n| format!("'{n}'")).collect::<Vec<_>>().join(",");
+    let before = Opened::read();
+    let further = remote_networks(ctx, &before)?;
+    let lan = match &ctx.args.lan {
+        Some(l) => networks(l)?,
+        None => before.map(|o| o.lan).filter(|l| !l.is_empty()).unwrap_or_else(|| vec![LOCAL.into()]),
+    };
+    let open = Opened { firewall: "windows".into(), lan, remote: further.clone() };
+    let from = [&open.lan[..], &open.remote].concat().join(", ").replace(LOCAL, "the local network");
     lines.push(line(Mark::Todo, "Set up the firewall", format!("Plugover on TCP 7275 from {from}; usbipd's own port 3240 blocked")));
     if open_to_all(&further) {
         lines.push(line(Mark::Warn, "Any address on the internet can reach the sender", "it still pairs only with receivers that have the code"));
@@ -819,7 +830,7 @@ fn plan_relay(found: &Found, d: &Detected, ctx: &Ctx) -> Result<Plan> {
         steps.push((format!("Installing usbipd-win {USBIPD_VERSION}"), Box::new(install_usbipd)));
     }
     steps.push((format!("Installing plugover {VERSION}"), Box::new(|| install_self(Role::Relay))));
-    steps.push(("Setting up the firewall".into(), Box::new(move || relay_firewall(&remote))));
+    steps.push(("Setting up the firewall".into(), Box::new(move || relay_firewall(&open))));
     steps.push(("Starting the sender".into(), Box::new(|| register_task(RELAY_TASK, "relay", "relay.log"))));
     if found.host.is_none() {
         lines.push(line(Mark::Todo, "Add Plugover to the Start menu", "its window chooses what this sender shares"));
@@ -858,14 +869,17 @@ fn update_notice(installed: &Option<String>) -> Option<Notice> {
 
 /// usbipd has no authentication of its own: anyone who reaches its port could skip pairing. Only
 /// Plugover talks to it, over loopback, which Windows Firewall does not filter.
-fn relay_firewall(remote: &str) -> Result<()> {
+fn relay_firewall(open: &Opened) -> Result<()> {
     let exe = q(installed_exe());
+    let remote = open.lan.iter().chain(&open.remote).map(q).collect::<Vec<_>>().join(",");
     let mut script = String::from("Get-NetFirewallRule -DisplayName 'usbipd' -ErrorAction SilentlyContinue | Disable-NetFirewallRule\n");
     script += &firewall_rule("Plugover (block usbipd)", "-Protocol TCP -LocalPort 3240 -Action Block");
     script += &firewall_rule("Plugover (mDNS)", &format!("-Program {exe} -Protocol UDP -LocalPort 5353 -Action Allow"));
     script += &firewall_rule("Plugover relay", &format!("-Program {exe} -Protocol TCP -LocalPort 7275 -RemoteAddress {remote} -Action Allow"));
     script += "if ((Get-NetFirewallProfile | Where-Object { -not $_.Enabled }).Count -gt 0) { 'firewall-off' }";
-    if ps(&script)?.contains("firewall-off") {
+    let said = ps(&script)?;
+    fs::write(firewall_record(), open.text())?;
+    if said.contains("firewall-off") {
         warn("Windows Firewall is off for some networks", "there, usbipd's port 3240 is reachable without pairing", None);
     }
     Ok(())
@@ -1041,6 +1055,7 @@ fn remove(relay: bool, host: bool, everything: bool, purge: bool) -> Result<()> 
              Remove-NetFirewallRule -DisplayName $n -ErrorAction SilentlyContinue
          }
          Get-NetFirewallRule -DisplayName 'usbipd' -ErrorAction SilentlyContinue | Enable-NetFirewallRule\n";
+        let _ = fs::remove_file(firewall_record());
     }
     if host {
         script += "$pf = (Get-Command punktfunk-host -ErrorAction SilentlyContinue).Source

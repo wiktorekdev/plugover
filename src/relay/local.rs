@@ -47,6 +47,9 @@ pub struct Here {
     pub devices: Vec<Shared>,
     pub computers: Vec<Computer>,
     pub pairing: Option<Pairing>,
+    /// Tailscale runs here, and the firewall keeps its computers out.
+    #[serde(default)]
+    pub tailscale_shut: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -199,6 +202,7 @@ impl Relay {
             devices,
             computers: st.hosts.iter().map(|h| Computer { id: h.id.clone(), name: h.name.clone(), online: online.get(&h.id).is_some_and(|n| *n > 0), free_only: h.free_only }).collect(),
             pairing: state::load::<PairingWindow>(&PairingWindow::path(&self.state_path)).ok().filter(PairingWindow::is_open).map(|w| Pairing { code: w.code, expires: w.expires, anywhere: w.anywhere }),
+            tailscale_shut: crate::setup::tailscale_shut(),
         })
     }
 }

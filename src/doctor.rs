@@ -118,7 +118,7 @@ fn check_relay(state_path: &Path) -> bool {
         }
     }
     #[cfg(not(windows))]
-    if crate::setup::firewall_networks().is_some_and(|n| crate::setup::open_to_all(&n)) {
+    if crate::setup::Opened::read().is_some_and(|o| o.to_all()) {
         warn(
             "Firewall",
             format!("TCP {port} is open to every address"),
