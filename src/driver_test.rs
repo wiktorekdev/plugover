@@ -133,6 +133,15 @@ fn descriptor(fake: &Fake, kind: u8, index: u8) -> Option<Vec<u8>> {
     };
     let hid = [9, 0x21, 0x11, 0x01, 0, 1, 0x22, fake.report_descriptor.len() as u8, 0];
     let [vid, pid] = [fake.vid, fake.pid].map(u16::to_le_bytes);
+    if fake.busid == "1-10" {
+        match (kind,index) {
+            (1, _) => return Some(vec![18,1,0,2,255,0x47,0xd0,64,0x09,0x12,4,0,0,1,1,2,3,1]),
+            (2, _) => return Some(vec![9,2,32,0,1,1,0,0xa0,125,9,4,0,0,2,255,0x47,0xd0,0,7,5,1,3,64,0,4,7,5,129,3,64,0,4]),
+            (3, 3) => return Some(text("00000000000000000000000000000001")),
+            (3, 0xee) => { let mut d = text("MSFT100"); d.extend([0x90,0]); d[0] = 18; return Some(d); }
+            _ => {}
+        }
+    }
     if fake.report_descriptor.is_empty() {
         match kind {
             1 => return Some(vec![18, 1, 0x00, 0x02, 0xff, 0xff, 0xff, 8, vid[0], vid[1], pid[0], pid[1], 0x14, 0x01, 1, 2, 0, 1]),
@@ -167,7 +176,12 @@ fn descriptor(fake: &Fake, kind: u8, index: u8) -> Option<Vec<u8>> {
 fn serve(mut s: TcpStream) -> std::io::Result<()> {
     s.set_nodelay(true)?;
     let busid = usbip::read_import_request(&mut s)?;
-    let fake = fakes().into_iter().find(|f| f.busid == busid).ok_or(std::io::ErrorKind::NotFound)?;
+    let gip = busid == "1-10";
+    let fake = if gip {
+        Fake { busid:"1-10", vid:VID, pid:4, report_descriptor:vec![0], says: |_| None }
+    } else { fakes().into_iter().find(|f| f.busid == busid).ok_or(std::io::ErrorKind::NotFound)? };
+    let mut stage = 0;
+    let mut count = 0u8;
     let dev = ExportedDevice {
         path: "test".into(), busid, busnum: 1, devnum: 2, speed: 2, vid: fake.vid, pid: fake.pid, bcd_device: 0x0100,
         class: 0, subclass: 0, protocol: 0, config_value: 1, num_configs: 1, num_interfaces: 1,
@@ -202,6 +216,14 @@ fn serve(mut s: TcpStream) -> std::io::Result<()> {
                 let setup = &h[40..48];
                 let wanted = usize::from(u16::from_le_bytes([setup[6], setup[7]]));
                 match (to_host, setup[1]) {
+                    (true, 0x90) if gip => {
+                        println!("GIP: OS descriptor request");
+                        let mut d = vec![40,0,0,0,0,1,4,0,1,0,0,0,0,0,0,0,0,1];
+                        d.extend(b"XGIP10");
+                        d.resize(40,0);
+                        d.truncate(wanted);
+                        answer(&mut s,3,seq,0,d.len(),&d)?;
+                    }
                     (true, 6) => match descriptor(&fake, setup[3], setup[2]) {
                         Some(mut d) => {
                             d.truncate(wanted);
@@ -217,8 +239,45 @@ fn serve(mut s: TcpStream) -> std::io::Result<()> {
             _ if to_host => waiting.push_back(seq),
             _ => {
                 answer(&mut s, 3, seq, 0, length, &[])?;
-                WRITTEN.lock().unwrap().push((fake.vid, data.clone()));
+                if gip {
+                    println!("GIP: host command {:?}, stage {stage}",data.first());
+                    match data.as_slice() {
+                        [6,..] => { println!("GIP: authentication requested, stopping"); return Ok(()); }
+                        [4,..] => {
+                            stage = 1;
+                            let mut r = vec![4,240,2,58,182,1];
+                            r.extend(&metadata()[..58]);
+                            reports.push_back(r);
+                        }
+                        [1,..] if stage == 1 => {
+                            stage = 2;
+                            for off in [58,116,174] {
+                                let mut r = if off < 174 { vec![4,160,2,186,0,off as u8] } else { vec![4,176,2,8,174,1] };
+                                r.extend(&metadata()[off..(off+58).min(182)]);
+                                reports.push_back(r);
+                            }
+                        }
+                        [1,..] if stage == 2 => { stage = 3; reports.push_back(vec![4,160,2,0,182,1]); }
+                        [5,_,_,_,0,..] => { println!("GIP: start"); stage = 4; reports.push_back(vec![3,32,3,4,128,0,0,0]); }
+                        _ => {}
+                    }
+                } else {
+                    WRITTEN.lock().unwrap().push((fake.vid, data.clone()));
+                }
                 reports.extend((fake.says)(Some(&data)));
+            }
+        }
+        if gip && !waiting.is_empty() && reports.is_empty() {
+            count = count.wrapping_add(1).max(1);
+            if stage == 0 {
+                thread::sleep(Duration::from_millis(500));
+                if count == 1 { println!("GIP: hello"); }
+                reports.push_back(vec![2,32,count,28,1,0,0,0,0,0,0,0,9,18,4,0,1,0,0,0,0,0,0,0,1,0,1,0,1,0,1,0]);
+            } else if stage == 4 {
+                thread::sleep(Duration::from_millis(8));
+                let mut r = vec![32,0,count,14,16,0,0,0,0,0,0x34,0x12];
+                r.resize(18,0);
+                reports.push_back(r);
             }
         }
         if !waiting.is_empty() && reports.is_empty() && let Some(r) = (fake.says)(None) {
@@ -473,6 +532,28 @@ fn a_device_works_through_the_real_driver() {
     }
     assert_eq!(*served.lock().unwrap(), 3);
 
+    if std::env::var("PLUGOVER_TEST_XBOX").as_deref() == Ok("yes") {
+        use windows_sys::Win32::UI::Input::XboxController::*;
+        let d = serde_json::json!({"BusId":"1-10", "Description":"Test GIP", "InstanceId":r"USB\VID_1209&PID_0004\1", "PersistedGuid":"x"});
+        let saved = fs::read(&state_file).unwrap();
+        fs::write(&state_file, serde_json::json!({"Devices":[d]}).to_string()).unwrap();
+        let a = vhci::attach(&root, &paired, "1-10", Some(VID)).unwrap();
+        let mut accepted = false;
+        for _ in 0..30 {
+            thread::sleep(Duration::from_secs(1));
+            if !vhci::alive(&root,&a) { break; }
+            if (0..4).any(|i| {
+                let mut state = XINPUT_STATE::default();
+                // SAFETY: XInput writes one state.
+                (unsafe { XInputGetState(i,&mut state) }) == 0 && state.Gamepad.sThumbLX == 0x1234
+            }) { accepted = true; break; }
+        }
+        println!("GIP: XInput received the test axis: {accepted}");
+        println!("{}", powershell(r#"Get-PnpDevice -PresentOnly | Where-Object InstanceId -like '*VID_1209&PID_0004*' | Format-List Status,Problem,Service,Class"#));
+        if vhci::alive(&root,&a) { vhci::detach(&root,&a).unwrap(); }
+        fs::write(&state_file, saved).unwrap();
+    }
+
     // All at once, so each has to be told from the others by its port.
     let found: Vec<_> = fakes().into_iter().skip(1).map(|f| {
         let a = vhci::attach(&root, &paired, f.busid, Some(f.vid)).unwrap();
@@ -544,4 +625,22 @@ fn windows_volumes() {
     drop(open);
     drop(prepare(&volumes).unwrap());
     assert_eq!(fs::read_to_string(path).unwrap(), "saved");
+}
+
+// MS-GIPUSB 2.2.2: firmware 1.0, gamepad with input and motor messages.
+fn metadata() -> Vec<u8> {
+    let mut m: Vec<u8> = [16u16,1,0,0,0,0,0,182,119,22,27,28,35,41,70,0,0,0,0].into_iter().flat_map(u16::to_le_bytes).collect();
+    m.extend([1,1,0,0,0,0,6,1,2,3,4,6,7,5,1,4,5,6,10,1,26,0]);
+    m.extend(b"Windows.Xbox.Input.Gamepad");
+    m.push(3);
+    for id in ["56ff7697fd9b8145ad45b645bba526d6","2c402e08df07e145a5aba3127af197b5","e71ff3b88673e940a9f82f21263acfb7"] {
+        m.extend(hex::decode(id).unwrap());
+    }
+    m.push(2);
+    for (code,len,direction) in [(32,14,16),(9,9,8)] {
+        m.extend([23,0,code,len,0,1,0,direction]);
+        m.resize(m.len()+15,0);
+    }
+    assert_eq!(m.len(),182);
+    m
 }
