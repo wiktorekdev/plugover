@@ -169,7 +169,7 @@ fn view(s: &Installer, cx: &mut Cx<Installer>) -> El {
     cx.focus_ring(2.0, 1.0, l.violet);
     cx.press_on_return();
     let (key, body) = match &s.stage {
-        Stage::Waiting(what) => ("waiting", col().w_full().h(340.0).center().gap(14.0).child(rune_kit::Spinner::new().size(22.0).build(&l.k)).child(text(*what).key("what").font(look::BODY).color(l.dim))),
+        Stage::Waiting(what) => ("waiting", col().w_full().h(340.0).center().gap(14.0).child(look::ring(l, 22.0, l.dim)).child(text(*what).key("what").font(look::BODY).color(l.dim))),
         Stage::Choose => ("choose", choose(s, l)),
         Stage::Ready(plan) => ("ready", ready(s, l, plan)),
         Stage::Working(steps, done) => ("working", working(s, l, steps, *done)),

@@ -35,7 +35,7 @@ use std::{
     collections::HashMap,
     path::PathBuf,
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const APP_ID: &str = "plugover";
@@ -230,6 +230,14 @@ impl App {
                 thread::sleep(POLL);
             }
         });
+    }
+
+    /// Runs `then` once what began to go round at `since` is back where it was, so that a quick
+    /// answer does not flash by. A little later than that, so it never has to go all the way back.
+    fn go_round(&self, since: Instant, then: impl FnOnce(&mut App, &mut Tx) + Send + 'static) {
+        let gone = since.elapsed().as_secs_f64();
+        let whole = (gone / look::TURN).ceil().max(1.0) * look::TURN + 0.05;
+        self.later(Duration::from_secs_f64(whole - gone), then);
     }
 
     /// Runs `then` after a while.
@@ -571,7 +579,7 @@ fn shaped(cx: &mut Cx<App>, round: bool, content: El) -> El {
 fn waiting(s: &App, l: &Look) -> El {
     let mut body = col().key("waiting").w_full().h(320.0).center().gap(14.0);
     body = match &s.down {
-        None => body.child(rune_kit::Spinner::new().size(22.0).build(&l.k)),
+        None => body.child(look::ring(l, 22.0, l.dim)),
         Some(why) => body
             .child(text("Plugover does not answer").key("title").font(look::HEAD).color(l.ink))
             .child(text(why.clone()).key("why").font(look::BODY).color(l.dim).max_w(560.0).wrap()),

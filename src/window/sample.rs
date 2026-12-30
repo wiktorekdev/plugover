@@ -197,6 +197,15 @@ pub const SCENES: &[Scene] = &[
         s.settings.sample();
         s.updates.entry(None).or_default().sample();
     }),
+    ("settings-checking", |s| {
+        scene(s, "settings");
+        s.updates.entry(None).or_default().sample_checking(false);
+        s.settings.sample_rescanning();
+    }),
+    ("settings-updating", |s| {
+        scene(s, "settings");
+        s.updates.entry(None).or_default().sample_checking(true);
+    }),
     ("roles", |s| {
         devices(s);
         s.page = Page::Settings;

@@ -1,7 +1,7 @@
 //! Updating Plugover, here and on relays.
 
 use super::{App, Sheet, icons, look::{self, Look, Tone, button, notice}};
-use crate::{api::Status, relay::local::Ask, state};
+use crate::{api::Status, relay::local::Ask};
 use rune::{El, Tx, col, el, icon, row, text};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -40,7 +40,7 @@ pub struct Info {
 #[derive(Default)]
 pub struct State {
     pub info: Option<Info>,
-    checked: Option<u64>,
+    checked: bool,
     /// What was asked and not answered yet.
     asking: Option<&'static str>,
     error: Option<String>,
@@ -76,7 +76,15 @@ impl State {
     #[cfg(any(test, debug_assertions))]
     pub fn sample(&mut self) {
         self.info = Some(Info { current: crate::proto::VERSION.into(), latest: Some("9.0.0".into()), available: Some(true), installable: true, ..Info::default() });
-        self.checked = Some(state::now());
+        self.checked = true;
+    }
+
+    /// Being looked at again, with a newer version seen before or not.
+    #[cfg(any(test, debug_assertions))]
+    pub fn sample_checking(&mut self, newer: bool) {
+        self.sample();
+        self.asking = Some("check");
+        self.info.as_mut().unwrap().available = Some(newer);
     }
 }
 
@@ -105,14 +113,21 @@ impl App {
         }
         u.asking = Some(action);
         if action != "info" {
-            (u.error, u.finished) = (None, None);
+            u.error = None;
         }
         body["action"] = action.into();
         if let Some(r) = &relay {
             body["relay"] = r.as_str().into();
         }
         let version = body["version"].as_str().map(str::to_string);
-        let took = move |s: &mut App, answer: Result<Info, String>, _: &mut Tx| s.managed(relay, action, version, answer);
+        let since = Instant::now();
+        let took = move |s: &mut App, answer: Result<Info, String>, _: &mut Tx| {
+            if action == "check" {
+                s.go_round(since, move |s, _| s.managed(relay, action, version, answer));
+            } else {
+                s.managed(relay, action, version, answer);
+            }
+        };
         // Only a relay runs here, which then updates itself.
         if self.roles == (false, true) {
             if let Ok(action) = serde_json::from_value(body) {
@@ -131,7 +146,7 @@ impl App {
         match answer {
             Ok(mut new) => {
                 if action == "check" {
-                    u.checked = Some(state::now());
+                    (u.checked, u.finished) = (true, None);
                     ask = offer.zip(new.latest.clone().filter(|_| new.available == Some(true)));
                 }
                 if new.stage == "failed" && action != "check" {
@@ -188,11 +203,8 @@ pub fn panel(s: &App, l: &Look, relay: Option<String>, name: &str, current: Opti
         _ => hint,
     };
     let running = u.running();
-    let busy = running || u.asking.is_some_and(|a| a != "info");
     let summary = if running {
         u.stage().map_or("Waiting for the service…", |i| STAGES[i].1).to_string()
-    } else if u.asking == Some("check") {
-        "Checking GitHub…".into()
     } else if let Some(done) = &u.finished {
         done.clone()
     } else if let Some(v) = latest {
@@ -202,18 +214,20 @@ pub fn panel(s: &App, l: &Look, relay: Option<String>, name: &str, current: Opti
             _ => "",
         };
         format!("Version {v} available{how}")
-    } else if u.checked.is_some() {
+    } else if u.checked {
         "Up to date".into()
     } else {
         String::new()
     };
-    let end = if busy {
+    let checking = u.asking == Some("check");
+    let end = if running {
         look::spinner(l)
     } else if latest.is_some() && info.is_some_and(|i| i.installable && !i.packaged) {
         let name = name.to_string();
-        button(l, "install", "Update", Some(&icons::DOWNLOAD), Tone::Main).on_press(move |s: &mut App| s.offer_update(relay.clone(), name.clone()))
+        let update = if checking || u.asking == Some("install") { look::working(l, "install", "Update", Tone::Main) } else { button(l, "install", "Update", Some(&icons::DOWNLOAD), Tone::Main) };
+        update.on_press(move |s: &mut App| s.offer_update(relay.clone(), name.clone()))
     } else {
-        button(l, "check", if u.checked.is_some() { "Check again" } else { "Check for updates" }, Some(&icons::REFRESH_CW), Tone::Plain).on_press(move |s: &mut App| s.manage(relay.clone(), "check", json!({})))
+        look::refresh(l, "check", "Check for updates", checking).on_press(move |s: &mut App| s.manage(relay.clone(), "check", json!({})))
     };
     let mut out = col().key("update-panel").w_full().child(
         row().key("version").w_full().min_h(66.0).px(18.0).py(12.0).gap(16.0).center_y()
@@ -221,7 +235,7 @@ pub fn panel(s: &App, l: &Look, relay: Option<String>, name: &str, current: Opti
             .child(
                 col().key("text").grow(1.0).shrink().gap(2.0)
                     .child(text(format!("Plugover {}", info.map(|i| i.current.as_str()).or(current).unwrap_or_default())).key("title").font(look::STRONG).color(l.ink))
-                    .children((!summary.is_empty()).then(|| text(summary).key("summary").font(look::SMALL).color(l.dim).wrap().live_region(rune::LiveRegion::Polite))),
+                    .children((!summary.is_empty()).then(|| el().key("summary").live_region(rune::LiveRegion::Polite).child(look::words(summary).font(look::SMALL).color(l.dim).wrap()))),
             )
             .child(end),
     );

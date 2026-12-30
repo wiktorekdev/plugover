@@ -6,7 +6,7 @@ use rune::{El, FileDialogOptions, Tx, col, icon, row, text};
 use rune_kit::SegmentedControl;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{collections::HashSet, sync::Arc};
+use std::{collections::HashSet, sync::Arc, time::Instant};
 
 #[derive(Clone, Deserialize)]
 pub struct StreamApp {
@@ -44,8 +44,8 @@ pub struct Diagnosis {
 pub struct State {
     pub found: Option<Integrations>,
     scanning: bool,
-    /// The scan running now was asked for with the button, which says so.
-    rescanning: bool,
+    /// When the button was pressed that asked for the scan running now.
+    rescanning: Option<Instant>,
     error: Option<String>,
     /// Apps that still run with their old configuration.
     changed: HashSet<String>,
@@ -118,12 +118,18 @@ impl App {
         if std::mem::replace(&mut self.settings.scanning, true) {
             return;
         }
-        self.app_action::<Integrations>("integrations", json!({}), |s, answer, _| {
-            let at = &mut s.settings;
-            (at.scanning, at.rescanning) = (false, false);
-            match answer {
-                Ok(found) => (at.found, at.error) = (Some(found), None),
-                Err(e) => at.error = Some(e),
+        self.app_action::<Integrations>("integrations", json!({}), |s, answer, tx| {
+            let took = |s: &mut App, _: &mut Tx| {
+                let at = &mut s.settings;
+                (at.scanning, at.rescanning) = (false, None);
+                match answer {
+                    Ok(found) => (at.found, at.error) = (Some(found), None),
+                    Err(e) => at.error = Some(e),
+                }
+            };
+            match s.settings.rescanning {
+                Some(since) => s.go_round(since, took),
+                None => took(s, tx),
             }
         });
     }
@@ -411,8 +417,8 @@ fn autostart(s: &App, l: &Look) -> El {
 fn streams(s: &App, l: &Look, status: &Status) -> El {
     let st = &s.settings;
     let live = |id: &str| status.sessions.iter().any(|x| x.eq_ignore_ascii_case(id));
-    let again = when(!st.rescanning, button(l, "rescan", if st.rescanning { "Scanning…" } else { "Rescan" }, Some(&icons::REFRESH_CW), Tone::Plain), |s, _| {
-        s.settings.rescanning = true;
+    let again = look::refresh(l, "rescan", "Rescan", st.rescanning.is_some()).on_press(|s: &mut App| {
+        s.settings.rescanning.get_or_insert_with(Instant::now);
         s.scan_apps();
     });
     let mut body = col().key("body").w_full().gap(10.0);
@@ -635,6 +641,11 @@ impl State {
         let Some(found) = &self.found else { return Vec::new() };
         let own = found.punktfunk.then(|| ("punktfunk".to_string(), "punktfunk".to_string()));
         own.into_iter().chain(found.apps.iter().filter(|a| a.enabled).map(|a| (a.id.clone(), a.title.clone()))).collect()
+    }
+
+    #[cfg(any(test, debug_assertions))]
+    pub fn sample_rescanning(&mut self) {
+        self.rescanning = Some(Instant::now());
     }
 
     #[cfg(any(test, debug_assertions))]

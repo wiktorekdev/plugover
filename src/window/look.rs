@@ -2,7 +2,7 @@
 
 use super::{App, icons};
 use std::rc::Rc;
-use rune::{Color, Cursor, Effect, El, Icon, Spring, TextEdit, TextStyle, Transition, Tx, col, el, icon, row, text};
+use rune::{Color, Cursor, Effect, El, Icon, LoopSpec, Spring, TextEdit, TextStyle, Transition, Tx, col, el, icon, row, text};
 use rune_kit::{Dialog, Kit, PaletteFocus, PaletteSeed, Select, SelectAppearance, TextInput};
 
 pub const TITLE: TextStyle = TextStyle::new(21.0, 600.0).tracking(-0.3);
@@ -102,14 +102,35 @@ pub enum Tone {
     Danger,
 }
 
+/// How long the arrows of [`refresh`] and the ring of [`spinner`] take to go round.
+pub const TURN: f64 = 0.9;
+
 pub fn button(l: &Look, key: &str, label: &str, lead: Option<&'static Icon>, tone: Tone) -> El {
+    button_with(l, key, label, |ink| lead.map(|i| icon(i, 16.0).key("icon").color(ink)), tone)
+}
+
+/// A button that looks something up again. Its arrows go round while it does.
+pub fn refresh(l: &Look, key: &str, label: &str, busy: bool) -> El {
+    button_with(l, key, label, |ink| {
+        // An icon that turns by itself would jump back at the end; its box comes to rest.
+        let arrows = el().key("turn").child(icon(&icons::REFRESH_CW, 16.0).key("icon").color(ink));
+        Some(if busy { arrows.looping(LoopSpec::rotation(TURN).essential(true)) } else { arrows })
+    }, Tone::Plain)
+}
+
+/// A button whose work goes on, with a ring where its icon was.
+pub fn working(l: &Look, key: &str, label: &str, tone: Tone) -> El {
+    button_with(l, key, label, |ink| Some(ring(l, 16.0, ink).key("ring")), tone)
+}
+
+fn button_with(l: &Look, key: &str, label: &str, lead: impl FnOnce(Color) -> Option<El>, tone: Tone) -> El {
     let (fill, ink) = match tone {
         Tone::Main => (l.accent, Color::WHITE),
         Tone::Tint => (l.violet.alpha(0.14), l.violet),
         Tone::Plain => (l.raised, l.ink),
         Tone::Danger => (l.danger.alpha(0.14), l.danger),
     };
-    let mut b = row()
+    row()
         .key(key)
         .role("button")
         .label(label)
@@ -122,11 +143,9 @@ pub fn button(l: &Look, key: &str, label: &str, lead: Option<&'static Icon>, ton
         .radius(8.0)
         .fill(fill)
         .hover(l.hover)
-        .press(l.press);
-    if let Some(i) = lead {
-        b = b.child(icon(i, 16.0).key("icon").color(ink));
-    }
-    b.child(words(label).font(STRONG).color(ink).a11y_hidden())
+        .press(l.press)
+        .children(lead(ink))
+        .child(words(label).font(STRONG).color(ink).a11y_hidden())
 }
 
 /// A button without a box, for what is needed less often.
@@ -347,6 +366,11 @@ pub fn done(l: &Look, key: &str, what: &str, style: TextStyle) -> El {
 }
 
 pub fn spinner(l: &Look) -> El {
-    rune_kit::Spinner::new().size(15.0).build(&l.k).key("spinner")
+    ring(l, 16.0, l.dim).key("spinner")
+}
+
+/// Work that goes on: a ring that a part of goes round.
+pub fn ring(l: &Look, size: f32, ink: Color) -> El {
+    rune_kit::Loader::new().size(size).color(ink).period(TURN).fps(60.0).essential(true).build(&l.k)
 }
 
