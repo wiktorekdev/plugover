@@ -1,56 +1,77 @@
 # Files and services
 
-Everything setup puts on a computer. `plugover setup --uninstall` takes it all away again, except
-the kernel modules, which come with the kernel.
+This page lists everything Plugover adds to a computer. In file and service names, `relay` is the
+sender and `host` is the receiver.
 
-## Linux relay
+`plugover setup --uninstall` removes all of it, except pairings and settings, which go too if you
+add `--purge`, and the USB drivers setup installed on Windows.
+
+## Linux sender
 
 | What | Where |
 |---|---|
-| Binary | `/usr/local/bin/plugover`; `/var/lib/plugover/plugover` on SteamOS; `/usr/bin/plugover` from a package |
+| Program | `/usr/local/bin/plugover`; on SteamOS, where updates wipe `/usr`, `/var/lib/plugover/plugover` |
 | Service | `/etc/systemd/system/plugover-relay.service` |
-| Signed updater for standalone installs | `/etc/systemd/system/plugover-relay-update.service`, started on demand |
+| Update service, runs only during an update | `/etc/systemd/system/plugover-relay-update.service` |
+| Pairings, sharing and Bluetooth choices | `/var/lib/plugover/relay.toml`, readable only by root |
+| Open pairing code | `/var/lib/plugover/pairing.toml` |
 | Update request and progress | `/var/lib/plugover/relay-update.toml` and `relay-update.lock` |
-| Pairings, share list and Bluetooth reconnect choices | `/var/lib/plugover/relay.toml`, readable by root only |
-| Kernel modules at boot | `/etc/modules-load.d/plugover-usbip-host.conf` |
-| Firewall | Rules for TCP 7275 and mDNS in firewalld, ufw (comment `plugover`) or `/etc/nftables.conf` (the original kept as `nftables.conf.plugover-backup`); networks given with `--remote` get TCP 7275 only. `/var/lib/plugover/firewall` records which, for uninstall |
-| Tab completion | `/usr/local/share/{bash-completion/completions,zsh/site-functions,fish/vendor_completions.d}/` |
+| Socket for the Plugover app | `/var/lib/plugover/relay.sock`, only for root |
+| Kernel modules loaded at boot | `/etc/modules-load.d/plugover-usbip-host.conf` |
+| Firewall rules for TCP 7275 and mDNS | In firewalld, ufw or `/etc/nftables.conf`, whose original is kept as `nftables.conf.plugover-backup`. `/var/lib/plugover/firewall` records them for updates and uninstalling |
+| App menu entry and icon | The same as on a receiver, if the sender has a desktop |
+| Tab completion | In `/usr/local/share`, for bash, zsh and fish |
 
-## Linux host
+## Linux receiver
 
 | What | Where |
 |---|---|
-| Binary | `~/.local/bin/plugover`; `/usr/bin/plugover` from a package |
-| Service | `~/.config/systemd/user/plugover-host.service`, a user service |
-| Pairings and settings | `~/.config/plugover/host.toml` |
-| Daemon socket | `~/.local/state/plugover/host.sock` |
-| Kernel modules at boot | `/etc/modules-load.d/plugover-vhci-hcd.conf` |
-| Permissions, where needed | udev rules `/etc/udev/rules.d/70-plugover-{vhci,uhid,input}.rules`, and a `plugover` group you are added to |
-| App menu entry and icon | `~/.local/share/applications/plugover.desktop` and `~/.local/share/icons/hicolor/scalable/apps/plugover.svg`; under `/usr/share` from a package |
+| Program | `~/.local/bin/plugover` |
+| Service, for your user | `~/.config/systemd/user/plugover-host.service` |
+| Pairings, connection rules and names | `~/.config/plugover/host.toml` |
+| Connected devices, to keep them when Plugover restarts | `~/.config/plugover/host.plugged.toml` |
+| Automations | `~/.config/plugover/automations.toml` |
 | Window settings and battery history | `~/.config/plugover/window.toml` and `battery.toml` |
+| Socket for the app and commands | `~/.local/state/plugover/host.sock` |
+| Kernel modules loaded at boot | `/etc/modules-load.d/plugover-vhci-hcd.conf` |
+| Permissions, where needed | `/etc/udev/rules.d/70-plugover-{vhci,uhid,input}.rules` and the group `plugover` |
+| App menu entry | `~/.local/share/applications/plugover.desktop` |
+| Icon | `~/.local/share/icons/hicolor/scalable/apps/plugover.svg` |
+| Tab completion | `~/.local/share/bash-completion/completions/plugover`, `~/.config/fish/completions/plugover.fish` and `/usr/local/share/zsh/site-functions/_plugover` |
 | punktfunk plugin | `~/.config/punktfunk/plugins/vendor/punktfunk-plugin-plugover-<version>.tgz` |
-| Sunshine and its forks | A prep command in the app's config (`sunshine.conf` or the fork's own), with a copy of the original next to it |
-| Tab completion | `~/.local/share/bash-completion/completions/plugover`, `~/.config/fish/completions/plugover.fish`, and for zsh `/usr/local/share/zsh/site-functions/_plugover` when setup uses sudo anyway |
+| Sunshine and its forks | A prep command in the app's configuration file, with a copy of the original beside it |
 
-Parsec and Steam Remote Play are followed by reading their logs; setup changes nothing there. Logs
-go to the journal; `plugover logs` shows them.
+The `.deb` package puts the program in `/usr/bin` and the menu entry, icon and tab completion in
+`/usr/share`. Logs go to the system journal.
 
 ## Windows
 
 | What | Where |
 |---|---|
-| Binary | `C:\Program Files\Plugover\`, added to `PATH` |
-| Relay | Scheduled task **Plugover relay**, run as SYSTEM at startup |
-| Host | Scheduled tasks **Plugover host**, started when you log in, and **Plugover window**, which the Start menu entry runs. Set up with no administrator logged in, the host runs as SYSTEM at startup instead and has no tray icon |
-| Start menu entry | **Plugover** |
-| Settings, pairings and logs | `C:\ProgramData\Plugover\` |
-| USB/IP | usbipd-win on a relay, the usbip-win2 driver on a host |
-| Firewall, on a relay | Rules **Plugover relay** (TCP 7275), **Plugover (mDNS)** and **Plugover (block usbipd)** |
+| Program and tab completion | `C:\Program Files\Plugover\`, which is added to `PATH`. A line in the PowerShell profile for all users loads the completion |
+| Pairings, settings, automations and logs | `C:\ProgramData\Plugover\` |
+| Log of the last setup | `plugover-setup.log` in the temporary folder |
+| Sender | Scheduled task **Plugover relay**, which runs as SYSTEM when Windows starts |
+| Receiver | Scheduled task **Plugover host**, which runs when you sign in |
+| Start menu entry | **Plugover**, which opens the app through the scheduled task **Plugover window** |
+| USB drivers | usbipd-win on a sender, usbip-win2 on a receiver |
+| Firewall rules | **Plugover (mDNS)**, and on a sender **Plugover relay** for TCP 7275 and **Plugover (block usbipd)** |
+| Networks the firewall is open to | `C:\ProgramData\Plugover\firewall` |
+| Registry | `HKLM\SOFTWARE\Plugover`, which tells a restart of Plugover from one of Windows |
+| Sunshine, its forks and punktfunk | A prep command or a plugin, as on Linux |
 
-## Network
+If no administrator is signed in when you set up a receiver, **Plugover host** runs as SYSTEM when
+Windows starts instead. It then has no tray icon, and automations cannot open or close programs on
+the desktop. To change that, sign in as an administrator and run setup again.
 
-| Port | What |
+An update of the usbip-win2 driver may have to wait until Windows restarts. Until then its installer
+and a file called `driver-update` are in `C:\ProgramData\Plugover\`.
+
+## Network ports
+
+| Port | Used for |
 |---|---|
-| TCP 7275 | The relay, over IPv4 and IPv6. Setup opens it for the networks you name. |
-| UDP 5353 | mDNS, so hosts find relays by themselves. Only for the local network. |
-| TCP 3240 | usbipd-win on a Windows relay. Setup blocks it, because it has no authentication. |
+| TCP 7275 | Connections to the sender, over IPv4 and IPv6. Setup opens it for your local network and the networks you name |
+| UDP 5353 | mDNS, with which receivers find senders on the local network |
+| TCP 7276 and 7277 | On Windows, how the app and commands reach the receiver and the sender. Reachable only from the computer itself |
+| TCP 3240 | On a Windows sender, usbipd-win. Setup blocks it for other computers |

@@ -4,7 +4,7 @@
 
 use crate::{
     auth,
-    catalog::{self, Identity, UsbIds},
+    catalog::{self, Identity, Risk, UsbIds},
     discovery, net,
     tls,
     proto::{self, DeviceInfo, PairConfirm, PairHello, PairReply, Ping, Pong, Snapshot},
@@ -28,6 +28,8 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+
+pub mod local;
 
 pub const PAIR_MINUTES: u64 = 15;
 const PAIR_ATTEMPTS: u8 = 5;
@@ -58,6 +60,9 @@ struct Lend {
     taken: bool,
 }
 
+/// By port, vendor and product.
+type Known = HashMap<(String, u16, u16), (Identity, Option<Risk>)>;
+
 /// How long a device taken over waits for the host that took it.
 const PROMISE: Duration = Duration::from_secs(15);
 
@@ -69,8 +74,9 @@ pub struct Relay {
     /// Read again on every use, so `plugover unpair` and `plugover share` apply right away.
     state_path: PathBuf,
     ids: Option<UsbIds>,
-    /// HID descriptors vanish while a device is lent out, so remember what each one was.
-    known: Mutex<HashMap<(String, u16, u16), Identity>>,
+    /// What tells a device vanishes with its drivers while it is lent out, so remember what each
+    /// one was.
+    known: Mutex<Known>,
     /// busid -> who has it.
     lent: Mutex<HashMap<String, Lend>>,
     /// busid -> the host that took it over (id, name), and when; others may not have it meanwhile.
@@ -84,8 +90,24 @@ pub struct Relay {
     /// Connections that have not passed the challenge yet, by the address they come from.
     unproven: Unproven,
     strikes: Strikes,
+    /// How many control connections each paired host has.
+    online: Mutex<HashMap<String, usize>>,
     /// What BlueZ last said of Bluetooth batteries, and when.
     bluez_batteries: Mutex<Option<(Instant, HashMap<String, u8>)>>,
+    #[cfg(windows)]
+    batteries: Arc<Mutex<Batteries>>,
+    /// Batteries of devices here, by Windows' names for them.
+    #[cfg(windows)]
+    watched: Mutex<HashMap<String, crate::winhid::Watch>>,
+}
+
+/// Bluetooth batteries as Windows last told them, by address as busids spell it.
+#[cfg(windows)]
+#[derive(Default)]
+struct Batteries {
+    of: HashMap<String, u8>,
+    at: Option<Instant>,
+    busy: bool,
 }
 
 /// How long what BlueZ says of batteries is reused; they drain slowly.
@@ -136,7 +158,7 @@ struct UnknownHost(String);
 
 impl std::fmt::Display for UnknownHost {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        write!(f, "unknown host {}; pair it first", self.0)
+        write!(f, "unknown receiver {}; pair it first", self.0)
     }
 }
 
@@ -207,7 +229,12 @@ impl Relay {
             pairing: Mutex::default(),
             unproven: Mutex::default(),
             strikes: Mutex::default(),
+            online: Mutex::default(),
             bluez_batteries: Mutex::default(),
+            #[cfg(windows)]
+            batteries: Arc::default(),
+            #[cfg(windows)]
+            watched: Mutex::default(),
         })
     }
 
@@ -227,8 +254,8 @@ impl Relay {
         let _mdns = discovery::advertise(&self.name, &self.id, port)
             .map_err(|e| eprintln!("not announcing over mDNS: {e:#}"))
             .ok();
-        eprintln!("relay {} ({}) {} listening on port {port}", self.name, self.id, proto::VERSION);
-        #[cfg(target_os = "linux")]
+        eprintln!("sender {} ({}) {} listening on port {port}", self.name, self.id, proto::VERSION);
+        #[cfg(any(target_os = "linux", windows))]
         {
             let path = self.state_path.clone();
             thread::spawn(move || loop {
@@ -240,10 +267,13 @@ impl Relay {
                 thread::sleep(Duration::from_secs(wait));
             });
         }
+        if let Err(e) = self.listen_here() {
+            eprintln!("the window on this computer cannot manage the sender: {e:#}");
+        }
         self.accept(listener)
     }
 
-    fn accept(self: Arc<Self>, listener: TcpListener) -> Result<()> {
+    pub(crate) fn accept(self: Arc<Self>, listener: TcpListener) -> Result<()> {
         // Nothing is lent yet, so anything usbip-host still holds is left over from a crash. Its
         // entries for devices unplugged since stay (the kernel keeps them); `reclaim` gives back
         // whatever gets plugged into those ports.
@@ -312,7 +342,7 @@ impl Relay {
             return self.pair(s);
         }
         // Every other channel says `proto::BOUND` first, then which channel it is.
-        ensure!(&magic == proto::BOUND, "a host with a Plugover older than 0.10 tried to connect; update it");
+        ensure!(&magic == proto::BOUND, "a receiver with a Plugover older than 0.10 tried to connect; update it");
         s.read_exact(&mut magic)?;
         match &magic {
             proto::DATA_ENCRYPTED => self.lend(s, &magic, p),
@@ -320,7 +350,7 @@ impl Relay {
             proto::CONTROL_HID => self.control(s, true, &magic, p),
             proto::HID => self.lend_hid(s, &magic, p),
             proto::REQUEST => self.request(s, &magic, p),
-            _ => bail!("not a Plugover host"),
+            _ => bail!("not a Plugover receiver"),
         }
     }
 
@@ -348,7 +378,8 @@ impl Relay {
         let busid = usbip::read_import_request(&mut s)?;
         ensure!(proto::valid_busid(&busid), "{} asked for {busid:?}, which is not a busid", host.name);
         let key = state::decode_key(&host.key)?;
-        let dev = if auth::verify(&key, &nonce, &busid, &tag) {
+        let proven = auth::verify(&key, &nonce, &busid, &tag);
+        let dev = if proven {
             p.proven();
             self.reserve(&busid, &host, &s)
         } else {
@@ -358,7 +389,8 @@ impl Relay {
         let dev = match dev {
             Ok(d) => d,
             Err(e) => {
-                refuse(&s, crypt)?;
+                let why = if proven { e.to_string() } else { String::new() };
+                refuse(&s, crypt, &why)?;
                 return Err(e);
             }
         };
@@ -387,7 +419,7 @@ impl Relay {
                     eprintln!("could not give {busid} back: {e}");
                 }
                 self.lent.lock().unwrap().remove(&busid);
-                let _ = refuse(&s, crypt.filter(|_| !kernel));
+                let _ = refuse(&s, crypt.filter(|_| !kernel), "");
                 return Err(anyhow!(e).context(format!("lending {busid} to {}", host.name)));
             }
             if let Some(l) = self.lent.lock().unwrap().get_mut(&busid) {
@@ -409,8 +441,13 @@ impl Relay {
         #[cfg(windows)]
         {
             eprintln!("lent {busid} to {}", host.name);
-            let crypt = tls::wrap(s.try_clone()?, s.try_clone()?, &key, &nonce, true);
-            let result = crate::usbipd::lend(s, &dev, crypt);
+            let result = (|| {
+                // Before the copies: on Windows each keeps the read timeout it was made with, and
+                // would drop a device nobody touches.
+                net::tune(&s)?;
+                let crypt = tls::wrap(s.try_clone()?, s.try_clone()?, &key, &nonce, true);
+                crate::usbipd::lend(s, &dev, crypt)
+            })();
             self.lent.lock().unwrap().remove(&busid);
             eprintln!("{busid} is back from {}", host.name);
             result?;
@@ -423,7 +460,7 @@ impl Relay {
         #[cfg(windows)]
         return crate::usbipd::list();
         #[cfg(not(windows))]
-        Ok(sysfs::list(&self.sys)?.into_iter().map(|dev| Device { dev, attached: false, bound: false }).collect())
+        Ok(sysfs::list(&self.sys)?.into_iter().map(|dev| Device { dev, attached: false, bound: false, instance_id: String::new() }).collect())
     }
 
     /// `scan`, shared by every watching host for one poll (on Windows a scan runs `usbipd state`).
@@ -469,14 +506,68 @@ impl Relay {
             bail!("{busid} is a {why}, which is never shared");
         }
         let id = format!("{:04x}:{:04x}", dev.dev.vid, dev.dev.pid);
-        if st.withheld(&id).is_some() {
-            bail!("{busid} ({id}) is not on the share list of {}", self.name);
+        let risk = catalog::risk(&dev.dev);
+        match st.withheld(&host.id, &id, risk) {
+            Some(why) if risk.is_some_and(|r| r.label() == why) => bail!("{busid} is a {why}; turn it on in Plugover on {} to share it", self.name),
+            Some(why) => bail!("{busid} ({id}) is {why} ({})", self.name),
+            None => {}
+        }
+        match risk {
+            Some(Risk::Storage) => {
+                let used = self.in_use_here(&dev)?;
+                ensure!(!used.iter().any(|m| crate::sysfs::part_of_system(m)), "{} runs from this drive", self.name);
+                // Windows mounts every drive, so there only open files are in the way.
+                #[cfg(windows)]
+                crate::windrive::prepare(&crate::windrive::inspect(&dev.instance_id)?)?;
+                #[cfg(not(windows))]
+                ensure!(used.is_empty(), "{} uses this drive itself ({}); unmount it there first", self.name, used.join(", "));
+            }
+            Some(Risk::Network) => ensure!(!self.reached_over(s, &dev)?, "this computer reaches {} through this adapter, so it cannot be connected here", self.name),
+            None => {}
         }
         ensure!(!dev.attached, "{busid} is already in use");
         let windows = cfg!(windows);
         let conn = if windows { Some(s.try_clone()?) } else { None };
         self.claim(busid, host, conn, windows)?;
         Ok(dev)
+    }
+
+    /// Where this computer uses a drive itself; on Windows only whether it runs from it.
+    fn in_use_here(&self, dev: &Device) -> Result<Vec<String>> {
+        #[cfg(windows)]
+        {
+            if dev.attached { return Ok(Vec::new()); }
+            let system = crate::windrive::inspect(&dev.instance_id)?.iter().any(|v| v.system);
+            Ok(system.then(|| "Windows".to_owned()).into_iter().collect())
+        }
+        #[cfg(target_os = "linux")]
+        {
+            // The service has folders of its own hidden from it; the first process sees them all.
+            let mounts = fs::read_to_string("/proc/1/mountinfo").or_else(|_| fs::read_to_string("/proc/self/mountinfo")).unwrap_or_default();
+            Ok(sysfs::storage_in_use(&self.sys, &dev.dev, &mounts, &fs::read_to_string("/proc/swaps").unwrap_or_default()))
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
+        {
+            let _ = dev;
+            Ok(Vec::new())
+        }
+    }
+
+    /// Whether `s` comes in through the network adapter `dev`: once that is gone, so is `s`.
+    fn reached_over(&self, s: &TcpStream, dev: &Device) -> Result<bool> {
+        #[cfg(windows)]
+        return crate::winnet::reached(s.local_addr()?.ip(), &dev.instance_id);
+        #[cfg(target_os = "linux")]
+        {
+            let at = s.local_addr()?;
+            let at = at.ip().to_canonical();
+            Ok(if_addrs::get_if_addrs()?.iter().any(|i| i.ip() == at && sysfs::net_runs_over(&self.sys, &i.name, &dev.dev)))
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
+        {
+            let _ = (s, dev);
+            Ok(false)
+        }
     }
 
     /// Claims `busid` for `host`, unless someone has it or it was just taken over for another.
@@ -511,7 +602,9 @@ impl Relay {
         let dev = (|| {
             let dev = crate::hid::list(&self.sys).into_iter().find(|d| d.busid == busid).with_context(|| format!("no Bluetooth device {busid} is connected"))?;
             let id = format!("{:04x}:{:04x}", dev.info.vid, dev.info.pid);
-            ensure!(self.state()?.withheld(&id).is_none(), "{busid} ({id}) is not on the share list of {}", self.name);
+            if let Some(why) = self.state()?.withheld(&host.id, &id, None) {
+                bail!("{busid} ({id}) is {why} ({})", self.name);
+            }
             self.claim(&busid, &host, Some(s.try_clone()?), true)?;
             Ok(dev)
         })();
@@ -527,12 +620,14 @@ impl Relay {
         eprintln!("lent {busid} ({}) to {}", dev.info.name, host.name);
         // Bluetooth lends raise no USB uevent, so hosts hear about them from here.
         self.bump();
-        #[cfg(target_os = "linux")]
+        #[cfg(any(windows, target_os = "linux"))]
         let result = crate::hid::lend(&dev, r, w, s.try_clone()?);
-        #[cfg(not(target_os = "linux"))]
+        // The thread that waits for the device's next report holds the connection too.
+        let _ = s.shutdown(std::net::Shutdown::Both);
+        #[cfg(not(any(windows, target_os = "linux")))]
         let result: Result<()> = {
             let _ = (r, w);
-            Err(anyhow!("this relay cannot lend Bluetooth devices"))
+            Err(anyhow!("this sender cannot lend Bluetooth devices"))
         };
         self.lent.lock().unwrap().remove(&busid);
         self.bump();
@@ -553,31 +648,16 @@ impl Relay {
         let mut details = None;
         let result = match req {
             proto::RelayRequest::Manage { action } => {
-                self.state().and_then(|st| {
-                    ensure!(st.hosts.iter().any(|h| h.id == host.id && h.key == host.key), "Host no longer paired");
-                    use crate::maintenance::Action;
-                    let mut interval = st.reconnect_seconds.unwrap_or(30);
-                    let action = if let Action::ReconnectInterval { seconds } = action {
-                        ensure!(cfg!(target_os = "linux") && matches!(seconds, 15 | 30 | 60 | 120), "Unsupported Bluetooth retry interval");
-                        state::update(&self.state_path, |current: &mut RelayState| {
-                            ensure!(current.hosts.iter().any(|h| h.id == host.id && h.key == host.key), "Host no longer paired");
-                            current.reconnect_seconds = Some(seconds);
-                            Ok(())
-                        })?;
-                        interval = seconds;
-                        Action::Info
-                    } else { action };
-                    let mut info = crate::maintenance::run(action, true)?;
-                    if cfg!(target_os = "linux") { info["reconnect_seconds"] = interval.into(); }
-                    info["uptime"] = self.started.elapsed().as_secs().into();
-                    info["hosts"] = st.hosts.len().into();
-                    info["port"] = st.port.unwrap_or(proto::DEFAULT_PORT).into();
-                    info["hostname"] = self.name.clone().into();
+                let paired = |st: &RelayState| {
+                    ensure!(st.hosts.iter().any(|h| h.id == host.id && h.key == host.key), "Receiver no longer paired");
+                    Ok(())
+                };
+                self.manage(action, paired).map(|info| {
                     details = Some(info);
-                    Ok(None)
+                    None
                 })
             }
-            proto::RelayRequest::Take { busid, expected_owner } => self.take(&busid, &host, expected_owner.as_deref()).map(|()| None),
+            proto::RelayRequest::Take { busid, expected_owner } => self.may_have(&busid, &host).and_then(|()| self.take(&busid, &host, expected_owner.as_deref())).map(|()| None),
             other => bluetooth(other, &host.name, &self.state_path),
         };
         let reply = match &result {
@@ -588,11 +668,60 @@ impl Relay {
         result.map(drop)
     }
 
+    /// Reads or changes this installation, for someone `allowed` at the moment of the change.
+    fn manage(&self, action: crate::maintenance::Action, allowed: impl Fn(&RelayState) -> Result<()>) -> Result<serde_json::Value> {
+        use crate::maintenance::Action;
+        let st = self.state()?;
+        allowed(&st)?;
+        let mut interval = st.reconnect_seconds.unwrap_or(30);
+        let action = if let Action::ReconnectInterval { seconds } = action {
+            ensure!(matches!(seconds, 15 | 30 | 60 | 120), "Unsupported Bluetooth retry interval");
+            state::update(&self.state_path, |current: &mut RelayState| {
+                allowed(current)?;
+                current.reconnect_seconds = Some(seconds);
+                Ok(())
+            })?;
+            interval = seconds;
+            Action::Info
+        } else {
+            action
+        };
+        let mut info = crate::maintenance::run(action, true)?;
+        info["reconnect_seconds"] = interval.into();
+        info["uptime"] = self.started.elapsed().as_secs().into();
+        info["hosts"] = st.hosts.len().into();
+        info["port"] = st.port.unwrap_or(proto::DEFAULT_PORT).into();
+        info["hostname"] = self.name.clone().into();
+        Ok(info)
+    }
+
+    /// Refuses what `host` could not use anyway, before anyone loses it to it.
+    fn may_have(&self, busid: &str, host: &PairedHost) -> Result<()> {
+        let st = self.state()?;
+        let current = st.hosts.iter().find(|h| h.id == host.id).context("Receiver no longer paired")?;
+        ensure!(!current.free_only, "This computer can only connect free devices. Wait for the other computer to return it.");
+        let known = |d: &crate::sysfs::UsbDevice| {
+            let known = self.known.lock().unwrap();
+            known.get(&(d.busid.clone(), d.vid, d.pid)).map_or_else(|| catalog::risk(d), |(_, risk)| *risk)
+        };
+        let id = if crate::hid::is_bluetooth(busid) {
+            crate::hid::list(&self.sys).iter().find(|d| d.busid == busid).map(|d| (d.info.vid, d.info.pid, None))
+        } else {
+            self.devices()?.iter().find(|d| d.dev.busid == busid).map(|d| (d.dev.vid, d.dev.pid, known(&d.dev)))
+        };
+        if let Some((vid, pid, risk)) = id
+            && let Some(why) = st.withheld(&host.id, &format!("{vid:04x}:{pid:04x}"), risk)
+        {
+            bail!("{busid} is {why} ({})", self.name);
+        }
+        Ok(())
+    }
+
     /// Takes a device back from the host that has it, for `host`, and waits until it is back.
     fn take(&self, busid: &str, host: &PairedHost, expected_owner: Option<&str>) -> Result<()> {
         {
             let mut lent = self.lent.lock().unwrap();
-            let l = lent.get_mut(busid).with_context(|| format!("no host has {busid} from {}", self.name))?;
+            let l = lent.get_mut(busid).with_context(|| format!("no receiver has {busid} from {}", self.name))?;
             ensure!(l.host_id != host.id, "{} has {busid} already", host.name);
             ensure!(expected_owner.is_none_or(|owner| owner == l.host), "{} now has {busid}; check the device before taking over", l.host);
             ensure!(!l.taken, "{busid} is already being taken over");
@@ -607,7 +736,7 @@ impl Relay {
             }
             thread::sleep(Duration::from_millis(100));
         }
-        bail!("{busid} did not come back from the host that had it")
+        bail!("{busid} did not come back from the receiver that had it")
     }
 
     /// `bluetooth`: the host can take Bluetooth devices, so its snapshots list them.
@@ -620,6 +749,7 @@ impl Relay {
         p.proven();
         net::tune(&s)?;
         s.set_write_timeout(Some(HEARTBEAT))?;
+        let _online = local::Online::new(self, &host.id);
         let (r, w) = tls::wrap(s.try_clone()?, s.try_clone()?, &key, &nonce, true);
         // Pings come in on the same connection; answering them shares the writer.
         let w = Arc::new(Mutex::new(w));
@@ -637,7 +767,7 @@ impl Relay {
             loop {
                 let st = self.state()?;
                 ensure!(st.hosts.iter().any(|h| h.id == host.id), "{} was unpaired", host.name);
-                let snap = self.snapshot(&st, bluetooth)?;
+                let snap = self.snapshot(&st, &host, bluetooth)?;
                 if last.as_ref() != Some(&snap) || sent_at.elapsed() >= HEARTBEAT {
                     proto::send(&mut *w.lock().unwrap(), &snap)?;
                     (last, sent_at) = (Some(snap), Instant::now());
@@ -650,7 +780,27 @@ impl Relay {
         result
     }
 
-    fn snapshot(&self, st: &RelayState, bluetooth: bool) -> Result<Snapshot> {
+    fn snapshot(&self, st: &RelayState, host: &PairedHost, bluetooth: bool) -> Result<Snapshot> {
+        let mut devices = self.here(bluetooth)?;
+        for d in &mut devices {
+            if d.identity.blocked.is_none() {
+                d.identity.blocked = st.withheld(&host.id, &d.id, d.risk).map(str::to_string);
+            }
+        }
+        Ok(Snapshot {
+            free_only: st.hosts.iter().any(|h| h.id == host.id && h.free_only),
+            management: Some(true),
+            relay_id: self.id.clone(), relay: self.name.clone(), devices, version: proto::VERSION.into(),
+            #[cfg(any(target_os = "linux", windows))]
+            bluetooth: Some(crate::bluetooth::adapter(&self.sys)),
+            #[cfg(not(any(target_os = "linux", windows)))]
+            bluetooth: Some(false),
+        })
+    }
+
+    /// Everything plugged in here and who has it, before anyone's rules. `bluetooth`: also what is
+    /// connected over Bluetooth.
+    pub(crate) fn here(&self, bluetooth: bool) -> Result<Vec<DeviceInfo>> {
         let loans = self.lent.lock().unwrap();
         let mut lent: HashMap<String, (String, bool)> = loans.iter().map(|(b, l)| (b.clone(), (l.host.clone(), false))).collect();
         // A device taken over shows as the new host's while it waits for it, so others leave it.
@@ -664,30 +814,41 @@ impl Relay {
         let mut devices: Vec<DeviceInfo> = self
             .devices()?
             .iter()
-            .map(|Device { dev: d, attached, .. }| {
+            .map(|device @ Device { dev: d, attached, #[cfg(windows)] instance_id, .. }| {
                 let key = (d.busid.clone(), d.vid, d.pid);
-                let fresh = catalog::identify(d, self.ids.as_ref());
-                let mut identity = if d.driver.as_deref() == Some("usbip-host") {
+                let fresh = (catalog::identify(d, self.ids.as_ref()), catalog::risk(d));
+                let (mut identity, risk) = if d.driver.as_deref() == Some("usbip-host") {
                     known.get(&key).cloned().unwrap_or(fresh)
                 } else {
                     known.insert(key, fresh.clone());
                     fresh
                 };
                 let id = format!("{:04x}:{:04x}", d.vid, d.pid);
-                if identity.blocked.is_none() {
-                    identity.blocked = st.withheld(&id).map(str::to_string);
+                if risk == Some(Risk::Storage) {
+                    match self.in_use_here(device) {
+                        Ok(used) if used.iter().any(|m| crate::sysfs::part_of_system(m)) => identity.blocked = Some(format!("{} runs from it", self.name)),
+                        Err(e) => identity.blocked = Some(format!("Check the drive on {} ({e})", self.name)),
+                        _ => {}
+                    }
                 }
                 DeviceInfo {
                     busid: d.busid.clone(),
                     id,
                     identity,
                     // Attached but not by us: WSL or another USB/IP client on Windows.
-                    lent_to: lent.get(&d.busid).map(|(name, _)| name.clone()).or_else(|| attached.then(|| "another USB/IP client".into())),
+                    lent_to: lent.get(&d.busid).map(|(name, _)| name.clone()).or_else(|| attached.then(|| proto::OTHER_CLIENT.into())),
                     reserved: lent.get(&d.busid).is_some_and(|(_, reserved)| *reserved),
                     serial: d.serial.clone(),
+                    risk,
                     #[cfg(target_os = "linux")]
                     battery: sysfs::battery(&self.sys, sysfs::under_usb(&self.sys, &d.busid)),
-                    #[cfg(not(target_os = "linux"))]
+                    // Lent out, its driver runs on the host.
+                    #[cfg(windows)]
+                    battery: if *attached { None } else {
+                        let mut watched = self.watched.lock().unwrap();
+                        watched.entry(instance_id.clone()).or_default().get(&crate::winhid::Place::Instance(instance_id.clone()), &format!("{:04x}:{:04x}", d.vid, d.pid), false).0
+                    },
+                    #[cfg(not(any(target_os = "linux", windows)))]
                     battery: None,
                 }
             })
@@ -706,20 +867,20 @@ impl Relay {
                         maker: String::new(),
                         kind: catalog::hid_kind(&d.descriptor()).unwrap_or(catalog::Kind::Other),
                         source: catalog::Source::Device,
-                        blocked: st.withheld(&id).map(str::to_string),
+                        #[cfg(windows)]
+                        blocked: d.windows.blocked,
+                        #[cfg(not(windows))]
+                        blocked: None,
                     },
                     busid: d.busid,
                     id,
                     // The busid is its Bluetooth address already.
                     serial: None,
+                    risk: None,
                 });
             }
         }
-        Ok(Snapshot {
-            management: Some(true),
-            relay_id: self.id.clone(), relay: self.name.clone(), devices, version: proto::VERSION.into(),
-            bluetooth: Some(cfg!(target_os = "linux")),
-        })
+        Ok(devices)
     }
 
     /// A Bluetooth device's battery: from its kernel driver, or else from BlueZ (asked at most
@@ -738,8 +899,26 @@ impl Relay {
         Some(proto::Battery { percent, charging: false })
     }
 
-    /// Bluetooth devices are forwarded from Linux relays only.
-    #[cfg(not(target_os = "linux"))]
+    /// A Bluetooth device's battery, as Windows shows it. Its Bluetooth service can take long to
+    /// answer or not answer at all, so it is asked on the side.
+    #[cfg(windows)]
+    fn bt_battery(&self, busid: &str) -> Option<proto::Battery> {
+        let address = busid.strip_prefix("bt-")?;
+        let mut all = self.batteries.lock().unwrap();
+        if !all.busy && all.at.is_none_or(|at| at.elapsed() >= BLUEZ_BATTERIES) {
+            all.busy = true;
+            let batteries = self.batteries.clone();
+            thread::spawn(move || {
+                let now = crate::bluetooth::batteries();
+                let mut all = batteries.lock().unwrap();
+                (all.busy, all.at) = (false, Some(Instant::now()));
+                all.of = now.unwrap_or_default();
+            });
+        }
+        Some(proto::Battery { percent: *all.of.get(address)?, charging: false })
+    }
+
+    #[cfg(not(any(target_os = "linux", windows)))]
     fn bt_battery(&self, _busid: &str) -> Option<proto::Battery> {
         None
     }
@@ -761,12 +940,12 @@ impl Relay {
         let window: PairingWindow = state::load(&window_path)?;
         if !window.is_open() {
             let _ = fs::remove_file(&window_path);
-            return Err(refuse(&mut w, format!("pairing is closed; {CODE_HINT} on the relay for a code")));
+            return Err(refuse(&mut w, format!("pairing is closed; {CODE_HINT} on the sender for a code")));
         }
         if !window.anywhere && !net::local(from) {
             return Err(refuse(
                 &mut w,
-                "the relay pairs only with hosts on its own network or a VPN; for one elsewhere, get the code with `plugover code --anywhere`".into(),
+                "the sender pairs only with receivers on its own network or a VPN; for one elsewhere, get the code with `plugover code --anywhere`".into(),
             ));
         }
         let host_id: auth::HostId =
@@ -792,7 +971,7 @@ impl Relay {
             return Err(refuse(&mut w, reason));
         }
 
-        let host = PairedHost { id: hex::encode(host_id), name: hello.name.clone(), key: hex::encode(key) };
+        let host = PairedHost { id: hex::encode(host_id), name: hello.name.clone(), key: hex::encode(key), ..Default::default() };
         state::update(&self.state_path, |st: &mut RelayState| {
             st.hosts.retain(|h| h.id != host.id);
             st.hosts.push(host);
@@ -839,7 +1018,7 @@ impl Relay {
         let lent = self.lent.lock().unwrap();
         for busid in claimed.iter().filter(|b| !lent.contains_key(*b) && sysfs::export_holds(&self.sys, b)) {
             match sysfs::export_release(&self.sys, busid) {
-                Ok(()) => eprintln!("gave {busid} back to its local driver (usbip-host held it for no host)"),
+                Ok(()) => eprintln!("gave {busid} back to its local driver (usbip-host held it for no receiver)"),
                 Err(e) => eprintln!("could not give {busid} back: {e}"),
             }
         }
@@ -884,42 +1063,86 @@ impl Relay {
     }
 }
 
-/// Tells the host its import failed; through `crypt` when it encrypts and the kernel does not
-/// already.
-fn refuse(s: &TcpStream, crypt: Option<(&auth::Key, &[u8])>) -> std::io::Result<()> {
+/// Tells the host its import failed, and `why` unless that is empty; through `crypt` when it
+/// encrypts and the kernel does not already.
+fn refuse(s: &TcpStream, crypt: Option<(&auth::Key, &[u8])>, why: &str) -> std::io::Result<()> {
     match crypt {
-        Some((key, nonce)) => usbip::write_import_reply(&mut tls::wrap(std::io::empty(), s, key, nonce, true).1, None),
-        None => usbip::write_import_reply(&mut &*s, None),
+        Some((key, nonce)) => usbip::write_refusal(&mut tls::wrap(std::io::empty(), s, key, nonce, true).1, why),
+        None => usbip::write_refusal(&mut &*s, why),
     }
 }
 
 /// Removes a paired host by name or id; anything it has is taken back within a second.
 pub fn unpair(state_path: &Path, who: &str) -> Result<PairedHost> {
     state::update(state_path, |st: &mut RelayState| {
-        let host = st.host(who).cloned().with_context(|| format!("no paired host called {who} (see `plugover status`)"))?;
+        let host = st.host(who).cloned().with_context(|| format!("no paired receiver called {who} (see `plugover status`)"))?;
         st.hosts.retain(|h| h.id != host.id);
         Ok(host)
     })
 }
 
-/// Adds or removes a device on the share list; `None` shares everything again.
-pub fn share(state_path: &Path, change: Option<(&str, bool)>) -> Result<RelayState> {
+/// Changing takeover rights leaves the list of models alone.
+pub fn set_takeover(path: &Path, who: &str, allow: bool) -> Result<RelayState> {
+    state::update(path, |st: &mut RelayState| {
+        one_host(&mut st.hosts, who)?.free_only = !allow;
+        Ok(())
+    })?;
+    state::load(path)
+}
+
+/// What to know before sharing such a device.
+pub fn warning(risk: Risk) -> &'static str {
+    match risk {
+        Risk::Storage => "If the network drops while files are being written, it is like pulling the drive out: the files can be damaged. Eject it on the other computer before it is returned.",
+        Risk::Network => "This computer loses the connection it has through this adapter while another one uses it. Keep a second way to reach it.",
+    }
+}
+
+/// One model turned on or off with `share`.
+#[derive(Clone, Copy)]
+pub struct Change<'a> {
+    pub device: &'a str,
+    pub on: bool,
+    /// It is storage or a network adapter, which the share list does not cover.
+    pub risk: Option<Risk>,
+    /// Turning a model on where all are shared leaves only that one, as `plugover share` does.
+    pub narrow: bool,
+}
+
+/// Turns a model on or off for every host, or for one paired host (`with`); `None` shares
+/// everything again, except storage and network adapters.
+pub fn share(state_path: &Path, with: Option<&str>, change: Option<Change>) -> Result<RelayState> {
     state::update(state_path, |st: &mut RelayState| {
-        match change {
-            None => st.share = None,
-            Some((device, on)) => {
-                let device = state::device_id(device)?;
-                ensure!(on || st.share.is_some(), "{} shares every device; turn on the ones it should share instead", state::hostname());
-                let list = st.share.get_or_insert_default();
-                list.retain(|d| *d != device);
-                if on {
-                    list.push(device);
-                }
+        let device = change.map(|c| state::device_id(c.device)).transpose()?;
+        if let (None, Some(c), Some(device)) = (with, change.filter(|c| c.risk.is_some()), &device) {
+            st.risky.retain(|d| d != device);
+            if c.on {
+                st.risky.push(device.clone());
             }
+            return Ok(());
+        }
+        let (share, unshared) = match with {
+            None => (&mut st.share, &mut st.unshared),
+            Some(who) => {
+                let h = one_host(&mut st.hosts, who)?;
+                (&mut h.share, &mut h.unshared)
+            }
+        };
+        match (change, device) {
+            (Some(c), Some(device)) => state::set_shared(share, unshared, &device, c.on, c.narrow),
+            _ => (*share, *unshared) = (None, Vec::new()),
         }
         Ok(())
     })?;
     state::load(state_path)
+}
+
+/// The paired host called `who`, or with that id.
+fn one_host<'a>(hosts: &'a mut [PairedHost], who: &str) -> Result<&'a mut PairedHost> {
+    let mut found = hosts.iter_mut().filter(|h| h.id == who || h.name == who);
+    let host = found.next().with_context(|| format!("no paired receiver called {who} (see `plugover status`)"))?;
+    ensure!(found.next().is_none(), "several computers match; use the receiver id from plugover status");
+    Ok(host)
 }
 
 /// Opens pairing for `PAIR_MINUTES` and returns the code to type on the host. Without `anywhere`,
@@ -931,9 +1154,9 @@ pub fn open_pairing(state_path: &Path, anywhere: bool) -> Result<String> {
     })
 }
 
-/// Pairing on a host's behalf; the reply lists what BlueZ knows afterwards.
+/// Pairing on a host's behalf; the reply lists what this computer knows afterwards.
 fn bluetooth(req: proto::RelayRequest, host: &str, path: &Path) -> Result<Option<Vec<crate::bluetooth::Nearby>>> {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     {
         use crate::bluetooth as bt;
         let annotate = |mut devices: Vec<bt::Nearby>| -> Result<_> {
@@ -975,10 +1198,10 @@ fn bluetooth(req: proto::RelayRequest, host: &str, path: &Path) -> Result<Option
         // The operation succeeded even if BlueZ goes away before the follow-up read.
         bt::known().ok().map_or(Ok(None), annotate)
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", windows)))]
     {
         let _ = (req, host, path);
-        bail!("this relay cannot pair Bluetooth devices; only Linux relays can, so far")
+        bail!("this sender cannot pair Bluetooth devices")
     }
 }
 
@@ -1009,11 +1232,10 @@ mod tests {
         }
         let key = hex::encode([9u8; 32]);
         let st = RelayState {
-            reconnect_seconds: None, reconnect: vec![],
             id: "r1".into(),
-            share: None,
             port: None,
-            hosts: vec![PairedHost { id: hex::encode([1u8; 8]), name: "desktop".into(), key: key.clone() }],
+            hosts: vec![PairedHost { id: hex::encode([1u8; 8]), name: "desktop".into(), key: key.clone(), ..Default::default() }],
+            ..Default::default()
         };
         state::save(&root.join("relay.toml"), &st).unwrap();
 
@@ -1080,7 +1302,7 @@ mod tests {
         }
 
         // The share list applies to a running relay right away.
-        share(&root.join("relay.toml"), Some(("045e:028e", true))).unwrap();
+        share(&root.join("relay.toml"), None, Some(on("045e:028e"))).unwrap();
         let mut seen = None;
         host::watch(
             &paired,
@@ -1091,7 +1313,7 @@ mod tests {
             |_| {},
         )
         .unwrap();
-        assert_eq!(seen.unwrap().devices[0].identity.blocked.as_deref(), Some("not shared by the relay"));
+        assert_eq!(seen.unwrap().devices[0].identity.blocked.as_deref(), Some("not shared by the sender"));
 
         let request = proto::RelayRequest::Manage { action: crate::maintenance::Action::Info };
         let details = host::request(&paired, &request).unwrap().details.unwrap();
@@ -1115,6 +1337,53 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    fn on(device: &str) -> Change<'_> {
+        Change { device, on: true, risk: None, narrow: true }
+    }
+
+    #[test]
+    fn a_drive_is_shared_once_someone_turns_it_on() {
+        let root = std::env::temp_dir().join(format!("plugover-relay-risk-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        for (busid, id, class) in [("1-2", ("0781", "5581"), "08"), ("1-3", ("046d", "c24f"), "03")] {
+            let dev = root.join("sys/bus/usb/devices").join(busid);
+            let iface = dev.join(format!("{busid}:1.0"));
+            fs::create_dir_all(&iface).unwrap();
+            fs::write(iface.join("bInterfaceClass"), class).unwrap();
+            for (f, v) in [("busnum", "1"), ("devnum", "5"), ("speed", "480"), ("idVendor", id.0), ("idProduct", id.1)] {
+                fs::write(dev.join(f), v).unwrap();
+            }
+        }
+        let rules = root.join("relay.toml");
+        let host = |n: u8, name: &str| PairedHost { id: hex::encode([n; 8]), name: name.into(), key: hex::encode([n; 32]), ..Default::default() };
+        let (desktop, laptop) = (host(1, "desktop"), host(2, "laptop"));
+        state::save(&rules, &RelayState { id: "r1".into(), hosts: vec![desktop.clone(), laptop.clone()], ..Default::default() }).unwrap();
+        let relay = Relay::open(root.join("sys"), rules.clone()).unwrap();
+        let blocked = |h: &PairedHost| relay.snapshot(&relay.state().unwrap(), h, false).unwrap().devices.into_iter().map(|d| d.identity.blocked).collect::<Vec<_>>();
+        assert_eq!(blocked(&desktop), [Some("storage device".into()), None]);
+        let (s, _other) = net::loopback().unwrap();
+        let refused = |h: &PairedHost| format!("{:#}", relay.reserve("1-2", h, &s).err().expect("refused"));
+        assert!(refused(&desktop).contains("turn it on"), "{}", refused(&desktop));
+
+        let stick = Change { device: "0781:5581", on: true, risk: Some(Risk::Storage), narrow: false };
+        share(&rules, None, Some(stick)).unwrap();
+        assert_eq!(blocked(&desktop), [None, None], "and the rest stays shared");
+        share(&rules, Some("laptop"), Some(Change { on: false, ..stick })).unwrap();
+        assert_eq!(blocked(&laptop), [Some("not shared with this computer".into()), None]);
+        assert!(relay.reserve("1-2", &desktop, &s).is_ok());
+        relay.lent.lock().unwrap().clear();
+
+        // Turning one model off leaves the others, also ones plugged in later.
+        share(&rules, None, Some(Change { on: false, ..on("046d:c24f") })).unwrap();
+        assert_eq!(blocked(&desktop), [None, Some("not shared by the sender".into())]);
+        assert!(relay.state().unwrap().share.is_none());
+        share(&rules, None, Some(on("046d:c24f"))).unwrap();
+        assert_eq!(blocked(&desktop), [None, None], "turning it on again starts no list");
+        share(&rules, None, Some(Change { on: false, ..stick })).unwrap();
+        assert_eq!(blocked(&desktop)[0].as_deref(), Some("storage device"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn a_host_takes_a_device_over_and_the_relay_keeps_it_for_it() {
         let root = std::env::temp_dir().join(format!("plugover-relay-take-{}", std::process::id()));
@@ -1124,9 +1393,9 @@ mod tests {
         for (f, v) in [("busnum", "1"), ("devnum", "5"), ("speed", "12"), ("idVendor", "046d"), ("idProduct", "c24f")] {
             fs::write(dev.join(f), v).unwrap();
         }
-        let host = |n: u8, name: &str| PairedHost { id: hex::encode([n; 8]), name: name.into(), key: hex::encode([n; 32]) };
+        let host = |n: u8, name: &str| PairedHost { id: hex::encode([n; 8]), name: name.into(), key: hex::encode([n; 32]), ..Default::default() };
         let (desktop, laptop) = (host(1, "desktop"), host(2, "laptop"));
-        let st = RelayState { reconnect_seconds: None, reconnect: vec![], id: "r1".into(), share: None, port: None, hosts: vec![desktop.clone(), laptop.clone()] };
+        let st = RelayState { id: "r1".into(), hosts: vec![desktop.clone(), laptop.clone()], ..Default::default() };
         state::save(&root.join("relay.toml"), &st).unwrap();
         let relay = Arc::new(Relay::open(root.join("sys"), root.join("relay.toml")).unwrap());
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1154,9 +1423,33 @@ mod tests {
         assert!(format!("{:#}", take(&laptop, Some("previous owner")).unwrap_err()).contains("desktop now has 1-2"));
         assert!(!relay.lent.lock().unwrap()["1-2"].taken, "a stale confirmation leaves the loan in place");
         assert!(relay.promised.lock().unwrap().is_empty());
+        // A host that may not use it cannot take it away from another either.
+        let rules = root.join("relay.toml");
+        share(&rules, Some("laptop"), Some(Change { on: false, ..on("046d:c24f") })).unwrap();
+        assert!(format!("{:#}", take(&laptop, Some("desktop")).unwrap_err()).contains("not shared with this computer"), "turned off while the rest is on");
+        share(&rules, Some("laptop"), None).unwrap();
+        assert!(share(&rules, Some("nobody"), None).is_err());
+        share(&rules, Some("laptop"), Some(on("054c:0ce6"))).unwrap();
+        assert!(format!("{:#}", take(&laptop, Some("desktop")).unwrap_err()).contains("not shared with this computer"));
+        let (a, _b) = net::loopback().unwrap();
+        assert!(relay.lent.lock().unwrap().contains_key("1-2"), "the desktop keeps it");
+        let Err(err) = relay.reserve("1-2", &laptop, &a) else { panic!("the laptop got it") };
+        assert!(format!("{err:#}").contains("not shared with this computer"), "{err:#}");
+        for (h, why) in [(&laptop, Some("not shared with this computer")), (&desktop, None)] {
+            let mut seen = None;
+            host::watch(&paired(h), |snap| { seen = Some(snap); false }, |_| {}).unwrap();
+            assert_eq!(seen.unwrap().devices[0].identity.blocked.as_deref(), why, "{}", h.name);
+        }
+        share(&rules, Some("laptop"), None).unwrap();
+        let limited = set_takeover(&rules, "laptop", false).unwrap();
+        let snap = relay.snapshot(&limited, &laptop, false).unwrap();
+        assert!(snap.free_only && snap.devices[0].identity.blocked.is_none());
+        assert!(format!("{:#}", take(&laptop, Some("desktop")).unwrap_err()).contains("only connect free devices"));
+        assert!(!relay.lent.lock().unwrap()["1-2"].taken);
+        set_takeover(&rules, "laptop", true).unwrap();
         take(&laptop, Some("desktop")).unwrap();
         assert!(relay.lent.lock().unwrap().is_empty(), "the desktop lost it");
-        assert!(format!("{:#}", take(&desktop, None).unwrap_err()).contains("no host has 1-2"), "nothing to take back now");
+        assert!(format!("{:#}", take(&desktop, None).unwrap_err()).contains("no receiver has 1-2"), "nothing to take back now");
 
         // Meanwhile it shows as the laptop's, and only the laptop may have it.
         let mut seen = None;
@@ -1195,7 +1488,7 @@ mod tests {
             strike(&strikes, lan);
         }
         assert!(banned(&strikes, scanner));
-        assert!(!banned(&strikes, lan), "a local host is never turned away");
+        assert!(!banned(&strikes, lan), "a local receiver is never turned away");
         // The wait ends. (An Instant cannot go back further than the machine has been up.)
         if let Some(earlier) = Instant::now().checked_sub(BAN) {
             strikes.lock().unwrap().get_mut(&scanner).unwrap().1 = earlier;
@@ -1272,7 +1565,7 @@ mod tests {
         relay.lent.lock().unwrap().insert("1-3".into(), Lend { host_id: "h".into(), host: "desktop".into(), live: false, conn: None, taken: false });
         relay.tend();
         assert_eq!(fs::read_to_string(stub.join("unbind")).unwrap(), "1-2");
-        assert_eq!(fs::read_to_string(stub.join("rebind")).unwrap(), "1-2", "only the one no host has");
+        assert_eq!(fs::read_to_string(stub.join("rebind")).unwrap(), "1-2", "only the one no receiver has");
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1301,7 +1594,7 @@ mod tests {
         assert_eq!(st.hosts.iter().map(|h| h.name.as_str()).collect::<Vec<_>>(), ["desktop"]);
 
         let err = host::pair(&address, "mallory", &code).unwrap_err().to_string();
-        assert!(err.contains("pairing is closed"), "a code pairs one host: {err}");
+        assert!(err.contains("pairing is closed"), "a code pairs one receiver: {err}");
 
         // A relay paired by name keeps the name, so it is found after its address changes.
         let code = open_pairing(&state_path, false).unwrap();

@@ -132,11 +132,36 @@ pub fn write_import_reply(w: &mut impl Write, dev: Option<&ExportedDevice>) -> i
     w.write_all(&m)
 }
 
+/// The longest reason that is sent or read.
+const REASON: usize = 500;
+
+/// A failed import, and `why` after it, which USB/IP has no place for: whoever does not know of it
+/// stops reading before.
+pub fn write_refusal(w: &mut impl Write, why: &str) -> io::Result<()> {
+    write_import_reply(w, None)?;
+    if why.is_empty() {
+        return Ok(());
+    }
+    let end = (0..=why.len().min(REASON)).rev().find(|&i| why.is_char_boundary(i)).unwrap_or(0);
+    w.write_all(&[&(end as u16).to_be_bytes(), &why.as_bytes()[..end]].concat())?;
+    w.flush()
+}
+
+fn read_reason(r: &mut impl Read) -> Option<String> {
+    let mut n = [0; 2];
+    r.read_exact(&mut n).ok()?;
+    let n = usize::from(u16::from_be_bytes(n));
+    let mut text = vec![0; n];
+    (1..=REASON).contains(&n).then_some(())?;
+    r.read_exact(&mut text).ok()?;
+    String::from_utf8(text).ok().filter(|t| !t.chars().any(char::is_control))
+}
+
 pub fn read_import_reply(r: &mut impl Read) -> io::Result<ExportedDevice> {
     let mut h = [0u8; HEADER_LEN];
     r.read_exact(&mut h)?;
     if check_header(&h, OP_REP_IMPORT)? != 0 {
-        return Err(io::Error::other("the relay refused the device"));
+        return Err(io::Error::other(read_reason(r).unwrap_or_else(|| "the sender refused the device".into())));
     }
     let mut b = [0u8; DEVICE_LEN];
     r.read_exact(&mut b)?;
@@ -146,6 +171,21 @@ pub fn read_import_reply(r: &mut impl Read) -> io::Result<ExportedDevice> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refusal_says_why_when_both_sides_know_how() {
+        let said = |bytes: &[u8]| read_import_reply(&mut &bytes[..]).err().unwrap().to_string();
+        let sent = |why: &str| {
+            let mut b = Vec::new();
+            write_refusal(&mut b, why).unwrap();
+            b
+        };
+        assert_eq!(said(&sent("close the files on E:")), "close the files on E:");
+        assert_eq!(said(&sent("")), "the sender refused the device");
+        assert_eq!(said(&sent(&"ż".repeat(400))), "ż".repeat(250));
+        assert_eq!(said(&sent("a\u{1b}[2J")), "the sender refused the device");
+        assert_eq!(said(&[&sent("")[..], &[0xff, 0xff, 1]].concat()), "the sender refused the device");
+    }
 
     fn sample() -> ExportedDevice {
         ExportedDevice {

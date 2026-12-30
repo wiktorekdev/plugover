@@ -8,12 +8,14 @@ PackageName: Plugover
 PackageUrl: https://github.com/wiktorekdev/plugover
 License: MIT
 LicenseUrl: https://github.com/wiktorekdev/plugover/blob/main/LICENSE
-ShortDescription: Use USB wheels, pedals and controllers on the PC you stream games from.
-Description: Run `plugover setup` after installing to set this computer up as the relay or the host.
+ShortDescription: Use USB devices plugged into another computer, over the network.
+Description: Run `plugover setup` after installing to set this computer up as the sender or the receiver.
 Tags:
 - usb
 - usbip
 - usb-over-ip
+- usb-over-network
+- virtualhere
 - game-streaming
 - sunshine
 - moonlight

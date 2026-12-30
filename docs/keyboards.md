@@ -1,16 +1,16 @@
-# Keyboards and mice in games
+# Keyboards and mice during streams
 
-A keyboard or mouse from a relay behaves like one plugged into the host: the desktop gets it.
+A keyboard or mouse from a sender works like one plugged into the receiver. This page is about one
+exception, on Linux.
 
-Some streams run the game on a screen of its own, a headless gamescope (punktfunk's game sessions,
-or a Sunshine app launched in gamescope). That screen reads no input devices, so Plugover passes
-the relay's keyboards and mice into it while the stream runs. Pads and wheels are not touched;
-games read those directly.
+Some game streams run the game on a separate hidden screen, a headless gamescope. punktfunk does
+this for its game sessions, and a Sunshine app can be started this way. Such a screen does not see
+the computer's keyboards and mice, so Plugover passes those from the sender into it while the stream
+runs. Controllers and wheels need no such help, because games read them directly.
 
-To keep a keyboard or mouse on the desktop instead:
+To keep one on the desktop instead, open its details in the Plugover app and set **During streams**
+to **Stays with this computer**, or run:
 
 ```sh
 plugover desktop 046d:c52b on
 ```
-
-This is Linux only.

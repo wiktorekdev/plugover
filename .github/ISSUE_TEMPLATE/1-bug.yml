@@ -21,16 +21,16 @@ body:
     validations:
       required: true
   - type: dropdown
-    id: relay
+    id: sender
     attributes:
-      label: Relay (where the device is plugged in)
+      label: Sender (where the device is plugged in)
       options: [Linux PC, Steam Deck or SteamOS, Raspberry Pi or other ARM board, Windows]
     validations:
       required: true
   - type: dropdown
-    id: host
+    id: receiver
     attributes:
-      label: Host (the gaming PC)
+      label: Receiver (the computer that uses the devices)
       options: [Linux, Windows]
     validations:
       required: true
@@ -55,12 +55,12 @@ body:
   - type: textarea
     id: relay-report
     attributes:
-      label: Report from the relay
-      description: Paste the output of `plugover doctor --report`. It has host names and addresses, no keys.
+      label: Report from the sender
+      description: Paste the output of `plugover doctor --report`. It has receiver names and addresses, no keys.
       render: text
   - type: textarea
     id: host-report
     attributes:
-      label: Report from the host
-      description: Same command, on the gaming PC.
+      label: Report from the receiver
+      description: Same command, on the receiver.
       render: text

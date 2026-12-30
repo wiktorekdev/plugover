@@ -1,7 +1,7 @@
 //! Everything on the wire besides USB/IP itself. One TCP port; the first four bytes of a
 //! connection pick the channel.
 
-use crate::{auth, catalog::Identity};
+use crate::{auth, catalog::{Identity, Risk}};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::io::{self, BufRead, Read, Write};
 
@@ -42,7 +42,7 @@ pub struct Unpaired;
 
 impl std::fmt::Display for Unpaired {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("the relay does not know this host anymore; pair again")
+        f.write_str("the sender does not know this receiver anymore; pair again")
     }
 }
 
@@ -185,6 +185,9 @@ pub enum PairReply {
     Refused { reason: String },
 }
 
+/// Who has a device that some other USB/IP program on the relay lent out.
+pub const OTHER_CLIENT: &str = "another USB/IP client";
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DeviceInfo {
     pub busid: String,
@@ -203,6 +206,9 @@ pub struct DeviceInfo {
     /// Its own battery, when it has one and says how full it is; older relays send none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub battery: Option<Battery>,
+    /// Why losing the connection to it matters more; older relays never share such devices.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub risk: Option<Risk>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -214,6 +220,9 @@ pub struct Battery {
 /// Sent by the relay on connect, on every change, and every few seconds as a heartbeat.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
+    /// This host can connect free devices but cannot interrupt another host.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub free_only: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub management: Option<bool>,
     pub relay_id: String,
@@ -291,7 +300,7 @@ mod tests {
 
     #[test]
     fn pongs_and_snapshots_tell_apart() {
-        let snap = Snapshot { management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(), devices: vec![], version: "0.5.1".into() };
+        let snap = Snapshot { free_only: false, management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(), devices: vec![], version: "0.5.1".into() };
         let mut buf = Vec::new();
         send(&mut buf, &Pong { pong: 7 }).unwrap();
         send(&mut buf, &snap).unwrap();

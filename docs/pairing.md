@@ -1,29 +1,36 @@
 # Pairing
 
-A host can use a relay's devices only after pairing with it once.
+A receiver has to be paired with a sender once before it can use its devices.
 
-1. On the relay, get a code. Setup shows one at the end; later, run `sudo plugover code`
-   (on Windows, in an administrator terminal).
-2. On the host, enter it: open **Plugover** from the app menu and choose the relay, or run
-   `plugover pair`.
+1. On the sender, open Plugover and choose **Add receiver**. It shows a six-digit code.
+2. On the receiver, open Plugover, choose **Add sender**, select the sender and type the code.
 
-The host finds relays on the local network by itself. If it does not (a different subnet, a VPN),
-give the address or a name: `plugover pair 192.168.1.20`, `plugover pair rig.tail1234.ts.net`. A
-name is kept, so the host still finds the relay after its address changes.
+In a terminal, run `sudo plugover code` on the sender (on Windows, `plugover code` in an
+administrator terminal) and `plugover pair` on the receiver.
 
-A code works only for hosts on the relay's own network or a VPN, unless you get it with
-`sudo plugover code --anywhere`; see [Playing away from home](remote.md).
+A code pairs one receiver and works for 15 minutes. After five wrong guesses the sender stops
+accepting it, and you need a new one.
 
-A code works once, for 15 minutes. After five wrong guesses the relay stops accepting it; get a new
-one. The code never crosses the network, so someone listening cannot use it.
+## If the sender is not on the list
 
-## Several relays
+The receiver finds senders on its own local network. For one on another subnet or behind a VPN, type
+its address or name under **Connect by address**, or give it to the command:
 
-Pair each one the same way. Their devices show up side by side. Commands that take a device accept
-`--relay <name>` when two relays have the same model plugged in.
+```sh
+plugover pair 192.168.1.20
+plugover pair rig.tail1234.ts.net
+```
+
+A name is better than an address if the sender has one, because the receiver then still finds it
+after its address changes.
+
+A code normally works only for receivers on the sender's local network or a VPN. For a receiver that
+connects from the internet, see [Over the internet](remote.md#with-an-open-port).
 
 ## Removing a pairing
 
-`plugover unpair <name>` works on both sides: on the host it removes a relay, on the relay
-(`sudo plugover unpair <host>`) a host, which loses the relay's devices at once. `plugover status`
-shows the names on either side.
+On the receiver, open the **...** menu beside the sender and choose **Forget**. On the sender, open
+the receiver's **...** menu and choose **Unpair**; the receiver loses the sender's devices at once.
+
+In a terminal, `plugover unpair <name>` does this on either side, with `sudo` on a Linux sender.
+`plugover status` shows the names.

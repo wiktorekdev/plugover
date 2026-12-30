@@ -6,10 +6,10 @@ use super::serve::*;
 #[test]
 fn requests_need_the_token_when_one_is_set() {
     assert!(matches!(parse(r#"{"op":"status"}"#, None), Ok(Request::Status)));
-    assert!(parse(r#"{"op":"status"}"#, Some("t")).is_err());
-    assert!(parse(r#"{"op":"status","token":"x"}"#, Some("t")).is_err());
+    assert!(parse::<Request>(r#"{"op":"status"}"#, Some("t")).is_err());
+    assert!(parse::<Request>(r#"{"op":"status","token":"x"}"#, Some("t")).is_err());
     assert!(matches!(parse(r#"{"op":"status","token":"t"}"#, Some("t")), Ok(Request::Status)));
-    assert!(parse("POST / HTTP/1.1", Some("t")).is_err());
+    assert!(parse::<Request>("POST / HTTP/1.1", Some("t")).is_err());
 }
 
 #[cfg(windows)]
@@ -47,7 +47,7 @@ fn the_plugin_pipe_answers_and_names_the_plugins_package() {
 #[test]
 fn a_stream_runs_while_any_source_holds_a_lease() {
     // What the punktfunk plugin of 0.6 sends: no source, so it is punktfunk's lease.
-    let Ok(Request::Session { active: true, source, ttl: None, port: None }) = parse(r#"{"op":"session","active":true}"#, None) else { panic!() };
+    let Ok(Request::Session { active: true, source, ttl: None, port: None }) = parse::<Request>(r#"{"op":"session","active":true}"#, None) else { panic!() };
     assert_eq!(source, "punktfunk");
 
     let root = std::env::temp_dir().join(format!("plugover-hostd-leases-{}", std::process::id()));
@@ -73,7 +73,7 @@ fn a_stream_runs_while_any_source_holds_a_lease() {
         d.heard.lock().unwrap().clear();
     }
     d.live.lock().unwrap().insert("r".into(), Snapshot {
-        management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(),
+        free_only: false, management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(),
         devices: vec![device("1-1", "046d:c24f")], version: proto::VERSION.into(),
     });
     let stays = || d.stays(&("r".into(), "1-1".into()), d.watching());
@@ -118,6 +118,7 @@ fn device(busid: &str, id: &str) -> proto::DeviceInfo {
         lent_to: None,
         reserved: false,
         serial: None,
+        risk: None,
         battery: None,
     }
 }
@@ -145,7 +146,7 @@ fn device_names_follow_a_serial_or_stay_with_the_port() {
     daemon.handle(Request::Label { device: model.into(), name: Some("Wheel model".into()), kind: Some(catalog::Kind::Other) }).unwrap();
 
     let serial_pad = |busid: &str| proto::DeviceInfo { serial: Some("ABCD".into()), ..device(busid, model) };
-    let snapshot = |relay: &str, devices: Vec<_>| Snapshot { management: None,
+    let snapshot = |relay: &str, devices: Vec<_>| Snapshot { free_only: false, management: None,
         bluetooth: None, relay_id: relay.into(), relay: relay.into(), devices, version: proto::VERSION.into(),
     };
     let show = |relay, devices| daemon.live.lock().unwrap().insert(relay, devices);
@@ -197,9 +198,9 @@ fn duplicate_and_placeholder_serials_fall_back_to_ports() {
     assert_eq!(device_name(&names, "r", &second, std::slice::from_ref(&second)), (None, Some(&port_name)));
     assert_eq!(device_name(std::slice::from_ref(&port_name), "r", &second, std::slice::from_ref(&second)), (None, Some(&port_name)));
 
-    assert_eq!(naming_serial(&first, std::slice::from_ref(&first)).as_deref(), Some("SAME"));
+    assert_eq!(unique_serial(&first, std::slice::from_ref(&first)).as_deref(), Some("SAME"));
     let placeholder = proto::DeviceInfo { serial: Some(" 00000 ".into()), ..first };
-    assert_eq!(naming_serial(&placeholder, std::slice::from_ref(&placeholder)), None);
+    assert_eq!(unique_serial(&placeholder, std::slice::from_ref(&placeholder)), None);
 }
 
 #[cfg(target_os = "linux")]
@@ -216,7 +217,7 @@ fn narrowing_auto_connect_releases_only_connections_that_lose_their_rule() {
     let devices = (1..=3).map(|p| device(&format!("1-{p}"), id)).collect();
     d.live.lock().unwrap().insert(
         "r".into(),
-        Snapshot { management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(), devices, version: proto::VERSION.into() },
+        Snapshot { free_only: false, management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(), devices, version: proto::VERSION.into() },
     );
     {
         let mut cfg = d.cfg.lock().unwrap();
@@ -264,6 +265,19 @@ fn narrowing_auto_connect_releases_only_connections_that_lose_their_rule() {
     auto("1-2", false, None).unwrap();
     assert_eq!(fs::read_to_string(vhci.join("detach")).unwrap(), "2");
     assert!(!d.attached.lock().unwrap().contains_key(&slot("1-2")));
+
+    // A wheel may switch product ids before the control channel recovers.
+    auto("1-2", true, Some(state::Mode::Always)).unwrap();
+    let wheel = slot("1-2");
+    d.plugged(&wheel, id, None, Some(catalog::Kind::Wheel), true);
+    d.tracks.lock().unwrap().get_mut(&wheel).unwrap().dropped = Some(Instant::now());
+    d.plugged(&wheel, "046d:c260", None, Some(catalog::Kind::Wheel), true);
+    d.attached.lock().unwrap().insert(wheel.clone(), vhci::Attachment { port: 2, devid: 0, hid: None });
+    d.set_session("cli", true, None);
+    d.set_session("cli", false, None);
+    assert!(d.attached.lock().unwrap().contains_key(&wheel), "Always survives a missing snapshot");
+    auto("1-2", false, None).unwrap();
+    assert!(!d.attached.lock().unwrap().contains_key(&wheel), "removing the original rule returns the wheel");
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -271,20 +285,22 @@ fn narrowing_auto_connect_releases_only_connections_that_lose_their_rule() {
 fn modes_decide_when_a_device_is_wanted() {
     use state::Mode::*;
     let d = device("1-2", "046d:c24f");
-    let want = |mode, session, watching| wanted(&[rule("046d:c24f", mode)], "r", &d, None, session, watching);
+    let slot = ("r".into(), d.busid.clone());
+    let key = DeviceKey::seen(&d, std::slice::from_ref(&d));
+    let want = |mode, session, watching| wanted(&[rule("046d:c24f", mode)], &slot, &key, &d, None, session, watching);
     assert_eq!(want(Auto, false, false), Some(true), "nothing reports streams: always");
     assert_eq!(want(Auto, false, true), None, "something does: only during streams");
     assert_eq!(want(Auto, true, true), Some(false));
     assert_eq!(want(Always, false, true), Some(true));
     assert_eq!(want(Session, false, false), None);
     assert_eq!(want(Session, true, false), Some(false));
-    assert_eq!(wanted(&[], "r", &d, None, true, true), None, "no rule, nothing to follow");
+    assert_eq!(wanted(&[], &slot, &key, &d, None, true, true), None, "no rule, nothing to follow");
 
     // The G29 comes back as another product; it keeps the mode it was plugged in with.
-    let track = |always| Track { id: "046d:c294".into(), serial: None, kind: None, dropped: Some(Instant::now()), always, history: api::History::default() };
-    assert_eq!(wanted(&[], "r", &d, Some(&track(true)), false, true), Some(true));
-    assert_eq!(wanted(&[], "r", &d, Some(&track(false)), false, true), None);
-    assert_eq!(wanted(&[], "r", &d, Some(&track(false)), true, true), Some(false));
+    let track = |always| Track { id: "046d:c294".into(), origin: None, serial: None, kind: None, dropped: Some(Instant::now()), always, history: api::History::default() };
+    assert_eq!(wanted(&[], &slot, &key, &d, Some(&track(true)), false, true), Some(true));
+    assert_eq!(wanted(&[], &slot, &key, &d, Some(&track(false)), false, true), None);
+    assert_eq!(wanted(&[], &slot, &key, &d, Some(&track(false)), true, true), Some(false));
 }
 
 #[test]
@@ -292,7 +308,7 @@ fn sources_that_report_streams_are_remembered() {
     let root = std::env::temp_dir().join(format!("plugover-hostd-watch-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let d = Daemon::open(root.join("sys"), root.join("host.toml")).unwrap();
-    assert!(!d.watching(), "a fresh host with nothing reporting streams");
+    assert!(!d.watching(), "a fresh receiver with nothing reporting streams");
     d.set_session("punktfunk", false, None);
     assert!(d.watching(), "a stop counts too: punktfunk is there, just not streaming");
     assert!(d.status().watching);
@@ -300,6 +316,12 @@ fn sources_that_report_streams_are_remembered() {
     let again = Daemon::open(root.join("sys"), root.join("host.toml")).unwrap();
     assert_eq!(again.cfg.lock().unwrap().sources.as_deref(), Some(&["punktfunk".to_string()][..]));
     assert!(again.watching());
+
+    let mut again = again;
+    Arc::get_mut(&mut again).unwrap().started = Instant::now() - WATCH;
+    again.set_session("punktfunk", true, Some(Duration::ZERO));
+    again.heard.lock().unwrap().clear();
+    assert!(!again.status().session && again.watching(), "a lost plugin must not turn Auto into Always");
     let _ = fs::remove_dir_all(root);
 }
 
@@ -317,7 +339,7 @@ fn a_slow_relay_does_not_hold_up_another() {
         let relay = PairedRelay { id: id.into(), name: id.into(), address, named: None, host_id: "00".repeat(8), key: "00".repeat(32) };
         d.cfg.lock().unwrap().relay.push(relay);
         d.cfg.lock().unwrap().auto.push(AutoRule { relay: id.into(), ..rule("046d:c24f", state::Mode::Always) });
-        let snap = Snapshot { management: None, bluetooth: None, relay_id: id.into(), relay: id.into(), devices: vec![device("1-1", "046d:c24f")], version: proto::VERSION.into() };
+        let snap = Snapshot { free_only: false, management: None, bluetooth: None, relay_id: id.into(), relay: id.into(), devices: vec![device("1-1", "046d:c24f")], version: proto::VERSION.into() };
         d.live.lock().unwrap().insert(id.into(), snap);
     }
     let started = Instant::now();
@@ -337,7 +359,7 @@ fn a_rule_for_one_serial_number_follows_that_device_to_any_port() {
     d.cfg.lock().unwrap().relay.push(relay);
     let pad = |busid: &str, serial: &str| proto::DeviceInfo { serial: Some(serial.into()), ..device(busid, "054c:0ce6") };
     let show = |devices| {
-        let snap = Snapshot { management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(), devices, version: proto::VERSION.into() };
+        let snap = Snapshot { free_only: false, management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(), devices, version: proto::VERSION.into() };
         d.live.lock().unwrap().insert("r".into(), snap);
     };
     show(vec![pad("1-1", "AAA"), pad("1-2", "BBB")]);
@@ -351,6 +373,12 @@ fn a_rule_for_one_serial_number_follows_that_device_to_any_port() {
     let r = rows();
     assert!(r.devices[0].auto && r.devices[0].auto_serial && !r.devices[0].auto_port);
     assert!(!r.devices[1].auto, "its twin is not covered");
+
+    show(vec![pad("1-1", "AAA"), pad("1-2", "AAA")]);
+    let conflict = rows();
+    assert!(conflict.devices.iter().all(|d| !d.auto));
+    assert!(conflict.missing[0].ambiguous);
+    assert!(d.handle(auto("AAA", true)).is_err());
 
     // Moved to another port, it is still the one; unplugged, it shows as missing by serial.
     show(vec![pad("1-3", "AAA"), pad("1-2", "BBB")]);
@@ -412,7 +440,7 @@ fn a_stream_ending_keeps_only_what_stays_connected() {
     let devices = vec![device("1-1", "046d:c24f"), device("1-2", "046d:c266"), device("1-3", "0eb7:0e04")];
     d.live.lock().unwrap().insert(
         "r".into(),
-        Snapshot { management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(), devices, version: proto::VERSION.into() },
+        Snapshot { free_only: false, management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(), devices, version: proto::VERSION.into() },
     );
     d.cfg.lock().unwrap().auto = vec![rule("046d:c24f", state::Mode::Always), rule("046d:c266", state::Mode::Auto)];
     for (port, busid) in [(1, "1-1"), (2, "1-2"), (3, "1-3")] {
@@ -454,7 +482,7 @@ fn keyboards_go_into_a_streams_own_screen_only_during_it() {
     d.cfg.lock().unwrap().relay.push(relay);
     let mut kbd = device("1-2", "046d:c31c");
     kbd.identity.kind = catalog::Kind::Keyboard;
-    d.live.lock().unwrap().insert("r".into(), Snapshot { management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(), devices: vec![kbd], version: proto::VERSION.into() });
+    d.live.lock().unwrap().insert("r".into(), Snapshot { free_only: false, management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(), devices: vec![kbd], version: proto::VERSION.into() });
     d.attached.lock().unwrap().insert(("r".into(), "1-2".into()), vhci::Attachment { port: 3, devid: 0x0003_0002, hid: None });
     let status = || d.status().relays[0].devices[0].clone();
 
@@ -489,7 +517,7 @@ fn keyboards_go_into_a_streams_own_screen_only_during_it() {
 #[test]
 fn a_device_that_comes_back_with_another_id_is_followed() {
     let dev = |id: &str| device("1-2", id);
-    let mut t = Track { id: "046d:c294".into(), serial: None, kind: Some(catalog::Kind::Wheel), dropped: Some(Instant::now()), always: false, history: api::History::default() };
+    let mut t = Track { id: "046d:c294".into(), origin: None, serial: None, kind: Some(catalog::Kind::Wheel), dropped: Some(Instant::now()), always: false, history: api::History::default() };
     let of = |id: &str, kind| {
         let mut d = dev(id);
         d.identity.kind = kind;
@@ -508,7 +536,7 @@ fn a_device_that_comes_back_with_another_id_is_followed() {
     assert!(t.follows(&with("046d:c24f", "A00SA5292S0K9Z")));
     assert!(!t.follows(&with("046d:c24f", "B11")), "another wheel of the same maker, plugged in there meanwhile");
     assert!(t.follows(&with("0eb7:0e04", "A00SA5292S0K9Z")), "the same device under another maker's id");
-    assert!(t.follows(&dev("046d:c24f")), "the relay sent no serial: as before");
+    assert!(t.follows(&dev("046d:c24f")), "the sender sent no serial: as before");
     t.dropped = Some(Instant::now() - FOLLOW);
     assert!(!t.follows(&dev("046d:c24f")), "too long ago");
 }
@@ -539,12 +567,14 @@ fn devices_that_will_not_unplug_stay_tracked_and_forget_unplugs() {
     let req = || Request::Detach { relay: None, busid: "1-2".into() };
     assert!(d.handle(req()).is_err());
     assert!(d.attached.lock().unwrap().contains_key(&slot), "so does a failed detach by hand");
+    assert!(d.handle(Request::Forget { relay: "rig".into() }).is_err());
+    assert_eq!(d.status().relays.len(), 1, "the user can retry the return");
 
     let vhci = sys.join("devices/platform/vhci_hcd.0");
     fs::create_dir_all(&vhci).unwrap();
     fs::write(vhci.join("detach"), "").unwrap();
     d.handle(Request::Forget { relay: "rig".into() }).unwrap();
-    assert!(d.attached.lock().unwrap().is_empty(), "forgetting a relay unplugs its devices");
+    assert!(d.attached.lock().unwrap().is_empty(), "forgetting a sender unplugs its devices");
     assert_eq!(fs::read_to_string(vhci.join("detach")).unwrap(), "3");
     fs::remove_dir_all(root).unwrap();
 }
@@ -598,20 +628,6 @@ fn a_new_lease_can_end_after_the_probe_threshold() {
 }
 
 #[test]
-fn activity_is_bounded_and_newest_first() {
-    let dir = std::env::temp_dir().join(format!("plugover-events-{}",std::process::id()));
-    let d = Daemon::open(dir.join("sys"),dir.join("host.toml")).unwrap();
-    for i in 0..205 {
-        d.record("device",i.to_string(),None);
-    }
-    let log = d.handle_request(Request::Activity).unwrap();
-    let events = log["events"].as_array().unwrap();
-    assert_eq!(events.len(),200);
-    assert_eq!(events[0]["message"],"204");
-    assert_eq!(events[199]["message"],"5");
-}
-
-#[test]
 fn editing_a_hook_updates_stream_detection_and_rolls_back_on_failure() {
     let dir = std::env::temp_dir().join(format!("plugover-edit-hook-{}",std::process::id()));
     let _ = fs::remove_dir_all(&dir);
@@ -635,30 +651,6 @@ fn editing_a_hook_updates_stream_detection_and_rolls_back_on_failure() {
     assert!(d.sessions().is_empty(), "the app still runs its commands");
     assert!(!d.follow_hook(&host,&exe).unwrap() && !d.ignores("sunshine"), "its commands never left, so no restart");
     fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
-fn activity_keeps_the_device_name_after_unplugging() {
-    let dir = std::env::temp_dir().join(format!("plugover-history-{}", std::process::id()));
-    let d = Daemon::open(dir.join("sys"), dir.join("host.toml")).unwrap();
-    d.live.lock().unwrap().insert("r".into(), Snapshot { management: None,
-        bluetooth: None, relay_id: "r".into(), relay: "rig".into(),
-        devices: vec![device("1-2", "0001:0002")], version: proto::VERSION.into(),
-    });
-    d.rtt.lock().unwrap().insert("r".into(), [1, 2, 3].map(Duration::from_millis).into());
-    d.leases.lock().unwrap().insert("punktfunk".into(), None);
-    d.record("device", "Connected device", Some(&("r".into(), "1-2".into())));
-    d.live.lock().unwrap().clear();
-    d.rtt.lock().unwrap().clear();
-    d.leases.lock().unwrap().clear();
-    let log = d.handle_request(Request::Activity).unwrap();
-    let event = &log["events"][0];
-    assert_eq!(event["device"], "wheel");
-    assert_eq!(event["category"], "wheel");
-    assert_eq!(event["model"], "0001:0002");
-    assert_eq!(event["sources"][0], "punktfunk");
-    assert_eq!(event["latency"]["average"], 2.0);
-    assert_eq!(event["latency"]["jitter"], 2.0);
 }
 
 #[test]
@@ -702,14 +694,14 @@ fn enabling_auto_during_a_stream_retries_the_selected_device_before_replying() {
         id: "r".into(), name: "rig".into(), address: "127.0.0.1:0".into(), named: None, host_id: "00".repeat(8), key: "00".repeat(32),
     });
     daemon.live.lock().unwrap().insert("r".into(), Snapshot {
-        relay_id: "r".into(), relay: "rig".into(), version: proto::VERSION.into(), management: None,
+        relay_id: "r".into(), relay: "rig".into(), version: proto::VERSION.into(), free_only: false, management: None,
         bluetooth: None, devices: vec![device("1-1", model), device("1-2", model)],
     });
     daemon.set_session("punktfunk", true, None);
     let slot = ("r".to_owned(), "1-1".to_owned());
     let other = ("r".to_owned(), "1-2".to_owned());
     for key in [&slot, &other] {
-        daemon.held.lock().unwrap().insert(key.clone());
+        daemon.hold(std::slice::from_ref(key));
         daemon.failed.lock().unwrap().insert(key.clone(), ("old failure".into(), Instant::now()));
     }
     let toggle = |on| daemon.handle(Request::Auto {
@@ -719,8 +711,9 @@ fn enabling_auto_during_a_stream_retries_the_selected_device_before_replying() {
     let rows = &daemon.status().relays[0].devices;
     assert!(rows[0].auto && !rows[1].auto);
     assert!(rows[0].error.as_ref().is_some_and(|e| e != "old failure"));
-    assert!(!daemon.held.lock().unwrap().contains(&slot));
-    assert!(daemon.held.lock().unwrap().contains(&other));
+    let key = DeviceKey { model: model.into(), serial: None };
+    assert!(!daemon.held.lock().unwrap().contains(&key.instance(&slot)));
+    assert!(daemon.held.lock().unwrap().contains(&key.instance(&other)));
     assert_eq!(daemon.failed.lock().unwrap()[&other].0, "old failure");
     toggle(false);
     daemon.set_session("punktfunk", false, None);
@@ -744,7 +737,7 @@ fn auto_during_a_stream_attaches_before_the_next_poll() {
     for (name, value) in [("busnum","1"), ("devnum","5"), ("speed","12"), ("idVendor","046d"), ("idProduct","c24f")] {
         fs::write(device_dir.join(name),value).unwrap();
     }
-    let pc = state::PairedHost {id: "01".repeat(8), key: "09".repeat(32), name: "PC".into()};
+    let pc = state::PairedHost {id: "01".repeat(8), key: "09".repeat(32), name: "PC".into(), ..Default::default()};
     let path = dir.join("relay.toml");
     state::save(&path, &state::RelayState { id: "r".into(), hosts: vec![pc.clone()], ..Default::default() }).unwrap();
     let relay = crate::relay::Relay::open(sys.clone(), path).unwrap();
@@ -756,7 +749,7 @@ fn auto_during_a_stream_attaches_before_the_next_poll() {
         id:"r".into(), name:"Rig".into(), address, named:None, host_id:pc.id, key:pc.key,
     });
     host.live.lock().unwrap().insert("r".into(),Snapshot {
-        relay_id:"r".into(), relay:"Rig".into(), version:proto::VERSION.into(), management:None,
+        relay_id:"r".into(), relay:"Rig".into(), version:proto::VERSION.into(), free_only:false, management:None,
         bluetooth:None, devices:vec![device("1-2","046d:c24f")],
     });
     host.set_session("punktfunk",true,None);
@@ -789,4 +782,150 @@ fn update_checks_can_be_turned_off_for_good() {
     assert!(!ask(&open(), json!({})), "still off after a restart");
     assert!(ask(&d, json!({ "on": true })));
     let _ = fs::remove_dir_all(root);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn returning_a_restricted_device_follows_it_across_ports() {
+    let dir = std::env::temp_dir().join(format!("plugover-return-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let vhci = dir.join("sys/devices/platform/vhci_hcd.0");
+    fs::create_dir_all(&vhci).unwrap();
+    fs::write(vhci.join("detach"), "").unwrap();
+    let d = Daemon::open(dir.join("sys"), dir.join("host.toml")).unwrap();
+    let model = "046d:c24f";
+    let serial = Some("SN1".to_string());
+    let slot = ("r".to_owned(), "1-1".to_owned());
+    d.cfg.lock().unwrap().relay.push(PairedRelay {
+        id: "r".into(), name: "rig".into(), address: "127.0.0.1:0".into(), named: None, host_id: "00".repeat(8), key: "00".repeat(32),
+    });
+    let show = |busid, blocked| {
+        let mut w = device(busid, model);
+        w.serial = serial.clone();
+        w.identity.blocked = blocked;
+        d.live.lock().unwrap().insert("r".into(), Snapshot {
+            free_only: false, management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(),
+            devices: vec![w], version: proto::VERSION.into(),
+        });
+    };
+    d.cfg.lock().unwrap().auto = vec![
+        AutoRule { port: Some("1-1".into()), ..rule(model, state::Mode::Session) },
+        AutoRule { serial: serial.clone(), ..rule(model, state::Mode::Always) },
+    ];
+    d.plugged(&slot, model, serial.clone(), None, true);
+    d.attached.lock().unwrap().insert(slot.clone(), vhci::Attachment { port: 1, devid: 0, hid: None });
+    show("1-1", Some("not shared with this computer".into()));
+    let status = d.status();
+    let row = &status.relays[0].devices[0];
+    assert!(row.overlap && row.always && row.mode == state::Mode::Always);
+    assert_eq!(row.only_this(), (None, serial.clone()));
+    let found = crate::cli::find_device(&status, None, Some("1-1"), false, |d| d.state == api::DeviceState::Here).unwrap();
+    d.handle(Request::Detach { relay: Some(found.relay), busid: found.busid }).unwrap();
+    show("1-2", None);
+    d.reconcile();
+    assert!(d.status().relays[0].devices[0].error.is_none(), "return holds on the new port");
+    d.set_session("cli", true, None);
+    d.reconcile();
+    assert!(d.status().relays[0].devices[0].error.is_some(), "the next stream retries the closed test port");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_returned_device_is_free_before_its_relay_says_so() {
+    let dir = std::env::temp_dir().join(format!("plugover-leaving-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let vhci = dir.join("sys/devices/platform/vhci_hcd.0");
+    fs::create_dir_all(&vhci).unwrap();
+    fs::write(vhci.join("detach"), "").unwrap();
+    let d = Daemon::open(dir.join("sys"), dir.join("host.toml")).unwrap();
+    d.cfg.lock().unwrap().relay.push(PairedRelay {
+        id: "r".into(), name: "rig".into(), address: "127.0.0.1:0".into(), named: None, host_id: "00".repeat(8), key: "00".repeat(32),
+    });
+    let slot = ("r".to_owned(), "1-1".to_owned());
+    let has = |who: Option<&str>| {
+        let mut pad = device("1-1", "045e:0719");
+        pad.lent_to = who.map(Into::into);
+        d.live.lock().unwrap().insert("r".into(), Snapshot {
+            free_only: false, management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(),
+            devices: vec![pad], version: proto::VERSION.into(),
+        });
+    };
+    let row = || d.status().relays.remove(0).devices.remove(0);
+    has(Some(&d.name));
+    assert_eq!(row().state, api::DeviceState::Elsewhere, "nothing was returned here");
+    d.attached.lock().unwrap().insert(slot, vhci::Attachment { port: 1, devid: 0, hid: None });
+    d.handle(Request::Detach { relay: None, busid: "1-1".into() }).unwrap();
+    assert_eq!((row().state, row().info.lent_to), (api::DeviceState::Free, None));
+    has(Some("laptop"));
+    assert_eq!(row().state, api::DeviceState::Elsewhere, "someone else was faster");
+    // Connecting it again waits for the relay and is not refused as one that someone has.
+    has(Some(&d.name));
+    let again = thread::scope(|s| {
+        let again = s.spawn(|| d.handle(Request::Attach { relay: None, busid: "1-1".into(), take: false, expected_owner: None }));
+        thread::sleep(Duration::from_millis(200));
+        assert!(!again.is_finished());
+        has(None);
+        format!("{:#}", again.join().unwrap().unwrap_err())
+    });
+    assert!(!again.contains("take it over"), "it was tried: {again}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_wheel_that_switched_modes_keeps_the_rule_it_was_chosen_by() {
+    let dir = std::env::temp_dir().join(format!("plugover-switched-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let vhci = dir.join("sys/devices/platform/vhci_hcd.0");
+    fs::create_dir_all(&vhci).unwrap();
+    fs::write(vhci.join("detach"), "").unwrap();
+    let d = Daemon::open(dir.join("sys"), dir.join("host.toml")).unwrap();
+    let (before, after) = ("046d:c294", "046d:c24f");
+    let slot = ("r".to_owned(), "1-1".to_owned());
+    d.cfg.lock().unwrap().relay.push(PairedRelay {
+        id: "r".into(), name: "rig".into(), address: "127.0.0.1:0".into(), named: None, host_id: "00".repeat(8), key: "00".repeat(32),
+    });
+    d.cfg.lock().unwrap().auto = vec![rule(before, state::Mode::Session)];
+    let show = |id| {
+        d.live.lock().unwrap().insert("r".into(), Snapshot {
+            free_only: false, management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(),
+            devices: vec![device("1-1", id)], version: proto::VERSION.into(),
+        });
+    };
+    let wheel = Some(device("1-1", after).identity.kind);
+    // The closed test port turns every attempt to connect into an error.
+    let tried = || {
+        d.failed.lock().unwrap().clear();
+        d.reconcile();
+        d.failed.lock().unwrap().contains_key(&slot)
+    };
+    d.plugged(&slot, before, None, wheel, false);
+    d.tracks.lock().unwrap().get_mut(&slot).unwrap().dropped = Some(Instant::now());
+    d.plugged(&slot, after, None, wheel, false);
+    show(after);
+    d.set_session("cli", true, None);
+    d.tracks.lock().unwrap().get_mut(&slot).unwrap().dropped = Some(Instant::now());
+    assert!(tried(), "a short loss of the network");
+    d.tracks.lock().unwrap().get_mut(&slot).unwrap().dropped = None;
+    d.set_session("cli", false, None);
+    assert!(!tried(), "no stream");
+    let st = d.status();
+    assert!(st.relays[0].devices[0].auto && st.relays[0].missing.is_empty(), "it shows its rule while free");
+    d.set_session("cli", true, None);
+    assert!(tried(), "the next stream");
+
+    d.hold(std::slice::from_ref(&slot));
+    assert!(!tried(), "returned by hand");
+    d.handle(Request::Auto { relay: Some("r".into()), device: before.into(), on: true, port: None, serial: None, mode: None }).unwrap();
+    assert!(tried(), "turned on again");
+    d.plugged(&slot, after, None, wheel, false);
+    assert!(tried(), "it was connected by hand in between");
+
+    show("046d:c262");
+    assert!(!tried(), "another wheel on that port");
+    show(after);
+    d.cfg.lock().unwrap().auto.clear();
+    assert!(!tried(), "the rule is gone");
+    fs::remove_dir_all(dir).unwrap();
 }

@@ -25,8 +25,8 @@ With Sunshine, Apollo or punktfunk, devices connect when a stream starts and ret
 
 ## Install
 
-Install on both computers. Choose **Relay** on the computer with the USB devices and
-**Host** on the computer that will use them.
+Install on both computers. Choose **Sender** on the computer with the USB devices and
+**Receiver** on the computer that will use them.
 
 **Linux** · x86-64, arm64, armv7
 
@@ -34,18 +34,10 @@ Install on both computers. Choose **Relay** on the computer with the USB devices
 curl -fsSL https://github.com/wiktorekdev/plugover/releases/latest/download/installer.sh | sh
 ```
 
-**Windows** · x86-64
+**Windows** · x86-64, arm64
 
 Download the `.exe` from the [latest release](https://github.com/wiktorekdev/plugover/releases/latest)
-and open it. It is not signed with a Windows certificate, so SmartScreen may stop it: choose
-**More info**, then **Run anyway**. Or, in PowerShell:
+and open it. If SmartScreen stops it, choose **More info**, then **Run anyway**.
 
-```powershell
-irm https://github.com/wiktorekdev/plugover/releases/latest/download/installer.ps1 | iex
-```
-
-## Code signing policy
-
-Windows builds are not signed yet; we are applying to the [SignPath Foundation](https://signpath.org/)
-for free code signing. See the [code signing policy](https://wiktorekdev.github.io/plugover/code-signing.html)
-and the [privacy policy](https://wiktorekdev.github.io/plugover/privacy.html).
+[How releases are made](https://wiktorekdev.github.io/plugover/code-signing.html) ·
+[Privacy policy](https://wiktorekdev.github.io/plugover/privacy.html)

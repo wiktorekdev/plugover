@@ -1,6 +1,6 @@
 <!-- What this changes and why. Link the issue it fixes ("Fixes #12"), if there is one. -->
 
-**Tested on:** <!-- which relay and host, which device; or "tests only" -->
+**Tested on:** <!-- which sender and receiver, which device; or "tests only" -->
 
 **AI:** <!-- the tool and model that wrote or helped write this, such as "Claude Code, Opus"; "none" if none did -->
 

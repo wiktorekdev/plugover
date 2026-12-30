@@ -17,13 +17,16 @@ pub struct Status {
     /// Something here reports streams, so devices in auto mode connect only during them.
     #[serde(default)]
     pub watching: bool,
-    /// This host can take a relay's Bluetooth devices (Linux hosts, through uhid).
+    /// This host can take a relay's Bluetooth devices (Linux and Windows hosts).
     #[serde(default)]
     pub bluetooth: bool,
     /// This host passes keyboards and mice into a stream's own screen (Linux hosts, gamescope).
     /// Elsewhere they always reach the game, so there is nothing to choose.
     #[serde(default)]
     pub screens: bool,
+    /// The window can test the controls of devices plugged in here.
+    #[serde(default)]
+    pub tests: bool,
     /// A newer Plugover release, once the daemon has seen one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub update: Option<String>,
@@ -32,6 +35,9 @@ pub struct Status {
     /// other programs hold.
     #[serde(default)]
     pub ports: Vec<u32>,
+    /// How the automations here are doing; none before 0.20.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automations: Option<Vec<crate::automations::Doing>>,
     /// Plugover is quitting, so its window closes too.
     #[serde(default)]
     pub quitting: bool,
@@ -39,6 +45,9 @@ pub struct Status {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RelayStatus {
+    /// This host can connect free devices but cannot interrupt another host.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub free_only: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub management: Option<bool>,
     pub id: String,
@@ -100,6 +109,14 @@ pub struct DeviceStatus {
     /// The rule is for this device's serial number, on whichever port.
     #[serde(default)]
     pub auto_serial: bool,
+    /// The rule may refer to a wheel's previous USB mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_number: Option<String>,
+    /// Both a port rule and a serial rule apply.
+    #[serde(default)]
+    pub overlap: bool,
     /// When it connects, as its rule says (auto without one).
     #[serde(default)]
     pub mode: Mode,
@@ -129,6 +146,26 @@ pub struct DeviceStatus {
     /// A wheel plugged in here whose force feedback no driver on this computer handles.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub no_force_feedback: Option<NoForceFeedback>,
+}
+
+impl DeviceStatus {
+    /// The window and CLI must edit the same rule, including one set explicitly by port.
+    pub fn only_this(&self) -> (Option<String>, Option<String>) {
+        let serial = if self.auto_serial {
+            self.auto_number.clone().or_else(|| self.info.serial.clone())
+        } else {
+            self.naming.as_ref().and_then(|n| n.serial.clone())
+        };
+        match serial {
+            Some(sn) if !self.auto_port => (None, Some(sn)),
+            _ => (Some(self.info.busid.clone()), None),
+        }
+    }
+
+    /// A change to the share list prevents a new connection. An existing one can still be returned.
+    pub fn available_or_connected(&self) -> bool {
+        self.state == DeviceState::Here || self.info.identity.blocked.is_none()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -166,6 +203,8 @@ pub struct Latency {
     pub average: f64,
     /// Slowest minus fastest: how steady the link is, which matters as much for force feedback.
     pub jitter: f64,
+    #[serde(default)]
+    pub slowest: f64,
 }
 
 impl Latency {
@@ -176,7 +215,7 @@ impl Latency {
         }
         let ms: Vec<f64> = samples.iter().map(|d| d.as_secs_f64() * 1000.0).collect();
         let (lo, hi) = ms.iter().fold((f64::MAX, 0f64), |(lo, hi), &m| (lo.min(m), hi.max(m)));
-        Some(Self { average: ms.iter().sum::<f64>() / ms.len() as f64, jitter: hi - lo })
+        Some(Self { average: ms.iter().sum::<f64>() / ms.len() as f64, jitter: hi - lo, slowest: hi })
     }
 
     /// Steady and quick enough for a wheel; spikes hurt force feedback more than the average.
@@ -208,6 +247,8 @@ pub struct Missing {
     pub serial: Option<String>,
     #[serde(default)]
     pub named: Option<MissingName>,
+    #[serde(default)]
+    pub ambiguous: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds the release files into dist/:
 #   plugover-<version>-linux-{x86_64,aarch64,armv7}   Linux binaries; `plugover setup` installs the relay or host
-#   plugover-<version>-windows-x86_64.exe    the same for Windows (double-click runs setup)
+#   plugover-<version>-windows-{x86_64,aarch64}.exe   the same for Windows (double-click runs setup)
 #   installer.sh, installer.ps1              download the binary of this release and run setup
 #   plugover_<version>_{amd64,arm64,armhf}.deb   Debian packages
 #   winget/                                  manifests for a microsoft/winget-pkgs pull request
@@ -40,16 +40,18 @@ for arch in "${!linux[@]}"; do
     PLUGOVER_WINDOW=$window cargo zigbuild --release --target "${linux[$arch]}"
 done
 cargo zigbuild --release --features window --target x86_64-pc-windows-gnu
+cargo zigbuild --release --features window --target aarch64-pc-windows-gnullvm
 
 rm -rf dist && mkdir -p dist/winget
 for arch in "${!linux[@]}"; do cp "target/${linux[$arch]}/release/plugover" "dist/plugover-$version-linux-$arch"; done
-windows=plugover-$version-windows-x86_64.exe
-cp target/x86_64-pc-windows-gnu/release/plugover.exe "dist/$windows"
+cp target/x86_64-pc-windows-gnu/release/plugover.exe "dist/plugover-$version-windows-x86_64.exe"
+cp target/aarch64-pc-windows-gnullvm/release/plugover.exe "dist/plugover-$version-windows-aarch64.exe"
 
 sha() { sha256sum "$1" | cut -d' ' -f1; }
-win_sha=$(sha "dist/$windows")
+win_sha=$(sha "dist/plugover-$version-windows-x86_64.exe") win_arm_sha=$(sha "dist/plugover-$version-windows-aarch64.exe")
 fill() {
     sed -e "s#__VERSION__#$version#g" -e "s#__SHA_WINDOWS__#$win_sha#" -e "s#__SHA_WINDOWS_UPPER__#${win_sha^^}#" \
+        -e "s#__SHA_WINDOWS_ARM__#$win_arm_sha#" -e "s#__SHA_WINDOWS_ARM_UPPER__#${win_arm_sha^^}#" \
         -e "s#__SHA_X86_64__#$(sha "dist/plugover-$version-linux-x86_64")#" \
         -e "s#__SHA_AARCH64__#$(sha "dist/plugover-$version-linux-aarch64")#" \
         -e "s#__SHA_ARMV7__#$(sha "dist/plugover-$version-linux-armv7")#" \

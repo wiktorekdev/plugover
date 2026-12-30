@@ -1854,7 +1854,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "plugover"
-version = "0.13.0"
+version = "0.20.0"
 dependencies = [
  "aes-gcm",
  "anstream",
@@ -1881,6 +1881,8 @@ dependencies = [
  "spake2",
  "toml",
  "trayicon",
+ "windows",
+ "windows-collections",
  "windows-sys 0.61.2",
  "zbus 6.3.0",
 ]
@@ -2250,6 +2252,8 @@ dependencies = [
  "rune-core",
  "rune-svg",
  "windows-sys 0.61.2",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -3816,6 +3820,21 @@ dependencies = [
  "rustix",
  "socket2",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "zune-core"
+version = "0.5.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7a0c9618cb48dd637f299644aee840956c4e0a4c758e53740bed4f0a780c595a"
+
+[[package]]
+name = "zune-jpeg"
+version = "0.5.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e39092388c778273591853da532df6a144145767ed5e4f7ab7c909e1bd59ca15"
+dependencies = [
+ "zune-core",
 ]
 
 [[package]]

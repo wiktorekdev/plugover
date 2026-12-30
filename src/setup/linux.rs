@@ -24,6 +24,7 @@ const UHID_RULE: &str = "/etc/udev/rules.d/70-plugover-uhid.rules";
 const INPUT_RULE: &str = "/etc/udev/rules.d/70-plugover-input.rules";
 /// Lets the `plugover` group plug devices in, where punktfunk's rule does not do it for its group.
 const VHCI_RULE: &str = "/etc/udev/rules.d/70-plugover-vhci.rules";
+const HOST_RULES: [&str; 3] = [UHID_RULE, VHCI_RULE, INPUT_RULE];
 /// punktfunk-host's packaged rule, which gives the `punktfunk` group vhci-hcd.
 const PUNKTFUNK_RULE: &str = "/usr/lib/udev/rules.d/60-punktfunk.rules";
 const NFT_CONF: &str = "/etc/nftables.conf";
@@ -79,7 +80,7 @@ pub fn logs(role: Role, follow: bool, lines: usize) -> Result<()> {
         c.arg("-f");
     }
     let status = c.status().context("running journalctl")?;
-    anyhow::ensure!(status.success(), "journalctl could not show the log (for the relay's, you may need sudo or the systemd-journal group)");
+    anyhow::ensure!(status.success(), "journalctl could not show the log (for the sender's, you may need sudo or the systemd-journal group)");
     Ok(())
 }
 
@@ -165,10 +166,8 @@ pub fn input_readable() -> bool {
     user_in_group("input") || Path::new(INPUT_RULE).exists()
 }
 
-/// The networks setup opened the relay's port for, from its record; `None` when it cannot be read.
-pub fn firewall_networks() -> Option<Vec<String>> {
-    let record = fs::read_to_string(FIREWALL_RECORD).ok()?;
-    Some(record.split_whitespace().skip(1).map(str::to_string).collect())
+pub fn firewall_record() -> PathBuf {
+    FIREWALL_RECORD.into()
 }
 
 /// punktfunk is here without our plugin, so its streams go unseen: it came after Plugover's setup.
@@ -203,6 +202,10 @@ fn root_read(path: &str) -> Option<String> {
 pub fn prepare(_args: &Args) -> Result<()> {
     Ok(())
 }
+
+/// Nothing here waits for a restart.
+#[cfg(all(feature = "window", any(test, debug_assertions)))]
+pub fn remind() {}
 
 pub fn get_root() -> Result<()> {
     if is_root() {
@@ -292,7 +295,7 @@ pub fn detect() -> Result<Found> {
     for h in &sunshine {
         lines.push(line(Mark::Ok, h.title(), h.config.display().to_string()));
     }
-    for (role, v) in [("relay", &relay), ("host", &host)] {
+    for (role, v) in [("sender", &relay), ("receiver", &host)] {
         if let Some(v) = v {
             lines.push(line(Mark::Ok, format!("Plugover {role} {v}"), "installed"));
         }
@@ -324,10 +327,26 @@ fn install_self(target: &Path, as_root: bool) -> Result<()> {
     if is_me(target) {
         return Ok(());
     }
-    let me = std::env::current_exe()?;
-    let (me, target) = (me.to_string_lossy(), target.to_string_lossy());
-    let args = ["-Dm755", me.as_ref(), target.as_ref()];
-    if as_root { root("install", &args).map(drop) } else { exec(Command::new("install").args(args)).map(drop) }
+    let put = |from: &Path, to: &Path| {
+        let (from, to) = (from.to_string_lossy(), to.to_string_lossy());
+        let args = ["-Dm755", from.as_ref(), to.as_ref()];
+        if as_root { root("install", &args).map(drop) } else { exec(Command::new("install").args(args)).map(drop) }
+    };
+    if worth_keeping(target) && !is_me(&previous(target)) {
+        put(target, &previous(target))?;
+    }
+    put(&std::env::current_exe()?, target)
+}
+
+pub fn binary(role: Role) -> PathBuf {
+    if role == Role::Relay { relay_bin().into() } else { host_bin() }
+}
+
+/// Removes a file of ours, whoever owns it.
+pub fn delete(file: &Path) {
+    if file.exists() && fs::remove_file(file).is_err() {
+        let _ = root("rm", &["-f", &file.to_string_lossy()]);
+    }
 }
 
 /// One file per module, so each role removes only its own.
@@ -356,7 +375,7 @@ fn loads_at_boot(name: &str) -> bool {
 // --- Relay -------------------------------------------------------------------------------------
 
 const RELAY_SERVICE: &str = "[Unit]
-Description=Plugover relay: lends USB devices to paired hosts
+Description=Plugover sender: lends USB devices to paired receivers
 After=network-online.target
 Wants=network-online.target
 
@@ -377,7 +396,7 @@ WantedBy=multi-user.target
 
 // The network-facing service never needs write access to /usr/local/bin.
 const UPDATE_SERVICE: &str = "[Unit]
-Description=Install a signed Plugover relay release
+Description=Install a signed Plugover release on this sender
 
 [Service]
 Type=oneshot
@@ -394,9 +413,9 @@ RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 
 fn plan_relay(found: &Found, ctx: &Ctx) -> Result<Plan> {
     if !has_module("usbip-host") {
-        bail!("this kernel has no usbip-host module, which the relay needs (some distros ship it in a separate linux-*-extra or usbip package)");
+        bail!("this kernel has no usbip-host module, which the sender needs (some distros ship it in a separate linux-*-extra or usbip package)");
     }
-    let mut lines = vec![install_line(&found.relay, "relay", &format!("{}, systemd service", relay_bin()))];
+    let mut lines = vec![install_line(&found.relay, "sender", &format!("{}, systemd service", relay_bin()))];
     let loaded = Path::new("/sys/bus/usb/drivers/usbip-host").is_dir();
     lines.push(if loaded && tls_loaded() {
         line(Mark::Ok, "usbip-host and tls", "loaded")
@@ -404,12 +423,16 @@ fn plan_relay(found: &Found, ctx: &Ctx) -> Result<Plan> {
         line(Mark::Todo, "Load usbip-host and tls", "now and at every boot; tls lets the kernel encrypt")
     });
     let firewall = Firewall::detect();
+    let before = Opened::read();
     let lan = match (firewall, &ctx.args.lan) {
         (Firewall::None, _) => None,
         (_, Some(l)) => Some(networks(l)?),
-        _ => Some(networks(&ctx.ask("Let hosts in from which networks? (comma-separated)", &guess_lan())?)?),
+        _ => {
+            let known = before.as_ref().map(|o| o.lan.join(",")).filter(|l| !l.is_empty()).unwrap_or_else(guess_lan);
+            Some(networks(&ctx.ask("Let receivers in from which networks? (comma-separated)", &known)?)?)
+        }
     };
-    let remote = if lan.is_some() { remote_networks(ctx)? } else { Vec::new() };
+    let remote = if lan.is_some() { remote_networks(ctx, &before)? } else { Vec::new() };
     match &lan {
         None => lines.push(line(Mark::Ok, "Firewall", format!("none running, port {PORT} is reachable"))),
         Some(l) => lines.push(line(Mark::Todo, format!("Open TCP {PORT} and mDNS in {}", firewall.name()), format!("for {}", l.join(", ")))),
@@ -418,24 +441,28 @@ fn plan_relay(found: &Found, ctx: &Ctx) -> Result<Plan> {
         lines.push(line(Mark::Todo, format!("Open TCP {PORT} in {}", firewall.name()), format!("for {}", remote.join(", "))));
     }
     if open_to_all(&remote) {
-        lines.push(line(Mark::Warn, "Any address on the internet can reach the relay", "it still pairs only with hosts that have the code"));
+        lines.push(line(Mark::Warn, "Any address on the internet can reach the sender", "it still pairs only with receivers that have the code"));
     }
     let new_code = found.relay.is_none() || (ctx.interactive && !ctx.args.yes && ctx.confirm("Print a new pairing code at the end?", false)?);
     if new_code {
-        lines.push(line(Mark::Todo, "Print a pairing code", "you type it on the host"));
+        lines.push(line(Mark::Todo, "Print a pairing code", "you type it on the receiver"));
     }
 
     let mut steps: Vec<(String, Action)> = vec![
         (format!("Installing plugover {VERSION}"), Box::new(|| install_self(Path::new(relay_bin()), true))),
         ("Adding tab completion".into(), Box::new(|| add_completion(true))),
         ("Loading usbip-host".into(), Box::new(|| load_module("usbip-host"))),
-        ("Starting the relay service".into(), Box::new(start_relay)),
+        ("Starting the sender service".into(), Box::new(start_relay)),
     ];
+    if found.host.is_none() && has_desktop() && !packaged() {
+        lines.push(line(Mark::Todo, "Add Plugover to the app menu", "its window chooses what this sender shares"));
+        steps.push(("Adding Plugover to the app menu".into(), Box::new(|| add_launcher(true))));
+    }
     if let Some(lan) = lan.clone() {
         let all = [&lan[..], &remote].concat().join(", ");
         steps.push((format!("Opening the firewall for {all}"), Box::new(move || open_firewall(firewall, &lan, &remote))));
     }
-    steps.push(("Checking that the relay answers".into(), Box::new(|| wait_for("the relay", relay_answers))));
+    steps.push(("Checking that the sender answers".into(), Box::new(|| wait_for("the sender", relay_answers))));
 
     let after: Action = Box::new(move || {
         if new_code {
@@ -443,17 +470,18 @@ fn plan_relay(found: &Found, ctx: &Ctx) -> Result<Plan> {
             let status = if is_root() { Command::new(bin).arg("code").status() } else { Command::new("sudo").args(["-n", bin, "code"]).status() };
             anyhow::ensure!(status.is_ok_and(|s| s.success()), "could not open pairing; run `sudo plugover code`");
         } else {
-            ok("The relay is up to date", "pairings are kept");
+            ok("The sender is up to date", "pairings are kept");
         }
-        println!("\n  {} on the host, open Plugover, or run {}.", paint(DIM, "Next:"), cmd("plugover pair"));
+        println!("\n  {} on the receiver, open Plugover, or run {}.", paint(DIM, "Next:"), cmd("plugover pair"));
         Ok(())
     });
-    Ok(Plan { lines, steps, root: true, after })
+    Ok(Plan { lines, notices: Vec::new(), steps, root: true, after })
 }
 
 fn start_relay() -> Result<()> {
-    // A relay started by hand would hold the port. The pattern cannot match sudo's own command line.
-    let _ = root("pkill", &["-f", "^[^ ]*plugover relay"]);
+    // A relay started by hand would hold the port. The pattern matches neither sudo's own command
+    // line nor relay-bridge, which a window may have asked for this.
+    let _ = root("pkill", &["-f", "^[^ ]*plugover relay( |$)"]);
     if !packaged() {
         let dir = Path::new(relay_bin()).parent().unwrap().to_string_lossy();
         root_write(UPDATE_UNIT, &UPDATE_SERVICE.replace("@BIN@", relay_bin()).replace("@DIR@", &dir))?;
@@ -502,7 +530,7 @@ fn open_firewall(firewall: Firewall, lan: &[String], remote: &[String]) -> Resul
     root("mkdir", &["-p", RELAY_STATE])?;
     // A run before may have opened it for other networks; only the record knows those rules.
     let _ = close_firewall();
-    root_write(FIREWALL_RECORD, &format!("{} {}\n", firewall.name(), [lan, remote].concat().join(" ")))?;
+    root_write(FIREWALL_RECORD, &Opened { firewall: firewall.name().into(), lan: lan.into(), remote: remote.into() }.text())?;
     match firewall {
         Firewall::None => {}
         Firewall::Firewalld => {
@@ -611,7 +639,7 @@ fn close_firewall() -> Result<()> {
 // --- Host --------------------------------------------------------------------------------------
 
 const HOST_SERVICE: &str = "[Unit]
-Description=Plugover: plugs relay devices in while you stream
+Description=Plugover receiver: connects devices from its senders
 After=network-online.target
 
 [Service]
@@ -623,17 +651,208 @@ RestartSec=2
 WantedBy=default.target
 ";
 
+/// By the system's own list: this process keeps the groups it started with.
 fn user_in_group(group: &str) -> bool {
-    probe("id", &["-nG"]).is_some_and(|g| g.split_whitespace().any(|x| x == group))
+    probe("id", &["-un"]).and_then(|me| probe("id", &["-nG", &me])).is_some_and(|g| g.split_whitespace().any(|x| x == group))
+}
+
+/// Lets the logged-in user read a relay's keyboards and mice.
+fn add_input_rule() -> Result<()> {
+    root_write(
+        INPUT_RULE,
+        "# Plugover: the logged-in user may read keyboards and mice from a sender, to pass them into a\n\
+         # stream's own screen (a headless gamescope) while the stream runs.\n\
+         SUBSYSTEM==\"input\", KERNEL==\"event*\", DEVPATH==\"/devices/platform/vhci_hcd.*\", TAG+=\"uaccess\"\n\
+         SUBSYSTEM==\"input\", KERNEL==\"event*\", DEVPATH==\"/devices/virtual/misc/uhid/*\", TAG+=\"uaccess\"\n",
+    )?;
+    // Only for what is plugged in from a relay now; later ones get it as they appear.
+    for parent in ["/sys/devices/platform/vhci_hcd.0", "/sys/devices/virtual/misc/uhid"] {
+        if Path::new(parent).is_dir() {
+            let _ = root("udevadm", &["trigger", "--subsystem-match=input", &format!("--parent-match={parent}")]);
+        }
+    }
+    Ok(())
+}
+
+/// Lets the logged-in user recreate a relay's Bluetooth devices.
+fn add_uhid_rule() -> Result<()> {
+    root("modprobe", &["uhid"])?;
+    root_write(UHID_RULE, "# Plugover: the logged-in user may recreate a sender's Bluetooth devices.\nKERNEL==\"uhid\", TAG+=\"uaccess\"\n")?;
+    root("udevadm", &["trigger", "--name-match=uhid"]).map(drop)
+}
+
+/// Lets the plugover group plug devices in.
+fn add_vhci_rule() -> Result<()> {
+    if probe("getent", &["group", "plugover"]).is_none() {
+        root("groupadd", &["--system", "plugover"])?;
+    }
+    root_write(
+        VHCI_RULE,
+        "# Plugover: the plugover group may plug devices in through vhci-hcd (attach and detach).\n\
+         ACTION==\"add\", SUBSYSTEM==\"platform\", KERNEL==\"vhci_hcd.*\", RUN+=\"/bin/sh -c 'chgrp plugover /sys%p/attach /sys%p/detach && chmod 0660 /sys%p/attach /sys%p/detach'\"\n",
+    )?;
+    // vhci_hcd is there already, so its add event has passed: apply the rule now.
+    root("udevadm", &["trigger", "--action=add", "--subsystem-match=platform", "--sysname-match=vhci_hcd.*"]).map(drop)
+}
+
+/// The group that may plug devices in: punktfunk's where its udev rule gives it that, or our own.
+fn vhci_group() -> &'static str {
+    if Path::new(PUNKTFUNK_RULE).exists() && probe("getent", &["group", "punktfunk"]).is_some() { "punktfunk" } else { "plugover" }
+}
+
+/// Whether this user may plug devices in, by writing vhci-hcd's attach file.
+fn may_plug_in() -> bool {
+    fs::OpenOptions::new().write(true).open(Path::new(VHCI).join("attach")).is_ok()
+}
+
+/// Loaded by hand is not enough; they must come back after a reboot.
+fn vhci_loaded() -> bool {
+    Path::new(VHCI).is_dir() && tls_loaded() && loads_at_boot("vhci-hcd")
+}
+
+fn may_use_uhid() -> bool {
+    fs::OpenOptions::new().write(true).open("/dev/uhid").is_ok()
+}
+
+/// What a receiver lacks here that takes root, as [`fix`] calls it.
+#[cfg(feature = "window")]
+fn host_needs() -> Vec<&'static str> {
+    let group = vhci_group();
+    let grouped = user_in_group(group) && (group != "plugover" || Path::new(VHCI_RULE).exists());
+    [("vhci-hcd", vhci_loaded()), ("input", input_readable()), ("uhid", may_use_uhid()), ("plug-in", may_plug_in() || grouped)]
+        .into_iter()
+        .filter(|(_, there)| !there)
+        .map(|(what, _)| what)
+        .collect()
+}
+
+/// The installed program. A window runs from memory, so its own process does not say where.
+#[cfg(feature = "window")]
+pub fn program() -> PathBuf {
+    let units = [host_unit(), RELAY_UNIT.into()];
+    units.iter().filter_map(|u| unit_bin(u)).find(|b| b.exists()).or_else(|| std::env::current_exe().ok()).unwrap_or_else(|| "plugover".into())
+}
+
+/// Makes this computer a receiver too, for the window of a sender. The desktop asks for a password
+/// once, for all of what takes root. Answers what is left to do.
+#[cfg(feature = "window")]
+pub fn add_host() -> Result<String> {
+    anyhow::ensure!(has_module("vhci-hcd"), "this kernel has no vhci-hcd module, which the receiver needs");
+    let needs = host_needs();
+    if !needs.is_empty() {
+        fix_as_root(&needs)?;
+        // udev gives the rights a moment later.
+        let start = Instant::now();
+        while !host_needs().is_empty() && start.elapsed() < Duration::from_secs(10) {
+            thread::sleep(Duration::from_millis(200));
+        }
+    }
+    exec(Command::new(program()).args(["setup", "--receiver", "--yes"]))?;
+    Ok(if needs.contains(&"plug-in") { "Log out and back in, then devices can be plugged in here." } else { "" }.into())
+}
+
+/// Takes one role away and leaves the other, for the window. Pairings and settings stay.
+#[cfg(feature = "window")]
+pub fn remove_role(role: Role) -> Result<()> {
+    if role == Role::Relay {
+        return as_root(&["setup", "--uninstall", "--sender", "--yes"]).map(drop);
+    }
+    if HOST_RULES.iter().any(|r| Path::new(r).exists()) {
+        fix_as_root(&["rules"])?;
+    }
+    exec(Command::new(program()).args(["setup", "--uninstall", "--receiver", "--yes"])).map(drop)
+}
+
+/// The receiver's udev rules, and the group one of them is for.
+fn remove_rules() -> Result<()> {
+    let group = Path::new(VHCI_RULE).exists();
+    for rule in HOST_RULES.iter().filter(|r| Path::new(r).exists()) {
+        root("rm", &["-f", rule])?;
+    }
+    if group {
+        // Members lose it at their next login; the files keep the group until the next boot.
+        let _ = root("groupdel", &["plugover"]);
+    }
+    Ok(())
+}
+
+/// What the window's Fix buttons do, each as setup does it. The words go to the person who asked.
+pub fn fix(what: &str) -> Result<&'static str> {
+    match what {
+        "usbip-host" | "vhci-hcd" => load_module(what)?,
+        "tls" => {
+            let role = if Path::new(RELAY_UNIT).exists() { "usbip-host" } else { "vhci-hcd" };
+            load_module(role)?;
+        }
+        "relay" => {
+            root("systemctl", &["enable", "plugover-relay"])?;
+            root("systemctl", &["restart", "plugover-relay"])?;
+            wait_for("the sender", relay_answers)?;
+        }
+        "uhid" => add_uhid_rule()?,
+        "input" => add_input_rule()?,
+        "plug-in" => {
+            let group = vhci_group();
+            if group == "plugover" {
+                add_vhci_rule()?;
+            }
+            // Who asked: pkexec and sudo both say.
+            let user = match (std::env::var("PKEXEC_UID"), std::env::var("SUDO_USER")) {
+                (Ok(uid), _) => probe("id", &["-un", &uid]).context("no user with that number")?,
+                (_, Ok(name)) => name,
+                _ => probe("id", &["-un"]).context("no user name")?,
+            };
+            root("usermod", &["-aG", group, &user])?;
+            return Ok("Log out and back in, then devices can be plugged in here.");
+        }
+        "rules" => remove_rules()?,
+        "tailscale" => {
+            let to = Opened::read().context("setup has not opened a firewall here")?.and_tailscale();
+            open_firewall(Firewall::parse(&to.firewall), &to.lan, &to.remote)?;
+        }
+        "punktfunk" => add_plugin()?,
+        _ => bail!("nothing to fix is called {what}"),
+    }
+    Ok("")
+}
+
+/// Runs [`fix`] with the rights it needs; the desktop asks for a password.
+#[cfg(feature = "window")]
+pub fn run_fix(what: &str) -> Result<String> {
+    if what == "punktfunk" || is_root() {
+        return exec(Command::new(program()).args(["fix", what]));
+    }
+    fix_as_root(&[what])
+}
+
+#[cfg(feature = "window")]
+fn fix_as_root(what: &[&str]) -> Result<String> {
+    as_root(&[&["fix"], what].concat())
+}
+
+/// Runs a command of Plugover as root, for which the desktop asks for a password.
+#[cfg(feature = "window")]
+fn as_root(args: &[&str]) -> Result<String> {
+    let out = Command::new("pkexec").arg(program()).args(args).stdin(Stdio::null()).output().map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => anyhow::anyhow!("this system has no pkexec, which asks for the password; run plugover setup in a terminal instead"),
+        _ => anyhow::anyhow!(e),
+    })?;
+    match out.status.code() {
+        Some(0) => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
+        Some(126) => bail!("The password was not given."),
+        _ => {
+            let said = String::from_utf8_lossy(&out.stderr);
+            bail!("{}", said.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("it failed without saying why").trim_start_matches("error: "))
+        }
+    }
 }
 
 fn plan_host(found: &Found) -> Result<Plan> {
-    anyhow::ensure!(!is_root(), "install the host as your normal user, not root: it runs next to punktfunk in your session");
-    anyhow::ensure!(has_module("vhci-hcd"), "this kernel has no vhci-hcd module, which the host needs");
-    let mut lines = vec![install_line(&found.host, "host", &format!("{}, systemd user service", host_bin().display()))];
+    anyhow::ensure!(!is_root(), "install the receiver as your normal user, not root: it runs next to punktfunk in your session");
+    anyhow::ensure!(has_module("vhci-hcd"), "this kernel has no vhci-hcd module, which the receiver needs");
+    let mut lines = vec![install_line(&found.host, "receiver", &format!("{}, systemd user service", host_bin().display()))];
     let vhci = Path::new(VHCI).is_dir();
-    // Loaded by hand is not enough; they must come back after a reboot.
-    let loaded = vhci && tls_loaded() && loads_at_boot("vhci-hcd");
+    let loaded = vhci_loaded();
     lines.push(if loaded {
         line(Mark::Ok, "vhci-hcd and tls", "loaded")
     } else {
@@ -649,10 +868,10 @@ fn plan_host(found: &Found) -> Result<Plan> {
     // Writing vhci-hcd's attach file creates a USB device, so it stays with one group. punktfunk's
     // udev rule gives it to the punktfunk group; without punktfunk, Plugover's own rule gives it to
     // a plugover group. Either may come or go later; running setup again picks the one there is.
-    let writable = fs::OpenOptions::new().write(true).open(Path::new(VHCI).join("attach")).is_ok();
-    let group = if Path::new(PUNKTFUNK_RULE).exists() && probe("getent", &["group", "punktfunk"]).is_some() { "punktfunk" } else { "plugover" };
-    let own_rule = vhci && !writable && group == "plugover" && !Path::new(VHCI_RULE).exists();
-    let join_group = vhci && !writable && !user_in_group(group);
+    let writable = may_plug_in();
+    let group = vhci_group();
+    let own_rule = !writable && group == "plugover" && !Path::new(VHCI_RULE).exists();
+    let join_group = !writable && !user_in_group(group);
     if own_rule {
         lines.push(line(Mark::Todo, "Let the plugover group plug devices in", format!("a udev rule, {VHCI_RULE}")));
     }
@@ -663,9 +882,9 @@ fn plan_host(found: &Found) -> Result<Plan> {
     }
 
     // Bluetooth devices from a relay are recreated through uhid.
-    let uhid = fs::OpenOptions::new().write(true).open("/dev/uhid").is_ok();
+    let uhid = may_use_uhid();
     if !uhid {
-        lines.push(line(Mark::Todo, "Let you use Bluetooth devices from a relay", format!("a udev rule, {UHID_RULE}")));
+        lines.push(line(Mark::Todo, "Let you use Bluetooth devices from a sender", format!("a udev rule, {UHID_RULE}")));
     }
 
     // Keyboards and mice from a relay are read here to pass them into a stream's own screen.
@@ -681,49 +900,19 @@ fn plan_host(found: &Found) -> Result<Plan> {
     if !input {
         steps.push((
             "Adding the udev rule for keyboards and mice".into(),
-            Box::new(|| {
-                root_write(
-                    INPUT_RULE,
-                    "# Plugover: the logged-in user may read keyboards and mice from a relay, to pass them into a\n\
-                     # stream's own screen (a headless gamescope) while the stream runs.\n\
-                     SUBSYSTEM==\"input\", KERNEL==\"event*\", DEVPATH==\"/devices/platform/vhci_hcd.*\", TAG+=\"uaccess\"\n\
-                     SUBSYSTEM==\"input\", KERNEL==\"event*\", DEVPATH==\"/devices/virtual/misc/uhid/*\", TAG+=\"uaccess\"\n",
-                )?;
-                // Only for what is plugged in from a relay now; later ones get it as they appear.
-                for parent in ["/sys/devices/platform/vhci_hcd.0", "/sys/devices/virtual/misc/uhid"] {
-                    if Path::new(parent).is_dir() {
-                        let _ = root("udevadm", &["trigger", "--subsystem-match=input", &format!("--parent-match={parent}")]);
-                    }
-                }
-                Ok(())
-            }),
+            Box::new(add_input_rule),
         ));
     }
     if !uhid {
         steps.push((
             "Adding the udev rule for Bluetooth devices".into(),
-            Box::new(|| {
-                root("modprobe", &["uhid"])?;
-                root_write(UHID_RULE, "# Plugover: the logged-in user may recreate a relay's Bluetooth devices.\nKERNEL==\"uhid\", TAG+=\"uaccess\"\n")?;
-                root("udevadm", &["trigger", "--name-match=uhid"]).map(drop)
-            }),
+            Box::new(add_uhid_rule),
         ));
     }
     if own_rule {
         steps.push((
             "Adding the udev rule for plugging devices in".into(),
-            Box::new(|| {
-                if probe("getent", &["group", "plugover"]).is_none() {
-                    root("groupadd", &["--system", "plugover"])?;
-                }
-                root_write(
-                    VHCI_RULE,
-                    "# Plugover: the plugover group may plug devices in through vhci-hcd (attach and detach).\n\
-                     ACTION==\"add\", SUBSYSTEM==\"platform\", KERNEL==\"vhci_hcd.*\", RUN+=\"/bin/sh -c 'chgrp plugover /sys%p/attach /sys%p/detach && chmod 0660 /sys%p/attach /sys%p/detach'\"\n",
-                )?;
-                // vhci_hcd is there already, so its add event has passed: apply the rule now.
-                root("udevadm", &["trigger", "--action=add", "--subsystem-match=platform", "--sysname-match=vhci_hcd.*"]).map(drop)
-            }),
+            Box::new(add_vhci_rule),
         ));
     }
     if join_group {
@@ -734,13 +923,13 @@ fn plan_host(found: &Found) -> Result<Plan> {
     let root = !loaded || join_group || !uhid || !input;
     steps.push((format!("Installing plugover {VERSION}"), Box::new(|| install_self(&host_bin(), false))));
     steps.push(("Adding tab completion".into(), Box::new(move || add_completion(root))));
-    steps.push(("Starting the host service".into(), Box::new(start_host)));
+    steps.push(("Starting the receiver service".into(), Box::new(start_host)));
     if plugin {
         steps.push(("Adding the punktfunk plugin".into(), Box::new(add_plugin)));
     }
     steps.push((
-        "Checking that the host daemon answers".into(),
-        Box::new(|| wait_for("the host daemon", || crate::hostd::call(&crate::endpoint(), &crate::hostd::Request::Status).is_ok())),
+        "Checking that the receiver daemon answers".into(),
+        Box::new(|| wait_for("the receiver daemon", || crate::hostd::call(&crate::endpoint(), &crate::hostd::Request::Status).is_ok())),
     ));
     super::hook_streaming_hosts(found, &host_bin(), &mut lines, &mut steps);
 
@@ -757,18 +946,29 @@ fn plan_host(found: &Found) -> Result<Plan> {
         next_steps_host();
         Ok(())
     });
-    Ok(Plan { lines, root, steps, after })
+    Ok(Plan { lines, notices: Vec::new(), root, steps, after })
 }
 
 /// Plugover in the app menu. A package brings its own files; otherwise the host writes them each
-/// time it starts, so an update from a version without them adds them too.
+/// time it starts, so an update from a version without them adds them too, and setup does on a
+/// relay with a desktop. For everyone when root runs setup.
 fn launcher_files() -> [PathBuf; 2] {
-    let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| crate::home().join(".local/share"));
+    let data = match is_root() {
+        true => "/usr/local/share".into(),
+        false => std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| crate::home().join(".local/share")),
+    };
     [data.join("applications/plugover.desktop"), data.join("icons/hicolor/scalable/apps/plugover.svg")]
 }
 
-pub fn add_launcher() -> Result<()> {
-    let Some(bin) = service_binary(false).filter(|_| !packaged()) else { return Ok(()) };
+/// Whether anyone can log in to a desktop here.
+fn has_desktop() -> bool {
+    ["wayland-sessions", "xsessions"].iter().any(|d| fs::read_dir(Path::new("/usr/share").join(d)).is_ok_and(|mut d| d.next().is_some()))
+}
+
+/// `relay`: the entry opens the relay's program, where there is no host.
+pub fn add_launcher(relay: bool) -> Result<()> {
+    let bin = if relay { Some(relay_bin().into()) } else { service_binary(false) };
+    let Some(bin) = bin.filter(|_| !packaged()) else { return Ok(()) };
     let [entry, icon] = launcher_files();
     let exec = format!("Exec=\"{}\" open", bin.display());
     let texts = [(entry, DESKTOP_ENTRY.replace("Exec=plugover open", &exec)), (icon, include_str!("../../data/plugover.svg").into())];
@@ -803,10 +1003,12 @@ pub fn open(socket: &Path) -> Result<()> {
         ["WAYLAND_DISPLAY", "DISPLAY"].iter().any(|v| std::env::var_os(v).is_some()),
         "there is no desktop here to open a window on; plugover --help lists the commands that do the same"
     );
-    start_if_stopped(socket)?;
+    if crate::window_roles().0 {
+        start_if_stopped(socket)?;
+    }
     #[cfg(feature = "window")]
     {
-        crate::window::run(socket.into(), Default::default());
+        crate::window::run(socket.into(), crate::window_roles(), Default::default());
         Ok(())
     }
     #[cfg(not(feature = "window"))]
@@ -818,7 +1020,7 @@ fn start_if_stopped(socket: &Path) -> Result<()> {
     if up() {
         return Ok(());
     }
-    anyhow::ensure!(host_unit().exists(), "Plugover is not set up as a host here; run {}", cmd("plugover setup --host"));
+    anyhow::ensure!(host_unit().exists(), "Plugover is not set up as a receiver here; run {}", cmd("plugover setup --receiver"));
     exec(Command::new("systemctl").args(["--user", "start", "plugover-host"]))?;
     wait_for("Plugover", up)
 }
@@ -873,13 +1075,13 @@ fn plan_uninstall(found: &Found, ctx: &Ctx) -> Result<Plan> {
     let (relay, host) = ctx.removing(found)?;
     let mut lines = Vec::new();
     if relay {
-        lines.push(line(Mark::Todo, "Remove the relay", "service, binary, module setting and firewall rules"));
+        lines.push(line(Mark::Todo, "Remove the sender", "service, binary, module setting and firewall rules"));
     }
     if host {
-        lines.push(line(Mark::Todo, "Remove the host", "service, binary, app menu entry and punktfunk plugin"));
+        lines.push(line(Mark::Todo, "Remove the receiver", "service, binary, app menu entry and punktfunk plugin"));
     }
     // What stays, so removing one role of two is not a surprise.
-    for (kept, what) in [(found.relay.is_some() && !relay, "relay"), (found.host.is_some() && !host, "host")] {
+    for (kept, what) in [(found.relay.is_some() && !relay, "sender"), (found.host.is_some() && !host, "receiver")] {
         if kept {
             lines.push(line(Mark::Ok, format!("Keep the {what}"), "still installed"));
         }
@@ -890,21 +1092,21 @@ fn plan_uninstall(found: &Found, ctx: &Ctx) -> Result<Plan> {
     }
     let mut steps: Vec<(String, Action)> = Vec::new();
     if relay {
-        steps.push(("Removing the relay".into(), Box::new(move || remove_relay(purge))));
+        steps.push(("Removing the sender".into(), Box::new(move || remove_relay(purge))));
     }
     if host {
-        steps.push(("Removing the host".into(), Box::new(move || remove_host(purge))));
+        steps.push(("Removing the receiver".into(), Box::new(move || remove_host(purge))));
     }
     let everything = relay == found.relay.is_some() && host == found.host.is_some();
     let after: Action = Box::new(move || {
-        let done = if everything { "Plugover is gone." } else if relay { "The relay is gone." } else { "The host is gone." };
+        let done = if everything { "Plugover is gone." } else if relay { "The sender is gone." } else { "The receiver is gone." };
         println!("  {} {}", paint(GOOD.bold(), done), paint(DIM, "The usbip kernel modules stay; they come with your kernel."));
         Ok(())
     });
     // The host's completion for everyone goes with the last role.
-    let rules = [UHID_RULE, VHCI_RULE, INPUT_RULE].iter().any(|r| Path::new(r).exists());
+    let rules = HOST_RULES.iter().any(|r| Path::new(r).exists());
     let completion = found.relay.is_none() && Path::new(ZSH_COMPLETION).exists();
-    Ok(Plan { lines, steps, root: relay || (host && (rules || completion)), after })
+    Ok(Plan { lines, notices: Vec::new(), steps, root: relay || (host && (rules || completion)), after })
 }
 
 fn remove_relay(purge: bool) -> Result<()> {
@@ -920,6 +1122,12 @@ fn remove_relay(purge: bool) -> Result<()> {
         root("rm", &["-f", &bin.to_string_lossy()])?;
     }
     remove_completion(true)?;
+    if !host_unit().exists() {
+        launcher_files().iter().for_each(|f| drop(fs::remove_file(f)));
+        if purge {
+            let _ = fs::remove_file(crate::config_dir().join("window.toml"));
+        }
+    }
     root("systemctl", &["daemon-reload"])?;
     if purge {
         root("rm", &["-rf", RELAY_STATE])?;
@@ -931,21 +1139,16 @@ fn remove_relay(purge: bool) -> Result<()> {
 
 fn remove_host(purge: bool) -> Result<()> {
     super::unhook_streaming_hosts();
-    for rule in [UHID_RULE, INPUT_RULE] {
-        if Path::new(rule).exists() {
-            root("rm", &["-f", rule])?;
-        }
-    }
-    if Path::new(VHCI_RULE).exists() {
-        root("rm", &["-f", VHCI_RULE])?;
-        // Members lose it at their next login; the files keep the group until the next boot.
-        let _ = root("groupdel", &["plugover"]);
-    }
+    remove_rules()?;
     let bin = unit_bin(&host_unit());
     let _ = exec(Command::new("systemctl").args(["--user", "disable", "--now", "plugover-host"]));
     let _ = fs::remove_file(host_unit());
     for file in launcher_files() {
         let _ = fs::remove_file(file);
+    }
+    // The relay that stays has a window too.
+    if Path::new(RELAY_UNIT).exists() && has_desktop() {
+        let _ = add_launcher(true);
     }
     if let Some(b) = bin.filter(|b| b != Path::new(PACKAGED)) {
         let _ = fs::remove_file(b);

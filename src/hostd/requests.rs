@@ -9,20 +9,38 @@ impl Daemon {
         crate::inputs::pulse(&self.sys, busid, port, devid, node, level)
     }
 
+    #[cfg(windows)]
+    pub(crate) fn pulse(&self, relay: &str, busid: &str, node: usize, level: u8) -> Result<()> {
+        let (controls, port, id) = self.controls(&(relay.to_owned(), busid.to_owned()))?;
+        controls.pulse(port, id, node, level)
+    }
+
+    #[cfg(not(any(target_os = "linux", windows)))]
+    pub(crate) fn pulse(&self, _: &str, _: &str, _: usize, _: u8) -> Result<()> {
+        bail!("the input test works on Linux and Windows receivers")
+    }
+
+    /// The input test of a device plugged in here, its port and its vendor and product.
+    #[cfg(windows)]
+    fn controls(&self, slot: &(String, String)) -> Result<(crate::winpad::Controls, u32, (u16, u16))> {
+        let id = self.live.lock().unwrap().get(&slot.0).and_then(|s| s.devices.iter().find(|d| d.busid == slot.1).map(|d| d.id.clone())).context("the sender does not list that device")?;
+        let (controls, port) = self.attached.lock().unwrap().get(slot).map(|a| (a.controls.clone(), a.port)).context("Connect the device first")?;
+        Ok((controls, port, crate::winhid::numbers(&id).context("the device has no USB ids")?))
+    }
+
     pub fn handle(self: &Arc<Self>, req: Request) -> Result<Value> {
         // Sampling a controller several times a second never changes the attachment list.
         if matches!(req, Request::Inputs { .. } | Request::Measure { .. }) {
             return self.handle_request(req);
         }
         let reply = self.handle_request(req);
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         self.remember();
         reply
     }
 
     pub(super) fn handle_request(self: &Arc<Self>, req: Request) -> Result<Value> {
         Ok(match req {
-            Request::Activity => json!({"ok":true,"events":&*self.activity.lock().unwrap()}),
             Request::Status => reply(self.status())?,
             Request::Discover => {
                 let paired: HashSet<String> = self.cfg.lock().unwrap().relay.iter().map(|r| r.id.clone()).collect();
@@ -47,7 +65,7 @@ impl Daemon {
                 cfg.relay.push(relay.clone());
                 self.commit(&mut current, cfg)?;
                 drop(current);
-                self.relay_event("relay", &relay.name, "Paired relay");
+                eprintln!("paired with {}", relay.name);
                 self.watch(relay.id.clone());
                 json!({ "ok": true, "relay": { "id": relay.id, "name": relay.name } })
             }
@@ -56,17 +74,22 @@ impl Daemon {
                 anyhow::ensure!(!name.is_empty() && name.chars().count() <= 64 && !name.chars().any(char::is_control), "Choose a name of up to 64 characters");
                 let mut current = self.cfg.lock().unwrap();
                 let mut cfg = current.clone();
-                anyhow::ensure!(!cfg.relay.iter().any(|r| r.id != relay && (r.name.eq_ignore_ascii_case(name) || r.id == name)), "Another relay already uses that name");
-                let item = cfg.relay.iter_mut().find(|r| r.id == relay).context("Relay no longer paired")?;
+                anyhow::ensure!(!cfg.relay.iter().any(|r| r.id != relay && (r.name.eq_ignore_ascii_case(name) || r.id == name)), "Another sender already uses that name");
+                let item = cfg.relay.iter_mut().find(|r| r.id == relay).context("Sender no longer paired")?;
                 let previous = std::mem::replace(&mut item.name, name.to_owned());
                 self.commit(&mut current, cfg)?;
                 drop(current);
-                self.relay_event("relay", name, format!("Renamed from {previous}"));
+                eprintln!("{previous} is now called {name}");
                 json!({"ok":true})
             }
             Request::Forget { relay } => {
+                let _pass = self.reconciling.lock().unwrap();
                 let forgotten = self.pick(Some(&relay))?;
                 let id = forgotten.id;
+                // Keep the pairing and its rules until every connection has actually been returned.
+                self.unplug(|(r, _)| *r == id);
+                anyhow::ensure!(!self.attached.lock().unwrap().keys().any(|(r, _)| *r == id),
+                    "Could not return all devices to {}. The sender is still paired. Try again.", forgotten.name);
                 let mut current = self.cfg.lock().unwrap();
                 let mut cfg = current.clone();
                 cfg.relay.retain(|r| r.id != id);
@@ -74,13 +97,12 @@ impl Daemon {
                 cfg.device_name.retain(|n| n.relay != id);
                 self.commit(&mut current, cfg)?;
                 drop(current);
-                self.relay_event("relay", &forgotten.name, "Removed relay");
-                // Its devices go back too, even mid-stream.
-                let _pass = self.reconciling.lock().unwrap();
-                self.unplug(|(r, _)| *r == id);
+                eprintln!("forgot {}", forgotten.name);
+                #[cfg(windows)]
+                self.resuming.lock().unwrap().retain(|k| k.relay != id);
                 self.live.lock().unwrap().remove(&id);
                 self.errors.lock().unwrap().remove(&id);
-                self.held.lock().unwrap().retain(|(r, _)| *r != id);
+                self.held.lock().unwrap().retain(|(r, _, _)| *r != id);
                 self.failed.lock().unwrap().retain(|(r, _), _| *r != id);
                 self.tracks.lock().unwrap().retain(|(r, _), _| *r != id);
                 json!({ "ok": true })
@@ -92,13 +114,25 @@ impl Daemon {
                 let pass = self.reconciling.lock().unwrap();
                 let mut current = self.cfg.lock().unwrap();
                 let mut cfg = current.clone();
-                anyhow::ensure!(cfg.relay.iter().any(|r| r.id == relay), "relay is no longer paired");
+                anyhow::ensure!(cfg.relay.iter().any(|r| r.id == relay), "sender is no longer paired");
                 let live = self.live.lock().unwrap();
                 let devices = live.get(&relay).map_or(&[][..], |s| &s.devices[..]);
                 let one = AutoRule { relay: relay.clone(), device: device.clone(), title: None, port: port.clone(), serial: serial.clone(), mode: state::Mode::Auto };
-                let targets = devices.iter().filter(|d| one.matches(&relay, d));
-                let title = targets.clone().next().map(|d| d.identity.title.clone());
-                let busids: Vec<String> = targets.map(|d| d.busid.clone()).collect();
+                if on && let Some(sn) = &serial {
+                    anyhow::ensure!(devices.iter().filter(|d| d.id == device && d.serial.as_deref().is_some_and(|s| s.trim() == sn)).count() < 2,
+                        "Several devices have that serial number. Choose a port instead.");
+                }
+                let targets: Vec<_> = {
+                    let tracks = self.tracks.lock().unwrap();
+                    devices.iter().filter_map(|d| {
+                        let slot = (relay.clone(), d.busid.clone());
+                        let key = DeviceKey::seen(d, devices);
+                        let origin = tracks.get(&slot).and_then(|t| t.origin_of(&key));
+                        (key.matches(&slot, &one) || origin.is_some_and(|o| o.matches(&slot, &one)))
+                            .then(|| (slot, key, d.identity.title.clone()))
+                    }).collect()
+                };
+                let title = targets.first().map(|(_, _, title)| title.clone());
                 let same_model = cfg.auto.iter().filter(|a| a.relay == relay && a.device == device);
                 anyhow::ensure!(
                     on || !one.narrow() || !same_model.clone().any(|a| !a.narrow()),
@@ -111,42 +145,43 @@ impl Daemon {
                             .map(|a| a.mode)
                     })
                     .unwrap_or_default();
-                let event = json!({
-                    "relay":cfg.relay.iter().find(|r| r.id == relay).map(|r| &r.name),
-                    "slot": port.as_ref().map(|p| (&relay, p)), "model":device,"device":title,
-                    "scope":if serial.is_some() { "This device" } else if port.is_some() { "This port" } else { "All of this model" },
-                    "mode": if on { Some(mode) } else { None },
-                });
+                let named = match (&title, &port) {
+                    (Some(title), Some(port)) => format!("{title} on port {port}"),
+                    (Some(title), None) => title.clone(),
+                    (None, _) => device.clone(),
+                };
                 state::set_auto(&mut cfg.auto, AutoRule { title, mode, ..one }, on);
-                let released: Vec<Slot> = {
+                let lost_rule = |slot: &Slot, key: &DeviceKey, track: Option<&Track>| {
+                    key.active_rule(slot, &current.auto, track).is_some()
+                        && key.active_rule(slot, &cfg.auto, track).is_none()
+                };
+                let (released, cancelled): (Vec<Slot>, Vec<Slot>) = {
                     let (attached, tracks) = (self.attached.lock().unwrap(), self.tracks.lock().unwrap());
-                    attached.keys().filter(|slot| {
-                        let (r, busid) = slot;
-                        if r != &relay {
-                            return false;
-                        }
-                        // Attachments can outlast an interrupted control connection to the relay.
-                        let track = tracks.get(*slot).filter(|t| !t.id.is_empty());
-                        let live = devices.iter().find(|d| d.busid == *busid);
-                        let id = track.map(|t| t.id.as_str()).or_else(|| live.map(|d| d.id.as_str()));
-                        let sn = track.and_then(|t| t.serial.as_deref()).or_else(|| live.and_then(|d| d.serial.as_deref()));
-                        id == Some(device.as_str())
-                            && current.auto.iter().any(|a| a.matches_one(r, &device, busid, sn))
-                            && !cfg.auto.iter().any(|a| a.matches_one(r, &device, busid, sn))
-                    }).cloned().collect()
+                    let released = attached.keys().filter(|slot| {
+                        let track = tracks.get(*slot);
+                        slot.0 == relay && DeviceKey::attached(slot, devices, track).is_some_and(|key| lost_rule(slot, &key, track))
+                    }).cloned().collect();
+                    // A driver may still be switching modes while the user removes the rule.
+                    let cancelled = tracks.iter().filter(|(slot, t)| {
+                        slot.0 == relay && t.dropped.is_some() && lost_rule(slot, &t.key(), Some(t))
+                    }).map(|(slot, _)| slot.clone()).collect();
+                    (released, cancelled)
                 };
                 drop(live);
                 self.commit(&mut current, cfg)?;
                 drop(current);
-                self.push_event("device", if on { "Auto-connect configured" } else { "Auto-connect disabled" }, event);
+                if !cancelled.is_empty() {
+                    let mut tracks = self.tracks.lock().unwrap();
+                    for slot in cancelled {
+                        if let Some(t) = tracks.get_mut(&slot) { t.dropped = None; }
+                    }
+                }
+                eprintln!("auto-connect is {} for {named}", if on { "on" } else { "off" });
                 if on {
                     // An explicit enable retries these devices now, even after Return or a recent failure.
-                    let mut held = self.held.lock().unwrap();
-                    let mut failed = self.failed.lock().unwrap();
-                    for busid in busids {
-                        let slot = (relay.clone(), busid);
-                        held.remove(&slot);
-                        failed.remove(&slot);
+                    for (slot, key, _) in targets {
+                        self.release(&slot, &key);
+                        self.failed.lock().unwrap().remove(&slot);
                     }
                 }
                 // A narrower rule gives back automatic connections outside its scope.
@@ -169,7 +204,7 @@ impl Daemon {
                 let name = state::checked_name(name)?;
                 let mut current = self.cfg.lock().unwrap();
                 let mut cfg = current.clone();
-                anyhow::ensure!(cfg.relay.iter().any(|r| r.id == relay), "no such relay");
+                anyhow::ensure!(cfg.relay.iter().any(|r| r.id == relay), "no such sender");
                 if name.is_some() {
                     let live = self.live.lock().unwrap();
                     let devices = live.get(&relay).map_or(&[][..], |s| &s.devices[..]);
@@ -193,7 +228,7 @@ impl Daemon {
             Request::Desktop { device, on } => {
                 anyhow::ensure!(
                     cfg!(target_os = "linux"),
-                    "only Linux hosts pass keyboards and mice into a stream's own screen; here they always reach the game"
+                    "only Linux receivers pass keyboards and mice into a stream's own screen; here they always reach the game"
                 );
                 let device = state::device_id(&device)?;
                 let mut current = self.cfg.lock().unwrap();
@@ -208,25 +243,39 @@ impl Daemon {
                 json!({ "ok": true })
             }
             Request::Attach { relay, busid, take, expected_owner } => {
+                let _pass = self.reconciling.lock().unwrap();
                 let relay = self.pick(relay.as_deref())?;
+                anyhow::ensure!(!self.quitting.load(Ordering::SeqCst), "Plugover is quitting");
                 if take {
                     host::request(&relay, &proto::RelayRequest::Take { busid: busid.clone(), expected_owner })?;
                 }
-                let _pass = self.reconciling.lock().unwrap();
-                anyhow::ensure!(!self.quitting.load(Ordering::SeqCst), "Plugover is quitting");
                 let slot = (relay.id.clone(), busid);
-                let dev = self.live.lock().unwrap().get(&relay.id).and_then(|s| s.devices.iter().find(|d| d.busid == slot.1).cloned());
+                let leaving = || {
+                    let live = self.live.lock().unwrap();
+                    live.get(&relay.id).and_then(|s| s.devices.iter().find(|d| d.busid == slot.1)).is_some_and(|d| self.leaving(&slot, d))
+                };
+                while leaving() {
+                    thread::sleep(Duration::from_millis(50));
+                }
+                let dev = self.live.lock().unwrap().get(&relay.id).and_then(|s| {
+                    let mut d = s.devices.iter().find(|d| d.busid == slot.1)?.clone();
+                    d.serial = unique_serial(&d, &s.devices);
+                    Some(d)
+                });
                 // The relay would only say no.
                 if let Some(owner) = dev.as_ref().and_then(|d| d.lent_to.as_ref()).filter(|_| !take && !self.attached.lock().unwrap().contains_key(&slot)) {
+                    if self.live.lock().unwrap().get(&relay.id).is_some_and(|s| s.free_only) {
+                        anyhow::bail!("{owner} has {}. Wait for it to be returned.", slot.1);
+                    }
                     anyhow::bail!("{owner} has {}; take it over with plugover attach --take {}, or in Plugover", slot.1, slot.1);
                 }
                 let (id, serial, kind) = dev.map(|d| (d.id, d.serial, Some(d.identity.kind))).unwrap_or_default();
                 let a = vhci::attach(&self.sys, &relay, &slot.1, vhci::vendor(&id))
-                    .inspect_err(|e| self.record("error", format!("Could not connect device: {e:#}"), Some(&slot)))?;
+                    .inspect_err(|e| eprintln!("could not plug in {} from {}: {e:#}", slot.1, relay.name))?;
                 let port = a.port;
+                self.release(&slot, &DeviceKey { model: id.clone(), serial: serial.clone() });
                 self.plugged(&slot, &id, serial, kind, false);
-                self.record("device", "Connected manually", Some(&slot));
-                self.held.lock().unwrap().remove(&slot);
+                eprintln!("plugged in {} from {} by hand (port {port})", slot.1, relay.name);
                 self.attached.lock().unwrap().insert(slot.clone(), a);
                 self.manual.lock().unwrap().insert(slot);
                 json!({ "ok": true, "port": port })
@@ -236,12 +285,13 @@ impl Daemon {
                 let _pass = self.reconciling.lock().unwrap();
                 let mut attached = self.attached.lock().unwrap();
                 let a = attached.get(&slot).context("that device is not plugged in here")?;
-                vhci::detach(&self.sys, a).inspect_err(|e| self.record("error", format!("Could not return device: {e:#}"), Some(&slot)))?;
-                self.record("device", "Returned manually", Some(&slot));
+                vhci::detach(&self.sys, a).inspect_err(|e| eprintln!("could not unplug {}: {e:#}", slot.1))?;
+                eprintln!("unplugged {} by hand", slot.1);
                 attached.remove(&slot);
+                self.left.lock().unwrap().insert(slot.clone(), Instant::now());
                 drop(attached);
                 self.manual.lock().unwrap().remove(&slot);
-                self.held.lock().unwrap().insert(slot);
+                self.hold(&[slot]);
                 json!({ "ok": true })
             }
             Request::BtReconnect { relay, address, on } => self.bluetooth(Some(relay), proto::RelayRequest::BtReconnect { address, on })?,
@@ -251,8 +301,13 @@ impl Daemon {
                     let (port, devid) = self.attached.lock().unwrap().get(&(relay, busid.clone())).map(|a| (a.port, a.devid)).context("Connect the device first")?;
                     json!({ "ok": true, "gaps": crate::inputs::measure(&self.sys, &busid, port, devid, node)? })
                 }
-                #[cfg(not(target_os = "linux"))]
-                { let _ = (relay,busid,node); anyhow::bail!("Input tests require a Linux host") }
+                #[cfg(windows)]
+                {
+                    let (controls, port, id) = self.controls(&(relay, busid))?;
+                    json!({ "ok": true, "gaps": controls.measure(port, id, node)? })
+                }
+                #[cfg(not(any(target_os = "linux", windows)))]
+                { let _ = (relay,busid,node); anyhow::bail!("the input test works on Linux and Windows receivers") }
             }
             Request::Inputs { relay, busid } => {
                 let slot = (self.pick(relay.as_deref())?.id, busid);
@@ -261,10 +316,15 @@ impl Daemon {
                     let (port, devid) = self.attached.lock().unwrap().get(&slot).map(|a| (a.port, a.devid)).context("it is not plugged in here")?;
                     json!({ "ok": true, "nodes": crate::inputs::read(&self.sys, &slot.1, port, devid)? })
                 }
-                #[cfg(not(target_os = "linux"))]
+                #[cfg(windows)]
+                {
+                    let (controls, port, id) = self.controls(&slot)?;
+                    json!({ "ok": true, "nodes": controls.read(port, id)? })
+                }
+                #[cfg(not(any(target_os = "linux", windows)))]
                 {
                     let _ = slot;
-                    anyhow::bail!("the input test works on Linux hosts only, so far")
+                    anyhow::bail!("the input test works on Linux and Windows receivers")
                 }
             }
             Request::BtDisconnect { relay, address } => self.bluetooth(relay, proto::RelayRequest::BtDisconnect { address })?,
@@ -272,6 +332,20 @@ impl Daemon {
             Request::BtPair { relay, address } => self.bluetooth(relay, proto::RelayRequest::BtPair { address })?,
             Request::BtForget { relay, address } => self.bluetooth(relay, proto::RelayRequest::BtForget { address })?,
             Request::App { action, body } => crate::desktop::run(&action, &body, self)?,
+            #[cfg(any(target_os = "linux", windows))]
+            Request::Automations { set } => {
+                if let Some(list) = set {
+                    self.set_automations(list)?;
+                }
+                json!({ "ok": true, "automations": self.automations() })
+            }
+            #[cfg(any(target_os = "linux", windows))]
+            Request::Automation { id, on, trial } => {
+                self.run_automation(id, on, trial)?;
+                json!({ "ok": true })
+            }
+            #[cfg(not(any(target_os = "linux", windows)))]
+            Request::Automations { .. } | Request::Automation { .. } => bail!("automations work on Linux and Windows receivers"),
             Request::Quit => {
                 let me = self.clone();
                 // The answer leaves first.

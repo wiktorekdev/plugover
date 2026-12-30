@@ -34,11 +34,6 @@ pub static CABLE: Icon = Icon {
     view: 24.0,
     body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 19a1 1 0 0 1-1-1v-2a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2a1 1 0 0 1-1 1z"/><path d="M17 21v-2"/><path d="M19 14V6.5a1 1 0 0 0-7 0v11a1 1 0 0 1-7 0V10"/><path d="M21 21v-2"/><path d="M3 5V3"/><path d="M4 10a2 2 0 0 1-2-2V6a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2a2 2 0 0 1-2 2z"/><path d="M7 5V3"/></g>"##,
 };
-pub static CHART_NO_AXES_COMBINED: Icon = Icon {
-    name: "chart-no-axes-combined",
-    view: 24.0,
-    body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16v5"/><path d="M16 14.639V21"/><path d="M20 10.656V21"/><path d="m22 3-8.646 8.646a.5.5 0 0 1-.708 0L9.354 8.354a.5.5 0 0 0-.707 0L2 15"/><path d="M4 18.463V21"/><path d="M8 14.656V21"/></g>"##,
-};
 pub static CHECK: Icon = Icon {
     name: "check",
     view: 24.0,
@@ -48,11 +43,6 @@ pub static CHEVRON_DOWN: Icon = Icon {
     name: "chevron-down",
     view: 24.0,
     body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></g>"##,
-};
-pub static CHEVRON_RIGHT: Icon = Icon {
-    name: "chevron-right",
-    view: 24.0,
-    body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></g>"##,
 };
 pub static CIRCLE_ALERT: Icon = Icon {
     name: "circle-alert",
@@ -79,11 +69,6 @@ pub static ELLIPSIS: Icon = Icon {
     view: 24.0,
     body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></g>"##,
 };
-pub static HISTORY: Icon = Icon {
-    name: "history",
-    view: 24.0,
-    body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></g>"##,
-};
 pub static JOYSTICK: Icon = Icon {
     name: "joystick",
     view: 24.0,
@@ -108,16 +93,6 @@ pub static MONITOR: Icon = Icon {
     name: "monitor",
     view: 24.0,
     body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></g>"##,
-};
-pub static PAUSE: Icon = Icon {
-    name: "pause",
-    view: 24.0,
-    body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="14" y="3" width="5" height="18" rx="1"/><rect x="5" y="3" width="5" height="18" rx="1"/></g>"##,
-};
-pub static PLAY: Icon = Icon {
-    name: "play",
-    view: 24.0,
-    body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></g>"##,
 };
 pub static PLUS: Icon = Icon {
     name: "plus",
@@ -144,20 +119,10 @@ pub static ROTATE_CCW: Icon = Icon {
     view: 24.0,
     body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></g>"##,
 };
-pub static SEARCH: Icon = Icon {
-    name: "search",
-    view: 24.0,
-    body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></g>"##,
-};
 pub static SERVER: Icon = Icon {
     name: "server",
     view: 24.0,
     body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></g>"##,
-};
-pub static SLIDERS_HORIZONTAL: Icon = Icon {
-    name: "sliders-horizontal",
-    view: 24.0,
-    body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/></g>"##,
 };
 pub static STETHOSCOPE: Icon = Icon {
     name: "stethoscope",
@@ -173,6 +138,11 @@ pub static TRASH_2: Icon = Icon {
     name: "trash-2",
     view: 24.0,
     body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></g>"##,
+};
+pub static HOURGLASS: Icon = Icon {
+    name: "hourglass",
+    view: 24.0,
+    body: r##"<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M5 22h14M5 2h14M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"/>"##,
 };
 pub static UNPLUG: Icon = Icon {
     name: "unplug",
@@ -198,6 +168,66 @@ pub static GEARBOX: Icon = Icon {
     name: "gearbox",
     view: 24.0,
     body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4v16"/><path d="M12 4v16"/><path d="M19 4v8H5"/></g>"##,
+};
+pub static APP_WINDOW: Icon = Icon {
+    name: "app-window",
+    view: 24.0,
+    body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/><path d="M7 6.5h.01"/></g>"##,
+};
+pub static BATTERY_CHARGING: Icon = Icon {
+    name: "battery-charging",
+    view: 24.0,
+    body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m11 7-3 5h4l-3 5"/><path d="M14.856 6H16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.935"/><path d="M22 14v-4"/><path d="M5.14 18H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h2.936"/></g>"##,
+};
+pub static BELL: Icon = Icon {
+    name: "bell",
+    view: 24.0,
+    body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></g>"##,
+};
+pub static CLOCK: Icon = Icon {
+    name: "clock",
+    view: 24.0,
+    body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></g>"##,
+};
+pub static FILE: Icon = Icon {
+    name: "file",
+    view: 24.0,
+    body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></g>"##,
+};
+pub static FORK: Icon = Icon {
+    name: "fork",
+    view: 24.0,
+    body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v6"/><path d="m12 9-6 6v6"/><path d="m12 9 6 6v6"/></g>"##,
+};
+pub static GAMEPAD: Icon = Icon {
+    name: "gamepad-2",
+    view: 24.0,
+    body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" x2="10" y1="11" y2="11"/><line x1="8" x2="8" y1="9" y2="13"/><line x1="15" x2="15.01" y1="12" y2="12"/><line x1="18" x2="18.01" y1="10" y2="10"/><path d="M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258-.007-.05-.011-.1-.017-.151A4 4 0 0 0 17.32 5z"/></g>"##,
+};
+pub static GLOBE: Icon = Icon {
+    name: "globe",
+    view: 24.0,
+    body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></g>"##,
+};
+pub static PLAY: Icon = Icon {
+    name: "play",
+    view: 24.0,
+    body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5 20 12 6 20.5z"/></g>"##,
+};
+pub static SQUARE: Icon = Icon {
+    name: "square",
+    view: 24.0,
+    body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="5" y="5" rx="2"/></g>"##,
+};
+pub static TERMINAL: Icon = Icon {
+    name: "terminal",
+    view: 24.0,
+    body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4 17 6-6-6-6"/><path d="M12 19h8"/></g>"##,
+};
+pub static X: Icon = Icon {
+    name: "x",
+    view: 24.0,
+    body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></g>"##,
 };
 static WHEEL_DARK: Icon = Icon::svg(
     "wheel-dark",
@@ -247,6 +277,8 @@ static PEDALS_LIGHT: Icon = Icon::svg(
     "pedals-light",
     r##"<svg viewBox="0 0 48 48" fill="none" stroke="#191c2b" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M6 36h36l2 5H4zM11 35l1-12m12 12 1-12m11 12 2-12" fill="#191c2b" stroke-width="3" /><g transform="translate(6 12) skewX(-5)"><rect x="1" width="10" height="17" rx="2.5" fill="#191c2b" stroke="none"/><path d="M4 5h4M4 9h4M4 13h4" stroke="#ffffff" stroke-width="1.5"/></g><g transform="translate(19 12) skewX(-5)"><rect x="1" width="10" height="17" rx="2.5" fill="#191c2b" stroke="none"/><path d="M4 5h4M4 9h4M4 13h4" stroke="#ffffff" stroke-width="1.5"/></g><g transform="translate(32 5) skewX(-5)"><rect x="1" width="10" height="24" rx="2.5" fill="#633bce" stroke="none"/><path d="M4 5h4M4 9h4M4 13h4" stroke="#ffffff" stroke-width="1.5"/></g></svg>"##,
 );
+/// The mark without its tile, for the header.
+pub static MARK_WHITE: Icon = Icon::svg("mark-white", include_str!("../../data/mark-white.svg"));
 pub static MARK: Icon = Icon::svg("mark", include_str!("../../data/plugover.svg"));
 
 /// The picture of a kind of device.
@@ -272,6 +304,11 @@ pub static MONITOR_PLAY: Icon = Icon {
     name: "monitor-play",
     view: 24.0,
     body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15.033 9.44a.647.647 0 0 1 0 1.12l-4.065 2.352a.645.645 0 0 1-.968-.56V7.648a.645.645 0 0 1 .967-.56z"/><path d="M12 17v4"/><path d="M8 21h8"/><rect x="2" y="3" width="20" height="14" rx="2"/></g>"##,
+};
+pub static SQUARE_ROUND_CORNER: Icon = Icon {
+    name: "square-round-corner",
+    view: 24.0,
+    body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11a8 8 0 0 0-8-8"/><path d="M21 16v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3"/></g>"##,
 };
 /// https://github.com/LizardByte/Sunshine
 pub static SUNSHINE: Icon = Icon {

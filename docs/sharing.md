@@ -1,19 +1,61 @@
-# Choosing what the relay shares
+# Sharing
 
-By default a relay lends every device except those that must never leave it: USB hubs, storage
-and network adapters.
+The sender decides what it lends. At first that is every device plugged into it, except drives and
+network adapters, which you [turn on one by one](#drives-and-network-adapters). USB hubs always stay
+with the sender.
 
-To lend only some devices, run on the relay:
+## Choosing devices
+
+Open the [Plugover app on the sender](panel.md#sharing) and use the **Shared** switch beside a
+device. The details of a device have a switch for each paired receiver, so one computer can use
+fewer devices than another. A receiver still sees the devices it may not use, but cannot connect
+them.
+
+A switch covers every device of that model. **Share new devices** sets whether models you plug in
+later are shared from the start.
+
+In a terminal:
 
 ```sh
-sudo plugover status             # what is plugged in, and what is shared
-sudo plugover share g29 on       # once one device is on the list, only listed ones are shared
-sudo plugover share g29 off
-sudo plugover share --all        # share everything again
+sudo plugover status                             # what is plugged in and what is shared
+sudo plugover share g29 off                      # stop sharing a device
+sudo plugover share g29 on                       # share it
+sudo plugover share --all                        # share everything again, except drives and network adapters
+sudo plugover share dualsense on --with laptop   # the same for one receiver
+sudo plugover share --with laptop                # what that receiver may use
 ```
 
-A device is named like everywhere else: by its vendor:product id, its port or its name. One that
-is not plugged in right now can still be put on the list by its id.
+If you turn on a device that was not turned off before, it starts a list: from then on only the
+devices on it are shared, until you run `share --all`. A device that is not plugged in can be named
+by its vendor:product id. On Windows, leave out `sudo` and use an administrator terminal.
 
-The list applies to every paired host, and only the relay can change it. A device already in
-use stays connected until it is returned. To take away a host's access, unpair it on the relay.
+## Drives and network adapters
+
+Losing the connection to one of these can cost data or access to the sender, so each has to be
+turned on by itself.
+
+**Drives.** Eject the drive on the receiver before you return it. If the network drops, the drive is
+returned without ejecting or another computer takes it over, it is as if it were pulled out, and
+files being written can be damaged. For the same reason, do not have a drive connect only during
+streams: it is returned as soon as the stream ends.
+
+**Network adapters.** The sender loses the connection it has through the adapter while a receiver
+uses it. Keep another way to reach the sender.
+
+The sender refuses to lend what it needs itself: the drive it runs from, a drive in use there and
+the adapter that carries the connection to the receiver. Unmount a drive on the sender before you
+connect it elsewhere.
+
+## Devices in use
+
+A receiver may [take over](connecting.md#taking-over-a-device) a device that another one is using.
+To forbid that to one computer, open its **...** menu under **Paired receivers** and turn off **May
+take over devices in use**, or run:
+
+```sh
+sudo plugover share --with laptop --takeover off
+```
+
+If you stop sharing a device while a receiver uses it, the receiver keeps it until it returns it.
+**Take back** beside the device returns it at once. To take everything away from a computer, [unpair
+it](pairing.md#removing-a-pairing).

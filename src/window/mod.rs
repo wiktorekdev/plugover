@@ -1,37 +1,42 @@
-//! The Plugover window. It is a client of the host daemon, like the CLI: everything it shows and
-//! does goes through the daemon's API, so it can close, or crash, without touching a device.
+//! The Plugover window. It is a client of the host daemon and of the relay here, like the CLI:
+//! everything it shows and does goes through them, so it can close, or crash, without touching a
+//! device.
 #![allow(clippy::too_many_arguments)]
 
-mod activity;
+mod automations;
 mod battery;
 mod bluetooth;
 mod controls;
+mod curve;
 mod devices;
-mod filter;
 mod icons;
+#[cfg(any(windows, test, debug_assertions))]
+pub mod installer;
 mod look;
 mod network;
 mod pairing;
 mod relay;
 mod settings;
+mod sharing;
 #[cfg(any(test, debug_assertions))]
 mod sample;
+mod time;
 mod updates;
 
 use crate::{
     api::{RelayStatus, Status},
     hostd::{self, Request},
 };
-use look::{Look, button, quiet};
+use look::{Look, quiet};
 use rune::{App as RuneApp, AppHandle, AppSpec, Cx, El, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::{Toast, ToastRegion};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     path::PathBuf,
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const APP_ID: &str = "plugover";
@@ -51,7 +56,9 @@ pub struct Args {
 enum Page {
     #[default]
     Devices,
-    Activity,
+    Automations,
+    /// The relay on this computer.
+    Sharing,
     Settings,
 }
 
@@ -66,7 +73,16 @@ enum Sheet {
     Rename { id: String },
     Forget { id: String },
     Controls { relay: String, busid: String },
-    Event,
+    /// Asks before a drive or a network adapter is moved.
+    Careful,
+    /// A code for another computer to pair with the relay here.
+    Invite,
+    /// A computer the relay here is paired with.
+    Unpair { id: String },
+    /// Asks before the settings of a file replace those here.
+    Restore,
+    /// Asks before this computer becomes a receiver, a sender or both.
+    Roles { to: (bool, bool) },
     Report,
     Change { relay: Option<String>, name: String, version: String },
 }
@@ -85,14 +101,18 @@ enum Theme {
 struct Prefs {
     theme: Theme,
     compact: bool,
+    /// Whether the window has round corners, where it draws them itself.
+    round_corners: bool,
+    /// The network graphs under each relay's name.
     graphs: bool,
+    /// Kept by the host since 0.20, which takes them over from here once.
     battery_alerts: bool,
     battery_at: u8,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { theme: Theme::System, compact: false, graphs: true, battery_alerts: true, battery_at: 15 }
+        Self { theme: Theme::System, compact: false, round_corners: true, graphs: false, battery_alerts: true, battery_at: 15 }
     }
 }
 
@@ -106,6 +126,10 @@ struct Note {
 pub struct App {
     /// Where the daemon listens; none for the sample state, which asks nobody.
     api: Option<(PathBuf, AppHandle<App>)>,
+    /// Whether this computer is a host, and a relay.
+    roles: (bool, bool),
+    /// The daemon is looked at again and again.
+    following: bool,
     status: Option<Status>,
     /// Why the last look at the daemon failed.
     down: Option<String>,
@@ -120,16 +144,16 @@ pub struct App {
     prefs: Prefs,
     width: f32,
     devices: devices::State,
+    automations: automations::State,
     network: network::State,
     battery: battery::State,
     pairing: pairing::State,
     bluetooth: bluetooth::State,
     relay: relay::State,
     controls: controls::State,
-    activity: activity::State,
+    sharing: sharing::State,
     settings: settings::State,
     updates: HashMap<Option<String>, updates::State>,
-    warned: HashSet<String>,
 }
 
 fn prefs_file() -> PathBuf {
@@ -137,14 +161,16 @@ fn prefs_file() -> PathBuf {
 }
 
 impl App {
-    fn new(api: Option<(PathBuf, AppHandle<App>)>) -> Self {
+    fn new(api: Option<(PathBuf, AppHandle<App>)>, roles: (bool, bool)) -> Self {
         Self {
             prefs: api.as_ref().and_then(|_| crate::state::load(&prefs_file()).ok()).unwrap_or_default(),
             battery: api.as_ref().map(|_| battery::State::load()).unwrap_or_default(),
             api,
             status: None,
             down: None,
-            page: Page::Devices,
+            page: if roles == (false, true) { Page::Sharing } else { Page::Devices },
+            roles,
+            following: false,
             width: SIZE.0,
             sheets: Vec::new(),
             menu: None,
@@ -152,29 +178,67 @@ impl App {
             notes: Vec::new(),
             next_note: 0,
             devices: Default::default(),
+            automations: Default::default(),
             network: Default::default(),
             pairing: Default::default(),
             bluetooth: Default::default(),
             relay: Default::default(),
             controls: Default::default(),
-            activity: Default::default(),
+            sharing: Default::default(),
             settings: Default::default(),
             updates: HashMap::new(),
-            warned: HashSet::new(),
         }
     }
 
-    /// Asks the daemon off the window's thread and hands the answer to `then`.
-    fn ask<T: DeserializeOwned + Send + 'static>(&self, req: Request, then: impl FnOnce(&mut App, Result<T, String>, &mut Tx) + Send + 'static) {
-        let Some((socket, handle)) = self.api.clone() else { return };
+    /// Does `work` off the window's thread and hands the answer to `then`. What it changes moves
+    /// like what a press changes, unless `then` says `tx.instant()`.
+    fn aside<T: Send + 'static>(&self, work: impl FnOnce() -> anyhow::Result<T> + Send + 'static, then: impl FnOnce(&mut App, Result<T, String>, &mut Tx) + Send + 'static) {
+        let Some((_, handle)) = self.api.clone() else { return };
         thread::spawn(move || {
-            let answer = hostd::ask::<T>(&socket, &req).map_err(|e| format!("{e:#}"));
-            handle.update(move |s, tx| then(s, answer, tx));
+            let answer = work().map_err(|e| format!("{e:#}"));
+            handle.update(move |s, tx| {
+                tx.animated();
+                then(s, answer, tx);
+            });
         });
+    }
+
+    /// Asks the daemon.
+    fn ask<T: DeserializeOwned + Send + 'static>(&self, req: Request, then: impl FnOnce(&mut App, Result<T, String>, &mut Tx) + Send + 'static) {
+        let Some((socket, _)) = self.api.clone() else { return };
+        self.aside(move || hostd::ask::<T>(&socket, &req), then);
     }
 
     fn app_action<T: DeserializeOwned + Send + 'static>(&self, action: &str, body: Value, then: impl FnOnce(&mut App, Result<T, String>, &mut Tx) + Send + 'static) {
         self.ask(Request::App { action: action.into(), body }, then);
+    }
+
+    /// Looks at the daemon again and again, from now on.
+    fn follow(&mut self) {
+        let Some((socket, handle)) = self.api.clone() else { return };
+        if std::mem::replace(&mut self.following, true) {
+            return;
+        }
+        thread::spawn(move || {
+            loop {
+                let answer = hostd::ask::<Status>(&socket, &Request::Status).map_err(|e| format!("{e:#}"));
+                handle.update(move |s, tx| {
+                    // It can stop being a receiver, and become one again.
+                    if s.roles.0 {
+                        s.take_status(answer, tx);
+                    }
+                });
+                thread::sleep(POLL);
+            }
+        });
+    }
+
+    /// Runs `then` once what began to go round at `since` is back where it was, so that a quick
+    /// answer does not flash by. A little later than that, so it never has to go all the way back.
+    fn go_round(&self, since: Instant, then: impl FnOnce(&mut App, &mut Tx) + Send + 'static) {
+        let gone = since.elapsed().as_secs_f64();
+        let whole = (gone / look::TURN).ceil().max(1.0) * look::TURN + 0.05;
+        self.later(Duration::from_secs_f64(whole - gone), then);
     }
 
     /// Runs `then` after a while.
@@ -182,7 +246,10 @@ impl App {
         let Some((_, handle)) = self.api.clone() else { return };
         thread::spawn(move || {
             thread::sleep(wait);
-            handle.update(then);
+            handle.update(move |s, tx| {
+                tx.animated();
+                then(s, tx);
+            });
         });
     }
 
@@ -206,6 +273,7 @@ impl App {
             // It stays busy until the devices show the change, so nothing flickers back.
             s.refresh(move |s| {
                 s.busy.remove(&on);
+                s.devices.turned.remove(&on);
             });
         });
     }
@@ -221,11 +289,14 @@ impl App {
         match answer {
             Ok(status) if status.quitting => tx.quit(),
             Ok(status) => {
+                // The first one only fills the empty window.
+                if self.status.is_some() {
+                    tx.animated();
+                }
                 self.network.record(&status);
                 if self.battery.record(&status, crate::state::now()) && self.api.is_some() {
                     self.battery.save();
                 }
-                self.warn_batteries(&status);
                 self.updates_seen(&status);
                 self.down = None;
                 // Plugover was updated under this window; the new one comes with its own.
@@ -250,33 +321,15 @@ impl App {
                 let sheets = std::mem::take(&mut self.sheets);
                 self.sheets = sheets.into_iter().filter(|sheet| !gone(self, sheet)).collect();
             }
-            Err(e) => self.down = Some(e),
+            Err(e) => {
+                tx.animated();
+                self.down = Some(e);
+            }
         }
     }
 
     fn relay(&self, id: &str) -> Option<&RelayStatus> {
         self.status.as_ref()?.relays.iter().find(|r| r.id == id)
-    }
-
-    fn warn_batteries(&mut self, status: &Status) {
-        if !self.prefs.battery_alerts {
-            return;
-        }
-        let mut low = Vec::new();
-        for r in &status.relays {
-            for d in &r.devices {
-                let Some(b) = d.info.battery.as_ref().filter(|_| d.info.identity.blocked.is_none()) else { continue };
-                let key = format!("{}/{}/{}", r.id, d.info.busid, d.info.id);
-                if b.charging || b.percent > self.prefs.battery_at {
-                    self.warned.remove(&key);
-                } else if self.warned.insert(key) {
-                    low.push((format!("{} · {}% battery", d.info.identity.title, b.percent), r.name.clone()));
-                }
-            }
-        }
-        for (title, relay) in low {
-            self.note(title, Some(relay));
-        }
     }
 
     fn note(&mut self, title: impl Into<String>, detail: Option<String>) {
@@ -321,11 +374,17 @@ impl App {
     }
 }
 
-fn header(s: &App, l: &Look) -> El {
-    // All as wide as each other, and wider the more room there is.
-    let wide = 106.0 + ((l.width - 860.0) * 0.2).clamp(0.0, 38.0);
-    let mut tabs = row().key("tabs").role("tablist").label("Pages").gap(4.0).padding(4.0).radius(11.0).fill(l.base).border(1.0, l.line).motion(look::SNAP);
-    for (page, name, lead) in [(Page::Devices, "Devices", &icons::CABLE), (Page::Activity, "Activity", &icons::HISTORY), (Page::Settings, "Settings", &icons::SLIDERS_HORIZONTAL)] {
+/// How tall the header is, which is the window's title bar too.
+const HEADER: f32 = 54.0;
+
+/// `controls` is the room the window's own buttons take at each side.
+fn header(s: &App, l: &Look, controls: (f32, f32)) -> El {
+    let mut tabs = row().key("tabs").role("tablist").label("Pages").gap(4.0);
+    let (host, relay) = s.roles;
+    for (page, name, there) in [(Page::Devices, "Devices", host || !relay), (Page::Automations, "Automations", s.automates()), (Page::Sharing, "Sharing", relay), (Page::Settings, "Settings", true)] {
+        if !there {
+            continue;
+        }
         let on = s.page == page;
         let mut tab = row()
             .key(name)
@@ -333,75 +392,73 @@ fn header(s: &App, l: &Look) -> El {
             .label(name)
             .checked(on)
             .focusable(true)
-            .size(wide, 32.0)
+            .h(32.0)
+            .px(12.0)
             .gap(7.0)
             .center()
             .radius(8.0)
-            .fill(if on { l.raised } else { rune::Color::TRANSPARENT })
-            .border(1.0, if on { l.line } else { rune::Color::TRANSPARENT })
+            .fill(if on { l.press } else { rune::Color::TRANSPARENT })
             .hover(l.hover)
             .on_press(move |s: &mut App| s.go(page))
-            .child(icon(lead, 16.0).key("icon").color(if on { l.violet } else { l.dim }))
             .child(text(name).key("name").font(look::STRONG).color(if on { l.ink } else { l.dim }).a11y_hidden());
         if page == Page::Settings && s.status.as_ref().is_some_and(|s| s.update.is_some()) {
             tab = tab.child(el().key("update").size(7.0, 7.0).radius(3.5).fill(l.violet).help("Update available"));
         }
         tabs = tabs.child(tab);
     }
-    let brand = row()
-        .key("brand")
-        .gap(10.0)
-        .center_y()
-        .child(icon(&icons::MARK, 32.0).key("mark"))
-        .child(text("Plugover").key("name").font(look::LOGO).color(l.ink));
-    let mut right = row().key("right").gap(if l.width < 1000.0 { 12.0 } else { 16.0 }).center_y();
+    let mut right = row().key("right").gap(6.0).center_y();
     if let Some(status) = &s.status {
-        if l.width >= 1120.0 {
-            right = right.child(
-                row().key("host").gap(8.0).center_y()
-                    .child(icon(&icons::MONITOR, 17.0).key("icon").color(l.ink))
-                    .child(text(status.host.clone()).key("name").font(look::STRONG).color(l.ink).max_w(140.0).truncate()),
-            );
-        }
-        right = right.child(text(stream_line(status)).key("stream").font(look::BODY).color(if status.session { l.good } else { l.dim }).max_w(if l.width < 1000.0 { 140.0 } else { 320.0 }).truncate());
+        // Many never stream; only those who do want to know that nothing streams now.
+        right = right.children((status.session || status.watching).then(|| {
+            row().key("stream").gap(8.0).center_y().px(8.0)
+                .child(el().key("dot").size(7.0, 7.0).radius(3.5).fill(if status.session { l.good } else { l.dim.alpha(0.6) }))
+                .child(look::words(stream_line(status)).font(look::BODY).color(if status.session { l.ink } else { l.dim }).max_w(if l.width < 1000.0 { 150.0 } else { 300.0 }).truncate())
+        }));
         if !status.relays.is_empty() {
-            right = right.child(button(l, "pair", "Pair relay", Some(&icons::PLUS), look::Tone::Plain).on_press(|s: &mut App| s.start_pairing()));
+            right = right.child(look::ghost(l, "pair", "Add sender", &icons::PLUS).on_press(|s: &mut App| s.start_pairing()));
         }
     }
-    right = right.child(
-        quiet(l, "docs", "Documentation", &icons::CIRCLE_QUESTION_MARK).on_press(|_: &mut App, tx: &mut Tx| {
-            let _ = tx.open_url(crate::DOCS);
-        }),
-    );
-    col()
+    right = right.child(quiet(l, "docs", "Documentation", &icons::CIRCLE_QUESTION_MARK).on_press(|_: &mut App, tx: &mut Tx| {
+        let _ = tx.open_url(crate::DOCS);
+    }));
+    row()
         .key("header")
         .w_full()
-        .child(row().key("top").w_full().h(70.0).center().fill(l.surface).child(row().key("bar").w_full().max_w(1280.0).px(28.0).center_y().justify_between().child(row().key("left").gap(if l.width < 1000.0 { 20.0 } else { 28.0 }).center_y().child(brand).child(tabs)).child(right)))
-        .child(l.rule("line"))
+        .h(HEADER)
+        .pl(18.0 + controls.0)
+        .pr(12.0 + controls.1)
+        .center_y()
+        .justify_between()
+        .window_drag()
+        .child(row().key("left").gap(18.0).center_y().child(icon(&icons::MARK_WHITE, 24.0).key("mark").a11y_hidden()).child(tabs))
+        .child(right)
 }
 
 fn stream_line(s: &Status) -> String {
-    match (s.session, s.watching) {
-        (true, _) if s.sessions.is_empty() => "Streaming".into(),
-        (true, _) => format!("{} active", s.sessions.join(", ")),
-        (false, true) => "Waiting for a stream".into(),
-        (false, false) => "No active stream".into(),
+    match s.session {
+        true if s.sessions.is_empty() => "Streaming".into(),
+        true => format!("{} active", s.sessions.join(", ")),
+        false => "Waiting for a stream".into(),
     }
 }
 
 impl App {
     fn go(&mut self, page: Page) {
         self.menu = None;
+        self.close_value();
         self.page = page;
         match page {
-            Page::Activity => self.load_activity(),
             Page::Settings => self.load_settings(),
-            Page::Devices => {}
+            Page::Automations => {
+                self.scan_apps();
+                self.load_automations();
+            }
+            Page::Devices | Page::Sharing => {}
         }
     }
 }
 
-const SIZE: (f32, f32) = (1180.0, 800.0);
+const SIZE: (f32, f32) = (1040.0, 700.0);
 
 fn view(s: &App, cx: &mut Cx<App>) -> El {
     let dark = match s.prefs.theme {
@@ -410,15 +467,23 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         Theme::Dark => true,
     };
     let l = &Look::new(dark, s.width);
+    cx.focus_ring(2.0, 1.0, l.violet);
+    cx.press_on_return();
     let mut layer = Vec::new();
     let body = match (&s.status, s.page) {
+        (_, Page::Sharing) => sharing::page(s, l, &mut layer),
+        (_, Page::Settings) if s.roles == (false, true) => settings::relay_page(s, l),
         (None, _) => waiting(s, l),
         (Some(status), Page::Devices) if status.relays.is_empty() => pairing::first(s, l),
         (Some(status), Page::Devices) => devices::page(s, l, status, &mut layer),
-        (Some(_), Page::Activity) => activity::page(s, l, &mut layer),
+        (Some(_), Page::Automations) => automations::page(s, l, &mut layer),
         (Some(status), Page::Settings) => settings::page(s, l, status, &mut layer),
     };
-    let mut page = col().key("inner").w_full().max_w(1280.0).px(28.0).py(28.0).gap(20.0);
+    // Rows of devices reach further out than their text, to light up under the pointer.
+    let side = if matches!(s.page, Page::Devices | Page::Sharing) { 12.0 } else { 24.0 };
+    // Automations have the whole pane, and scroll by themselves.
+    let whole = s.page == Page::Automations && s.status.is_some();
+    let mut page = if whole { col().key("inner").w_full().h_full() } else { col().key("inner").w_full().max_w(1180.0).px(side).pt(14.0).pb(24.0).gap(16.0) };
     if let Some(why) = s.down.as_ref().filter(|_| s.status.is_some()) {
         page = page.child(look::notice(l, "down", &format!("Plugover does not answer: {why}")));
     }
@@ -432,7 +497,11 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             Sheet::Rename { id } => relay::rename(s, l, id, &mut layer),
             Sheet::Forget { id } => relay::forget(s, l, id, &mut layer),
             Sheet::Controls { relay, busid } => controls::sheet(s, l, relay, busid, &mut layer),
-            Sheet::Event => activity::details(s, l, &mut layer),
+            Sheet::Careful => devices::careful(s, l, &mut layer),
+            Sheet::Invite => sharing::invite(s, l, &mut layer),
+            Sheet::Unpair { id } => sharing::unpair(s, l, id, &mut layer),
+            Sheet::Roles { to } => settings::ask_roles(s, l, *to, &mut layer),
+            Sheet::Restore => settings::restore(l, &mut layer),
             Sheet::Report => settings::report(s, l, &mut layer),
             Sheet::Change { relay, name, version } => updates::confirm(l, relay, name, version, &mut layer),
         }
@@ -453,20 +522,65 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         }
         layer.push(region.build(&l.k));
     }
+    // Pages change on the pane, which stays.
+    let holder = col()
+        .key(match s.page { Page::Devices => "devices", Page::Automations => "automations", Page::Sharing => "sharing", Page::Settings => "settings" })
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .items_center()
+        .transition(look::through());
+    // What goes on under an edge fades out before it, so nothing looks cut or stuck to it.
+    let page = if whole { holder } else { holder.scroll(ScrollSpec::default()).scroll_edge_fade(28.0) }.child(page);
+    let pane = col()
+        .key("pane")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .fill(l.base)
+        .linear_gradient(std::f32::consts::PI, [(0.0, l.base), (1.0, if l.dark { rune::Color::srgb(0x191328) } else { l.base })])
+        .child(page);
+    let [frame, light] = l.frame;
+    // Even at both sides, so the page's edge looks the same all around. It is brighter while a
+    // stream runs; nothing moves otherwise, so an open window costs a game nothing.
+    let streaming = s.status.as_ref().is_some_and(|s| s.session);
+    let glow = el().key("glow").w_full().h(260.0).absolute(0.0, 0.0).a11y_hidden()
+        .radial_gradient([0.5, 0.0], [l.width.max(1.0) * 0.6, 260.0], [(0.0, light), (1.0, light.alpha(0.0))])
+        .opacity(if streaming { 1.0 } else { 0.5 })
+        .motion(rune::Spring::new(1.2, 0.0));
+    let bar = cx.chrome_insets();
+    // The bar is dark in both themes, and so is what stands on it.
+    let on_bar = &Look { dim: rune::Color::srgb(if dark { 0xaaa3bb } else { 0xd6ccf2 }), ..Look::new(true, s.width) };
+    cx.caption_color(on_bar.ink);
     let content = col()
         .w_full()
         .h_full()
-        .fill(l.base)
+        .fill(frame)
+        .motion(look::SNAP)
         .on_layout(|s: &mut App, [_, _, w, _]| s.width = w)
-        .child(header(s, l))
-        .child(col().key(match s.page { Page::Devices => "devices", Page::Activity => "activity", Page::Settings => "settings" }).w_full().grow(1.0).items_center().scroll(ScrollSpec::default()).child(page));
-    rune_kit::root(content, layer)
+        .child(glow)
+        .child(header(s, on_bar, (bar.leading, bar.trailing)))
+        .child(col().key("below").w_full().grow(1.0).min_h(0.0).child(pane));
+    shaped(cx, s.prefs.round_corners, rune_kit::root(content, layer))
+}
+
+/// Rounds the corners of the window itself, with everything in it. Windows does that by itself;
+/// on Linux a window that draws its own title bar has to. One that touches the screen's edges or
+/// another window keeps them square, or what is behind would show there.
+fn shaped(cx: &mut Cx<App>, round: bool, content: El) -> El {
+    let snug = cx.is_maximized() || cx.is_full_screen() || cx.tiled_edges().is_some_and(|e| e.any());
+    let radius = if cfg!(target_os = "linux") && round && !snug { 12.0 } else { 0.0 };
+    el().key("window").w_full().h_full().clip_corners([radius; 4])
+        .on_paste(|s: &mut App, text: &str, _: &mut Tx| if s.page == Page::Automations {
+            s.paste(text);
+        })
+        .child(content)
 }
 
 fn waiting(s: &App, l: &Look) -> El {
     let mut body = col().key("waiting").w_full().h(320.0).center().gap(14.0);
     body = match &s.down {
-        None => body.child(rune_kit::Spinner::new().size(22.0).build(&l.k)),
+        None => body.child(look::ring(l, 22.0, l.dim)),
         Some(why) => body
             .child(text("Plugover does not answer").key("title").font(look::HEAD).color(l.ink))
             .child(text(why.clone()).key("why").font(look::BODY).color(l.dim).max_w(560.0).wrap()),
@@ -476,19 +590,23 @@ fn waiting(s: &App, l: &Look) -> El {
 
 fn spec() -> AppSpec<App> {
     AppSpec {
-        fonts: &[include_bytes!("../../data/fonts/geist.ttf"), include_bytes!("../../data/fonts/grotesk.ttf")],
+        fonts: &[include_bytes!("../../data/fonts/geist.ttf")],
         families: ("Geist", "ui-monospace"),
         min_size: Some((860.0, 520.0)),
         #[cfg(debug_assertions)]
         scenes: sample::SCENES,
-        ..AppSpec::new("Plugover", SIZE, || App::new(None), view)
+        ..AppSpec::new("Plugover", SIZE, || App::new(None, (true, false)), view)
     }
 }
 
-pub fn run(socket: PathBuf, _args: Args) {
+pub fn run(socket: PathBuf, roles: (bool, bool), _args: Args) {
     // Run from memory on Linux, the process would be named after a number.
     #[cfg(target_os = "linux")]
     let _ = std::fs::write("/proc/self/comm", "plugover");
+    #[cfg(debug_assertions)]
+    if !_args._tool.is_empty() && std::env::var_os("PLUGOVER_INSTALLER").is_some() {
+        return installer::show_samples();
+    }
     #[cfg(debug_assertions)]
     if !_args._tool.is_empty() {
         return rune::run(spec());
@@ -502,28 +620,28 @@ pub fn run(socket: PathBuf, _args: Args) {
         return;
     }
     let app = RuneApp::new(spec());
-    let handle = app.handle();
-    let polling = (socket.clone(), handle.clone());
+    let (window, handle) = (app.handle(), app.handle());
     let mut started = false;
     app.centered()
-        .init(move || App::new(Some((socket, handle))))
+        // For the round corners, see `shaped`.
+        .transparent(cfg!(target_os = "linux"))
+        .titlebar(rune::Titlebar::new(HEADER).own_frame(true))
+        .init(move || App::new(Some((socket, window)), roles))
         .on_ready(move |_| {
             if std::mem::replace(&mut started, true) {
                 return;
             }
-            let (socket, handle) = polling.clone();
             // A laptop's screen can be lower than the window, title bar and taskbar together.
             let low = |d: &rune::Display| d.primary && f64::from(d.size.1) / d.scale < f64::from(SIZE.1) + 90.0;
             if rune::displays().iter().any(low) {
                 handle.update(|_, tx| tx.toggle_maximized());
             }
-            thread::spawn(move || {
-                loop {
-                    let answer = hostd::ask::<Status>(&socket, &Request::Status).map_err(|e| format!("{e:#}"));
-                    handle.update(move |s, tx| s.take_status(answer, tx));
-                    thread::sleep(POLL);
-                }
-            });
+            if roles.1 {
+                handle.update(|s, _| s.open_relay(false));
+            }
+            if roles != (false, true) {
+                handle.update(|s, _| s.follow());
+            }
         })
         .run();
 }
@@ -536,7 +654,7 @@ mod tests {
     fn every_screen_draws_in_both_themes_and_down_to_the_smallest_window() {
         for (name, scene) in sample::SCENES {
             for (theme, size) in [(Theme::Dark, (1180.0, 800.0)), (Theme::Light, (860.0, 520.0))] {
-                let mut s = App::new(None);
+                let mut s = App::new(None, (true, false));
                 scene(&mut s);
                 s.prefs.theme = theme;
                 let mut rt = rune::Runtime::new(s, view, size, rune::Env { system_dark: false, scale: 1.0 });
@@ -550,7 +668,7 @@ mod tests {
 
     #[test]
     fn a_sheet_closes_with_what_it_was_about() {
-        let mut s = App::new(None);
+        let mut s = App::new(None, (true, false));
         s.status = Some(sample::status());
         s.sheets = vec![Sheet::Controls { relay: sample::RELAY.into(), busid: "1-1".into() }, Sheet::Report];
         let mut next = sample::status();
@@ -560,34 +678,30 @@ mod tests {
         assert!(s.sheets == [Sheet::Report]);
     }
 
-    /// Typing, choosing and going on typing, through the window's real input handling.
     #[test]
-    fn a_filter_is_typed_chosen_and_taken_off() {
-        let mut s = App::new(None);
-        sample::scene(&mut s, "activity");
-        let mut rt = rune::Runtime::new(s, view, (1180.0, 800.0), rune::Env { system_dark: true, scale: 1.0 });
-        let frames = |rt: &mut rune::Runtime<App>| (0..5).for_each(|_| { rt.frame(0.1); });
-        frames(&mut rt);
-        rt.click("search");
-        rt.ime(rune::Ime::Commit("dev".into()));
-        frames(&mut rt);
-        rt.click("option0");
-        frames(&mut rt);
-        assert_eq!(rt.state.activity.query(), "device:");
-        // The field has the focus back, so the keyboard goes on from here.
-        rt.ime(rune::Ime::Commit("g29".into()));
-        rt.key(rune::KeyEvent { key: rune::Key::Enter, mods: Default::default() });
-        frames(&mut rt);
-        assert_eq!(rt.state.activity.query(), "device:\"Logitech G29 Driving Force\" ");
-        rt.click("error");
-        assert!(rt.state.activity.query().ends_with("type:error"));
-        rt.click("error");
-        assert!(!rt.state.activity.query().contains("type:"));
+    fn a_row_opens_its_details_and_its_buttons_only_do_their_own_thing() {
+        let mut s = App::new(None, (true, false));
+        sample::scene(&mut s, "devices");
+        s.status.as_mut().unwrap().relays[0].devices.retain(|d| d.info.busid.starts_with("bt-"));
+        let mut rt = rune::Runtime::new(s, view, SIZE, rune::Env { system_dark: true, scale: 1.0 });
+        rt.frame(0.1);
+        let field = format!("name-{}", sample::PAD_ROW);
+        rt.click("connect");
+        rt.frame(0.1);
+        assert!(rt.find(&field).is_none(), "Return does not open the details");
+        for open in [true, false] {
+            rt.click("names");
+            rt.frame(0.1);
+            assert_eq!(rt.find(&field).is_some(), open);
+        }
+        rt.click("speed");
+        rt.frame(0.1);
+        assert!(rt.find("network").is_some(), "the round trip shows the graphs");
     }
 
     #[test]
     fn a_name_being_typed_is_not_overwritten() {
-        let mut s = App::new(None);
+        let mut s = App::new(None, (true, false));
         sample::scene(&mut s, "details");
         let mut rt = rune::Runtime::new(s, view, (1180.0, 800.0), rune::Env { system_dark: true, scale: 1.0 });
         rt.frame(0.1);
@@ -601,16 +715,59 @@ mod tests {
     }
 
     #[test]
+    fn sharing_a_drive_asks_first_and_other_devices_do_not() {
+        let mut s = App::new(None, (false, true));
+        s.sharing.sample();
+        s.sharing.here.as_mut().unwrap().devices.retain(|d| d.info.busid == "1-5" || d.info.busid == "1-6");
+        for (busid, asks) in [("1-5", false), ("1-6", true)] {
+            let mut one = App::new(None, (false, true));
+            one.sharing.here = s.sharing.here.clone();
+            one.sharing.here.as_mut().unwrap().devices.retain(|d| d.info.busid == busid);
+            let mut rt = rune::Runtime::new(one, view, SIZE, rune::Env { system_dark: true, scale: 1.0 });
+            rt.frame(0.1);
+            assert!(rt.find("Devices").is_none(), "a sender has no tab for a receiver's devices");
+            rt.click("shared/switch");
+            rt.frame(0.1);
+            assert_eq!(rt.state.sheets.contains(&Sheet::Careful), asks);
+        }
+    }
+
+    #[test]
     fn a_settings_switch_moves_as_soon_as_it_is_pressed() {
-        let mut s = App::new(None);
+        let mut s = App::new(None, (true, false));
         sample::scene(&mut s, "settings");
         let mut rt = rune::Runtime::new(s, view, SIZE, rune::Env { system_dark: true, scale: 1.0 });
         rt.frame(0.1);
         rt.click("autostart/switch");
-        rt.click("update-checks/switch");
         rt.click("punktfunk/switch");
         assert_eq!(rt.state.settings.autostart, Some(false));
-        assert_eq!(rt.state.settings.update_checks, Some(false));
         assert!(!rt.state.settings.follows("punktfunk"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn corners_are_round_until_turned_off() {
+        let prefs: Prefs = serde_json::from_str(r#"{"theme":"dark","compact":true}"#).unwrap();
+        assert!(prefs.round_corners, "also with settings saved before there was a choice");
+        let mut s = App::new(None, (true, false));
+        sample::scene(&mut s, "settings");
+        let mut rt = rune::Runtime::new(s, view, (1180.0, 1000.0), rune::Env { system_dark: true, scale: 1.0 });
+        rt.frame(0.1);
+        rt.click("corners/switch");
+        assert!(!rt.state.prefs.round_corners);
+    }
+
+    #[test]
+    fn an_auto_switch_moves_as_soon_as_it_is_pressed() {
+        let mut s = App::new(None, (true, false));
+        sample::scene(&mut s, "devices");
+        s.status.as_mut().unwrap().relays[0].devices.retain(|d| d.info.busid.starts_with("bt-"));
+        let mut rt = rune::Runtime::new(s, view, SIZE, rune::Env { system_dark: true, scale: 1.0 });
+        rt.frame(0.1);
+        let on = sample::status().relays[0].devices.iter().find(|d| d.info.busid.starts_with("bt-")).unwrap().auto;
+        rt.click("auto-cell/auto");
+        rt.frame(0.1);
+        assert_eq!(rt.state.turned(sample::PAD_ROW, "auto", on), !on);
+        assert!(rt.state.doing(sample::PAD_ROW).is_none(), "saving it is not shown as work");
     }
 }

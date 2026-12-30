@@ -1,17 +1,22 @@
 //! Bluetooth devices paired with the relay, forwarded as HID rather than USB. The relay reads and
 //! writes them through hidraw; a Linux host recreates each with uhid on the Bluetooth bus, with the
 //! same ids and report descriptor, so its drivers treat it exactly like a controller paired with
-//! the host itself: rumble, lights, motion sensors, touchpads and adaptive triggers included.
+//! the host itself: rumble, lights, motion sensors, touchpads and adaptive triggers included. A
+//! Windows host makes a USB device of it (see `usbhid`).
 //!
 //! On the wire, after the usual challenge and inside the usual encryption: the host sends the busid
 //! as a JSON line, the relay answers with a `CREATE` frame, and then both sides exchange frames that
 //! map one to one onto uhid's events.
 
+use crate::{auth, host, net, proto, state::PairedRelay, tls};
+use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
-    io::{self, Read, Write},
+    io::{self, BufReader, Read, Write},
+    net::TcpStream,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 /// Bluetooth devices have busids like `bt-8c41f2974f28`.
@@ -19,15 +24,29 @@ pub fn is_bluetooth(busid: &str) -> bool {
     busid.starts_with("bt-")
 }
 
+#[cfg(any(windows, test))]
+#[cfg_attr(not(windows), allow(dead_code))]
+mod descriptor;
+#[cfg(any(windows, test))]
+mod bluetooth;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::{lend, list};
+#[cfg(all(test, windows))]
+pub use windows::check_descriptor;
+#[cfg(not(windows))]
+pub use list_sysfs as list;
+
 const BUS_BLUETOOTH: u16 = 0x05;
 /// Frame kinds. Report types inside them use uhid's numbers: 0 feature, 1 output, 2 input.
-const CREATE: u8 = 1;
-const INPUT: u8 = 2;
-const OUTPUT: u8 = 3;
-const GET: u8 = 4;
-const GET_REPLY: u8 = 5;
-const SET: u8 = 6;
-const SET_REPLY: u8 = 7;
+pub const CREATE: u8 = 1;
+pub const INPUT: u8 = 2;
+pub const OUTPUT: u8 = 3;
+pub const GET: u8 = 4;
+pub const GET_REPLY: u8 = 5;
+pub const SET: u8 = 6;
+pub const SET_REPLY: u8 = 7;
 const ERROR: u8 = 8;
 /// The largest report uhid carries, plus room for a frame's own fields.
 const MAX_REPORT: usize = 4096;
@@ -55,6 +74,8 @@ pub struct Paired {
     /// Its HID device in sysfs, whose input nodes the relay holds while it lends the device.
     pub sysfs: PathBuf,
     pub info: Info,
+    #[cfg(windows)]
+    pub(crate) windows: windows::Device,
 }
 
 impl Paired {
@@ -64,7 +85,7 @@ impl Paired {
 }
 
 /// Bluetooth HID devices connected here now, from sysfs, one per device.
-pub fn list(sys: &Path) -> Vec<Paired> {
+pub fn list_sysfs(sys: &Path) -> Vec<Paired> {
     let mut found: Vec<Paired> = Vec::new();
     let Ok(dir) = fs::read_dir(sys.join("class/hidraw")) else { return found };
     let mut nodes: Vec<String> = dir.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
@@ -89,6 +110,8 @@ pub fn list(sys: &Path) -> Vec<Paired> {
         let country = fs::read_to_string(dev.join("country")).ok().and_then(|c| u32::from_str_radix(c.trim(), 16).ok()).unwrap_or(0);
         found.push(Paired {
             busid,
+            #[cfg(windows)]
+            windows: Default::default(),
             hidraw: Path::new("/dev").join(&node),
             sysfs: dev.clone(),
             info: Info {
@@ -107,7 +130,7 @@ pub fn list(sys: &Path) -> Vec<Paired> {
 
 /// Whether the descriptor numbers its reports. Without numbers, hidraw wants a 0 in front of
 /// what it writes, and uhid leaves it out.
-fn numbered(desc: &[u8]) -> bool {
+pub fn numbered(desc: &[u8]) -> bool {
     let mut i = 0;
     while i < desc.len() {
         let prefix = desc[i];
@@ -124,7 +147,7 @@ fn numbered(desc: &[u8]) -> bool {
     false
 }
 
-fn send(w: &mut impl Write, kind: u8, payload: &[u8]) -> io::Result<()> {
+pub fn send(w: &mut impl Write, kind: u8, payload: &[u8]) -> io::Result<()> {
     let mut frame = Vec::with_capacity(3 + payload.len());
     frame.push(kind);
     frame.extend((payload.len() as u16).to_be_bytes());
@@ -134,7 +157,7 @@ fn send(w: &mut impl Write, kind: u8, payload: &[u8]) -> io::Result<()> {
     w.flush()
 }
 
-fn recv(r: &mut impl Read) -> io::Result<(u8, Vec<u8>)> {
+pub fn recv(r: &mut impl Read) -> io::Result<(u8, Vec<u8>)> {
     let mut head = [0u8; 3];
     r.read_exact(&mut head)?;
     let len = u16::from_be_bytes([head[1], head[2]]) as usize;
@@ -151,21 +174,57 @@ pub fn refuse(w: &mut impl Write, why: &str) -> io::Result<()> {
     send(w, ERROR, why.as_bytes())
 }
 
+/// A device the relay lends to this host.
+pub struct Borrowed<R, W> {
+    pub info: Info,
+    pub from_relay: R,
+    pub to_relay: W,
+    pub stream: TcpStream,
+}
+
+/// Reads through one shared handle: on Windows a cloned one would keep the handshake's time limit.
+struct Shared(Arc<TcpStream>);
+
+impl Read for Shared {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        (&*self.0).read(buf)
+    }
+}
+
+/// Host side: asks the relay for the device.
+pub fn borrow(relay: &PairedRelay, busid: &str) -> Result<Borrowed<impl Read + Send + use<>, impl Write + Send + use<>>> {
+    let (id, key) = host::credentials(relay)?;
+    let mut s = host::connect(&relay.address)?;
+    let nonce = proto::challenge(&mut s, proto::HID, &id)?;
+    s.write_all(&auth::sign(&key, &nonce, busid))?;
+    net::tune(&s)?;
+    let (stream, s) = (s.try_clone()?, Arc::new(s));
+    let (r, mut w) = tls::wrap(Shared(s.clone()), stream.try_clone()?, &key, &nonce, false);
+    s.set_read_timeout(Some(net::HANDSHAKE_TIMEOUT))?;
+    proto::send(&mut w, &serde_json::json!({ "busid": busid }))?;
+    let mut r = BufReader::new(r);
+    let info = match recv(&mut r)? {
+        (CREATE, p) => serde_json::from_slice(&p)?,
+        (ERROR, p) => bail!("{}", String::from_utf8_lossy(&p)),
+        (k, _) => bail!("the sender answered with frame {k} instead of the device"),
+    };
+    s.set_read_timeout(None)?;
+    Ok(Borrowed { info, from_relay: r, to_relay: w, stream })
+}
+
 #[cfg(target_os = "linux")]
 pub use linux::{Link, attach, lend};
 
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;
-    use crate::{auth, host, net, proto, state::PairedRelay, tls};
-    use anyhow::{Context, Result, bail};
+    use anyhow::Context;
     use std::{
         fs::{File, OpenOptions},
-        io::BufReader,
-        net::{Shutdown, TcpStream},
+        net::Shutdown,
         os::fd::AsRawFd,
         sync::{
-            Arc, Mutex,
+            Mutex,
             atomic::{AtomicBool, Ordering},
         },
         thread,
@@ -219,7 +278,7 @@ mod linux {
         let file = match OpenOptions::new().read(true).write(true).open(&dev.hidraw) {
             Ok(f) => f,
             Err(e) => {
-                let why = format!("the relay cannot open {}: {e}", dev.hidraw.display());
+                let why = format!("the sender cannot open {}: {e}", dev.hidraw.display());
                 let _ = refuse(&mut w, &why);
                 bail!(why);
             }
@@ -278,7 +337,7 @@ mod linux {
                     reply.extend(errno.to_be_bytes());
                     send(&mut *w.lock().unwrap(), SET_REPLY, &reply)?;
                 }
-                _ => bail!("the host sent a frame this relay does not understand ({kind})"),
+                _ => bail!("the receiver sent a frame this sender does not understand ({kind})"),
             }
         }
     }
@@ -306,7 +365,7 @@ mod linux {
     }
 
     fn create2(info: &Info, desc: &[u8]) -> Result<Vec<u8>> {
-        anyhow::ensure!(!desc.is_empty() && desc.len() <= MAX_REPORT, "the relay sent no usable report descriptor");
+        anyhow::ensure!(!desc.is_empty() && desc.len() <= MAX_REPORT, "the sender sent no usable report descriptor");
         let mut e = event(UHID_CREATE2, EVENT - 4);
         let text = |e: &mut Vec<u8>, at: usize, max: usize, s: &str| {
             let b = s.as_bytes();
@@ -342,22 +401,8 @@ mod linux {
 
     /// Host side: asks the relay for the device and recreates it here with uhid.
     pub fn attach(relay: &PairedRelay, busid: &str) -> Result<Link> {
-        let (id, key) = host::credentials(relay)?;
-        let mut s = host::connect(&relay.address)?;
-        let nonce = proto::challenge(&mut s, proto::HID, &id)?;
-        s.write_all(&auth::sign(&key, &nonce, busid))?;
-        net::tune(&s)?;
-        s.set_read_timeout(Some(net::HANDSHAKE_TIMEOUT))?;
-        let (r, mut w) = tls::wrap(s.try_clone()?, s.try_clone()?, &key, &nonce, false);
-        proto::send(&mut w, &serde_json::json!({ "busid": busid }))?;
-        let mut r = BufReader::new(r);
-        let info: Info = match recv(&mut r)? {
-            (CREATE, p) => serde_json::from_slice(&p)?,
-            (ERROR, p) => bail!("{}", String::from_utf8_lossy(&p)),
-            (k, _) => bail!("the relay answered with frame {k} instead of the device"),
-        };
-        s.set_read_timeout(None)?;
-        let desc = hex::decode(&info.descriptor).context("the relay sent a malformed descriptor")?;
+        let Borrowed { info, from_relay: mut r, to_relay: mut w, stream: s } = borrow(relay, busid)?;
+        let desc = hex::decode(&info.descriptor).context("the sender sent a malformed descriptor")?;
         let uhid = OpenOptions::new().read(true).write(true).open("/dev/uhid").context("opening /dev/uhid (is it writable for you?)")?;
         (&uhid).write_all(&create2(&info, &desc)?).context("creating the device")?;
 
@@ -483,7 +528,7 @@ mod tests {
         };
         node("hidraw3", "DRIVER=playstation\nHID_ID=0005:0000054C:00000CE6\nHID_NAME=DualSense Wireless Controller\nHID_UNIQ=8C:41:F2:97:4F:28\n");
         node("hidraw4", "DRIVER=hid-generic\nHID_ID=0003:0000046D:0000C24F\nHID_NAME=G29\nHID_UNIQ=\n");
-        let found = list(&root);
+        let found = list_sysfs(&root);
         assert_eq!(found.len(), 1, "the USB device is not listed here");
         let d = &found[0];
         assert_eq!((d.busid.as_str(), d.hidraw.as_path()), ("bt-8c41f2974f28", Path::new("/dev").join("hidraw3").as_path()));

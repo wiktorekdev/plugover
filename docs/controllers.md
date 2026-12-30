@@ -1,25 +1,39 @@
 # Controllers
 
-Any USB controller works: the host's drivers see the real device. Plugover knows several hundred
-controllers from SDL's lists, so Plugover shows them as controllers with a proper name even when
-the device does not say what it is.
+A USB controller works on the receiver as if it were plugged in there, with the receiver's own
+drivers. [Bluetooth](bluetooth.md) controllers can be paired with the sender.
 
 ## Battery
 
-Controllers that report their battery show it in the Plugover window and in `plugover status`, both over USB
-and Bluetooth: DualShock 4, DualSense and others whose Linux driver reports a percentage.
-Below 15% it shows as low.
+Plugover shows the battery level of devices that report it, in the app and in `plugover status`.
+**Notifications** in **Settings** can warn you when one runs low.
 
-Xbox One and Series controllers report it through [xone](https://github.com/dlundqvist/xone) (the
-wireless adapter) or [xpadneo](https://github.com/atar-axis/xpadneo) (Bluetooth), if the host has
-them. Not tested yet.
+On **Linux**, it shows what the device's driver reports as a percentage. DualShock 4 and DualSense
+work without anything extra. Xbox One and Series controllers need
+[xone](https://github.com/dlundqvist/xone) for the wireless adapter or
+[xpadneo](https://github.com/atar-axis/xpadneo) for Bluetooth. The Xbox 360 wireless receiver works,
+but without battery levels.
 
-The Xbox 360 wireless receiver works, but its controllers' battery is not shown yet.
+On **Windows**, it works for:
+
+- PlayStation, Xbox, Switch and Steam controllers
+- wireless Logitech mice and keyboards
+- several Corsair and SteelSeries headsets and mice
+- other devices that report their battery in the standard way
+
+Xbox controllers tell Windows only whether the battery is empty, low, medium or full, so their level
+is approximate.
 
 ## Testing the controls
 
-On a Linux host, choose **Test** beside a connected pad, wheel or pedals in the Plugover window. It
-shows the sticks, triggers, pedals and buttons as the host reads them, so you can check a device
-before a game does. Xbox, PlayStation and Nintendo pads show the labels printed on their buttons.
-There are also tests for stick drift, circularity, report rate and rumble; see
-[The Plugover app](panel.md#testing-the-controls).
+Choose **Test** beside a connected controller, wheel or set of pedals. It shows every stick,
+trigger, pedal and button as the receiver reads it.
+
+![Testing a controller](img/test.png)
+
+- **Drift** measures how far the sticks move by themselves. Let go of them for three seconds.
+- **Circularity** shows how far a stick reaches in every direction. Turn it slowly along its edge
+  until the whole ring is lit.
+- **Report rate** shows how often the device sends its state. Keep moving a control, because many
+  devices report only changes.
+- **Feedback** sends one short pulse. On a wheel, keep your hands clear first.

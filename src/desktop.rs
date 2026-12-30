@@ -17,6 +17,7 @@ pub fn run(
             let out = Command::new(exe)
                 .arg("doctor")
                 .env("NO_COLOR", "1")
+                .env("PLUGOVER_FIXES", "1")
                 .output()?;
             Ok(
                 json!({"ok":true,"healthy":out.status.success(),"report":format!("{}{}",String::from_utf8_lossy(&out.stdout),String::from_utf8_lossy(&out.stderr))}),
@@ -41,11 +42,11 @@ pub fn run(
                 && let Some(id) = body.get("relay")
             {
                 let paired = daemon
-                    .relay(id.as_str().context("Choose a relay")?)
-                    .context("Relay no longer paired")?;
+                    .relay(id.as_str().context("Choose a sender")?)
+                    .context("Sender no longer paired")?;
                 return crate::host::request(&paired, &proto::RelayRequest::Manage { action })?
                     .details
-                    .context("Update the relay to enable management");
+                    .context("Update the sender to enable management");
             }
             let info = maintenance::run(action, false)?;
             if let Some(v) = info["latest"].as_str() {
@@ -53,11 +54,10 @@ pub fn run(
             }
             Ok(info)
         }
-        #[cfg(target_os = "linux")]
         "pulse" => {
             ensure!(body["confirm"] == true, "Confirm the feedback test first");
             daemon.pulse(
-                body["relay"].as_str().context("Choose a relay")?,
+                body["relay"].as_str().context("Choose a sender")?,
                 body["busid"].as_str().context("Choose a device")?,
                 serde_json::from_value(body["node"].clone())?,
                 serde_json::from_value(body["level"].clone())?,
@@ -91,6 +91,22 @@ pub fn run(
                 daemon.set_update_checks(on)?;
             }
             Ok(json!({"ok":true,"on":daemon.update_checks()}))
+        }
+        "alerts" => {
+            if !body["set"].is_null() {
+                let set: crate::state::Alerts = serde_json::from_value(body["set"].clone())?;
+                ensure!((1..=99).contains(&set.battery_at), "Choose a battery level from 1 to 99 percent");
+                daemon.set_alerts(set)?;
+            }
+            Ok(json!({"ok":true,"set":daemon.alerts(),"chosen":daemon.chosen_alerts().is_some()}))
+        }
+        "settings" => {
+            if !body["set"].is_null() {
+                let set: crate::state::Portable = serde_json::from_value(body["set"].clone())?;
+                ensure!(set.alerts.as_ref().is_none_or(|a| (1..=99).contains(&a.battery_at)), "Choose a battery level from 1 to 99 percent");
+                daemon.set_settings(set)?;
+            }
+            Ok(json!({"ok":true,"set":daemon.settings()}))
         }
         // Asked by a window older than this daemon, which closes once another is on its way.
         "window" => {

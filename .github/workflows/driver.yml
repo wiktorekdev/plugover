@@ -1,0 +1,216 @@
+name: Driver
+
+# Installs the real usbip-win2 driver with Plugover's own setup and uses a made-up USB device
+# through it (src/driver_test.rs), on a clean Windows and over the driver earlier releases installed.
+on:
+  push:
+    branches: [main, "usbip-*", "windows-*"]
+    paths: [src/winpad/**, src/winhid/**, src/hostd/remember.rs, src/hostd/reconcile.rs, src/windrive.rs, src/winnet.rs, src/driver_test.rs, src/completion.ps1, src/hid.rs, src/hid/**, src/bluetooth.rs, src/bluetooth/**, src/relay.rs, src/usbhid.rs, src/usbhid/**, src/vhci.rs, src/usbip.rs, src/usbipd.rs, src/winhid.rs, src/winpad.rs, src/tls.rs, src/setup/windows.rs, src/window/installer.rs, .github/workflows/driver.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build Plugover and the test
+        shell: pwsh
+        run: |
+          cargo build
+          $test = cargo test --no-run --message-format json | ConvertFrom-Json | Where-Object { $_.executable -and $_.profile.test } | Select-Object -Last 1 -ExpandProperty executable
+          New-Item -ItemType Directory out | Out-Null
+          Copy-Item target/debug/plugover.exe out/plugover.exe
+          Copy-Item $test out/driver-test.exe
+          if ('${{ matrix.os }}' -eq 'windows-latest') {
+            cargo build --features window
+            Copy-Item target/debug/plugover.exe out/plugover-window.exe
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: driver-test-${{ matrix.os }}
+          path: out/
+          if-no-files-found: error
+
+  # Opens the installer's window, goes through it with the keyboard and keeps pictures of every step.
+  window:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: driver-test-windows-latest
+      - name: Install a relay in the window and open Plugover
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          New-Item -ItemType Directory shots | Out-Null
+          function Shot($name) {
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size)
+            $i.Save("$PWD\shots\$name.png")
+          }
+          function Press($keys) { [System.Windows.Forms.SendKeys]::SendWait($keys); Start-Sleep -Milliseconds 400 }
+          ./plugover-window.exe setup --window
+          "exit $LASTEXITCODE"
+          Start-Sleep 25
+          Get-Process plugover* | Format-Table Id, ProcessName, MainWindowTitle, WorkingSet64
+          $shell = New-Object -ComObject WScript.Shell
+          "front: $($shell.AppActivate('Plugover setup'))"
+          Shot 1-choose
+          Press '{TAB}'; Press '{TAB}'; Shot 2-focus; Press '{ENTER}'
+          Start-Sleep 15; Shot 3-plan
+          Press '{TAB}'; Press '{TAB}'; Press '{TAB}'; Press '{ENTER}'
+          Start-Sleep 6; Shot 4-working
+          foreach ($n in 1..60) { Start-Sleep 3; if (Get-NetTCPConnection -LocalPort 7275 -State Listen -ErrorAction SilentlyContinue) { break } }
+          Start-Sleep 12; Shot 5-done
+          Get-ScheduledTask -TaskName 'Plugover*' | Format-Table TaskName, State
+          Get-ChildItem "$env:ProgramData\Plugover", "$env:ProgramData\Plugover\api"
+          Get-Content "$env:ProgramData\Plugover\relay.log"
+          Get-Content "$env:TEMP\plugover-setup.log" -Tail 60
+          Start-Process -FilePath conhost.exe -ArgumentList "--headless `"$env:ProgramFiles\Plugover\plugover.exe`" window"
+          Start-Sleep 12; Shot 6-relay
+          Get-Process plugover* | Format-Table Id, ProcessName, MainWindowTitle, WorkingSet64
+          & "$env:ProgramFiles\Plugover\plugover.exe" doctor
+          if (-not (Get-NetTCPConnection -LocalPort 7275 -State Listen -ErrorAction SilentlyContinue)) { 'The window installed no relay'; exit 1 }
+          exit 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: window-pictures
+          path: shots/
+
+  driver:
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        # The earlier driver cannot be replaced once it was used, only after a restart, so Plugover
+        # waits for one; the last run pretends Windows did restart.
+        from: [nothing, 0.9.8.0, 0.9.8.0 and a restart]
+        os: [windows-latest]
+        # Windows 11, on ARM64.
+        include:
+          - { from: nothing, os: windows-11-arm }
+    name: driver (${{ matrix.os }}, over ${{ matrix.from }})
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: driver-test-${{ matrix.os }}
+      - name: Install and use the earlier driver
+        if: matrix.from != 'nothing'
+        shell: pwsh
+        timeout-minutes: 8
+        env:
+          FROM: ${{ matrix.from }}
+        run: |
+          $old = ($env:FROM -split ' ')[0]
+          curl.exe -fsSL -o old.exe "https://github.com/vadimgrn/usbip-win2/releases/download/v.$old/USBip-$old-x64.exe"
+          Start-Process -Wait ./old.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/COMPONENTS=main,client'
+          & "$env:ProgramFiles\USBip\usbip.exe" --version
+          if ($env:FROM -eq $old) {
+            ./driver-test.exe --ignored --exact driver_test::a_device_works_through_the_real_driver --nocapture
+            if ($LASTEXITCODE) { exit 1 }
+          }
+      - name: Going back when the new version does not run
+        if: matrix.from == '0.9.8.0'
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          curl.exe -fsSL -o old-plugover.exe https://github.com/wiktorekdev/plugover/releases/download/v0.13.0/plugover-0.13.0-windows-x86_64.exe
+          ./old-plugover.exe setup --host --yes
+          "exit $LASTEXITCODE"
+          # Only test builds look for this file; their host then ends at once.
+          New-Item "$env:ProgramData\Plugover\broken" | Out-Null
+          Copy-Item plugover.exe new-plugover.exe
+          ./new-plugover.exe setup --host --yes
+          "exit $LASTEXITCODE"
+          if (-not $LASTEXITCODE) { 'The broken version stayed'; exit 1 }
+          Remove-Item "$env:ProgramData\Plugover\broken"
+          Get-ChildItem "$env:ProgramFiles\Plugover"
+          $now = & "$env:ProgramFiles\Plugover\plugover.exe" --version
+          $said = & "$env:ProgramFiles\Plugover\plugover.exe" status
+          "now $now", $said
+          if ($LASTEXITCODE -or $now -notmatch ' 0\.13\.0$') { exit 1 }
+          if (Test-Path "$env:ProgramFiles\Plugover\plugover.previous.exe") { exit 1 }
+      - name: Plugover's setup
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          $start = Get-Date
+          ./plugover.exe setup --host --yes
+          "exit $LASTEXITCODE after $([int]((Get-Date) - $start).TotalSeconds) s"
+          if ($LASTEXITCODE) { exit 1 }
+          & "$env:ProgramFiles\USBip\usbip.exe" --version
+      - name: Tab completion
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $env:Path += ";$env:ProgramFiles\Plugover"
+          Get-Content -Tail 3 "$PSHOME\profile.ps1", "$env:SystemRoot\System32\WindowsPowerShell\v1.0\profile.ps1" -ErrorAction Continue
+          foreach ($shell in 'pwsh', 'powershell') {
+            & $shell -NoLogo -NonInteractive -Command 'Get-ExecutionPolicy; $null = TabExpansion2 "plugover sta" 12; $Error'
+            foreach ($typed in 'plugover sta', 'plugover ', 'plugover share --', 'plugover $(New-Item ran) sta') {
+              $found = & $shell -NoLogo -NonInteractive -Command "(TabExpansion2 '$typed' $($typed.Length)).CompletionMatches.CompletionText"
+              "$shell, ${typed}: $found"
+              if ($typed -eq 'plugover sta' -and $found -notcontains 'status') { exit 1 }
+              if ($typed -eq 'plugover ' -and $found -notcontains 'doctor') { exit 1 }
+              # Windows PowerShell asks nobody about words that start with a dash.
+              if ($shell -eq 'pwsh' -and $typed -eq 'plugover share --' -and $found -notcontains '--with') { exit 1 }
+            }
+          }
+          if (Test-Path ran) { 'A Tab ran what was typed'; exit 1 }
+      - name: Notifications
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          ./driver-test.exe --ignored --exact setup::windows::tests::windows_takes_a_notification --nocapture
+          if ($LASTEXITCODE) { exit 1 }
+      - name: The host replaces the driver after a restart
+        if: contains(matrix.from, 'restart')
+        shell: pwsh
+        timeout-minutes: 6
+        run: |
+          Stop-ScheduledTask -TaskName 'Plugover host'
+          Get-Process plugover -ErrorAction SilentlyContinue | Stop-Process -Force
+          Set-Content "$env:ProgramData\Plugover\driver-update" 999999999
+          Start-ScheduledTask -TaskName 'Plugover host'
+          $end = (Get-Date).AddMinutes(4)
+          while ((Test-Path "$env:ProgramData\Plugover\driver-update") -and (Get-Date) -lt $end) { Start-Sleep 1 }
+          Get-Content "$env:ProgramData\Plugover\host.log" -Tail 20
+          $now = & "$env:ProgramFiles\USBip\usbip.exe" --version
+          "now $now"
+          if ($now -notmatch '0\.9\.8\.1') { exit 1 }
+      - name: Use a device
+        shell: pwsh
+        timeout-minutes: 6
+        env:
+          PLUGOVER_TEST_XBOX: ${{ matrix.os == 'windows-11-arm' && 'yes' || '' }}
+        run: ./driver-test.exe --ignored --exact driver_test::a_device_works_through_the_real_driver --nocapture
+      - name: What Windows says
+        if: always()
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          Get-PnpDevice | Where-Object { $_.InstanceId -like 'ROOT\USB*' -or $_.InstanceId -like '*VID_*' } | Format-Table -AutoSize Status, Problem, InstanceId, FriendlyName
+          Get-Process devnode, usbip, unins000, plugover -ErrorAction SilentlyContinue | Format-Table Id, StartTime, Path
+          driverquery /v | Select-String usbip
+          Get-Content "$env:ProgramData\Plugover\host.log" -Tail 40 -ErrorAction SilentlyContinue

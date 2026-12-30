@@ -1,34 +1,45 @@
 # Plugover
 
-Plug a wheel, pedals or controller into the computer next to you and use it on the gaming PC you
-stream from. Plugover forwards the real USB device over your network, so the gaming PC sees it as if
-it were plugged in there: force feedback and rumble keep working, and so should the maker's
-software.
+Plugover lets you use a USB device plugged into one computer on another one, over your network. The
+other computer sees the real device, as if it were plugged in there, and uses its own drivers for
+it. Plugover is free, open source and runs on Linux and Windows.
 
-- The **relay** is the computer the devices are plugged into: a laptop, a mini PC, a Raspberry Pi,
-  a Steam Deck.
-- The **host** is the gaming PC that runs the game and the streaming app.
+Two words come up everywhere in these pages:
 
-A relay can lend to several hosts, and a host can use several relays. Devices connect when a stream
-starts and go back to the relay when it ends, or stay connected all the time if you prefer.
+- The **sender** is the computer the devices are plugged into, such as a laptop, a mini PC or a
+  Raspberry Pi.
+- The **receiver** is the computer that uses them.
 
-Plugover notices when a stream starts in punktfunk, Sunshine and its forks such as Apollo, and a
-few other apps ([the list](auto-connect.md#which-streams-plugover-sees)). It is a free, open-source
-alternative to VirtualHere, built on USB/IP.
+A sender can lend its devices to several receivers, and a receiver can use several senders.
 
-![The Plugover window](img/console.png)
+![The Plugover window](img/devices.png)
 
-## Works with
+[First steps](first-steps.md) takes you from installing to a connected device.
 
-- **Streaming:** Sunshine and its forks (Apollo, Vibeshine, Vibepollo, Polaris) and punktfunk, with
-  Moonlight or any other client. Parsec and Steam Remote Play are experimental.
-- **Devices:** wheels, pedals, controllers and other USB input devices. Hubs, storage and network
-  adapters stay on the relay ([why](sharing.md)).
-- **Systems:** Linux and Windows, on both the relay and the host. A phone, TV box or Shield can't be
-  the relay yet; an [Android relay](https://github.com/wiktorekdev/plugover/issues/13) is being
-  looked into.
+## What it does
 
-## Compared with
+- Connects a device when you ask for it, [by itself](auto-connect.md), or as part of an
+  [automation](automations.md).
+- Lets the sender decide [which devices each computer may use](sharing.md).
+- Pairs computers with a code once and [encrypts every connection](security.md).
+- Lends [Bluetooth controllers](bluetooth.md) as well as USB devices.
+- Works at home and [over the internet](remote.md), through Tailscale, another VPN or an open port.
+
+## What it works with
+
+The sender and the receiver can each run Linux or Windows. Phones, tablets and TV boxes cannot be
+senders; an [Android sender](https://github.com/wiktorekdev/plugover/issues/13) is being looked
+into.
+
+Plugover can forward any USB device except hubs. Drives and network adapters have to be [turned on
+first](sharing.md#drives-and-network-adapters). So far it has been used mostly with wheels and
+controllers: [What has been tested](compatibility.md) has the list.
+
+If you stream games from the receiver, devices can connect when a stream starts and go back when it
+ends. Plugover [follows](auto-connect.md#streams) Sunshine and its forks, such as Apollo, and
+punktfunk. Parsec and Steam Remote Play are experimental.
+
+## Compared with other tools
 
 | | Plugover | VirtualHere | Plain USB/IP |
 |---|---|---|---|
@@ -38,18 +49,8 @@ alternative to VirtualHere, built on USB/IP.
 | Stream integration | Built in | Not built in | Not built in |
 | Installation | Same installer | Separate server and client downloads | Manual setup |
 
-Plugover connects and returns USB devices automatically with
-[Sunshine, Apollo and punktfunk](auto-connect.md#which-streams-plugover-sees). You can script device
-connections with [the VirtualHere client API](https://www.virtualhere.com/client_api) or plain USB/IP.
-VirtualHere offers a [free one-device trial](https://www.virtualhere.com/usb_server_software).
-A [server licence](https://www.virtualhere.com/purchase) unlocks multiple devices and
-[certificate-based SSL](https://www.virtualhere.com/ssl_setup). It also offers servers for
-[Android](https://www.virtualhere.com/android) and [macOS](https://www.virtualhere.com/osx_server_software).
-
-Start with [Install](install.md).
-
-## Code signing policy
-
-Windows builds are not signed yet; we are applying to the [SignPath Foundation](https://signpath.org/)
-for free code signing. The [code signing policy](code-signing.md) says what will be signed and who
-approves it, and the [privacy policy](privacy.md) what Plugover sends and stores.
+VirtualHere is [free for one device](https://www.virtualhere.com/usb_server_software); a [server
+licence](https://www.virtualhere.com/purchase) adds more devices and
+[SSL](https://www.virtualhere.com/ssl_setup). It also has servers for
+[Android](https://www.virtualhere.com/android) and
+[macOS](https://www.virtualhere.com/osx_server_software), which Plugover does not.

@@ -21,6 +21,8 @@ pub(crate) struct DeviceView {
     driver: Option<String>,
     #[serde(flatten)]
     identity: catalog::Identity,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    risk: Option<catalog::Risk>,
 }
 
 /// USB devices plugged into this machine.
@@ -39,7 +41,7 @@ pub(crate) fn local_views(labels: &[state::Label]) -> Result<Vec<DeviceView>> {
             let id = format!("{:04x}:{:04x}", d.vid, d.pid);
             let mut identity = catalog::identify(d, ids.as_ref());
             state::Label::apply(labels, &id, &mut identity);
-            DeviceView { busid: d.busid.clone(), id, driver: d.driver.clone(), identity }
+            DeviceView { busid: d.busid.clone(), id, driver: d.driver.clone(), identity, risk: catalog::risk(d) }
         })
         .collect())
 }
@@ -94,6 +96,11 @@ pub fn local_id(query: &str) -> Result<String> {
     }
 }
 
+/// Whether the model `id`, plugged in here, is one to share with care.
+pub fn local_risk(id: &str) -> Option<catalog::Risk> {
+    local_views(&[]).unwrap_or_default().into_iter().find(|v| v.id == id)?.risk
+}
+
 /// Keeps long USB product names from pushing the other columns off screen.
 fn short(title: &str) -> String {
     const MAX: usize = 40;
@@ -116,10 +123,10 @@ pub fn print_status(st: &Status) {
         }
     );
     if let Some(v) = &st.update {
-        println!("{} {}", paint(ACCENT.bold(), format!("Plugover {v} is out.")), paint(DIM, format!("Update with {} here and on the relay.", cmd("plugover update"))));
+        println!("{} {}", paint(ACCENT.bold(), format!("Plugover {v} is out.")), paint(DIM, format!("Update with {} here and on the sender.", cmd("plugover update"))));
     }
     if st.relays.is_empty() {
-        println!("\nNo relay paired yet. Run {} here, or open Plugover from the app menu.", cmd("plugover pair"));
+        println!("\nNo sender paired yet. Run {} here, or open Plugover from the app menu.", cmd("plugover pair"));
     }
     for r in &st.relays {
         print_relay(r, &st.version);
@@ -148,6 +155,9 @@ fn print_relay(r: &RelayStatus, ours: &str) {
             l.jitter
         );
     }
+    if r.free_only {
+        println!("  {} this computer can use devices when they are free", paint(DIM, "→"));
+    }
     if !r.online {
         let why = r.error.as_deref().unwrap_or("no answer yet");
         println!("  {} {why}", paint(BAD, "✗"));
@@ -164,14 +174,14 @@ fn print_relay(r: &RelayStatus, ours: &str) {
             println!("  {} {} runs Plugover {theirs}; update it to {ours} too ({})", paint(WARN, "!"), r.name, cmd("plugover update"));
         }
     }
-    let (shown, hidden): (Vec<&DeviceStatus>, Vec<&DeviceStatus>) = r.devices.iter().partition(|d| d.info.identity.blocked.is_none());
+    let (shown, hidden): (Vec<&DeviceStatus>, Vec<&DeviceStatus>) = r.devices.iter().partition(|d| d.available_or_connected());
     let titles: Vec<String> = shown.iter().map(|d| short(&d.info.identity.title)).chain(r.missing.iter().map(|m| short(&m.title))).collect();
     let wt = widest(titles.iter().map(String::as_str));
     let wb = widest(shown.iter().map(|d| d.info.busid.as_str()).chain(r.missing.iter().filter_map(|m| m.port.as_deref())));
     for (d, title) in shown.iter().zip(&titles) {
         let (dot, state) = match d.state {
             DeviceState::Here => (paint(GOOD, "●"), paint(GOOD, "connected")),
-            DeviceState::Elsewhere if d.info.reserved => (paint(WARN, "◐"), paint(WARN, format!("reserved for {}", d.info.lent_to.as_deref().unwrap_or("another host")))),
+            DeviceState::Elsewhere if d.info.reserved => (paint(WARN, "◐"), paint(WARN, format!("reserved for {}", d.info.lent_to.as_deref().unwrap_or("another receiver")))),
             DeviceState::Elsewhere => (paint(WARN, "◐"), paint(WARN, format!("in use by {}", d.info.lent_to.as_deref().unwrap_or("someone")))),
             DeviceState::Free => (paint(DIM, "○"), paint(DIM, "free")),
         };
@@ -199,6 +209,15 @@ fn print_relay(r: &RelayStatus, ours: &str) {
             ),
         };
         println!("  {dot} {}  {}  {}  {state}{battery}{auto}{drops}", cell(BOLD, title, wt), cell(DIM, &d.info.busid, wb), cell(ACCENT, &d.info.id, 9));
+        if d.overlap {
+            println!("    {} port and serial rules both apply", paint(WARN, "!"));
+        }
+        if let Some(model) = &d.auto_model {
+            println!("    {} using the auto-connect rule for {model}", paint(DIM, "→"));
+        }
+        if let Some(why) = &d.info.identity.blocked {
+            println!("    {} {why} after you disconnect", paint(WARN, "!"));
+        }
         if let Some(why) = &d.error {
             println!("    {} could not connect: {why}", paint(BAD, "✗"));
         }
@@ -222,7 +241,7 @@ fn print_relay(r: &RelayStatus, ours: &str) {
             cell(DIM, title, wt),
             cell(DIM, m.port.as_deref().unwrap_or_default(), wb),
             cell(ACCENT, &m.id, 9),
-            paint(DIM, if r.online { "not plugged in  connects with streams" } else { "connects with streams" })
+            paint(DIM, if m.ambiguous { "duplicate serial number, choose --port" } else if r.online { "not plugged in" } else { "waiting for the sender" })
         );
     }
     if r.online && shown.is_empty() && r.missing.is_empty() {
@@ -241,7 +260,7 @@ fn print_relay(r: &RelayStatus, ours: &str) {
 
 pub fn print_discovered(found: &Discovered) {
     if found.relays.is_empty() {
-        println!("No relays found. Is the relay running, and does its firewall allow TCP 7275 and UDP 5353?");
+        println!("No senders found. Is the sender running, and does its firewall allow TCP 7275 and UDP 5353?");
         return;
     }
     let wn = widest(found.relays.iter().map(|f| f.name.as_str()));
@@ -255,7 +274,7 @@ pub fn print_discovered(found: &Discovered) {
 
 /// Finds the relay to pair with; asks which one when there are several.
 pub fn choose_relay() -> Result<String> {
-    print!("{}", paint(DIM, "Looking for relays… "));
+    print!("{}", paint(DIM, "Looking for senders… "));
     std::io::stdout().flush()?;
     let found: Vec<_> = discovery::browse(Duration::from_secs(3))?
         .into_iter()
@@ -263,18 +282,18 @@ pub fn choose_relay() -> Result<String> {
         .collect();
     println!();
     match found.as_slice() {
-        [] => bail!("no relay answered; check that it runs and its firewall allows TCP 7275 and UDP 5353, or pass its address"),
+        [] => bail!("no sender answered; check that it runs and its firewall allows TCP 7275 and UDP 5353, or pass its address"),
         [(addr, name)] => {
             println!("Found {} at {}.", paint(BOLD, name), paint(ACCENT, addr));
             Ok(addr.to_string())
         }
-        _ if !std::io::stdin().is_terminal() => bail!("found {} relays; pass an address (see `plugover discover`)", found.len()),
+        _ if !std::io::stdin().is_terminal() => bail!("found {} senders; pass an address (see `plugover discover`)", found.len()),
         _ => {
             for (i, (addr, name)) in found.iter().enumerate() {
                 println!("  {}  {}  {}", paint(ACCENT.bold(), i + 1), paint(BOLD, name), paint(DIM, addr));
             }
             let pick = ask(&format!("Which one? [1-{}] ", found.len()))?;
-            let i: usize = pick.trim().parse().ok().filter(|i| (1..=found.len()).contains(i)).context("no such relay")?;
+            let i: usize = pick.trim().parse().ok().filter(|i| (1..=found.len()).contains(i)).context("no such sender")?;
             Ok(found[i - 1].0.to_string())
         }
     }
@@ -294,10 +313,10 @@ pub fn print_code(code: &str, anywhere: bool) {
     println!();
     println!("      {}", paint(ACCENT.bold(), format!("{} {}", &code[..3], &code[3..])));
     println!();
-    println!("  Type it in {} on the host, or run {} there.", paint(BOLD, "Plugover"), cmd("plugover pair"));
+    println!("  Type it in {} on the receiver, or run {} there.", paint(BOLD, "Plugover"), cmd("plugover pair"));
     println!("  {}", paint(DIM, format!("It works once, for {} minutes.", relay::PAIR_MINUTES)));
     if anywhere {
-        println!("  {}", paint(DIM, "A host on the internet may use it too."));
+        println!("  {}", paint(DIM, "A receiver on the internet may use it too."));
     }
 }
 
@@ -309,17 +328,24 @@ pub fn print_relay_status(st: Option<&state::RelayState>) {
     println!(
         "{} {} {}",
         paint(BOLD, state::hostname()),
-        paint(DIM, format!("· Plugover relay {} ·", crate::proto::VERSION)),
+        paint(DIM, format!("· Plugover sender {} ·", crate::proto::VERSION)),
         if running { paint(GOOD, "● running") } else { paint(BAD, "● not running") }
     );
     match st {
-        None => println!("\n{} {}", paint(DIM, "Paired hosts and the share list need"), cmd("sudo plugover status")),
-        Some(st) if st.hosts.is_empty() => println!("\nNo hosts paired yet. Run {} and type the code on the host.", cmd(if cfg!(windows) { "plugover code" } else { "sudo plugover code" })),
+        None => println!("\n{} {}", paint(DIM, "Paired receivers and the share list need"), cmd("sudo plugover status")),
+        Some(st) if st.hosts.is_empty() => println!("\nNo receivers paired yet. Run {} and type the code on the receiver.", cmd(if cfg!(windows) { "plugover code" } else { "sudo plugover code" })),
         Some(st) => {
-            println!("\n{}", paint(DIM, "Paired hosts"));
+            println!("\n{}", paint(DIM, "Paired receivers"));
             let wn = widest(st.hosts.iter().map(|h| h.name.as_str()));
             for h in &st.hosts {
-                println!("  {}  {}", cell(BOLD, &h.name, wn), paint(DIM, &h.id));
+                let may = match &h.share {
+                    None if h.unshared.is_empty() => String::new(),
+                    None => format!("  not {}", h.unshared.join(", ")),
+                    Some(l) if l.is_empty() => format!("  {}", paint(WARN, "may use no devices")),
+                    Some(l) => format!("  may use only {}", l.join(", ")),
+                };
+                let limit = if h.free_only { "  free devices only" } else { "" };
+                println!("  {}  {}{may}{limit}", cell(BOLD, &h.name, wn), paint(DIM, &h.id));
             }
         }
     }
@@ -327,9 +353,9 @@ pub fn print_relay_status(st: Option<&state::RelayState>) {
     let state = |v: &DeviceView| {
         #[cfg(target_os = "linux")]
         if crate::sysfs::export_status(crate::SYS.as_ref(), &v.busid) == Some(2) {
-            return (GOOD, "in use by a host");
+            return (GOOD, "in use by a receiver");
         }
-        match (&v.identity.blocked, st.map(|s| s.withheld(&v.id).is_none())) {
+        match (&v.identity.blocked, st.map(|s| s.shares(&v.id, v.risk))) {
             (Some(_), _) => (DIM, "never shared"),
             (None, Some(false)) => (DIM, "not shared"),
             (None, Some(true)) => (ACCENT, "shared"),
@@ -355,29 +381,74 @@ pub fn print_relay_status(st: Option<&state::RelayState>) {
     }
 }
 
-pub fn print_share(st: &state::RelayState) {
+/// The share list, and those of single hosts; with `only`, just that host's.
+pub fn print_share(st: &state::RelayState, only: Option<&str>) {
     let me = state::hostname();
-    let Some(list) = &st.share else {
-        println!("{} shares all eligible devices.", paint(BOLD, &me));
-        println!("{} {}", paint(DIM, "To share only some, run"), cmd("plugover share <id> on"));
-        return;
-    };
-    if list.is_empty() {
-        println!("{} shares {}.", paint(BOLD, &me), paint(WARN, "no devices"));
-    } else {
-        println!("{} shares only:", paint(BOLD, &me));
-    }
     let plugged = local_views(&[]).unwrap_or_default();
-    for id in list {
-        let here = plugged.iter().find(|v| v.id == *id);
-        let what = here.map_or(paint(DIM, "not plugged in"), |v| format!("{} {}", paint(BOLD, &v.identity.title), paint(DIM, format!("at {}", v.busid))));
-        println!("  {}  {what}", paint(ACCENT, id));
+    let list = |ids: &[String]| {
+        for id in ids {
+            let ports: Vec<_> = plugged.iter().filter(|v| v.id == *id).map(|v| v.busid.as_str()).collect();
+            let what = plugged.iter().find(|v| v.id == *id).map_or_else(|| paint(DIM, "not plugged in"), |v|
+                format!("{} {}", paint(BOLD, &v.identity.title), paint(DIM, format!("all of this model, now at {}", ports.join(", ")))));
+            println!("  {}  {what}", paint(ACCENT, id));
+        }
+    };
+    if only.is_none() {
+        match &st.share {
+            None => {
+                println!("{} shares every device except storage and network adapters.", paint(BOLD, &me));
+                if !st.unshared.is_empty() {
+                    println!("Turned off:");
+                    list(&st.unshared);
+                }
+                println!("{} {}", paint(DIM, "To share only some, run"), cmd("plugover share <id> on"));
+            }
+            Some(ids) => {
+                if ids.is_empty() {
+                    println!("{} shares {}.", paint(BOLD, &me), paint(WARN, "no devices"));
+                } else {
+                    println!("{} shares only:", paint(BOLD, &me));
+                }
+                list(ids);
+                println!("{} {}", paint(DIM, "Share everything again with"), cmd("plugover share --all"));
+            }
+        }
     }
-    println!("{} {}", paint(DIM, "Share everything again with"), cmd("plugover share --all"));
+    if only.is_none() && !st.risky.is_empty() {
+        println!("Storage and network adapters turned on:");
+        list(&st.risky);
+    }
+    for h in st.hosts.iter().filter(|h| only.map_or(h.free_only || h.share.is_some() || !h.unshared.is_empty(), |o| h.name == o || h.id == o)) {
+        if h.free_only || only.is_some() {
+            let rule = if h.free_only { "can only connect free devices" } else { "can take over devices in use" };
+            println!("{} {rule}.", paint(BOLD, &h.name));
+        }
+        match &h.share {
+            None if h.unshared.is_empty() => println!("All models shared by {me} are allowed."),
+            None => {
+                println!("{} may use every shared model except:", paint(BOLD, &h.name));
+                list(&h.unshared);
+            }
+            Some(ids) => {
+                if ids.is_empty() {
+                    println!("{} may use {}.", paint(BOLD, &h.name), paint(WARN, "no devices"));
+                } else {
+                    println!("{} may use only:", paint(BOLD, &h.name));
+                }
+                list(ids);
+                println!("{} {}", paint(DIM, "Allow every shared model with"), cmd(&format!("plugover share --all --with \"{}\"", h.name)));
+            }
+        }
+    }
 }
 
 /// A device of a paired relay, found by `find_device`.
+#[derive(Default)]
 pub struct Found {
+    pub only_this: (Option<String>, Option<String>),
+    pub auto_model: Option<String>,
+    /// Its own serial number, when no other device here has the same.
+    pub serial: Option<String>,
     pub relay: String,
     pub busid: String,
     pub id: String,
@@ -394,7 +465,7 @@ pub fn find_device(st: &Status, relay: Option<&str>, query: Option<&str>, models
         .iter()
         .filter(|r| relay.is_none_or(|q| r.id == q || r.name.eq_ignore_ascii_case(q)))
         .flat_map(|r| r.devices.iter().map(move |d| (r, d)))
-        .filter(|(_, d)| d.info.identity.blocked.is_none() && fits(d))
+        .filter(|(_, d)| d.available_or_connected() && fits(d))
         .collect();
     let found: Vec<_> = match query {
         None => devices.clone(),
@@ -419,14 +490,16 @@ pub fn find_device(st: &Status, relay: Option<&str>, query: Option<&str>, models
             .unwrap_or_default()
         }
     };
-    let one = |(r, d): (&RelayStatus, &DeviceStatus)| Found { relay: r.id.clone(), busid: d.info.busid.clone(), id: d.info.id.clone(), title: d.info.identity.title.clone() };
-    let same_model = models && found.windows(2).all(|w| w[0].1.info.id == w[1].1.info.id);
+    let one = |(r, d): (&RelayStatus, &DeviceStatus)| Found { only_this: d.only_this(), auto_model: d.auto_model.clone(), relay: r.id.clone(), busid: d.info.busid.clone(), id: d.info.id.clone(), title: d.info.identity.title.clone(), serial: d.naming.as_ref().and_then(|n| n.serial.clone()) };
+    let same_model = models && found.windows(2).all(|w| w[0].0.id == w[1].0.id && w[0].1.info.id == w[1].1.info.id);
     match found.as_slice() {
         [] => match query {
             Some(q) => bail!("no device here matches {q:?}; {} lists them", cmd("plugover status")),
             None => bail!("no device to choose; {} lists them", cmd("plugover status")),
         },
         [only, ..] if found.len() == 1 || same_model => Ok(one(*only)),
+        _ if models && !std::io::stdin().is_terminal() && found.iter().any(|(r, _)| r.id != found[0].0.id) =>
+            bail!("several senders match; choose one with --sender"),
         _ if !std::io::stdin().is_terminal() => bail!("{} devices match; name one by its port (see {})", found.len(), cmd("plugover status")),
         _ => {
             for (i, (r, d)) in found.iter().enumerate() {
@@ -436,6 +509,113 @@ pub fn find_device(st: &Status, relay: Option<&str>, query: Option<&str>, models
             let i: usize = pick.trim().parse().ok().filter(|i| (1..=found.len()).contains(i)).context("no such device")?;
             Ok(one(found[i - 1]))
         }
+    }
+}
+
+/// The `automations` command.
+#[cfg(any(target_os = "linux", windows))]
+pub(crate) fn automations(list: &[crate::automations::Automation], status: &Status) {
+    if list.is_empty() {
+        println!("No automations yet. Put one together in the window: {}", cmd("plugover open"));
+        return;
+    }
+    let starts: Vec<String> = list.iter().map(|a| a.when.as_ref().map_or_else(|| "nothing starts it yet".into(), |w| w.to_string())).collect();
+    let width = widest(starts.iter().map(String::as_str));
+    for (a, starts) in list.iter().zip(&starts) {
+        let running = status.automations.iter().flatten().any(|d| d.id == a.id && d.running);
+        let (dot, state) = match (running, a.on) {
+            (true, _) => (paint(GOOD, "●"), ", running"),
+            (false, true) => (paint(DIM, "●"), ""),
+            (false, false) => (paint(DIM, "○"), ", off"),
+        };
+        let steps = if a.steps.len() == 1 { "1 step".to_string() } else { format!("{} steps", a.steps.len()) };
+        println!("{:>3} {dot} {}  {}", a.id, cell(if a.on { BOLD } else { DIM }, starts, width), paint(DIM, format!("{steps}{state}")));
+    }
+}
+
+/// Turns the automations with these numbers on or off.
+#[cfg(any(target_os = "linux", windows))]
+pub(crate) fn turn(mut list: Vec<crate::automations::Automation>, numbers: &[u32], on: bool) -> Result<Vec<crate::automations::Automation>> {
+    for n in numbers {
+        let a = list.iter_mut().find(|a| a.id == *n).with_context(|| format!("there is no automation {n}; {} lists them", cmd("plugover automations")))?;
+        a.on = on;
+    }
+    Ok(list)
+}
+
+/// What names in a text of automations can mean here.
+#[cfg(any(target_os = "linux", windows))]
+fn known(list: &[crate::automations::Automation], status: &Status) -> crate::cards::Known {
+    let programs = crate::games::installed().into_iter().chain(crate::games::apps());
+    crate::cards::Known::new(status, programs.map(|g| crate::automations::Program { id: g.id, name: g.name }).collect(), list)
+}
+
+#[cfg(any(target_os = "linux", windows))]
+pub(crate) fn export(mut list: Vec<crate::automations::Automation>, numbers: &[u32], status: &Status) -> Result<String> {
+    if let Some(n) = numbers.iter().find(|n| !list.iter().any(|a| a.id == **n)) {
+        bail!("there is no automation {n}; {} lists them", cmd("plugover automations"));
+    }
+    list.retain(|a| numbers.is_empty() || numbers.contains(&a.id));
+    crate::cards::write(&list, &known(&list, status))
+}
+
+/// What a file has in it, or for `-` what another program prints.
+pub(crate) fn text_of(file: &std::path::Path) -> Result<String> {
+    match file.as_os_str() == "-" {
+        true => Ok(std::io::read_to_string(std::io::stdin())?),
+        false => std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display())),
+    }
+}
+
+/// The automations as they will be, and how many were read.
+#[cfg(any(target_os = "linux", windows))]
+pub(crate) fn import(mut list: Vec<crate::automations::Automation>, file: &std::path::Path, replace: bool, status: &Status) -> Result<(Vec<crate::automations::Automation>, String)> {
+    let new = crate::cards::read(&text_of(file)?, &known(&list, status))?;
+    let count = if new.len() == 1 { "1 automation".into() } else { format!("{} automations", new.len()) };
+    if replace {
+        // Those without a number come after the rest.
+        let (kept, fresh) = new.into_iter().partition(|a| a.id > 0);
+        list = kept;
+        crate::cards::add(&mut list, fresh);
+    } else {
+        crate::cards::add(&mut list, new);
+    }
+    crate::automations::check(&list)?;
+    Ok((list, count))
+}
+
+/// The `games` command.
+#[cfg(any(target_os = "linux", windows))]
+pub(crate) fn games(chosen: &[String], programs: bool, watch: bool) {
+    use crate::games;
+    if programs {
+        let list = games::programs();
+        let width = widest(list.iter().map(|p| p.name.as_str()));
+        for p in list {
+            println!("{}  {}", cell(BOLD, &p.name, width), paint(DIM, p.id.trim_start_matches("program:")));
+        }
+        return;
+    }
+    let mut list: Vec<games::Game> = chosen.iter().map(|c| games::Game::program(c)).collect();
+    list.extend(games::installed());
+    let mut before = games::running(&list);
+    let width = widest(list.iter().map(|g| g.name.as_str()));
+    for on in [true, false] {
+        for (g, _) in list.iter().zip(&before).filter(|(_, r)| **r == on) {
+            println!("{} {}  {}", if on { paint(GOOD, "●") } else { paint(DIM, "○") }, cell(if on { BOLD } else { DIM }, &g.name, width), paint(DIM, if on { format!("{}, running", g.source()) } else { g.source().into() }));
+        }
+    }
+    if !watch {
+        return;
+    }
+    println!("\n{}", paint(DIM, "Watching for games that start or end. Ctrl+C stops."));
+    loop {
+        std::thread::sleep(Duration::from_secs(2));
+        let now = games::running(&list);
+        for (g, is) in list.iter().zip(&before).zip(&now).filter(|((_, was), is)| was != is).map(|((g, _), is)| (g, is)) {
+            println!("{} {}", paint(BOLD, &g.name), if *is { paint(GOOD, "started") } else { paint(DIM, "ended") });
+        }
+        before = now;
     }
 }
 
@@ -456,6 +636,16 @@ mod find_tests {
                 dev("1-4", "054c:0ce6", "Sony DualSense", Some("Player 2"), "free"),
             ]}]}))
         .unwrap()
+    }
+
+    #[test]
+    fn identical_models_on_different_relays_need_a_choice() {
+        let mut st = status();
+        let mut second = st.relays[0].clone();
+        second.id = "r2".into();
+        st.relays.push(second);
+        assert!(find_device(&st, None, Some("g29"), true, |_| true).is_err());
+        assert_eq!(find_device(&st, Some("r2"), Some("g29"), true, |_| true).unwrap().relay, "r2");
     }
 
     #[test]
@@ -509,7 +699,12 @@ pub mod complete {
     /// Relays paired with this host, and hosts paired with this relay where its state may be read.
     pub fn pairings() -> Vec<CompletionCandidate> {
         let hosts = crate::state::load::<crate::state::RelayState>(&crate::relay_state()).map(|s| s.hosts).unwrap_or_default();
-        relays().into_iter().chain(hosts.into_iter().map(|h| word(&h.name).help(Some("host".into())))).collect()
+        relays().into_iter().chain(hosts.into_iter().map(|h| word(&h.name).help(Some("receiver".into())))).collect()
+    }
+
+    /// Hosts paired with this relay, where its state may be read.
+    pub fn hosts() -> Vec<CompletionCandidate> {
+        crate::state::load::<crate::state::RelayState>(&crate::relay_state()).map(|s| s.hosts).unwrap_or_default().iter().map(|h| word(&h.name)).collect()
     }
 
     /// Devices plugged in here, by vendor:product, for `share`.

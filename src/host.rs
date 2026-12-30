@@ -7,10 +7,10 @@ use crate::{
     proto::{self, FromRelay, PairConfirm, PairHello, PairReply, Ping, Snapshot},
     state::{self, PairedRelay},
 };
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use std::{
     io::{self, BufReader, Write},
-    net::{IpAddr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs},
+    net::{IpAddr, Ipv6Addr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs},
     sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
@@ -34,6 +34,46 @@ pub fn split(address: &str) -> (&str, u16) {
         Some((name, port)) if let Ok(port) = port.parse() => (name, port),
         _ => (address, proto::DEFAULT_PORT),
     }
+}
+
+/// Whether this can be an address at all. A bare number such as `32` cannot, although the system
+/// would read it as 0.0.0.32.
+fn plausible(address: &str) -> bool {
+    if address.parse::<IpAddr>().is_ok() {
+        return true;
+    }
+    let port = |p: &str| p.parse::<u16>().is_ok_and(|p| p > 0);
+    if let Some(rest) = address.strip_prefix('[') {
+        return rest.split_once(']').is_some_and(|(ip, end)| ip.parse::<Ipv6Addr>().is_ok() && (end.is_empty() || end.strip_prefix(':').is_some_and(port)));
+    }
+    let name = match address.split_once(':') {
+        Some((name, p)) if port(p) => name,
+        Some(_) => return false,
+        None => address,
+    };
+    if name.parse::<IpAddr>().is_ok() {
+        return true;
+    }
+    let name = name.strip_suffix('.').unwrap_or(name);
+    let part = |p: &str| (1..=63).contains(&p.len()) && !p.starts_with('-') && p.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_');
+    name.len() <= 253 && name.split('.').all(part) && !name.rsplit('.').next().is_some_and(|last| last.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Whether Tailscale gave this address out (100.64.0.0/10, fd7a:115c:a1e0::/48).
+fn tailscale(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => ip.octets()[0] == 100 && ip.octets()[1] & 0xc0 == 64,
+        IpAddr::V6(ip) => ip.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0],
+    }
+}
+
+/// Says what is wrong with an address before anyone is asked for a code.
+pub fn check(address: &str) -> Result<()> {
+    ensure!(plausible(address), "\u{201c}{address}\u{201d} is not an address. Enter an IP address like 192.168.1.20, or the sender's name.");
+    let Ok(at) = resolve(address) else { bail!("No computer called \u{201c}{}\u{201d} was found.", split(address).0) };
+    let vpn = if at.iter().any(|a| tailscale(a.ip())) { " It is a Tailscale address: Tailscale has to be connected on both computers." } else { "" };
+    ensure!(connect(address).is_ok(), "No sender answers at {address}. Check that Plugover runs there.{vpn}");
+    Ok(())
 }
 
 /// Every address a name stands for. A name can have IPv4 and IPv6 ones, and not all of them
@@ -60,13 +100,14 @@ pub fn connect(address: &str) -> Result<TcpStream> {
 }
 
 pub fn credentials(relay: &PairedRelay) -> Result<(auth::HostId, auth::Key)> {
-    let id = hex::decode(&relay.host_id).ok().and_then(|b| b.try_into().ok()).context("stored host id is malformed")?;
+    let id = hex::decode(&relay.host_id).ok().and_then(|b| b.try_into().ok()).context("stored receiver id is malformed")?;
     Ok((id, state::decode_key(&relay.key)?))
 }
 
 /// Pairs with the relay at `address` using the code it printed.
 pub fn pair(address: &str, our_name: &str, code: &str) -> Result<PairedRelay> {
     let code = auth::normalize_code(code).context("the code has six digits")?;
+    check(address)?;
     let mut s = connect(address)?;
     let host_id: auth::HostId = auth::random();
     let (pake, msg) = auth::pake_start(&code, true);
@@ -75,17 +116,17 @@ pub fn pair(address: &str, our_name: &str, code: &str) -> Result<PairedRelay> {
     let mut r = BufReader::new(s.try_clone()?);
     let (relay_id, relay, relay_msg) = match proto::recv(&mut r)? {
         PairReply::Pake { relay_id, relay, pake, .. } => (relay_id, relay, pake),
-        PairReply::Refused { reason } => bail!("the relay refused: {reason}"),
+        PairReply::Refused { reason } => bail!("the sender refused: {reason}"),
         PairReply::Paired { .. } => bail!("unexpected pairing message"),
     };
-    let key = hex::decode(relay_msg).ok().and_then(|m| auth::pake_finish(pake, &m)).context("the relay sent a malformed key")?;
+    let key = hex::decode(relay_msg).ok().and_then(|m| auth::pake_finish(pake, &m)).context("the sender sent a malformed key")?;
     proto::send(&mut s, &PairConfirm { tag: hex::encode(auth::sign(&key, &host_id, auth::CONFIRM_HOST)) })?;
     match proto::recv(&mut r)? {
         PairReply::Paired { tag } => {
             let tag = hex::decode(tag).unwrap_or_default();
             // Whoever answered without the code is not the relay that printed it.
             if !auth::verify(&key, &host_id, auth::CONFIRM_RELAY, &tag) {
-                bail!("{relay} could not prove it knows the code; is that really your relay?");
+                bail!("{relay} could not prove it knows the code; is that really your sender?");
             }
             // A name stays a name, so the relay is found after its IP address changes (dynamic
             // DNS, Tailscale's MagicDNS). An IP address is kept with the port that answered.
@@ -103,7 +144,7 @@ pub fn pair(address: &str, our_name: &str, code: &str) -> Result<PairedRelay> {
                 key: hex::encode(key),
             })
         }
-        PairReply::Refused { reason } => bail!("the relay refused: {reason}"),
+        PairReply::Refused { reason } => bail!("the sender refused: {reason}"),
         PairReply::Pake { .. } => bail!("unexpected pairing message"),
     }
 }
@@ -128,8 +169,8 @@ pub fn request(relay: &PairedRelay, req: &proto::RelayRequest) -> Result<proto::
 /// Opens the control channel. A relay that hangs up on it runs a Plugover too old for the only
 /// handshake there is, or someone in between is in the way.
 fn open_control(relay: &PairedRelay, id: &auth::HostId) -> Result<(TcpStream, Vec<u8>)> {
-    // Linux hosts can take Bluetooth devices (through uhid), so they ask for them too.
-    let magic = if cfg!(target_os = "linux") { proto::CONTROL_HID } else { proto::CONTROL_ENCRYPTED };
+    // Hosts that can take Bluetooth devices ask for them too.
+    let magic = if cfg!(any(target_os = "linux", windows)) { proto::CONTROL_HID } else { proto::CONTROL_ENCRYPTED };
     let mut s = connect(&relay.address)?;
     match proto::challenge(&mut s, magic, id) {
         Ok(nonce) => Ok((s, nonce)),
@@ -188,6 +229,23 @@ pub fn watch(relay: &PairedRelay, mut on_snapshot: impl FnMut(Snapshot) -> bool,
 }
 
 #[cfg(test)]
+#[test]
+fn tailscale_addresses_are_known() {
+    for (ip, there) in [("100.101.110.1", true), ("100.64.0.1", true), ("100.128.0.1", false), ("192.168.1.20", false), ("fd7a:115c:a1e0::1", true), ("fd00::1", false)] {
+        assert_eq!(tailscale(ip.parse().unwrap()), there, "{ip}");
+    }
+}
+
+#[test]
+fn what_cannot_be_an_address_is_told_apart() {
+    for good in ["192.168.1.20", "192.168.1.20:7300", "sim-rig", "rig.tail1234.ts.net", "home.example.org.", "home.example.org:7300", "my_pc", "fd7a::1", "[fd7a::1]", "[fd7a::1]:7300"] {
+        assert!(plausible(good), "{good}");
+    }
+    for bad in ["", "32", "192.168.1", "192.168.1.300", "192.168.1.20:", "192.168.1.20:99999", "rig:x", "my pc", "http://rig", "a..b", "[fd7a::1", "[fd7a::1]x", "-rig"] {
+        assert!(!plausible(bad), "{bad}");
+    }
+}
+
 #[test]
 fn addresses_split_as_typed() {
     for (typed, host, port) in [

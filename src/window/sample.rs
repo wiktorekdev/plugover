@@ -12,11 +12,90 @@ type Scene = (&'static str, fn(&mut App));
 
 pub const SCENES: &[Scene] = &[
     ("devices", devices),
+    ("graphs", |s| {
+        devices(s);
+        s.prefs.graphs = true;
+    }),
+    ("sharing", |s| {
+        devices(s);
+        let relay = &mut s.status.as_mut().unwrap().relays[0];
+        relay.free_only = true;
+        relay.devices[0].naming.as_mut().unwrap().serial = Some("G29-A".into());
+        relay.devices[1].info.identity.blocked = Some("not shared with this computer".into());
+        s.show_details("sim-rig/1-1/046d:c24f");
+    }),
     ("details", |s| {
         devices(s);
         let pad = s.status.as_ref().unwrap().relays[0].devices[2].clone();
         s.battery.fill(RELAY, &pad);
         s.show_details(PAD_ROW);
+    }),
+    // Someone who does not stream games.
+    ("no-streams", |s| {
+        devices(s);
+        s.show_details("sim-rig/1-1/046d:c24f");
+        let status = s.status.as_mut().unwrap();
+        (status.session, status.watching) = (false, false);
+        status.sessions.clear();
+    }),
+    ("automations", |s| {
+        devices(s);
+        super::automations::sample::fill(s);
+    }),
+    ("automations-busy", |s| {
+        devices(s);
+        super::automations::sample::busy(s);
+    }),
+    ("automations-drag", |s| {
+        devices(s);
+        super::automations::sample::fill(s);
+        super::automations::sample::drag(s);
+    }),
+    ("automations-drop", |s| {
+        devices(s);
+        super::automations::sample::fill(s);
+        super::automations::sample::drop(s);
+    }),
+    ("automations-game", |s| {
+        scene(s, "automations");
+        super::automations::sample::open(s, 1, None, false);
+    }),
+    ("automations-device", |s| {
+        scene(s, "automations");
+        super::automations::sample::open(s, 4, None, false);
+    }),
+    ("automations-question", |s| {
+        scene(s, "automations");
+        super::automations::sample::open(s, 2, Some(vec![0]), true);
+    }),
+    ("automations-script", |s| {
+        scene(s, "automations");
+        super::automations::sample::script(s);
+    }),
+    ("automations-notify", |s| {
+        scene(s, "automations");
+        super::automations::sample::open(s, 4, Some(vec![1]), false);
+    }),
+    ("automations-until", |s| {
+        scene(s, "automations");
+        super::automations::sample::until(s);
+    }),
+    ("automations-ask", |s| {
+        scene(s, "automations");
+        super::automations::sample::ask_script(s);
+    }),
+    ("automations-undo", |s| {
+        scene(s, "automations");
+        super::automations::sample::undo(s);
+    }),
+    ("automations-time", |s| {
+        scene(s, "automations");
+        super::automations::sample::open(s, 3, None, false);
+    }),
+    ("automations-empty", |s| {
+        scene(s, "automations");
+        s.automations = Default::default();
+        super::automations::sample::empty(s);
     }),
     ("offline", |s| {
         devices(s);
@@ -34,6 +113,10 @@ pub const SCENES: &[Scene] = &[
         s.pairing.sample();
         s.open(Sheet::Pair);
     }),
+    ("bad-address", |s| {
+        scene(s, "pair");
+        s.pairing.sample_refused("32");
+    }),
     ("code", |s| {
         devices(s);
         s.pairing.target = Some(("Living Room".into(), "192.168.1.64:7275".into()));
@@ -46,10 +129,56 @@ pub const SCENES: &[Scene] = &[
         s.bluetooth.sample(RELAY, serde_json::from_value(nearby).unwrap());
         s.open(Sheet::Bluetooth { relay: RELAY.into() });
     }),
+    ("no-adapter", |s| {
+        devices(s);
+        s.bluetooth.sample_without(RELAY, crate::bluetooth::NO_ADAPTER);
+        s.open(Sheet::Bluetooth { relay: RELAY.into() });
+    }),
+    // As relays before 0.20 say it.
+    ("no-bluez", |s| {
+        devices(s);
+        s.bluetooth.sample_without(RELAY, "BlueZ is not running (is the bluetooth service on?): org.freedesktop.systemd1.NoSuchUnit: Unit dbus-org.bluez.service not found.");
+        s.open(Sheet::Bluetooth { relay: RELAY.into() });
+    }),
     ("relay", |s| {
         devices(s);
         s.updates.entry(Some(RELAY.into())).or_default().sample();
         s.open(Sheet::Relay { id: RELAY.into() });
+    }),
+    ("drive", |s| {
+        devices(s);
+        let d = &mut s.status.as_mut().unwrap().relays[0].devices[5];
+        (d.state, d.info.risk, d.info.identity.blocked) = (crate::api::DeviceState::Here, Some(crate::catalog::Risk::Storage), None);
+        s.careful(Some(super::devices::PULLED), "Return SanDisk Ultra?".into(), "Return", |_| {});
+    }),
+    ("relay-here", relay_here),
+    ("relay-details", |s| {
+        relay_here(s);
+        s.sharing.open.insert("bt-021020304050/054c:0ce6".into());
+    }),
+    ("relay-code", |s| {
+        relay_here(s);
+        s.sharing.sample_code();
+        s.open(Sheet::Invite);
+    }),
+    ("relay-tailscale", |s| {
+        relay_here(s);
+        s.sharing.sample_code();
+        s.sharing.here.as_mut().unwrap().tailscale_shut = true;
+        s.open(Sheet::Invite);
+    }),
+    ("relay-locked", |s| (s.roles, s.page) = ((false, true), Page::Sharing)),
+    ("relay-settings", |s| {
+        relay_here(s);
+        s.page = Page::Settings;
+        s.updates.entry(None).or_default().sample();
+    }),
+    ("both", |s| {
+        devices(s);
+        s.roles = (true, true);
+        s.sharing.sample();
+        s.sharing.here.as_mut().unwrap().computers.clear();
+        s.page = Page::Sharing;
     }),
     ("menu", |s| {
         devices(s);
@@ -68,29 +197,26 @@ pub const SCENES: &[Scene] = &[
         s.controls.sample_rate();
         s.open(Sheet::Controls { relay: RELAY.into(), busid: "1-1".into() });
     }),
-    ("activity", |s| {
-        devices(s);
-        s.page = Page::Activity;
-        let now = crate::state::now();
-        let e = |ago: u64, kind: &str, message: &str, device: Option<(&str, &str)>| json!({"at":now - ago,"kind":kind,"message":message,"slot":device.map(|(_, port)| (RELAY, port)),"device":device.map(|d| d.0),"relay":device.map(|_| "Sim Rig"),"category":device.map(|(name, _)| match name.split(' ').next() { Some("Logitech") => "wheel", Some("Thrustmaster") => "pedals", _ => "audio" }),"sources":["punktfunk"],"latency":{"average":1.55,"jitter":0.28}});
-        let events = json!([
-            e(45, "device", "Connected automatically", Some(("Thrustmaster T-LCM", "1-2"))),
-            e(46, "device", "Connected automatically", Some(("Logitech G29 Driving Force", "1-1"))),
-            e(47, "stream", "punktfunk stream started", None),
-            e(300, "error", "Could not connect device: the relay refused", Some(("HyperX Cloud II", "1-4"))),
-            e(90_000, "relay", "Relay online", None),
-        ]);
-        s.activity.events = Some(serde_json::from_value(events).unwrap());
-    }),
-    ("filters", |s| {
-        scene(s, "activity");
-        s.activity.type_in("type:device relay:\"Sim Rig\" device:");
-    }),
     ("settings", |s| {
         devices(s);
         s.page = Page::Settings;
         s.settings.sample();
         s.updates.entry(None).or_default().sample();
+    }),
+    ("settings-checking", |s| {
+        scene(s, "settings");
+        s.updates.entry(None).or_default().sample_checking(false);
+        s.settings.sample_rescanning();
+    }),
+    ("settings-updating", |s| {
+        scene(s, "settings");
+        s.updates.entry(None).or_default().sample_checking(true);
+    }),
+    ("roles", |s| {
+        devices(s);
+        s.page = Page::Settings;
+        s.settings.sample();
+        s.open(Sheet::Roles { to: (true, true) });
     }),
     ("report", |s| {
         devices(s);
@@ -101,18 +227,62 @@ pub const SCENES: &[Scene] = &[
     ("notes", |s| {
         devices(s);
         s.note("Connected Logitech G29 Driving Force", None);
-        s.problem("That did not work", "the relay refused: Gaming PC has 1-1");
+        s.problem("That did not work", "the sender refused: Desktop PC has 1-1");
     }),
-    ("down", |s| s.down = Some("the host daemon is not running".into())),
+    // The pictures in the docs, which scripts/pictures.sh makes.
+    ("docs-devices", plain),
+    ("docs-pair", |s| {
+        plain(s);
+        s.pairing.sample();
+        s.open(Sheet::Pair);
+    }),
+    ("docs-code", |s| {
+        s.prefs.round_corners = false;
+        relay_here(s);
+        s.sharing.sample_code();
+        s.open(Sheet::Invite);
+    }),
+    ("docs-sharing", |s| {
+        s.prefs.round_corners = false;
+        relay_here(s);
+    }),
+    ("docs-test", |s| {
+        pad(s, true);
+        calm(s);
+    }),
+    ("docs-automations", |s| {
+        plain(s);
+        super::automations::sample::fill(s);
+    }),
+    ("down", |s| s.down = Some("the receiver daemon is not running".into())),
 ];
 
 pub fn scene(s: &mut App, name: &str) {
     SCENES.iter().find(|(n, _)| *n == name).unwrap().1(s);
 }
 
+fn relay_here(s: &mut App) {
+    (s.roles, s.page) = ((false, true), Page::Sharing);
+    s.sharing.sample();
+}
+
 fn devices(s: &mut App) {
     s.status = Some(status());
     s.network.fill(RELAY);
+}
+
+/// As most people have it: nothing streams and nothing went wrong.
+fn plain(s: &mut App) {
+    devices(s);
+    calm(s);
+}
+
+fn calm(s: &mut App) {
+    s.prefs.round_corners = false;
+    let status = s.status.as_mut().unwrap();
+    (status.session, status.watching, status.automations) = (false, false, Some(Vec::new()));
+    status.sessions.clear();
+    status.relays[0].devices.iter_mut().for_each(|d| d.error = None);
 }
 
 fn pad(s: &mut App, circles: bool) {
@@ -136,7 +306,7 @@ pub fn status() -> Status {
         let mut d = json!({
             "title":title,"name":title,"maker":title.split(' ').next(),"kind":kind,"source":"catalog","blocked":null,
             "id":id,"busid":busid,"state":if here { "here" } else { "free" },"auto":here,
-            "lent_to":here.then_some("Gaming PC"),
+            "lent_to":here.then_some("Desktop PC"),
             "naming":{"model_title":title,"model_name":null,"model_kind":null,"instance_name":null,"serial":null}
         });
         d.as_object_mut().unwrap().extend(extra.as_object().cloned().unwrap_or_default());
@@ -147,15 +317,15 @@ pub fn status() -> Status {
         device("Thrustmaster T-LCM", Kind::Pedals, "044f:b371", "1-2", true, json!({})),
         device("DualSense Wireless Controller", Kind::Gamepad, "054c:0ce6", PAD, true, json!({"auto":false,"battery":{"percent":78,"charging":false},"pad":"playstation"})),
         device("HyperX Cloud II", Kind::Audio, "0951:16a4", "1-4", false, json!({"state":"elsewhere","lent_to":"Laptop"})),
-        device("Logitech MX Keys", Kind::Keyboard, "046d:b35b", "1-5", false, json!({"battery":{"percent":9,"charging":false},"error":"the relay refused"})),
-        device("SanDisk Ultra", Kind::Other, "0781:5581", "1-6", false, json!({"blocked":"not shared by the relay"})),
+        device("Logitech MX Keys", Kind::Keyboard, "046d:b35b", "1-5", false, json!({"battery":{"percent":9,"charging":false},"error":"the sender refused"})),
+        device("SanDisk Ultra", Kind::Other, "0781:5581", "1-6", false, json!({"blocked":"not shared by the sender"})),
         device("USB Hub", Kind::Other, "2109:2817", "1-7", false, json!({"blocked":"USB hub"})),
     ];
     serde_json::from_value(json!({
-        "host":"Gaming PC","version":crate::proto::VERSION,"session":true,"sessions":["punktfunk"],"watching":true,"bluetooth":true,"screens":true,
+        "host":"Desktop PC","version":crate::proto::VERSION,"session":true,"sessions":["punktfunk"],"watching":true,"bluetooth":true,"screens":true,"tests":true,
         "relays":[{
             "id":RELAY,"name":"Sim Rig","address":"192.168.1.42:7275","online":true,"management":true,"version":crate::proto::VERSION,"bluetooth":true,
-            "latency":{"average":1.4,"jitter":0.3},"devices":devices,
+            "latency":{"average":1.4,"jitter":0.3,"slowest":1.6},"devices":devices,
             "missing":[{"id":"044f:b66e","title":"Thrustmaster T300RS","port":"1-3"}]
         }]
     }))

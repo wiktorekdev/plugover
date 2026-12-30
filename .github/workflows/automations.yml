@@ -1,0 +1,158 @@
+# Automations on a real Windows with someone signed in: opening and closing programs, and
+# scripts, with the rights they have there.
+name: Automations
+
+on:
+  push:
+    branches: [main, "windows-*"]
+    paths: [src/winhid/**, src/windrive.rs, src/driver_test.rs, src/hostd/remember.rs, src/automations.rs, src/computer.rs, src/computer/**, src/games.rs, src/games/**, src/hostd/automate.rs, src/cards.rs, src/setup/**, .github/workflows/automations.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo test --features window --no-run
+      - name: Open files and dismounts on a virtual disk
+        shell: pwsh
+        run: |
+          $image = "$env:RUNNER_TEMP\plugover.vhd"
+          $env:PLUGOVER_TEST_FOLDER = "$env:RUNNER_TEMP\volume"
+          New-Item -ItemType Directory $env:PLUGOVER_TEST_FOLDER | Out-Null
+          @"
+          create vdisk file="$image" maximum=256 type=expandable
+          select vdisk file="$image"
+          attach vdisk
+          convert mbr
+          "@ | diskpart | Out-Null
+          try {
+            $disk = Get-DiskImage -ImagePath $image | Get-Disk
+            if (!$disk -or $disk.IsBoot -or $disk.IsSystem) { throw 'Missing test disk' }
+            $p = $disk | New-Partition -Size 96MB
+            $p | Format-Volume -FileSystem NTFS -Confirm:$false | Out-Null
+            $p | Add-PartitionAccessPath -AccessPath $env:PLUGOVER_TEST_FOLDER
+            $disk | New-Partition -UseMaximumSize | Format-Volume -FileSystem NTFS -Confirm:$false | Out-Null
+            $env:PLUGOVER_TEST_DISK = (Get-CimInstance Win32_DiskDrive -Filter "Index=$($disk.Number)").PNPDeviceID
+            $os = Get-Partition -DriveLetter $env:SystemDrive[0]
+            $env:PLUGOVER_SYSTEM_DISK = (Get-CimInstance Win32_DiskDrive -Filter "Index=$($os.DiskNumber)").PNPDeviceID
+            cargo test --features window -- --ignored --exact driver_test::windows_volumes
+          } finally {
+            Dismount-DiskImage -ImagePath $image | Out-Null
+          }
+      - name: The desktop
+        if: ${{ !cancelled() }}
+        run: |
+          cargo test --features window -- --ignored --nocapture --test-threads 1 computer:: games::
+      - name: Everything else
+        if: ${{ !cancelled() }}
+        run: cargo test --features window
+      - name: A receiver with an automation
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          cargo build --features window
+          ./target/debug/plugover.exe setup --host --yes
+          if ($LASTEXITCODE) { exit 1 }
+          $plugover = "$env:ProgramFiles\Plugover\plugover.exe"
+          $dir = "$env:USERPROFILE\automation"
+          New-Item -ItemType Directory $dir, shots | Out-Null
+          # In the old encoding of Windows PowerShell, which runs it.
+          Set-Content "$dir\say.ps1" 'Add-Content "$PSScriptRoot\said.txt" ($args -join "|")'
+          @"
+          [[automation]]
+          when = { is = "running", program = "Character Map" }
+          back = 0
+          steps = [
+              { do = "script", path = '$dir\say.ps1', args = "'{program}' start", then = { path = '$dir\say.ps1', args = "end" } },
+              { do = "notify", text = "Hello from {program}" },
+              { do = "web", url = "https://example.com" },
+              { do = "until", when = { is = "running", program = "Notepad" }, limit = 60 },
+              { do = "close", program = "Notepad" },
+              { do = "script", path = '$dir\say.ps1', args = "closed" },
+          ]
+          "@ | Set-Content "$dir\cards.toml"
+          & $plugover automations import "$dir\cards.toml"
+          if ($LASTEXITCODE) { exit 1 }
+          & $plugover automations
+          & $plugover automations export
+          & $plugover games --programs
+          function Said($want) {
+            foreach ($n in 1..40) {
+              $said = (Get-Content "$dir\said.txt" -ErrorAction SilentlyContinue) -join ','
+              if ($said -eq $want) { "said $said"; return }
+              Start-Sleep -Milliseconds 500
+            }
+            "said $said, not $want"
+            Get-Content "$env:ProgramData\Plugover\host.log" -Tail 40
+            exit 1
+          }
+          Start-Sleep 4
+          Start-Process charmap
+          Said 'Character Map|start'
+          Start-Process notepad
+          Said 'Character Map|start,closed'
+
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Add-Type -Name Win -Namespace Test -MemberDefinition '[DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, int[] r); [DllImport("user32.dll")] public static extern void mouse_event(int f, int x, int y, int d, int e); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);'
+          function Shot($name) {
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size)
+            $i.Save("$PWD\shots\$name.png")
+          }
+          Start-Process -FilePath conhost.exe -ArgumentList "--headless `"$plugover`" window"
+          Start-Sleep 12
+          $window = (Get-Process plugover | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1).MainWindowHandle
+          $rect = New-Object int[] 4
+          [Test.Win]::GetWindowRect($window, $rect) | Out-Null
+          function Press($x, $y) {
+            [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point ($rect[0] + $x), ($rect[1] + $y)
+            [Test.Win]::mouse_event(2, 0, 0, 0, 0); [Test.Win]::mouse_event(4, 0, 0, 0, 0)
+            Start-Sleep 2
+          }
+          Shot 1-devices
+          Press 200 28; Start-Sleep 4; Shot 2-automations
+          Press 300 98; Shot 3-programs
+
+          Get-Process charmap | ForEach-Object CloseMainWindow
+          Said 'Character Map|start,closed,end'
+          Get-Content "$env:ProgramData\Plugover\host.log" -Tail 20
+
+          # The other role, from Settings. The receiver and its window stay as they are.
+          $before = (Get-CimInstance Win32_Process -Filter "Name='plugover.exe'" | Where-Object CommandLine -match 'exe"? host$').ProcessId
+          Press 700 600; Press 287 28; Start-Sleep 4; Shot 4-settings
+          Press 446 215; Shot 5-ask
+          Press 676 408; Start-Sleep 3; Shot 6-working
+          foreach ($n in 1..90) {
+            if (Get-NetTCPConnection -LocalPort 7275 -State Listen -ErrorAction SilentlyContinue) { break }
+            Start-Sleep 1
+          }
+          Start-Sleep 5
+          Shot 7-sharing
+          $after = (Get-CimInstance Win32_Process -Filter "Name='plugover.exe'" | Where-Object CommandLine -match 'exe"? host$').ProcessId
+          "receiver $before, then $after"
+          & $plugover status
+          if (-not $before -or "$before" -ne "$after") { "the receiver was stopped"; exit 1 }
+          if ((Get-ScheduledTask 'Plugover relay').State -ne 'Running') { "the sender does not run"; exit 1 }
+          & $plugover setup --uninstall --sender --yes
+          Start-Sleep 3
+          $left = (Get-CimInstance Win32_Process -Filter "Name='plugover.exe'" | Where-Object CommandLine -match 'exe"? (host|relay)$').ProcessId
+          if ("$left" -ne "$before") { "left: $left"; exit 1 }
+          Get-NetFirewallRule -DisplayName 'Plugover (mDNS)' -ErrorAction Stop | Out-Null
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: automation-pictures
+          path: shots/

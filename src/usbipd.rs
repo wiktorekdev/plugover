@@ -39,6 +39,9 @@ pub struct Device {
     /// Shared in usbipd; we only unbind what we bound.
     #[cfg_attr(not(windows), allow(dead_code))]
     pub bound: bool,
+    /// What Windows calls it.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub instance_id: String,
 }
 
 /// `USB\VID_046D&PID_C24F\5&2A...` to (0x046d, 0xc24f).
@@ -127,6 +130,7 @@ pub fn parse(json: &str, classes: impl Fn(&str) -> Option<Classes>) -> Result<Ve
             Some(Device {
                 attached: e.client.is_some(),
                 bound: e.persisted_guid.is_some(),
+                instance_id: e.instance_id.clone(),
                 dev: UsbDevice {
                     path: String::new(),
                     busnum,
@@ -193,7 +197,9 @@ mod imp {
     }
 
     pub fn list() -> Result<Vec<Device>> {
-        parse(&run(&["state"])?, cm::classes)
+        let mut devices = parse(&run(&["state"])?, cm::classes)?;
+        crate::winnet::identify(&mut devices)?;
+        Ok(devices)
     }
 
     /// Serves one import that already passed Plugover's challenge, until either side hangs up,
@@ -207,7 +213,6 @@ mod imp {
             let mut up = TcpStream::connect(("127.0.0.1", PORT)).context("usbipd is not running")?;
             io::Write::write_all(&mut up, &usbip::import_request(busid))?;
             net::tune(&up)?;
-            net::tune(&host)?;
             let (r, w) = crypt;
             net::pump(up, host, r, w)?;
             Ok(())
@@ -238,15 +243,17 @@ pub use cm::watch;
 #[cfg(windows)]
 mod cm {
     use super::Classes;
-    use std::{ffi::c_void, io, ptr};
+    use std::{ffi::c_void, io, ptr, sync::Arc};
     use windows_sys::Win32::Devices::{
         DeviceAndDriverInstallation::{
             CM_DRP_COMPATIBLEIDS, CM_Get_Child, CM_Get_DevNode_Registry_PropertyW, CM_Get_Sibling, CM_LOCATE_DEVNODE_NORMAL, CM_Locate_DevNodeW,
             CM_NOTIFY_ACTION, CM_NOTIFY_EVENT_DATA, CM_NOTIFY_FILTER, CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE, CM_Register_Notification, CR_SUCCESS,
             HCMNOTIFICATION,
         },
+        HumanInterfaceDevice::GUID_DEVINTERFACE_HID,
         Usb::GUID_DEVINTERFACE_USB_DEVICE,
     };
+    use windows_sys::core::GUID;
 
     fn compatible_ids(node: u32) -> Vec<String> {
         let mut len = 0u32;
@@ -298,12 +305,20 @@ mod cm {
         0
     }
 
-    /// Calls `on_usb` whenever a USB device arrives or leaves, for as long as the process runs.
-    pub fn watch(on_usb: impl Fn() + Send + Sync + 'static) -> io::Result<()> {
-        let on_usb: OnChange = Box::new(on_usb);
-        let context: *mut OnChange = Box::into_raw(Box::new(on_usb));
+    /// Calls `on_change` whenever a USB device or an input device (Bluetooth ones are only that)
+    /// arrives or leaves, for as long as the process runs.
+    pub fn watch(on_change: impl Fn() + Send + Sync + 'static) -> io::Result<()> {
+        let on_change = Arc::new(on_change);
+        [GUID_DEVINTERFACE_USB_DEVICE, GUID_DEVINTERFACE_HID].into_iter().try_for_each(|class| {
+            let on_change = on_change.clone();
+            watch_class(class, Box::new(move || on_change()))
+        })
+    }
+
+    fn watch_class(class: GUID, on_change: OnChange) -> io::Result<()> {
+        let context: *mut OnChange = Box::into_raw(Box::new(on_change));
         let mut filter = CM_NOTIFY_FILTER { cbSize: size_of::<CM_NOTIFY_FILTER>() as u32, FilterType: CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE, ..Default::default() };
-        filter.u.DeviceInterface.ClassGuid = GUID_DEVINTERFACE_USB_DEVICE;
+        filter.u.DeviceInterface.ClassGuid = class;
         let mut handle: HCMNOTIFICATION = ptr::null_mut();
         // SAFETY: `filter` is filled in; `context` and the registration live as long as the process.
         let r = unsafe { CM_Register_Notification(&filter, context.cast(), Some(changed), &mut handle) };
@@ -345,7 +360,7 @@ mod tests {
         assert!(devs[1].attached && devs[1].bound);
         assert_eq!(devs[0].dev.serial, None, "Windows made its instance id up: no serial number");
         assert_eq!(devs[1].dev.serial.as_deref(), Some("NA8B"));
-        assert_eq!(crate::catalog::blocked_reason(&devs[1].dev), Some("storage device"));
+        assert_eq!(crate::catalog::risk(&devs[1].dev), Some(crate::catalog::Risk::Storage));
         // "G HUB" is Logitech's software, not a USB hub; only a hub's own name should match.
         assert_eq!(crate::catalog::blocked_reason(&devs[0].dev), None);
     }
@@ -369,9 +384,9 @@ mod tests {
         // A German Windows calls a stick "USB-Massenspeichergerät": the class still says what it is.
         let json = r#"{"Devices": [{ "BusId": "1-3", "ClientIPAddress": null, "Description": "USB-Massenspeichergerät",
             "InstanceId": "USB\\VID_0BC2&PID_AB24\\NA8B", "IsForced": false, "PersistedGuid": null, "StubInstanceId": null }]}"#;
-        assert_eq!(crate::catalog::blocked_reason(&parse(json, |_| None).unwrap()[0].dev), None, "the English name was all there was");
+        assert_eq!(crate::catalog::risk(&parse(json, |_| None).unwrap()[0].dev), None, "the English name was all there was");
         let devs = parse(json, |id| (id == "USB\\VID_0BC2&PID_AB24\\NA8B").then(|| Classes::from_ids(&ids(&["USB\\Class_08&SubClass_06&Prot_50"]), &[]))).unwrap();
-        assert_eq!(crate::catalog::blocked_reason(&devs[0].dev), Some("storage device"));
+        assert_eq!(crate::catalog::risk(&devs[0].dev), Some(crate::catalog::Risk::Storage));
     }
 
     /// Runs the Configuration Manager calls for real: an unknown device has no classes, and

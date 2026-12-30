@@ -2,7 +2,7 @@
 //! which devices it uses when you play. Stored as TOML, written atomically, readable only by
 //! the owner because it holds keys.
 
-use crate::auth;
+use crate::{auth, catalog::Risk};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{fs, io::Write, path::Path};
@@ -16,9 +16,15 @@ pub struct RelayState {
     pub reconnect_seconds: Option<u64>,
     /// Random id announced over mDNS, so hosts find the relay again after an address change.
     pub id: String,
-    /// vendor:product ids hosts may use. Unset shares every device except hubs and storage.
+    /// vendor:product ids hosts may use. Unset shares every device but those in `unshared`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub share: Option<Vec<String>>,
+    /// Models turned off while everything else is shared.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unshared: Vec<String>,
+    /// Storage and network adapters someone turned on; no list above covers those.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub risky: Vec<String>,
     #[serde(default)]
     pub hosts: Vec<PairedHost>,
     /// The port the relay service listens on, when not `proto::DEFAULT_PORT`; for `doctor`.
@@ -27,9 +33,35 @@ pub struct RelayState {
 }
 
 impl RelayState {
-    /// Why a device stays on the relay even though it could be lent.
-    pub fn withheld(&self, id: &str) -> Option<&'static str> {
-        self.share.as_ref().is_some_and(|s| !s.iter().any(|d| d == id)).then_some("not shared by the relay")
+    /// Whether the relay lends this model at all.
+    pub fn shares(&self, device: &str, risk: Option<Risk>) -> bool {
+        match risk {
+            Some(_) => self.risky.iter().any(|d| d == device),
+            None => listed(&self.share, &self.unshared, device),
+        }
+    }
+
+    /// Why `host` may not have a device even though it could be lent.
+    pub fn withheld(&self, host: &str, device: &str, risk: Option<Risk>) -> Option<&'static str> {
+        if !self.shares(device, risk) {
+            return Some(risk.map_or("not shared by the sender", Risk::label));
+        }
+        self.hosts.iter().any(|h| h.id == host && !h.may_use(device)).then_some("not shared with this computer")
+    }
+
+    /// Whether models nobody turned on or off yet are shared. Those plugged in (`here`) keep what
+    /// they have.
+    pub fn share_new(&mut self, on: bool, here: &[String]) {
+        let (shared, off): (Vec<String>, Vec<String>) = here.iter().cloned().partition(|d| self.shares(d, None));
+        match (&self.share, on) {
+            (Some(_), true) => (self.share, self.unshared) = (None, off),
+            (None, false) => (self.share, self.unshared) = (Some(shared), Vec::new()),
+            _ => {}
+        }
+        for list in [self.share.as_mut(), Some(&mut self.unshared)].into_iter().flatten() {
+            list.sort();
+            list.dedup();
+        }
     }
 
     /// One paired host by id or name.
@@ -38,11 +70,52 @@ impl RelayState {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// A share list allows what is on it; without one, everything not turned off.
+fn listed(share: &Option<Vec<String>>, unshared: &[String], device: &str) -> bool {
+    match share {
+        Some(s) => s.iter().any(|d| d == device),
+        None => !unshared.iter().any(|d| d == device),
+    }
+}
+
+/// Turns one model on or off in a share list. `narrow`: turning one on where there is no list yet
+/// starts one with only that model, as `plugover share` does.
+pub fn set_shared(share: &mut Option<Vec<String>>, unshared: &mut Vec<String>, device: &str, on: bool, narrow: bool) {
+    let was_off = unshared.iter().any(|d| d == device);
+    unshared.retain(|d| d != device);
+    match share {
+        Some(list) => {
+            list.retain(|d| d != device);
+            if on {
+                list.push(device.into());
+            }
+        }
+        None if !on => unshared.push(device.into()),
+        None if narrow && !was_off => *share = Some(vec![device.into()]),
+        None => {}
+    }
+}
+
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct PairedHost {
+    /// This host can connect free devices but cannot interrupt another host.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub free_only: bool,
     pub id: String,
     pub name: String,
     pub key: String,
+    /// vendor:product ids this host may use of those the relay shares. Unset allows all of them
+    /// but those in `unshared`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub share: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unshared: Vec<String>,
+}
+
+impl PairedHost {
+    pub fn may_use(&self, device: &str) -> bool {
+        listed(&self.share, &self.unshared, device)
+    }
 }
 
 /// Open while a pairing code is valid; written by `plugover code`, read by the relay service.
@@ -103,6 +176,51 @@ pub struct HostConfig {
     /// Never ask GitHub for new releases unless told to.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_update_checks: bool,
+    /// What the desktop's notifications tell. None until someone changes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alerts: Option<Alerts>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Alerts {
+    /// A battery at `battery_at` percent or less.
+    pub battery: bool,
+    pub battery_at: u8,
+    /// A device that goes away while a stream runs.
+    pub dropouts: bool,
+}
+
+impl Default for Alerts {
+    fn default() -> Self {
+        Self { battery: true, battery_at: 15, dropouts: true }
+    }
+}
+
+/// What of it can go to another computer: neither pairings nor what is installed here.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Portable {
+    pub no_update_checks: bool,
+    pub desktop: Vec<String>,
+    pub ignored: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alerts: Option<Alerts>,
+    pub auto: Vec<AutoRule>,
+    pub label: Vec<Label>,
+    pub device_name: Vec<DeviceName>,
+}
+
+impl Portable {
+    pub fn of(c: &HostConfig) -> Self {
+        let c = c.clone();
+        Self { no_update_checks: c.no_update_checks, desktop: c.desktop, ignored: c.ignored, alerts: c.alerts, auto: c.auto, label: c.label, device_name: c.device_name }
+    }
+
+    pub fn put_into(self, c: &mut HostConfig) {
+        (c.no_update_checks, c.desktop, c.ignored, c.alerts) = (self.no_update_checks, self.desktop, self.ignored, self.alerts);
+        (c.auto, c.label, c.device_name) = (self.auto, self.label, self.device_name);
+    }
 }
 
 impl HostConfig {
@@ -210,10 +328,6 @@ pub struct AutoRule {
 }
 
 impl AutoRule {
-    pub fn matches(&self, relay: &str, device: &crate::proto::DeviceInfo) -> bool {
-        self.matches_one(relay, &device.id, &device.busid, device.serial.as_deref())
-    }
-
     /// The device `device` (vendor:product) at `busid` with the serial number `serial`.
     pub fn matches_one(&self, relay: &str, device: &str, busid: &str, serial: Option<&str>) -> bool {
         self.relay == relay
@@ -371,6 +485,7 @@ mod tests {
             watch: [("sunshine".to_string(), 47989)].into(),
             ignored: vec!["steam".into()],
             no_update_checks: true,
+            alerts: Some(Alerts { battery_at: 25, ..Default::default() }),
         };
         let mut cfg = cfg;
         set_label(&mut cfg.label, "0fd9:0080".into(), Some(" Stream Deck ".into()), None).unwrap();
@@ -397,31 +512,16 @@ mod tests {
     #[test]
     fn auto_rules_per_port() {
         let rule = |port: Option<&str>| AutoRule { relay: "r".into(), device: "045e:028e".into(), title: None, port: port.map(Into::into), serial: None, mode: Mode::Auto };
-        let dev = |busid: &str| crate::proto::DeviceInfo {
-            busid: busid.into(),
-            id: "045e:028e".into(),
-            identity: crate::catalog::Identity {
-                title: "Pad".into(),
-                name: "Pad".into(),
-                maker: "Microsoft".into(),
-                kind: crate::catalog::Kind::Gamepad,
-                source: crate::catalog::Source::Device,
-                blocked: None,
-            },
-            lent_to: None,
-            reserved: false,
-            serial: None,
-            battery: None,
-        };
+        let matches = |rule: &AutoRule, relay, port, serial| rule.matches_one(relay, "045e:028e", port, serial);
         let mut rules = Vec::new();
         set_auto(&mut rules, rule(None), true);
-        assert!(rules[0].matches("r", &dev("1-2")) && rules[0].matches("r", &dev("1-3")), "any port");
+        assert!(matches(&rules[0], "r", "1-2", None) && matches(&rules[0], "r", "1-3", None), "any port");
         set_auto(&mut rules, rule(Some("1-2")), false);
         assert_eq!(rules, [rule(None)], "a disabled port does not remove the any-port rule");
         set_auto(&mut rules, rule(Some("1-2")), true);
         set_auto(&mut rules, rule(Some("1-3")), true);
         assert_eq!(rules.len(), 2, "port rules replace the any-port rule and keep each other");
-        assert!(!rules[0].matches("r", &dev("1-4")) && !rules[0].matches("x", &dev("1-2")));
+        assert!(!matches(&rules[0], "r", "1-4", None) && !matches(&rules[0], "x", "1-2", None));
         set_auto(&mut rules, rule(Some("1-2")), false);
         assert_eq!(rules.iter().map(|r| r.port.as_deref()).collect::<Vec<_>>(), [Some("1-3")]);
         set_auto(&mut rules, rule(None), false);
@@ -432,9 +532,8 @@ mod tests {
         set_auto(&mut rules, rule(None), true);
         set_auto(&mut rules, one.clone(), true);
         assert_eq!(rules, std::slice::from_ref(&one), "it narrows the whole-model rule");
-        let with = |busid: &str, serial: Option<&str>| crate::proto::DeviceInfo { serial: serial.map(Into::into), ..dev(busid) };
-        assert!(rules[0].matches("r", &with("1-4", Some(" SN1 "))), "any port");
-        assert!(!rules[0].matches("r", &with("1-4", Some("SN2"))) && !rules[0].matches("r", &with("1-4", None)));
+        assert!(matches(&rules[0], "r", "1-4", Some(" SN1 ")), "any port");
+        assert!(!matches(&rules[0], "r", "1-4", Some("SN2")) && !matches(&rules[0], "r", "1-4", None));
         set_auto(&mut rules, rule(Some("1-2")), true);
         set_auto(&mut rules, one.clone(), false);
         assert_eq!(rules, [rule(Some("1-2"))], "turning it off leaves the port rule");
@@ -456,7 +555,7 @@ mod tests {
                 let path = path.clone();
                 std::thread::spawn(move || {
                     update(&path, |st: &mut RelayState| {
-                        st.hosts.push(PairedHost { id: format!("{n:02}"), name: format!("host{n}"), key: String::new() });
+                        st.hosts.push(PairedHost { id: format!("{n:02}"), name: format!("host{n}"), ..Default::default() });
                         Ok(())
                     })
                     .unwrap()
@@ -480,11 +579,15 @@ mod tests {
     #[test]
     fn share_list_withholds_the_rest() {
         let mut st = RelayState::default();
-        assert_eq!(st.withheld("046d:c24f"), None, "no list shares everything");
-        st.share = Some(vec!["046d:c24f".into()]);
-        assert_eq!(st.withheld("046d:c24f"), None);
-        assert!(st.withheld("045e:028e").is_some());
+        assert_eq!(st.withheld("a", "046d:c24f", None), None, "no list shares everything");
+        st.share = Some(vec!["046d:c24f".into(), "054c:0ce6".into()]);
+        assert_eq!(st.withheld("a", "046d:c24f", None), None);
+        assert!(st.withheld("a", "045e:028e", None).is_some());
+        // One host may use less, and never more than the relay shares.
+        st.hosts.push(PairedHost { id: "a".into(), share: Some(vec!["054c:0ce6".into(), "045e:028e".into()]), ..Default::default() });
+        assert_eq!(["046d:c24f", "054c:0ce6", "045e:028e"].map(|d| st.withheld("a", d, None)), [Some("not shared with this computer"), None, Some("not shared by the sender")]);
+        assert_eq!(st.withheld("b", "046d:c24f", None), None);
         let back: RelayState = toml::from_str(&toml::to_string_pretty(&st).unwrap()).unwrap();
-        assert_eq!(back.share, st.share);
+        assert_eq!((back.share, &back.hosts[0].share), (st.share, &st.hosts[0].share));
     }
 }

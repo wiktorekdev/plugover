@@ -7,10 +7,10 @@ mod linux;
 #[cfg(not(windows))]
 use linux as os;
 #[cfg(not(windows))]
-pub use linux::{add_launcher, firewall_networks, input_readable, punktfunk_lacks_plugin};
-pub use os::{autostart, open, open_window, set_autostart};
+pub use linux::{add_launcher, input_readable, punktfunk_lacks_plugin};
+pub use os::{autostart, fix, installed, open, open_window, set_autostart};
 #[cfg(windows)]
-pub use windows::supervise;
+pub use windows::{finish_usbip, notify, ps, supervise, usbip_outdated, usbip_postponed, usbip_version};
 #[cfg(all(windows, feature = "window"))]
 pub use windows::start_if_stopped;
 #[cfg(windows)]
@@ -44,25 +44,26 @@ use std::{
 
 #[derive(clap::Args, Clone, Default)]
 pub struct Args {
-    /// Install the host (punktfunk runs here); with --uninstall, remove only the host.
-    #[arg(long, conflicts_with = "relay")]
+    /// Install the receiver (the devices are used here); with --uninstall, remove only the receiver.
+    // The updater of 0.13 and older passes the names from before 0.20 to the new version's setup.
+    #[arg(long = "receiver", alias = "host")]
     pub host: bool,
-    /// Install the relay (the devices are plugged in here); with --uninstall, remove only the relay.
-    #[arg(long)]
+    /// Install the sender (the devices are plugged in here); with --uninstall, remove only the sender.
+    #[arg(long = "sender", alias = "relay")]
     pub relay: bool,
-    /// Remove Plugover from this computer: every role installed, or the one --relay or --host names.
+    /// Remove Plugover from this computer: every role installed, or the one --sender or --receiver names.
     #[arg(long)]
     pub uninstall: bool,
     /// With --uninstall, also delete pairings and settings.
     #[arg(long, requires = "uninstall")]
     pub purge: bool,
-    /// Networks the relay's firewall lets hosts in from, such as 192.168.1.0/24, or several
+    /// Networks the sender's firewall lets receivers in from, such as 192.168.1.0/24, or several
     /// separated by commas.
     #[arg(long, value_name = "CIDR")]
     pub lan: Option<String>,
-    /// Networks further away the relay's firewall lets hosts in from, such as a VPN
+    /// Networks further away the sender's firewall lets receivers in from, such as a VPN
     /// (100.64.0.0/10,fd7a:115c:a1e0::/48 for Tailscale) or 0.0.0.0/0,::/0 for any address.
-    /// Only Plugover's port is opened for them, not mDNS.
+    /// Only Plugover's port is opened for them, not mDNS. `none` closes it to all of them again.
     #[arg(long, value_name = "CIDR")]
     pub remote: Option<String>,
     /// Do not ask for confirmation.
@@ -71,6 +72,10 @@ pub struct Args {
     /// Wait for Enter before exiting (for a window that would close at once).
     #[arg(long, hide = true)]
     pub pause: bool,
+    /// Ask and show progress in a window.
+    #[cfg(all(windows, feature = "window"))]
+    #[arg(long, hide = true)]
+    pub window: bool,
     /// Set on the copy of setup that Windows started elevated.
     #[arg(long, hide = true)]
     pub elevated: bool,
@@ -81,6 +86,18 @@ pub enum Role {
     Host,
     Relay,
     Uninstall,
+}
+
+impl Role {
+    /// What sets it up; None for removing. Going back to an older version runs that one, which may
+    /// know only the names from before 0.20.
+    fn flag(self) -> Option<&'static str> {
+        match self {
+            Role::Host => Some("--host"),
+            Role::Relay => Some("--relay"),
+            Role::Uninstall => None,
+        }
+    }
 }
 
 pub enum Mark {
@@ -107,10 +124,31 @@ pub struct Found {
     pub host: Option<String>,
 }
 
-pub type Action = Box<dyn FnOnce() -> Result<()>>;
+pub type Action = Box<dyn FnOnce() -> Result<()> + Send>;
+
+/// What the installer's window warns of: only what someone may want to know before agreeing.
+#[cfg_attr(not(all(feature = "window", any(windows, debug_assertions))), allow(dead_code))]
+pub struct Notice(pub About, pub String, pub String);
+
+#[cfg_attr(not(all(windows, feature = "window")), allow(dead_code))]
+pub enum About {
+    Program,
+    Update,
+    Firewall,
+    Streams,
+    Removal,
+}
+
+#[cfg_attr(not(all(feature = "window", any(windows, debug_assertions))), allow(dead_code))]
+pub fn notice(about: About, what: impl Into<String>, why: impl Into<String>) -> Notice {
+    Notice(about, what.into(), why.into())
+}
 
 pub struct Plan {
+    /// Everything, for the terminal.
     pub lines: Vec<Line>,
+    #[cfg_attr(not(all(feature = "window", any(windows, debug_assertions))), allow(dead_code))]
+    pub notices: Vec<Notice>,
     pub steps: Vec<(String, Action)>,
     /// Some step needs root (Linux asks sudo for it up front).
     pub root: bool,
@@ -130,8 +168,8 @@ impl Ctx {
         let a = &self.args;
         let only = a.relay || a.host;
         anyhow::ensure!(found.relay.is_some() || found.host.is_some(), "Plugover is not installed here");
-        anyhow::ensure!(!a.relay || found.relay.is_some(), "the relay is not installed here");
-        anyhow::ensure!(!a.host || found.host.is_some(), "the host is not installed here");
+        anyhow::ensure!(!a.relay || found.relay.is_some(), "the sender is not installed here");
+        anyhow::ensure!(!a.host || found.host.is_some(), "the receiver is not installed here");
         Ok((found.relay.is_some() && (!only || a.relay), found.host.is_some() && (!only || a.host)))
     }
 
@@ -167,6 +205,20 @@ fn prompt(text: &str) -> Result<String> {
 }
 
 pub fn run(args: Args) -> Result<()> {
+    #[cfg(all(windows, feature = "window"))]
+    if args.window && args.elevated {
+        crate::window::installer::run();
+        return Ok(());
+    }
+    #[cfg(all(windows, feature = "window"))]
+    if args.window {
+        let opened = os::open_installer();
+        if let Err(e) = &opened {
+            anstream::eprintln!("\n{} {e:#}", paint(BAD.bold(), "error:"));
+            let _ = prompt(&paint(DIM, "Press Enter to close this window."));
+        }
+        return opened.map_err(|_| anyhow::anyhow!(Reported));
+    }
     let pause = args.pause;
     let result = setup(args);
     if let Err(e) = &result {
@@ -198,37 +250,127 @@ fn setup(args: Args) -> Result<()> {
     heading("This computer");
     print_lines(&found.lines);
 
-    let role = match (ctx.args.host, ctx.args.relay, ctx.args.uninstall) {
-        (_, _, true) => Role::Uninstall,
-        (true, _, _) => Role::Host,
-        (_, true, _) => Role::Relay,
-        _ if !ctx.interactive => bail!("no terminal to ask on; pass --host, --relay or --uninstall"),
-        _ => match choose(&found)? {
-            Some(r) => r,
-            None => return Ok(()),
-        },
+    let roles = match (ctx.args.host, ctx.args.relay, ctx.args.uninstall) {
+        (_, _, true) => vec![Role::Uninstall],
+        (true, true, _) => BOTH.into(),
+        (true, _, _) => vec![Role::Host],
+        (_, true, _) => vec![Role::Relay],
+        _ if !ctx.interactive => bail!("no terminal to ask on; pass --receiver, --sender or --uninstall"),
+        _ => choose(&found)?,
     };
-    let plan = os::plan(role, &found, &ctx)?;
+    for role in roles {
+        if !set_up(role, &ctx)? {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// The sender last: it ends with a pairing code that works for minutes.
+const BOTH: [Role; 2] = [Role::Host, Role::Relay];
+
+/// One role, from its plan to its last words. False when the plan was turned down.
+fn set_up(role: Role, ctx: &Ctx) -> Result<bool> {
+    // Looked at again: the role before may have changed it.
+    let plan = os::plan(role, &os::detect()?, ctx)?;
     heading("Plan");
     print_lines(&plan.lines);
     let go = if role == Role::Uninstall { "Uninstall Plugover?" } else { "Go ahead?" };
     println!();
     if !ctx.confirm(go, role != Role::Uninstall)? {
         println!("\n  Nothing was changed.");
-        return Ok(());
+        return Ok(false);
     }
     if plan.root {
         os::get_root()?;
     }
     heading(if role == Role::Uninstall { "Removing" } else { "Installing" });
-    for (title, action) in plan.steps {
-        step(&title, action)?;
-    }
+    carry_out(role, plan.steps, step)?;
     heading("Done");
-    (plan.after)()
+    (plan.after)()?;
+    Ok(true)
 }
 
-fn choose(found: &Found) -> Result<Option<Role>> {
+/// Runs the steps, each with `step`. After a failed one the version from before comes back.
+fn carry_out(role: Role, steps: Vec<(String, Action)>, mut step: impl FnMut(&str, Action) -> Result<()>) -> Result<()> {
+    let installed = os::binary(role);
+    let result = steps.into_iter().try_for_each(|(title, action)| step(&title, action));
+    if let (Err(e), Some(flag)) = (&result, role.flag())
+        && let Some(back) = go_back(&installed, flag)
+    {
+        bail!("{e:#}\n{back}");
+    }
+    result?;
+    os::delete(&previous(&installed));
+    Ok(())
+}
+
+/// The same setup for its window, which asks and shows by itself.
+#[cfg(all(feature = "window", any(windows, test, debug_assertions)))]
+pub mod guided {
+    use super::*;
+
+    pub fn look() -> Result<Found> {
+        start_log();
+        os::detect()
+    }
+
+    /// As `plugover setup --yes` would do it.
+    pub fn plan(role: Role, purge: bool) -> Result<Plan> {
+        let args = Args { host: role == Role::Host, relay: role == Role::Relay, uninstall: role == Role::Uninstall, purge, yes: true, ..Default::default() };
+        os::plan(role, &os::detect()?, &Ctx { interactive: false, args })
+    }
+
+    /// Taking one role away and leaving the other.
+    #[cfg(windows)]
+    pub fn without(role: Role) -> Result<Plan> {
+        let args = Args { host: role == Role::Host, relay: role == Role::Relay, uninstall: true, yes: true, ..Default::default() };
+        os::plan(Role::Uninstall, &os::detect()?, &Ctx { interactive: false, args })
+    }
+
+    /// Does what the plan says; `told` hears how many steps are done.
+    pub fn carry_out(role: Role, plan: Plan, told: impl Fn(usize)) -> Result<()> {
+        crate::term::WARNED.lock().unwrap().clear();
+        let mut done = 0;
+        super::carry_out(role, plan.steps, |title, action| {
+            log(&format!("== {title}"));
+            action().inspect_err(|e| log(&format!("failed: {e:#}"))).with_context(|| format!("{title} did not work"))?;
+            done += 1;
+            told(done);
+            Ok(())
+        })?;
+        os::remind();
+        Ok(())
+    }
+}
+
+/// Where the version that ran before waits, beside the new one, until that has shown it works.
+fn previous(installed: &Path) -> PathBuf {
+    installed.with_extension(if cfg!(windows) { "previous.exe" } else { "previous" })
+}
+
+/// The version to keep when this one replaces what is at `installed`: any other one that runs.
+fn worth_keeping(installed: &Path) -> bool {
+    version_of(installed).is_some_and(|v| v != VERSION)
+}
+
+/// After a failed step: has the version that ran before set itself up again, and says how that went.
+/// None when this setup replaced none.
+fn go_back(installed: &Path, flag: &str) -> Option<String> {
+    let old = previous(installed);
+    let version = version_of(&old)?;
+    println!("\n  {} Going back to Plugover {version}", paint(ACCENT.bold(), "•"));
+    log(&format!("== going back to {version}"));
+    // It writes the services the way it knows them, which copying the file back would not.
+    let done = Command::new(&old).args(["setup", flag, "--yes"]).stdin(Stdio::null()).status().is_ok_and(|s| s.success());
+    if !done {
+        return Some(format!("Plugover {version} could not be put back either; it is at {}", old.display()));
+    }
+    os::delete(&old);
+    Some(format!("Plugover {version} is back and runs again"))
+}
+
+fn choose(found: &Found) -> Result<Vec<Role>> {
     heading("What should this computer be?");
     let note = |installed: &Option<String>, suggested: bool| match installed {
         Some(_) => paint(ACCENT, "  installed"),
@@ -237,16 +379,18 @@ fn choose(found: &Found) -> Result<Option<Role>> {
     };
     let streams = found.punktfunk || !found.sunshine.is_empty();
     let mut items = vec![
-        (Some(Role::Host), "Host", format!("the games and the streaming app run here, the devices come to it{}", note(&found.host, streams))),
-        (Some(Role::Relay), "Relay", format!("the devices are plugged in here{}", note(&found.relay, !streams))),
+        (vec![Role::Host], "Receiver", format!("use devices here that are plugged into another computer{}", note(&found.host, streams))),
+        (vec![Role::Relay], "Sender", format!("share the devices plugged in here with other computers{}", note(&found.relay, !streams))),
     ];
+    items.push((BOTH.into(), "Both", "one after the other".into()));
     if found.relay.is_some() || found.host.is_some() {
-        items.push((Some(Role::Uninstall), "Uninstall", "remove Plugover from this computer".into()));
+        items.push((vec![Role::Uninstall], "Uninstall", "remove Plugover from this computer".into()));
     }
-    items.push((None, "Quit", "change nothing".into()));
+    items.push((Vec::new(), "Quit", "change nothing".into()));
     let default = if streams || found.host.is_some() { 0 } else { 1 };
     let labels: Vec<(&str, &str)> = items.iter().map(|(_, l, d)| (*l, d.as_str())).collect();
-    Ok(items[menu(&labels, default)?].0)
+    let at = menu(&labels, default)?;
+    Ok(items.swap_remove(at).0)
 }
 
 // --- Logs, report, update --------------------------------------------------------------------
@@ -271,12 +415,12 @@ pub fn logs(want: Option<Role>, follow: bool, lines: usize) -> Result<()> {
 /// Everything a bug report needs, as plain text: versions, the checks and recent logs.
 pub fn report(endpoint: &Path, host_config: &Path, relay_state: &Path) {
     anstream::ColorChoice::Never.write_global();
-    println!("Plugover report: paste it into the bug report. It holds host names and addresses, no keys.");
+    println!("Plugover report: paste it into the bug report. It holds receiver names and addresses, no keys.");
     println!();
     println!("plugover {VERSION} · {} · {}", os::os_name(), std::env::consts::ARCH);
     crate::doctor::checks(endpoint, host_config, relay_state);
     let (relay, host) = os::installed();
-    for (installed, role, name) in [(host, Role::Host, "host"), (relay, Role::Relay, "relay")] {
+    for (installed, role, name) in [(host, Role::Host, "receiver"), (relay, Role::Relay, "sender")] {
         if installed {
             println!("\n--- {name} log, last 40 lines");
             if let Err(e) = os::logs(role, false, 40) {
@@ -307,7 +451,7 @@ fn curl() -> &'static str {
 /// This platform's file in a release.
 fn asset(version: &str) -> String {
     match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("windows", _) => format!("plugover-{version}-windows-x86_64.exe"),
+        ("windows", arch) => format!("plugover-{version}-windows-{arch}.exe"),
         (_, "arm") => format!("plugover-{version}-linux-armv7"),
         (_, arch) => format!("plugover-{version}-linux-{arch}"),
     }
@@ -380,7 +524,7 @@ pub fn update(check_only: bool, yes: bool) -> Result<()> {
     ok(&format!("Downloaded Plugover {latest}"), "signed, checksum matches");
 
     // The new binary installs itself, the same way the installer would.
-    for (installed, flag) in [(relay, "--relay"), (host, "--host")] {
+    for (installed, flag) in [(relay, "--sender"), (host, "--receiver")] {
         if installed {
             let status = Command::new(&file).args(["setup", flag, "--yes"]).status()?;
             anyhow::ensure!(status.success(), "setup {flag} of {latest} failed; see above");
@@ -412,16 +556,70 @@ pub fn networks(input: &str) -> Result<Vec<String>> {
 /// The networks Tailscale gives out addresses from.
 pub const TAILSCALE: &str = "100.64.0.0/10,fd7a:115c:a1e0::/48";
 
-/// The networks hosts may come from besides the LAN: `--remote`, or Tailscale's when it runs here
-/// and the user agrees.
-pub fn remote_networks(ctx: &Ctx) -> Result<Vec<String>> {
-    if let Some(r) = &ctx.args.remote {
-        return networks(r);
+/// What setup opened the sender's port for, as it wrote down: which firewall and the local networks
+/// on the first line, those further away on the second.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Opened {
+    pub firewall: String,
+    pub lan: Vec<String>,
+    pub remote: Vec<String>,
+}
+
+impl Opened {
+    /// None when there is no record, or this process may not read it.
+    pub fn read() -> Option<Self> {
+        fs::read_to_string(os::firewall_record()).ok().map(|text| Self::parse(&text))
     }
-    if crate::net::tailscale() && (ctx.args.yes || (ctx.interactive && ctx.confirm("Tailscale runs here. Let hosts in over it too?", true)?)) {
-        return networks(TAILSCALE);
+
+    /// Before 0.20 all networks were on one line.
+    fn parse(text: &str) -> Self {
+        let words = |line: &str| line.split_whitespace().map(str::to_string).collect::<Vec<_>>();
+        let (first, second) = text.split_once('\n').unwrap_or((text, ""));
+        let mut first = words(first).into_iter();
+        let firewall = first.next().unwrap_or_default();
+        let (mut remote, lan): (Vec<_>, _) = first.partition(|n| TAILSCALE.split(',').any(|t| t == n) || open_to_all(std::slice::from_ref(n)));
+        remote.extend(words(second));
+        Self { firewall, lan, remote }
     }
-    Ok(Vec::new())
+
+    fn text(&self) -> String {
+        format!("{} {}\n{}\n", self.firewall, self.lan.join(" "), self.remote.join(" "))
+    }
+
+    pub fn to_all(&self) -> bool {
+        open_to_all(&self.lan) || open_to_all(&self.remote)
+    }
+
+    fn has_tailscale(&self) -> bool {
+        self.to_all() || TAILSCALE.split(',').all(|t| self.lan.iter().chain(&self.remote).any(|n| n == t))
+    }
+
+    /// The same with Tailscale's networks.
+    fn and_tailscale(mut self) -> Self {
+        self.remote.extend(TAILSCALE.split(',').map(str::to_string));
+        self.remote.dedup();
+        self
+    }
+}
+
+/// Whether Tailscale runs here and the firewall keeps its computers out: it came after setup.
+pub fn tailscale_shut() -> bool {
+    Opened::read().is_some_and(|o| !o.has_tailscale()) && crate::net::tailscale()
+}
+
+/// The networks hosts may come from besides the LAN: `--remote`, or else those from the setup
+/// before, and Tailscale's when it runs here and the user agrees.
+pub fn remote_networks(ctx: &Ctx, before: &Option<Opened>) -> Result<Vec<String>> {
+    match ctx.args.remote.as_deref() {
+        Some("none") => return Ok(Vec::new()),
+        Some(r) => return networks(r),
+        None => {}
+    }
+    let before = before.clone().unwrap_or_default();
+    if !before.has_tailscale() && crate::net::tailscale() && (ctx.args.yes || (ctx.interactive && ctx.confirm("Tailscale runs here. Let receivers in over it too?", true)?)) {
+        return Ok(before.and_tailscale().remote);
+    }
+    Ok(before.remote)
 }
 
 /// Whether a host anywhere on the internet may connect.
@@ -431,7 +629,14 @@ pub fn open_to_all(networks: &[String]) -> bool {
 
 // --- Terminal --------------------------------------------------------------------------------
 
-const TAGLINE: &str = "USB devices from another computer, for game streaming";
+#[cfg(feature = "window")]
+pub use os::{add_host, remove_role, run_fix};
+#[cfg(all(windows, feature = "window"))]
+pub use os::add_relay;
+#[cfg(all(not(windows), feature = "window"))]
+pub use os::program;
+
+const TAGLINE: &str = "USB devices from another computer, over your network";
 
 fn banner() {
     crate::term::logo([String::new(), format!("{} {}", paint(BOLD, "plugover setup"), paint(DIM, VERSION)), paint(DIM, TAGLINE), String::new()]);
@@ -635,7 +840,11 @@ pub fn wait_for(what: &str, mut ready: impl FnMut() -> bool) -> Result<()> {
 }
 
 pub fn relay_answers() -> bool {
-    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], crate::proto::DEFAULT_PORT));
+    listens(crate::proto::DEFAULT_PORT)
+}
+
+pub fn listens(port: u16) -> bool {
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
     std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_ok()
 }
 
@@ -682,7 +891,7 @@ pub fn check_sha256(path: &Path, want: &str) -> Result<()> {
 pub fn next_steps_host() {
     let paired = crate::hostd::call(&crate::endpoint(), &crate::hostd::Request::Status)
         .is_ok_and(|v| v["relays"].as_array().is_some_and(|r| !r.is_empty()));
-    let what = if paired { "to pick the devices that connect when you stream" } else { "and pair with your relay" };
+    let what = if paired { "to choose the devices that connect by themselves" } else { "and pair with your sender" };
     println!("\n  {} open {} from the app menu, or run {}, {what}.", paint(DIM, "Next:"), paint(BOLD, "Plugover"), cmd("plugover open"));
 }
 
@@ -766,6 +975,26 @@ mod tests {
     }
 
     #[test]
+    fn what_was_opened_is_known_later() {
+        let text = |s: &str| s.split(' ').filter(|w| !w.is_empty()).map(str::to_string).collect::<Vec<_>>();
+        let old = Opened::parse("ufw 192.168.1.0/24 10.0.0.0/24 100.64.0.0/10 fd7a:115c:a1e0::/48\n");
+        assert_eq!((old.firewall.as_str(), &old.lan, &old.remote), ("ufw", &text("192.168.1.0/24 10.0.0.0/24"), &text("100.64.0.0/10 fd7a:115c:a1e0::/48")));
+        assert!(old.has_tailscale() && !old.to_all());
+        assert!(Opened::parse("firewalld 192.168.1.0/24 0.0.0.0/0 ::/0\n").has_tailscale());
+
+        let own = Opened { firewall: "nftables".into(), lan: text("192.168.1.0/24"), remote: text("10.8.0.0/24") };
+        assert_eq!(Opened::parse(&own.text()), own);
+        let ctx = |remote: Option<&str>| Ctx { interactive: false, args: Args { remote: remote.map(str::to_string), ..Default::default() } };
+        assert_eq!(remote_networks(&ctx(None), &Some(own.clone())).unwrap(), text("10.8.0.0/24"), "an update keeps them");
+        assert_eq!(remote_networks(&ctx(Some("10.9.0.0/24")), &Some(own.clone())).unwrap(), text("10.9.0.0/24"));
+        assert!(remote_networks(&ctx(Some("none")), &Some(own.clone())).unwrap().is_empty());
+        assert!(!own.has_tailscale());
+        let more = own.and_tailscale();
+        assert_eq!(more.remote, text("10.8.0.0/24 100.64.0.0/10 fd7a:115c:a1e0::/48"));
+        assert!(more.has_tailscale());
+    }
+
+    #[test]
     fn uninstall_removes_the_named_role_or_all() {
         let found = |relay: bool, host: bool| Found {
             lines: Vec::new(),
@@ -779,7 +1008,7 @@ mod tests {
         assert_eq!(ctx(true, false).removing(&found(true, true)).unwrap(), (true, false));
         assert_eq!(ctx(false, true).removing(&found(true, true)).unwrap(), (false, true));
         assert_eq!(ctx(false, false).removing(&found(false, true)).unwrap(), (false, true));
-        assert!(ctx(true, false).removing(&found(false, true)).is_err(), "no relay to remove");
+        assert!(ctx(true, false).removing(&found(false, true)).is_err(), "no sender to remove");
         assert!(ctx(false, false).removing(&found(false, false)).is_err());
     }
 }
