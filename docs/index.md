@@ -12,7 +12,8 @@ Two words come up everywhere in these pages:
 
 A sender can lend its devices to several receivers, and a receiver can use several senders.
 
-![The Plugover window](img/devices.png)
+![The Plugover window](img/devices-light.png#gh-light-mode-only)
+![The Plugover window](img/devices-dark.png#gh-dark-mode-only)
 
 [First steps](first-steps.md) takes you from installing to a connected device.
 

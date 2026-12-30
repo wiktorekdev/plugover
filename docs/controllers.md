@@ -29,7 +29,8 @@ is approximate.
 Choose **Test** beside a connected controller, wheel or set of pedals. It shows every stick,
 trigger, pedal and button as the receiver reads it.
 
-![Testing a controller](img/test.png)
+![Testing a controller](img/test-light.png#gh-light-mode-only)
+![Testing a controller](img/test-dark.png#gh-dark-mode-only)
 
 - **Drift** measures how far the sticks move by themselves. Let go of them for three seconds.
 - **Circularity** shows how far a stick reaches in every direction. Turn it slowly along its edge

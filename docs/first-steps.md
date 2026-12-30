@@ -22,21 +22,24 @@ Setup asks what the computer is. Choose **Sender** on one and **Receiver** on th
 Setup shows a pairing code when it is done. For a new one, open Plugover on the sender and choose
 **Add receiver**.
 
-![A pairing code on the sender](img/code.png)
+![A pairing code on the sender](img/code-light.png#gh-light-mode-only)
+![A pairing code on the sender](img/code-dark.png#gh-dark-mode-only)
 
 ## 3. Pair on the receiver
 
 Open Plugover on the receiver and choose **Add sender**. Select the sender from the list and type
 the code.
 
-![Choosing a sender](img/pair.png)
+![Choosing a sender](img/pair-light.png#gh-light-mode-only)
+![Choosing a sender](img/pair-dark.png#gh-dark-mode-only)
 
 ## 4. Connect a device
 
 The sender's devices are now listed on the receiver. Choose **Connect** beside one to use it, and
 **Return** to give it back. Turn on **Auto** to have it connect by itself from now on.
 
-![The devices of a sender](img/devices.png)
+![The devices of a sender](img/devices-light.png#gh-light-mode-only)
+![The devices of a sender](img/devices-dark.png#gh-dark-mode-only)
 
 If something does not work, open **Settings** and run **Diagnostics**, or see
 [Troubleshooting](troubleshooting.md).

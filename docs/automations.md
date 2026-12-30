@@ -4,7 +4,8 @@ An automation has the receiver do something by itself: connect a wheel and open 
 game starts, or tell you that a mouse needs charging. You put them together in the **Automations**
 tab of the Plugover app. They run in the background, also with the window closed.
 
-![Cards in the Automations tab](img/automations.png)
+![Cards in the Automations tab](img/automations-light.png#gh-light-mode-only)
+![Cards in the Automations tab](img/automations-dark.png#gh-dark-mode-only)
 
 ## Making one
 
