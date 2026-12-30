@@ -58,7 +58,11 @@ use anyhow::Result;
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use clap_complete::ArgValueCandidates;
 use hostd::Request;
-use std::{env, path::PathBuf, process::ExitCode};
+use std::{
+    env,
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
 use cli::{ask, choose_relay, print_code, print_discovered, print_share, print_status};
 use term::{ACCENT, BAD, BOLD, DIM, GOOD, cmd, paint};
 
@@ -812,7 +816,19 @@ fn is_id(s: &str) -> bool {
 
 /// Whether this computer is set up as the host, and as the relay.
 fn roles() -> (bool, bool) {
-    (endpoint().exists() || config_dir().join("host.toml").exists(), relay_state().exists())
+    roles_with(&endpoint(), &config_dir().join("host.toml"), &relay_state())
+}
+
+/// The roles with settings here. An uninstalled role leaves its settings, so with both, the
+/// installed ones count, unless none is, as in a build being worked on.
+fn roles_with(endpoint: &Path, host_config: &Path, relay_state: &Path) -> (bool, bool) {
+    match (endpoint.exists() || host_config.exists(), relay_state.exists()) {
+        (true, true) => match setup::installed() {
+            (false, false) => (true, true),
+            (relay, host) => (host, relay),
+        },
+        found => found,
+    }
 }
 
 /// The roles the window shows: the installed ones, as an uninstalled one may leave its settings, or

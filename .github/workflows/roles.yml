@@ -62,6 +62,11 @@ jobs:
           sudo ~/.local/bin/plugover setup --uninstall --sender --yes
           test ! -e /usr/local/bin/plugover
           systemctl --user is-active plugover-host
+          # The sender's settings stay, but it is not checked any more.
+          sudo test -e /var/lib/plugover/relay.toml
+          ~/.local/bin/plugover doctor | tee checked || true
+          grep -x Receiver checked
+          if grep -x Sender checked; then exit 1; fi
       - name: The firewall keeps what it was opened for, and lets Tailscale in later
         run: |
           sudo ufw --force enable
