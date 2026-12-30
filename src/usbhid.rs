@@ -3,10 +3,12 @@
 //! and exchanging reports with the relay (see `hid`).
 //!
 //! PlayStation controllers speak differently over Bluetooth and over a cable, and Windows and games
-//! go by the cable's way when they see a USB device, so their reports are translated. Xbox
-//! controllers become wired Xbox 360 ones, which Windows has a driver for and every game knows.
+//! go by the cable's way when they see a USB device, so their reports are translated. So are those
+//! of Xbox controllers, whose way is not HID at all (see `gip`).
 //! Everything else is passed on as it is.
 #![cfg_attr(not(windows), allow(dead_code))]
+
+mod gip;
 
 use crate::{
     hid::{self, Info},
@@ -18,6 +20,7 @@ use std::{
     net::{Shutdown, TcpStream},
     sync::{Arc, Mutex},
     thread,
+    time::Duration,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -35,6 +38,8 @@ struct Layout {
     sparse: bool,
     /// View is a consumer "back" key after the buttons.
     back: bool,
+    /// Share is a consumer "record" key after the buttons, or the twelfth of those in a row.
+    share: bool,
 }
 
 impl Kind {
@@ -49,6 +54,7 @@ impl Kind {
                 // Buttons 1 to 15.
                 sparse: has(&[0x05, 0x09, 0x19, 0x01, 0x29, 0x0f]),
                 back: has(&[0x0a, 0x24, 0x02]),
+                share: has(&[0x0a, 0xb2, 0x00]) || has(&[0x05, 0x09, 0x19, 0x01, 0x29, 0x0c]),
             }),
             _ => Kind::Other,
         }
@@ -108,7 +114,8 @@ impl Device {
         let descriptor = hex::decode(&info.descriptor).ok().filter(|d| !d.is_empty() && d.len() <= 4096).ok_or_else(|| malformed("report descriptor"))?;
         let address = hex::decode(info.uniq.replace(':', "")).ok().and_then(|a| a.try_into().ok()).ok_or_else(|| malformed("Bluetooth address"))?;
         let kind = Kind::of(info, &descriptor);
-        let (vid, pid) = if let Kind::Xbox(_) = kind { (0x045e, 0x028e) } else { (info.vid, info.pid) };
+        // An Xbox controller has another number on a cable: a Series one has Share, a One S has not.
+        let (vid, pid) = if let Kind::Xbox(l) = kind { (0x045e, if l.share { 0x0b12 } else { 0x02ea }) } else { (info.vid, info.pid) };
         let report_descriptor = match kind {
             Kind::Other => descriptor,
             // Those it has over Bluetooth too.
@@ -124,7 +131,7 @@ impl Device {
     }
 
     fn exported(&self, busid: &str) -> ExportedDevice {
-        let class = if let Kind::Xbox(_) = self.kind { 0xff } else { 0 };
+        let [class, subclass, protocol] = self.class();
         ExportedDevice {
             path: "plugover".into(),
             busid: busid.into(),
@@ -136,12 +143,16 @@ impl Device {
             pid: self.pid,
             bcd_device: 0x0100,
             class,
-            subclass: class,
-            protocol: class,
+            subclass,
+            protocol,
             config_value: 1,
             num_configs: 1,
             num_interfaces: 1,
         }
+    }
+
+    fn class(&self) -> [u8; 3] {
+        if let Kind::Xbox(_) = self.kind { [0xff, 0x47, 0xd0] } else { [0; 3] }
     }
 
     /// A USB descriptor, None when there is no such one.
@@ -156,14 +167,13 @@ impl Device {
         };
         Some(match (kind, index) {
             (1, _) => {
-                let class = if xbox { 0xff } else { 0 };
+                let [c0, c1, c2] = self.class();
                 let ([v0, v1], [p0, p1]) = (self.vid.to_le_bytes(), self.pid.to_le_bytes());
-                vec![18, 1, 0x00, 0x02, class, class, class, 64, v0, v1, p0, p1, 0x00, 0x01, 0, 2, 3, 1]
+                vec![18, 1, 0x00, 0x02, c0, c1, c2, 64, v0, v1, p0, p1, 0x00, 0x01, 0, 2, 3, 1]
             }
             (2, _) if xbox => {
-                let mut d = vec![9, 2, 49, 0, 1, 1, 0, 0x80, 250, 9, 4, 0, 0, 2, 0xff, 0x5d, 0x01, 0];
-                d.extend([17, 0x21, 0x00, 0x01, 0x01, 0x25, 0x81, 0x14, 0, 0, 0, 0, 0x13, 0x01, 0x08, 0, 0]);
-                d.extend([7, 5, 0x81, 3, 32, 0, 1, 7, 5, 0x01, 3, 32, 0, 1]);
+                let mut d = vec![9, 2, 32, 0, 1, 1, 0, 0x80, 250, 9, 4, 0, 0, 2, 0xff, 0x47, 0xd0, 0];
+                d.extend([7, 5, 0x01, 3, 64, 0, 4, 7, 5, 0x81, 3, 64, 0, 4]);
                 d
             }
             (2, _) => {
@@ -175,6 +185,13 @@ impl Device {
             (3, 0) => vec![4, 3, 0x09, 0x04],
             (3, 2) => text(&self.name),
             (3, 3) => text(&hex::encode(self.address)),
+            // Windows asks here for the way to ask what driver it wants.
+            (3, 0xee) if xbox => {
+                let mut d = text("MSFT100");
+                d.extend([XGIP_REQUEST, 0]);
+                d[0] = 18;
+                d
+            }
             (0x21, _) if !xbox => hid.to_vec(),
             (0x22, _) if !xbox => self.report_descriptor.clone(),
             _ => return None,
@@ -199,6 +216,16 @@ impl Device {
     }
 }
 
+const XGIP_REQUEST: u8 = 0x90;
+
+/// Says that interface 0 is for Windows' own driver for Xbox controllers.
+fn xgip() -> Vec<u8> {
+    let mut d = vec![40, 0, 0, 0, 0, 1, 4, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+    d.extend(b"XGIP10");
+    d.resize(40, 0);
+    d
+}
+
 #[derive(Debug, PartialEq)]
 enum Feature {
     /// The relay's device knows, under this number.
@@ -221,63 +248,82 @@ fn feature_from_relay(kind: Kind, mut r: Vec<u8>) -> Vec<u8> {
     r
 }
 
-/// Input reports from the relay's device, made into those of the USB one.
-struct Input {
-    kind: Kind,
-    /// The Xbox button, which some firmware sends in a report of its own.
-    guide: bool,
-    last: Vec<u8>,
+/// An input report from the relay's device, made into one of the USB one.
+fn input(kind: Kind, r: &[u8]) -> Option<Vec<u8>> {
+    match kind {
+        Kind::Other => Some(r.to_vec()),
+        Kind::DualSense { .. } if r.len() == 78 && r[0] == 0x31 => Some([&[0x01], &r[2..65]].concat()),
+        Kind::DualShock4 if r.len() == 78 && r[0] == 0x11 => {
+            // Room for three touches, where Bluetooth has four.
+            let mut u = [&[0x01], &r[3..63], &[0; 3]].concat();
+            u[33] = u[33].min(3);
+            Some(u)
+        }
+        _ => None,
+    }
 }
 
-impl Input {
-    fn report(&mut self, r: &[u8]) -> Option<Vec<u8>> {
-        match self.kind {
-            Kind::Other => Some(r.to_vec()),
-            Kind::DualSense { .. } if r.len() == 78 && r[0] == 0x31 => Some([&[0x01], &r[2..65]].concat()),
-            Kind::DualShock4 if r.len() == 78 && r[0] == 0x11 => {
-                // Room for three touches, where Bluetooth has four.
-                let mut u = [&[0x01], &r[3..63], &[0; 3]].concat();
-                u[33] = u[33].min(3);
-                Some(u)
-            }
-            Kind::Xbox(layout) => self.xbox(layout, r),
-            _ => None,
-        }
+/// An Xbox controller, as the driver has it and as it is held.
+struct Xbox {
+    layout: Layout,
+    gip: gip::Gip,
+    /// The Xbox button, which some firmware sends in a report of its own.
+    guide: bool,
+    buttons: u16,
+    triggers: [u16; 2],
+    sticks: [i16; 4],
+    share: bool,
+    motors: gip::Motors,
+}
+
+impl Xbox {
+    fn new(device: &Device) -> Option<Self> {
+        let Kind::Xbox(layout) = device.kind else { return None };
+        let gip = gip::Gip::new(device.address, device.vid, device.pid);
+        Some(Self { layout, gip, guide: false, buttons: 0, triggers: [0; 2], sticks: [0; 4], share: false, motors: [0; 8] })
     }
 
-    fn xbox(&mut self, layout: Layout, r: &[u8]) -> Option<Vec<u8>> {
-        if self.last.is_empty() {
-            self.last = vec![0; 20];
-            self.last[1] = 20;
-        }
+    /// A report from the relay's controller, made into those for the driver.
+    fn input(&mut self, r: &[u8]) -> Vec<Vec<u8>> {
+        let mut guide = self.guide;
         match r {
-            [2, guide, ..] => self.guide = guide & 1 == 1,
+            [2, g, ..] => (self.guide, guide) = (g & 1 == 1, g & 1 == 1),
             [1, ..] if r.len() >= 16 => {
                 let word = |at: usize| u16::from_le_bytes([r[at], r[at + 1]]);
-                let u = &mut self.last;
                 let buttons = u16::from_le_bytes([r[14], r[15]]);
                 let bit = |n: u16| buttons >> n & 1 == 1;
+                let after = r.get(16).is_some_and(|b| b & 1 == 1);
+                let Layout { sparse, back, share } = self.layout;
                 // A, B, X, Y, LB, RB, View, Menu, left stick, right stick, Xbox.
-                let mut held = if layout.sparse { [0, 1, 3, 4, 6, 7, 10, 11, 13, 14, 12] } else { [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10] }.map(bit);
-                held[6] |= layout.sparse && layout.back && r.get(16).is_some_and(|b| b & 1 == 1);
+                let mut held = if sparse { [0, 1, 3, 4, 6, 7, 10, 11, 13, 14, 12] } else { [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10] }.map(bit);
+                held[6] |= sparse && back && after;
+                self.share = share && if sparse { after } else { bit(11) };
+                guide |= held[10];
                 // Up, down, left and right of the D-pad, clockwise from the top.
                 let pad = [0, 0b0001, 0b1001, 0b1000, 0b1010, 0b0010, 0b0110, 0b0100, 0b0101].get(usize::from(r[13])).copied().unwrap_or(0);
-                const BITS: [u16; 11] = [0x1000, 0x2000, 0x4000, 0x8000, 0x0100, 0x0200, 0x0020, 0x0010, 0x0040, 0x0080, 0x0400];
-                let all = held.iter().zip(BITS).filter(|(h, _)| **h).fold(pad, |all, (_, b)| all | b);
-                u[2..4].copy_from_slice(&all.to_le_bytes());
-                u[4] = (word(9).min(1023) >> 2) as u8;
-                u[5] = (word(11).min(1023) >> 2) as u8;
+                const BITS: [u16; 10] = [0x10, 0x20, 0x40, 0x80, 0x1000, 0x2000, 0x08, 0x04, 0x4000, 0x8000];
+                self.buttons = held.iter().zip(BITS).filter(|(h, _)| **h).fold(pad << 8, |all, (_, b)| all | b);
+                self.triggers = [9, 11].map(|at| word(at).min(1023));
                 // From 0 to 65535 with down the largest, to -32768 to 32767 with up the largest.
-                for (at, from) in [(6, 1), (8, 3), (10, 5), (12, 7)] {
-                    let v = word(from) ^ 0x8000;
-                    u[at..at + 2].copy_from_slice(&if from == 3 || from == 7 { !v } else { v }.to_le_bytes());
-                }
+                self.sticks = [1, 3, 5, 7].map(|at| {
+                    let v = word(at) ^ 0x8000;
+                    (if at == 3 || at == 7 { !v } else { v }) as i16
+                });
             }
-            _ => return None,
+            _ => return Vec::new(),
         }
-        let mut u = self.last.clone();
-        u[3] |= u8::from(self.guide) << 2;
-        Some(u)
+        self.gip.held(self.buttons, self.triggers, self.sticks, self.share, guide)
+    }
+
+    /// A message from the driver: the answers to it, and the report for the relay's controller.
+    fn output(&mut self, m: &[u8]) -> (Vec<Vec<u8>>, Option<Vec<u8>>) {
+        let (answers, motors) = self.gip.take(m);
+        // Games repeat it with every frame, which would keep a Bluetooth link busy.
+        let new = motors.filter(|m| m[7] == 0 || *m != self.motors);
+        if let Some(m) = new {
+            self.motors = m;
+        }
+        (answers, new.map(|m| [&[0x03], &m[..]].concat()))
     }
 }
 
@@ -285,7 +331,6 @@ impl Input {
 struct Output {
     kind: Kind,
     sequence: u8,
-    rumble: [u8; 2],
 }
 
 impl Output {
@@ -309,13 +354,6 @@ impl Output {
                 b[3..2 + n].copy_from_slice(&r[1..n]);
                 sign(OUTPUT_SEED, &mut b);
                 Some(b)
-            }
-            // Rumble. Games repeat it with every frame, which would keep a Bluetooth link busy.
-            Kind::Xbox(_) if r.len() >= 5 && r[..2] == [0, 8] && self.rumble != [r[3], r[4]] => {
-                self.rumble = [r[3], r[4]];
-                let percent = |v: u8| (u16::from(v) * 100).div_ceil(255) as u8;
-                // All motors, the triggers' still; for 2.55 s, repeated 235 times.
-                Some(vec![0x03, 0x0f, 0, 0, percent(r[3]), percent(r[4]), 0xff, 0, 0xeb])
             }
             _ => None,
         }
@@ -343,9 +381,17 @@ struct Usb {
     asked: HashMap<u32, Option<usize>>,
     /// The last input report of each number.
     latest: HashMap<u8, Vec<u8>>,
+    xbox: Option<Xbox>,
 }
 
 impl Usb {
+    fn send(&mut self, reports: Vec<Vec<u8>>) -> io::Result<()> {
+        self.reports.extend(reports);
+        let late = self.reports.len().saturating_sub(KEPT);
+        self.reports.drain(..late);
+        self.deliver()
+    }
+
     fn reply(&mut self, command: u32, seq: u32, status: i32, length: usize, data: &[u8]) -> io::Result<()> {
         let mut m = Vec::with_capacity(48 + data.len());
         for v in [command, seq, 0, 0, 0, status as u32, length as u32, 0, 0, 0, 0, 0] {
@@ -387,23 +433,22 @@ pub fn serve(busid: &str, usb: TcpStream, info: &Info, mut from_relay: impl Read
         // buttons. The kernel on the relay does so too, if it has a driver for it.
         hid::send(&mut to_relay, hid::GET, &[0xff, 0xff, 0xff, 0xff, 0x05, UHID_FEATURE])?;
     }
-    let usb = Arc::new(Mutex::new(Usb { stream: usb, waiting: VecDeque::new(), reports: VecDeque::new(), asked: HashMap::new(), latest: HashMap::new() }));
+    let usb = Arc::new(Mutex::new(Usb { stream: usb, waiting: VecDeque::new(), reports: VecDeque::new(), asked: HashMap::new(), latest: HashMap::new(), xbox: Xbox::new(&device) }));
 
     let (to_driver, relay2) = (usb.clone(), relay.try_clone()?);
     thread::spawn(move || {
-        let mut input = Input { kind, guide: false, last: Vec::new() };
         let mut one = || -> io::Result<()> {
             let (what, p) = hid::recv(&mut from_relay)?;
             let mut usb = to_driver.lock().unwrap();
             match what {
                 hid::INPUT => {
-                    let Some(r) = input.report(&p) else { return Ok(()) };
-                    usb.latest.insert(if numbered { r.first().copied().unwrap_or(0) } else { 0 }, r.clone());
-                    if usb.reports.len() == KEPT {
-                        usb.reports.pop_front();
+                    if let Some(x) = &mut usb.xbox {
+                        let reports = x.input(&p);
+                        return usb.send(reports);
                     }
-                    usb.reports.push_back(r);
-                    usb.deliver()
+                    let Some(r) = input(kind, &p) else { return Ok(()) };
+                    usb.latest.insert(if numbered { r.first().copied().unwrap_or(0) } else { 0 }, r.clone());
+                    usb.send(vec![r])
                 }
                 hid::GET_REPLY | hid::SET_REPLY if p.len() >= 6 => {
                     let seq = u32::from_be_bytes(p[..4].try_into().unwrap());
@@ -426,7 +471,23 @@ pub fn serve(busid: &str, usb: TcpStream, info: &Info, mut from_relay: impl Read
         let _ = relay2.shutdown(Shutdown::Both);
     });
 
-    let mut output = Output { kind, sequence: 0, rumble: [0; 2] };
+    if let Kind::Xbox(_) = kind {
+        let usb = Arc::downgrade(&usb);
+        thread::spawn(move || {
+            // Ends with the connection.
+            while let Some(usb) = usb.upgrade() {
+                let mut usb = usb.lock().unwrap();
+                let reports = usb.xbox.as_mut().map(|x| x.gip.tick()).unwrap_or_default();
+                if usb.send(reports).is_err() {
+                    break;
+                }
+                drop(usb);
+                thread::sleep(Duration::from_millis(100));
+            }
+        });
+    }
+
+    let mut output = Output { kind, sequence: 0 };
     let mut one = || -> io::Result<()> {
         let mut h = [0u8; 48];
         from_driver.read_exact(&mut h)?;
@@ -452,8 +513,15 @@ pub fn serve(busid: &str, usb: TcpStream, info: &Info, mut from_relay: impl Read
                 return usb.deliver();
             }
             usb.reply(RET_SUBMIT, seq, 0, length, &[])?;
+            let report = if let Some(x) = &mut usb.xbox {
+                let (answers, report) = x.output(&data);
+                usb.send(answers)?;
+                report
+            } else {
+                output.report(&data)
+            };
             drop(usb);
-            return match output.report(&data) {
+            return match report {
                 Some(r) => hid::send(&mut to_relay, hid::OUTPUT, &[&[UHID_OUTPUT], &r[..]].concat()),
                 None => Ok(()),
             };
@@ -464,6 +532,10 @@ pub fn serve(busid: &str, usb: TcpStream, info: &Info, mut from_relay: impl Read
         match (setup[0], setup[1], about) {
             // Get descriptor.
             (0x80 | 0x81, 6, _) => usb.give(seq, wanted, device.descriptor(about, id).as_deref()),
+            (0xc0 | 0xc1, XGIP_REQUEST, _) if matches!(kind, Kind::Xbox(_)) => {
+                let d = (setup[4] == 4).then(xgip);
+                usb.give(seq, wanted, d.as_deref())
+            }
             // Get report: input, feature, output.
             (0xa1, 1, 1) => {
                 let r = usb.latest.get(&id).cloned();
@@ -514,12 +586,13 @@ pub fn serve(busid: &str, usb: TcpStream, info: &Info, mut from_relay: impl Read
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{net::TcpListener, time::Duration};
+    use std::net::TcpListener;
 
     /// Descriptors as the controllers send them over Bluetooth; for the Xbox ones only what tells
     /// their layouts apart.
     const SPARSE: &str = "05010905a10185010509190129 0f0a2402c0";
     const COMPACT: &str = "05010905a10185010509190129 0ac0";
+    const SERIES: &str = "05010905a10185010509190129 0f050c0ab200c0";
 
     fn info(vid: u16, pid: u16, descriptor: &str) -> Info {
         Info { name: "A device".into(), uniq: "8c:41:f2:97:4f:28".into(), bus: 5, vid, pid, country: 0, descriptor: descriptor.replace(' ', "") }
@@ -695,31 +768,45 @@ mod tests {
     }
 
     #[test]
-    fn an_xbox_controller_is_a_wired_one() {
-        for (descriptor, buttons) in [(SPARSE, [0x08, 0x09]), (COMPACT, [0x84, 0x00])] {
+    fn an_xbox_controller_is_one_on_a_cable() {
+        for (descriptor, buttons, pid) in [(SPARSE, [0x08, 0x09, 0], 0x02ea), (COMPACT, [0x84, 0x00, 0], 0x02ea), (SERIES, [0x08, 0x08, 1], 0x0b12)] {
             let (mut e, dev) = Ends::of(info(0x045e, 0x0b13, descriptor));
-            assert_eq!((dev.vid, dev.pid, dev.class), (0x045e, 0x028e, 0xff));
+            assert_eq!((dev.vid, dev.pid, dev.class, dev.subclass), (0x045e, pid, 0xff, 0x47));
+            e.control_in([0xc0, XGIP_REQUEST, 0, 0], 40);
+            assert_eq!(e.answer(true).2, EPIPE);
+            e.submit(true, 0, [0xc0, XGIP_REQUEST, 0, 0, 4, 0, 40, 0], 40, &[]);
+            assert_eq!(e.answer(true).3[18..24], *b"XGIP10");
+
+            let hello = e.submit(true, 1, [0; 8], 64, &[]);
+            let (_, seq, _, got) = e.answer(true);
+            assert_eq!((seq, got[0]), (hello, 2));
+            e.output(&[5, 0x20, 1, 1, 0]);
+            for first in [3, 0x20] {
+                e.submit(true, 1, [0; 8], 64, &[]);
+                assert_eq!(e.answer(true).3[0], first);
+            }
+
             // X and Menu held (or the same bits in the other layout), D-pad down and right, the
             // left stick up, the right one right, the right trigger pulled.
             let mut r = vec![0; 17];
             r[0] = 1;
             r[1..9].copy_from_slice(&[0, 0x80, 0, 0, 0xff, 0xff, 0, 0x80]);
             r[11..14].copy_from_slice(&[0xff, 3, 4]);
-            r[14..16].copy_from_slice(&buttons);
+            r[14..17].copy_from_slice(&buttons);
             let got = e.input(&r);
-            assert_eq!(got.len(), 20);
-            assert_eq!(got[..6], [0, 20, 0x10 | 0b1010, 0x40, 0, 255], "{descriptor}");
-            let sticks: Vec<i16> = got[6..14].chunks(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
-            assert_eq!(sticks, [0, 32767, 32767, -1]);
+            assert_eq!((got.len(), &got[4..10]), (36, &[0x44, 0b1010, 0, 0, 0xff, 3][..]), "{descriptor}");
+            let sticks: Vec<i16> = got[10..18].chunks(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+            assert_eq!((sticks, got[18]), (vec![0, 32767, 32767, -1], u8::from(pid == 0x0b12)));
             // The Xbox button in a report of its own leaves the rest held.
-            assert_eq!(e.input(&[2, 1])[2..4], [0x10 | 0b1010, 0x44]);
+            assert_eq!(e.input(&[2, 1])[3..], [2, 1, 0x5b]);
 
-            e.output(&[1, 3, 6]);
-            e.output(&[0, 8, 0, 255, 0, 0, 0, 0]);
-            e.output(&[0, 8, 0, 255, 0, 0, 0, 0]);
-            e.output(&[0, 8, 0, 0, 0, 0, 0, 0]);
+            // The motors in the triggers too, and only once.
+            let long = [9, 0, 1, 9, 0, 15, 10, 20, 30, 40, 255, 0, 235];
+            e.output(&long);
+            e.output(&long);
+            e.output(&[9, 0, 2, 9, 0, 15, 0, 0, 0, 0, 255, 0, 235]);
             let sent = [0; 2].map(|_| hid::recv(&mut e.relay).unwrap().1);
-            assert_eq!(sent, [[1, 3, 15, 0, 0, 100, 0, 255, 0, 235], [1, 3, 15, 0, 0, 0, 0, 255, 0, 235]]);
+            assert_eq!(sent, [[1, 3, 15, 10, 20, 30, 40, 255, 0, 235], [1, 3, 15, 0, 0, 0, 0, 255, 0, 235]]);
         }
     }
 
