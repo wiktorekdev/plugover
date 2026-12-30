@@ -5,7 +5,7 @@ name: Automations
 on:
   push:
     branches: [main, "windows-*"]
-    paths: [src/windrive.rs, src/driver_test.rs, src/hostd/remember.rs, src/automations.rs, src/computer.rs, src/computer/**, src/games.rs, src/games/**, src/winkeys.rs, src/hostd/automate.rs, src/cards.rs, src/setup/**, .github/workflows/automations.yml]
+    paths: [src/winhid/**, src/windrive.rs, src/driver_test.rs, src/hostd/remember.rs, src/automations.rs, src/computer.rs, src/computer/**, src/games.rs, src/games/**, src/winkeys.rs, src/hostd/automate.rs, src/cards.rs, src/setup/**, .github/workflows/automations.yml]
   workflow_dispatch:
 
 permissions:

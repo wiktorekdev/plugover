@@ -103,6 +103,11 @@ fn fakes() -> Vec<Fake> {
                 r
             }),
         },
+        Fake {
+            busid: "1-8", vid: VID, pid: 0x0003,
+            report_descriptor: vec![6, 0, 0xff, 9, 1, 0xa1, 1, 0x85, 7, 5, 6, 9, 0x20, 0x15, 0, 0x25, 100, 0x75, 8, 0x95, 1, 0x81, 2, 0xc0],
+            says: |_| Some(vec![7, 64]),
+        },
         Fake { busid: "1-6", vid: 0x346e, pid: 0x0004, report_descriptor: standard, says: quiet },
     ]
 }
@@ -472,6 +477,8 @@ fn a_device_works_through_the_real_driver() {
     assert_eq!((b.percent, b.charging), (45, true));
     let b = within(limit, "a Logitech device's battery", || ask("1-4").0);
     assert_eq!((b.percent, b.charging), (70, false));
+    let b = within(limit, "a standard HID battery", || ask("1-8").0);
+    assert_eq!(b.percent, 64);
     let missing = within(limit, "a wheel with no driver", || ask("1-5").1);
     assert_eq!(missing.driver.as_deref(), Some("Logitech G HUB"));
     // The other wheel was read by now too, as Windows had set it up after this one.

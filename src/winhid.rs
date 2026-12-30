@@ -3,6 +3,8 @@
 //! devices from Logitech answer when asked (HID++); no driver of Windows passes either on.
 #![cfg_attr(not(windows), allow(dead_code))]
 
+pub mod battery;
+
 use crate::{api::NoForceFeedback, proto::Battery};
 
 pub const SONY: u16 = 0x054c;
@@ -156,7 +158,7 @@ mod imp {
     const FRESH: Duration = Duration::from_secs(120);
     /// Windows needs a moment to set a device up after it is plugged in.
     const SETTING_UP: Duration = Duration::from_secs(3);
-    const ANSWER: Duration = Duration::from_millis(500);
+    pub(super) const ANSWER: Duration = Duration::from_millis(500);
 
     /// Where a device is.
     #[derive(Clone)]
@@ -192,7 +194,7 @@ mod imp {
                 let (all, place) = (self.0.clone(), place.clone());
                 thread::spawn(move || {
                     let parts = parts(&place, vid);
-                    let battery = battery(vid, pid, &parts);
+                    let battery = battery(vid, pid, &parts).or_else(|| battery::get(&place, vid, pid, &parts));
                     let feedback = (wheel && !parts.is_empty()).then(|| feedback(vid, pid, &parts)).flatten();
                     let mut seen = all.lock().unwrap();
                     // A mouse that sleeps does not answer; its battery is about what it was.
