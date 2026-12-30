@@ -4,7 +4,7 @@
 use super::*;
 use crate::{
     alerts,
-    automations::{self as auto, Automation, Device, Doing, Power, Program, Script, Step, When, Which},
+    automations::{self as auto, Ask, Automation, Device, Doing, Power, Program, Script, Step, When, Which},
     games::{self, Game},
     shortcuts::Shortcuts,
 };
@@ -21,6 +21,10 @@ const CONNECT: Duration = Duration::from_secs(10);
 const SCRIPT: Duration = Duration::from_secs(60);
 /// How long a step waits at most when an automation is only tried.
 const TRIAL_WAIT: u32 = 2;
+const TRIAL_UNTIL: Duration = Duration::from_secs(10);
+/// How often a step looks whether what it waits for is so, and how often it runs scripts for that.
+const ASK: Duration = Duration::from_secs(1);
+const ASK_SCRIPT: Duration = Duration::from_secs(5);
 
 /// An automation's number, and when it is about any device, which of them this is.
 type Key = (u32, String);
@@ -34,6 +38,8 @@ pub(super) struct Automations {
     /// Automations made or changed while what starts them was so already. They wait for the next
     /// time, or one being put together would run half finished.
     unready: Mutex<HashSet<Key>>,
+    /// Devices that were there, by where, for what starts when any of them goes.
+    met: Mutex<HashMap<String, Device>>,
     /// Programs looked up lately; reading every store's lists takes a while.
     known: Mutex<HashMap<String, (Instant, Option<Game>)>>,
     /// The games of the stores, looked up when any of them counts.
@@ -107,7 +113,7 @@ impl Run {
 
     /// What started it is over, and has been for as long as it was told to wait.
     fn over(&self) -> bool {
-        let grace = if matches!(self.what.when, Some(When::Running { .. } | When::Plugged { .. })) { GRACE } else { Duration::ZERO };
+        let grace = if matches!(self.what.when, Some(When::Running { .. } | When::Plugged { .. } | When::Unplugged { .. })) { GRACE } else { Duration::ZERO };
         let wait = Duration::from_secs(self.what.back.unwrap_or(0).into()).max(grace);
         self.stopped.load(Ordering::SeqCst) || (self.held && self.off.lock().unwrap().is_some_and(|at| at.elapsed() >= wait))
     }
@@ -150,7 +156,7 @@ impl Automations {
             eprintln!("the automations were not read: {e:#}");
             Default::default()
         });
-        Self { path, list: Mutex::new(list.automation), runs: Mutex::default(), asked: Mutex::default(), unready: Mutex::default(), known: Mutex::default(), stores: Mutex::default(), shortcuts: Shortcuts::default() }
+        Self { path, list: Mutex::new(list.automation), runs: Mutex::default(), asked: Mutex::default(), unready: Mutex::default(), met: Mutex::default(), known: Mutex::default(), stores: Mutex::default(), shortcuts: Shortcuts::default() }
     }
 
     /// The devices automations want connected now.
@@ -232,6 +238,9 @@ struct Seen {
     /// Programs that run, and when that was looked up.
     running: (Option<Instant>, HashSet<String>),
     batteries: HashMap<Key, (Instant, bool)>,
+    /// Automations whose device was there, and since when it is gone.
+    met: HashSet<Key>,
+    gone: HashMap<Key, Instant>,
     /// Automations whose battery was already low.
     low: HashSet<Key>,
     /// Seconds this computer slept since it started.
@@ -313,6 +322,11 @@ impl Daemon {
     fn each(&self, a: &Automation) -> Vec<(Key, Automation)> {
         let Some(when) = a.when.as_ref().filter(|w| w.device() == Some(&Which::Any)) else { return vec![((a.id, String::new()), a.clone())] };
         let mut devices = self.devices();
+        if matches!(when, When::Unplugged { .. }) {
+            let mut met = self.automations.met.lock().unwrap();
+            met.extend(devices.into_iter().map(|d| (format!("{}/{}", d.relay, d.port.as_deref().unwrap_or_default()), d)));
+            devices = met.values().cloned().collect();
+        }
         // One that is gone still has its things to put back.
         for d in self.automations.runs.lock().unwrap().values().filter(|r| r.key.0 == a.id && !r.ended()).filter_map(|r| r.device()) {
             if !devices.iter().any(|o| (&o.relay, &o.port) == (&d.relay, &d.port)) {
@@ -350,6 +364,17 @@ impl Daemon {
                         seen.batteries.insert(key.clone(), (Instant::now(), now));
                         now
                     }
+                },
+                When::Unplugged { .. } => match self.is_so(when) {
+                    // While its sender is away, nobody knows.
+                    Err(_) => continue,
+                    Ok(false) => {
+                        seen.gone.remove(&key);
+                        seen.met.insert(key.clone());
+                        false
+                    }
+                    // A cable that moved, or a device that starts anew, is back in a moment.
+                    Ok(true) => seen.met.contains(&key) && seen.gone.entry(key.clone()).or_insert_with(Instant::now).elapsed() >= GRACE,
                 },
                 _ if when.lasts() => self.is_so(when).unwrap_or(false),
                 _ => continue,
@@ -401,6 +426,11 @@ impl Daemon {
                 When::covers(*from, *to, days, day, minute)
             }
             When::Plugged { .. } => device.is_some_and(|d| !self.spots(d).is_empty()),
+            When::Unplugged { .. } => {
+                let d = device.context("Choose a device")?;
+                anyhow::ensure!(self.live.lock().unwrap().contains_key(&d.relay), "The sender of {} does not answer", d.title);
+                self.spots(d).is_empty()
+            }
             When::Battery { under, .. } => battery().map(|b| !b.charging && b.percent < *under)?,
             When::Charging { .. } => battery()?.charging,
             When::Script(s) => says_yes(&s.path, &auto::split(&s.args))?,
@@ -483,7 +513,16 @@ impl Daemon {
             run.at(place);
             let done = match step {
                 _ if !step.ready() => Err(anyhow::anyhow!("Nothing is chosen here yet")),
-                Step::If { when, then, other } => match if let When::Script(s) = when { says_yes(&s.path, &self.args(run, s)) } else { self.is_so(&run.device().filter(|_| when.device() == Some(&Which::Same)).map_or_else(|| when.clone(), |d| when.about(d))) } {
+                Step::Until { ask, limit } => match self.until(run, ask, *limit) {
+                    Ok(true) => Ok(()),
+                    // The steps after it counted on it.
+                    Ok(false) => return false,
+                    Err(e) => {
+                        run.problem(place, format!("{e:#}"));
+                        return false;
+                    }
+                },
+                Step::If { ask, then, other } => match self.holds(run, ask) {
                     Ok(yes) => {
                         place.push(usize::from(!yes));
                         let part = if yes { Some(then) } else { other.as_ref() };
@@ -504,6 +543,42 @@ impl Daemon {
             place.pop();
         }
         true
+    }
+
+    /// Whether what a step asks is so.
+    fn holds(&self, run: &Run, ask: &Ask) -> Result<bool> {
+        let mut unknown = None;
+        for when in ask.all() {
+            let so = match when {
+                When::Script(s) => says_yes(&s.path, &self.args(run, s)),
+                when => self.is_so(&run.device().filter(|_| when.device() == Some(&Which::Same)).map_or_else(|| when.clone(), |d| when.about(d))),
+            };
+            match so {
+                // This one decides it, whatever the others are.
+                Ok(so) if so == ask.any => return Ok(so),
+                Ok(_) => {}
+                Err(e) => unknown = unknown.or(Some(e)),
+            }
+        }
+        unknown.map_or(Ok(!ask.any), Err)
+    }
+
+    /// Waits until what a step asks is so. False when the automation is over before that.
+    fn until(&self, run: &Run, ask: &Ask, limit: Option<u32>) -> Result<bool> {
+        let began = Instant::now();
+        let each = if ask.all().any(|w| matches!(w, When::Script(_))) { ASK_SCRIPT } else { ASK };
+        loop {
+            let so = self.holds(run, ask);
+            if matches!(so, Ok(true)) || (run.trial && began.elapsed() >= TRIAL_UNTIL) {
+                return Ok(true);
+            }
+            if let Some(limit) = limit.filter(|l| began.elapsed() >= Duration::from_secs((*l).into())) {
+                return Err(so.err().unwrap_or_else(|| anyhow::anyhow!("It did not happen in {}", auto::long(limit))));
+            }
+            if self.quitting.load(Ordering::SeqCst) || !run.wait(each) {
+                return Ok(false);
+            }
+        }
     }
 
     fn step(self: &Arc<Self>, run: &Run, step: &Step, undo: &mut Vec<Undo>) -> Result<()> {
@@ -578,7 +653,7 @@ impl Daemon {
                 crate::setup::exec(Command::new("curl").args(["-fsS", "-m", "15", "-o", "/dev/null", "--proto", "=http,https", "--"]).arg(self.fill(run, url, in_address)))?;
             }
             Step::Wait { seconds } => _ = run.wait(Duration::from_secs(if run.trial { (*seconds).min(TRIAL_WAIT) } else { *seconds }.into())),
-            Step::If { .. } => unreachable!("steps does these"),
+            Step::If { .. } | Step::Until { .. } => unreachable!("steps does these"),
         }
         Ok(())
     }
@@ -941,7 +1016,7 @@ mod tests {
     fn steps_run_in_turn_and_are_put_back_the_other_way_round() {
         let b = Bench::new("order");
         let choice = Step::If {
-            when: When::Streaming { source: Some("cli".into()) },
+            ask: Ask::one(When::Streaming { source: Some("cli".into()) }),
             then: vec![b.script("cli")],
             other: Some(vec![b.script("other")]),
         };
@@ -1046,6 +1121,40 @@ mod tests {
     }
 
     #[test]
+    fn a_step_waits_and_asks_more_than_one_thing() {
+        let b = Bench::new("until");
+        let on = |source: &str| When::Streaming { source: Some(source.into()) };
+        let both = Ask { any: false, when: on("a"), also: vec![on("b")] };
+        let either = Ask { any: true, ..both.clone() };
+        let run = |d: &Arc<Daemon>, step: Step, trial| {
+            fs::remove_file(b.root.join("log")).ok();
+            d.set_automations(vec![automation(When::Shortcut { keys: "f9".into() }, vec![step, b.script("after")])]).unwrap();
+            d.run_automation(1, true, trial).unwrap();
+        };
+        let ask = |ask: &Ask| Step::If { ask: ask.clone(), then: vec![b.script("yes")], other: Some(vec![b.script("no")]) };
+        b.stream("a", true);
+        for (what, want) in [(&both, "no start"), (&either, "yes start")] {
+            run(&b.d, ask(what), false);
+            b.until("the answer", || b.ended() && b.log() == [want, "after start"]);
+        }
+        run(&b.d, Step::Until { ask: both.clone(), limit: None }, false);
+        thread::sleep(Duration::from_millis(300));
+        assert!(b.log().is_empty() && !b.ended());
+        b.stream("b", true);
+        b.until("both", || b.log() == ["after start"]);
+        b.stream("b", false);
+        run(&b.d, Step::Until { ask: both, limit: Some(1) }, false);
+        b.until("giving up", || b.ended());
+        assert!(b.log().is_empty(), "what comes after counted on it");
+        assert_eq!(b.d.automations.doing()[0].problems, [(vec![0], "It did not happen in 1 s".to_string())]);
+        // Nobody knows: a battery that says nothing does not decide what the other one does.
+        let unknown = When::Charging { device: None };
+        let r = Run { key: (1, String::new()), trial: false, held: false, off: Mutex::default(), stopped: AtomicBool::new(false), ended: AtomicBool::new(false), doing: Mutex::default(), words: Mutex::default(), what: automation(ANY, vec![]) };
+        let holds = |any, also| b.d.holds(&r, &Ask { any, when: unknown.clone(), also: vec![also] }).ok();
+        assert_eq!([holds(true, on("a")), holds(false, on("b")), holds(false, on("a"))], [Some(true), Some(false), None]);
+    }
+
+    #[test]
     fn any_device_starts_it_for_itself() {
         let b = Bench::new("any");
         let d = &b.d;
@@ -1057,7 +1166,7 @@ mod tests {
         };
         d.cfg.lock().unwrap().relay.push(PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), named: None, host_id: "00".repeat(8), key: "00".repeat(32) });
         sees(&[("1-1", 80), ("1-9", 80)]);
-        let any = |level| Step::If { when: When::Battery { device: Some(Which::Same), under: level }, then: vec![b.script("low")], other: Some(vec![b.script("full")]) };
+        let any = |level| Step::If { ask: Ask::one(When::Battery { device: Some(Which::Same), under: level }), then: vec![b.script("low")], other: Some(vec![b.script("full")]) };
         let told = b.root.join("told");
         fs::write(&told, format!("echo \"$#:$1:$2\" >> {}\n", b.root.join("said").display())).unwrap();
         let tell = |args: &str| Script { path: told.to_string_lossy().into(), args: args.into() };
@@ -1066,11 +1175,15 @@ mod tests {
         let mut low = automation(When::Battery { device: Some(Which::Any), under: 15 }, vec![b.script("battery")]);
         low.id = 2;
         d.set_automations(vec![plugged.clone(), low]).unwrap();
-        let mut seen = Seen::default();
-        let mut look = |ports: &[(&str, u8)]| {
-            sees(ports);
+        let seen = Mutex::new(Seen::default());
+        let look_as_is = || {
+            let mut seen = seen.lock().unwrap();
             seen.batteries.clear();
             d.look(&mut seen);
+        };
+        let look = |ports: &[(&str, u8)]| {
+            sees(ports);
+            look_as_is();
         };
         look(&[("1-1", 80), ("1-9", 80)]);
         assert!(d.automations.runs.lock().unwrap().is_empty(), "the one that was there waits, and a hub never counts");
@@ -1095,6 +1208,23 @@ mod tests {
         assert!(d.is_so(&When::Battery { device: Some(Which::Any), under: 90 }).unwrap() && !d.is_so(&When::Battery { device: Some(Which::Any), under: 50 }).unwrap());
         d.set_automations(vec![Automation { on: false, ..plugged }]).unwrap();
         b.until("ended", || b.ended());
+
+        // The other way round: it was there, and is gone for longer than a moment.
+        fs::remove_file(b.root.join("log")).unwrap();
+        let gone = automation(When::Unplugged { device: Some(Which::Any) }, vec![b.script("gone")]);
+        d.set_automations(vec![gone]).unwrap();
+        look(&[("1-1", 80), ("1-2", 20)]);
+        look(&[("1-1", 80)]);
+        d.live.lock().unwrap().clear();
+        look_as_is();
+        thread::sleep(GRACE);
+        look_as_is();
+        assert!(b.log().is_empty(), "a sender that is away says nothing about its devices");
+        look(&[("1-1", 80)]);
+        b.until("it is gone", || b.log() == ["gone start"]);
+        assert_eq!(d.automations.runs.lock().unwrap().keys().filter(|k| k.1 == "r/1-1").count(), 0);
+        look(&[("1-1", 80), ("1-2", 20)]);
+        b.until("it is back", || b.log() == ["gone start", "gone end"]);
     }
 
     #[test]

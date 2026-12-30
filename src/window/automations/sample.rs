@@ -49,7 +49,7 @@ pub fn busy(s: &mut App) {
 }
 
 pub fn open(s: &mut App, id: u32, place: Option<Vec<usize>>, question: bool) {
-    s.open_value(Pop { id, place, what: if question { What::Question } else { What::Value } });
+    s.open_value(Pop { id, place, ask: 0, what: if question { What::Question } else { What::Value } });
 }
 
 pub fn drag(s: &mut App) {
@@ -58,8 +58,8 @@ pub fn drag(s: &mut App) {
 }
 
 pub fn ask_script(s: &mut App) {
-    if let crate::automations::Step::If { when, .. } = &mut s.automations.list[1].steps[0] {
-        *when = crate::automations::When::Script(crate::automations::Script { path: "/home/me/tv-on.sh".into(), args: String::new() });
+    if let Some(ask) = s.automations.list[1].steps[0].ask_mut() {
+        ask.when = crate::automations::When::Script(crate::automations::Script { path: "/home/me/tv-on.sh".into(), args: String::new() });
     }
     open(s, 2, Some(vec![0]), false);
 }
@@ -71,8 +71,19 @@ pub fn script(s: &mut App) {
     open(s, 1, Some(vec![4]), false);
 }
 
+/// A step that waits for one of two things.
+pub fn until(s: &mut App) {
+    let steps: Vec<crate::automations::Step> = serde_json::from_value(json!([
+        {"do": "until", "limit": 300, "any": true, "when": {"is": "plugged", "device": device("046d:c24f", "Logitech G29 Driving Force", "wheel")}, "also": [{"is": "time", "from": 1200, "to": 1380, "days": [true, true, true, true, true, true, true]}]},
+        {"do": "if", "when": {"is": "running", "program": {"id": "x", "name": "SimHub"}}, "also": [{"is": "unplugged", "device": device("054c:0ce6", "DualSense Wireless Controller", "gamepad")}], "then": [{"do": "volume", "percent": 30}]}
+    ])).expect("valid");
+    s.automations.list[0].steps.truncate(1);
+    s.automations.list[0].steps.extend(steps);
+    s.open_value(Pop { id: 1, place: Some(vec![1]), ask: 0, what: What::Value });
+}
+
 pub fn undo(s: &mut App) {
-    s.open_value(Pop { id: 1, place: None, what: What::Back });
+    s.open_value(Pop { id: 1, place: None, ask: 0, what: What::Back });
 }
 
 /// A whole card on its way to be deleted.

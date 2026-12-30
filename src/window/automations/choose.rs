@@ -66,10 +66,7 @@ impl App {
         let p = self.automations.pop.as_ref()?;
         match &p.place {
             None => self.card(p.id)?.when.as_ref(),
-            Some(_) => match self.value_step()? {
-                Step::If { when, .. } => Some(when),
-                _ => None,
-            },
+            Some(_) => self.value_step()?.ask()?.all().nth(p.ask),
         }
     }
 
@@ -85,7 +82,7 @@ impl App {
 
     fn change_when(&mut self, pop: &Pop, change: impl FnOnce(&mut When)) {
         if pop.place.is_some() {
-            return self.set_step(pop, |s| if let Step::If { when, .. } = s { change(when) });
+            return self.set_step(pop, |s| if let Some(when) = s.ask_mut().and_then(|a| a.get_mut(pop.ask)) { change(when) });
         }
         self.change(|list| {
             if let Some(when) = list.iter_mut().find(|a| a.id == pop.id).and_then(|a| a.when.as_mut()) {
@@ -96,7 +93,7 @@ impl App {
 
     /// The device, or the program, this value is about.
     fn put_device(&mut self, pop: &Pop, d: Which) {
-        let put = |to: &mut When| if let When::Plugged { device } | When::Battery { device, .. } | When::Charging { device } = to { *device = Some(d.clone()) };
+        let put = |to: &mut When| if let When::Plugged { device } | When::Unplugged { device } | When::Battery { device, .. } | When::Charging { device } = to { *device = Some(d.clone()) };
         if self.value_when().is_some() {
             return self.change_when(pop, put);
         }
@@ -140,13 +137,22 @@ impl App {
     /// Asks for the value of a row that was pressed.
     pub(super) fn open_row(&mut self, pop: Pop) {
         let step = pop.place.as_ref().and_then(|place| plan::step(&self.card(pop.id)?.steps, place));
-        // An If without an answer yet is first asked what it is about.
-        let unasked = matches!(step, Some(Step::If { when, .. }) if !when.ready());
+        // What is asked is first chosen, and then what it is about.
+        let unasked = step.and_then(Step::ask).and_then(|a| a.all().nth(pop.ask)).is_some_and(|w| !w.ready());
         self.open_value(Pop { what: if unasked { What::Question } else { pop.what }, ..pop });
     }
 
-    /// Closes the panel, keeping what was typed in it.
+    /// Closes the panel, keeping what was typed in it. Nothing stays of one more question that was
+    /// not finished.
     pub fn close_value(&mut self) {
+        let added = self.automations.pop.clone().filter(|p| p.ask > 0 && self.value_when().is_some_and(|w| !w.ready()));
+        self.keep_value();
+        if let Some(pop) = added {
+            self.set_step(&pop, |s| if let Some(a) = s.ask_mut() { a.remove(pop.ask) });
+        }
+    }
+
+    fn keep_value(&mut self) {
         let Some(pop) = self.automations.pop.clone() else { return };
         let typed = self.automations.choose.text.text.trim().to_string();
         let until = self.automations.choose.until.text.clone();
@@ -181,10 +187,9 @@ impl App {
 
     /// Chooses a file: a script, or a program that is not in the list.
     pub(super) fn choose_file(&mut self, pop: Pop, tx: &mut Tx) {
-        self.close_value();
-        let script = |s: &App| matches!(s.card(pop.id).and_then(|a| plan::step(&a.steps, pop.place.as_ref()?)), Some(Step::Script { .. })) || matches!(s.card(pop.id).and_then(|a| plan::step(&a.steps, pop.place.as_ref()?)), Some(Step::If { when: When::Script(_), .. }));
-        let title = if script(self) { "Choose a script" } else { "Choose a program" };
-        let is_script = script(self);
+        let is_script = matches!(self.value_step(), Some(Step::Script { .. })) || matches!(self.value_when(), Some(When::Script(_)));
+        self.keep_value();
+        let title = if is_script { "Choose a script" } else { "Choose a program" };
         let options = FileDialogOptions { title: title.into(), ..Default::default() };
         tx.open_file(options, move |s: &mut App, answer, _| match answer {
             Ok(Some(file)) => {
@@ -193,8 +198,8 @@ impl App {
                 if is_script {
                     s.set_step(&pop, |step| match step {
                         Step::Script { then: Some(then), .. } if pop.what == What::Then => then.path = path,
-                        Step::Script { script, .. } | Step::If { when: When::Script(script), .. } => script.path = path,
-                        _ => {}
+                        Step::Script { script, .. } => script.path = path,
+                        step => if let Some(When::Script(script)) = step.ask_mut().and_then(|a| a.get_mut(pop.ask)) { script.path = path },
                     });
                 } else {
                     let name = file.file_name().map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned());
@@ -265,7 +270,7 @@ fn body(s: &App, l: &Look, pop: &Pop) -> Option<(El, f32)> {
         What::Back => Some((backs(s, l, pop), 280.0)),
         What::Question => Some((questions(s, l, pop), 230.0)),
         What::Value | What::Then => match s.value_step() {
-            Some(Step::If { .. }) | None => {
+            Some(Step::If { .. } | Step::Until { .. }) | None => {
                 let when = s.value_when()?;
                 let (inside, width) = state(s, l, pop, when)?;
                 // Back to what is asked about.
@@ -274,12 +279,13 @@ fn body(s: &App, l: &Look, pop: &Pop) -> Option<(El, f32)> {
                     let name = super::board::name(&Load::When(when.clone()));
                     col().gap(4.0).child(row().key("kind").role("button").label("Ask about something else").focusable(true).cursor(Cursor::Pointer).w_full().h(32.0).px(8.0).gap(8.0).center_y().radius(8.0).hover(l.hover).press(l.press)
                         .on_press(move |s: &mut App| {
-                            s.close_value();
+                            s.keep_value();
                             s.open_value(Pop { what: What::Question, ..back.clone() });
                         })
                         .child(icon(&icons::ARROW_LEFT, 15.0).key("icon").color(l.dim))
                         .child(text(name).key("name").font(look::STRONG).color(l.dim).a11y_hidden()))
                         .child(inside.key("inside").w_full().shrink().min_h(0.0))
+                        .child(asking(s, l, pop))
                 } else {
                     inside
                 };
@@ -333,7 +339,7 @@ fn value(s: &App, l: &Look, pop: &Pop, step: &Step) -> Option<(El, f32)> {
             let when = s.card(pop.id)?.when.as_ref().filter(|w| w.lasts()).map(super::board::over);
             (run(s, l, pop, script, then.as_ref(), when), 320.0)
         }
-        Step::If { .. } => return None,
+        Step::If { .. } | Step::Until { .. } => return None,
     })
 }
 
@@ -341,6 +347,7 @@ fn value(s: &App, l: &Look, pop: &Pop, step: &Step) -> Option<(El, f32)> {
 fn state(s: &App, l: &Look, pop: &Pop, when: &When) -> Option<(El, f32)> {
     Some(match when {
         When::Plugged { device } => (devices(s, l, pop, device.as_ref(), false, ANY), 290.0),
+        When::Unplugged { device } => (devices(s, l, pop, device.as_ref(), false, ANY.filter(|_| pop.place.is_none())), 290.0),
         When::Charging { device } => (devices(s, l, pop, device.as_ref(), true, ANY), 290.0),
         When::Battery { device, under } => {
             let levels = row().key("levels").w_full().px(2.0).gap(4.0).children([5u8, 10, 15, 20, 30, 50].map(|n| {
@@ -377,8 +384,11 @@ fn state(s: &App, l: &Look, pop: &Pop, when: &When) -> Option<(El, f32)> {
         }
         When::Shortcut { keys } => (shortcut(l, pop, keys), 270.0),
         When::Script(script) => {
-            let other = matches!(s.value_step(), Some(Step::If { other: Some(_), .. }));
-            let words = [("exit 0", "yes, the steps inside"), ("exit 1", if other { "no, the steps under else" } else { "no, the steps inside are skipped" })];
+            let words = match s.value_step() {
+                Some(Step::Until { .. }) => [("exit 0", "yes, it goes on"), ("exit 1", "no, it is run again in 5 s")],
+                Some(Step::If { other: Some(_), .. }) => [("exit 0", "yes, the steps inside"), ("exit 1", "no, the steps under else")],
+                _ => [("exit 0", "yes, the steps inside"), ("exit 1", "no, the steps inside are skipped")],
+            };
             (col().gap(8.0).child(script_file(s, l, pop, script)).child(l.rule("rule")).child(self::words(l, &words, "Any number but 0 is no. It has 10 seconds to answer, and what it prints does not matter.")), 310.0)
         }
         When::Wake | When::Start => return None,
@@ -550,10 +560,51 @@ fn programs(s: &App, l: &Look, pop: &Pop, now: Option<&Program>, games: bool) ->
         .child(option(l, "file".into(), Some(glyph(l, &icons::FILE)), "Choose a file…", "", false, move |s, tx| s.choose_file(to.clone(), tx)))
 }
 
+/// Under what is asked: more of it, and for a step that waits, for how long.
+fn asking(s: &App, l: &Look, pop: &Pop) -> El {
+    let mut c = col().key("asking").w_full().gap(4.0).child(l.rule("rule"));
+    let Some(step) = s.value_step() else { return c };
+    if let Step::Until { limit, .. } = step {
+        let chips = [Some(60), Some(300), Some(1800), None].map(|n| {
+            let to = pop.clone();
+            let (name, label) = n.map_or(("Never".to_string(), "Never give up".to_string()), |n| (auto::long(n), format!("Give up after {}", auto::long(n))));
+            chip(l, name, *limit == n).label(label).on_press(move |s: &mut App| s.set_step(&to, |step| if let Step::Until { limit, .. } = step { *limit = n }))
+        });
+        c = c.child(text("Give up after").key("limit").font(look::SMALL).color(l.dim).px(8.0).pt(4.0))
+            .child(row().key("limits").w_full().px(4.0).pb(4.0).gap(4.0).children(chips))
+            .child(l.rule("limit-rule"));
+    }
+    let Some(ask) = step.ask() else { return c };
+    if !ask.also.is_empty() {
+        let both = [(false, "all", "All of these"), (true, "any", "One is enough")].map(|(any, key, name)| {
+            let to = pop.clone();
+            chip(l, name.into(), ask.any == any).key(key).on_press(move |s: &mut App| s.set_step(&to, |step| if let Some(a) = step.ask_mut() { a.any = any }))
+        });
+        c = c.child(row().key("both").w_full().px(4.0).pt(2.0).gap(4.0).children(both));
+    }
+    let (add, remove) = (pop.clone(), pop.clone());
+    c = c.child(option(l, "more".into(), Some(glyph(l, &icons::PLUS)), "Ask one more thing", "", false, move |s, _| {
+        s.keep_value();
+        let mut n = 0;
+        s.set_step(&add, |step| if let Some(a) = step.ask_mut() {
+            a.also.push(When::Plugged { device: None });
+            n = a.also.len();
+        });
+        s.open_value(Pop { ask: n, what: What::Question, ..add.clone() });
+    }));
+    c.children((!ask.also.is_empty()).then(|| {
+        option(l, "remove".into(), Some(glyph(l, &icons::TRASH_2)), "Remove this one", "", false, move |s, _| {
+            s.automations.pop = None;
+            s.set_step(&remove, |step| if let Some(a) = step.ask_mut() { a.remove(remove.ask) });
+        })
+    }))
+}
+
 fn questions(s: &App, l: &Look, pop: &Pop) -> El {
     let now = s.value_when().cloned();
     let mut kinds = vec![
         When::Plugged { device: None },
+        When::Unplugged { device: None },
         When::Charging { device: None },
         When::Battery { device: None, under: 15 },
         When::Running { program: None, game: true },
@@ -562,7 +613,7 @@ fn questions(s: &App, l: &Look, pop: &Pop) -> El {
         When::Script(Script::default()),
     ];
     if s.streams() {
-        kinds.insert(5, When::Streaming { source: None });
+        kinds.insert(6, When::Streaming { source: None });
     }
     col().gap(2.0).children(kinds.into_iter().map(|kind| {
         let load = Load::When(kind.clone());

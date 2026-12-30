@@ -2,6 +2,8 @@
 //! a step would land can be told without asking what was drawn.
 
 use crate::automations::{Automation, Step, When};
+#[cfg(test)]
+use crate::automations::Ask;
 
 /// A step's number in its list, then for one inside another the part and its number there.
 pub type Place = Vec<usize>;
@@ -25,12 +27,17 @@ pub fn list_height(list: &[Step]) -> f32 {
     if list.is_empty() { EMPTY } else { list.iter().map(step_height).sum() }
 }
 
+/// The rows for what else a step asks.
+fn asked(s: &Step) -> f32 {
+    s.ask().map_or(0.0, |a| a.also.len() as f32 * ROW)
+}
+
 pub fn step_height(s: &Step) -> f32 {
     let parts = s.parts();
     if parts.is_empty() {
-        return ROW;
+        return ROW + asked(s);
     }
-    GAP * 2.0 + GROUP + END + ELSE * (parts.len() - 1) as f32 + parts.iter().map(|p| list_height(p)).sum::<f32>()
+    GAP * 2.0 + GROUP + asked(s) + END + ELSE * (parts.len() - 1) as f32 + parts.iter().map(|p| list_height(p)).sum::<f32>()
 }
 
 /// It has a last row that says when its steps are undone, when there is something to undo.
@@ -59,7 +66,7 @@ pub fn hit(a: &Automation, y: f32) -> Hit {
                 return None;
             }
             if y < height {
-                let mut part_y = y - GAP - GROUP;
+                let mut part_y = y - GAP - GROUP - asked(s);
                 for (n, part) in s.parts().into_iter().enumerate() {
                     if let Some(place) = inside(part, part_y) {
                         return Some([vec![i, n], place].concat());
@@ -86,10 +93,10 @@ pub fn landing(a: &Automation, y: f32) -> Place {
                 if parts.is_empty() {
                     return vec![i + usize::from(y > height / 2.0)];
                 }
-                if y < GAP + GROUP / 2.0 {
+                if y < GAP + (GROUP + asked(s)) / 2.0 {
                     return vec![i];
                 }
-                let mut part_y = y - GAP - GROUP;
+                let mut part_y = y - GAP - GROUP - asked(s);
                 let last = parts.len() - 1;
                 for (n, part) in parts.into_iter().enumerate() {
                     let tall = list_height(part);
@@ -164,7 +171,7 @@ mod tests {
 
     #[test]
     fn what_is_under_the_pointer_and_where_a_step_lands() {
-        let both = Step::If { when: When::Wake, then: vec![wait(1), wait(2)], other: Some(vec![]) };
+        let both = Step::If { ask: Ask::one(When::Wake), then: vec![wait(1), wait(2)], other: Some(vec![]) };
         let a = card(vec![wait(0), both, wait(3)]);
         let top = HEAD + PAD;
         let then = top + ROW + GAP + GROUP;
@@ -175,11 +182,17 @@ mod tests {
         for (y, want) in [(0.0, vec![0]), (top + 30.0, vec![1]), (then - GROUP + 2.0, vec![1]), (then - 5.0, vec![1, 0, 0]), (then + ROW + 30.0, vec![1, 0, 2]), (other + 3.0, vec![1, 1, 0]), (other + EMPTY + 4.0, vec![2]), (9999.0, vec![3])] {
             assert_eq!(landing(&a, y), want, "{y}");
         }
+        // One more thing asked moves what is inside down by a row.
+        let mut more = a.clone();
+        more.steps[1].ask_mut().unwrap().also.push(When::Start);
+        assert_eq!(card_height(&more), card_height(&a) + ROW);
+        assert_eq!((hit(&more, then + 5.0), hit(&more, then + ROW + 5.0)), (Hit::Step(vec![1]), Hit::Step(vec![1, 0, 0])));
+        assert_eq!(landing(&more, then + ROW + 3.0), [1, 0, 0]);
     }
 
     #[test]
     fn a_step_is_taken_out_and_put_back_anywhere() {
-        let mut a = card(vec![wait(0), Step::If { when: When::Wake, then: vec![wait(1)], other: None }]);
+        let mut a = card(vec![wait(0), Step::If { ask: Ask::one(When::Wake), then: vec![wait(1)], other: None }]);
         let before = a.clone();
         let taken = take(&mut a.steps, &[1, 0, 0]).unwrap();
         assert_eq!(taken, wait(1));

@@ -15,7 +15,8 @@ const VALUE: TextStyle = TextStyle::new(13.5, 600.0);
 /// The key of a value on a card, which its panel opens under.
 pub fn value_key(p: &Pop) -> String {
     let place = p.place.as_ref().map(|p| p.iter().map(|n| n.to_string()).collect::<Vec<_>>().join("."));
-    format!("value-{}-{}{}", p.id, place.unwrap_or_else(|| "start".into()), if p.what == What::Back { "-back" } else { "" })
+    let ask = if p.ask > 0 { format!("-and-{}", p.ask) } else { String::new() };
+    format!("value-{}-{}{ask}{}", p.id, place.unwrap_or_else(|| "start".into()), if p.what == What::Back { "-back" } else { "" })
 }
 
 /// What a block is called in the list at the left.
@@ -27,6 +28,7 @@ pub fn name(load: &Load) -> &'static str {
             When::Streaming { .. } => "Streaming",
             When::Time { .. } => "Time of day",
             When::Plugged { .. } => "Plugged in",
+            When::Unplugged { .. } => "Unplugged",
             When::Battery { .. } => "Low battery",
             When::Charging { .. } => "Charging",
             When::Script(_) => "Script",
@@ -46,6 +48,7 @@ pub fn name(load: &Load) -> &'static str {
             Step::Notify { .. } => "Notify",
             Step::Web { .. } => "Web request",
             Step::Wait { .. } => "Wait",
+            Step::Until { .. } => "Wait until",
             Step::If { other: None, .. } => "If",
             Step::If { .. } => "If / else",
         },
@@ -61,6 +64,7 @@ pub fn sign(load: &Load) -> &'static Icon {
             When::Streaming { .. } => &icons::RADIO,
             When::Time { .. } => &icons::CLOCK,
             When::Plugged { .. } => &icons::USB,
+            When::Unplugged { .. } => &icons::UNPLUG,
             When::Battery { .. } => &icons::BATTERY_LOW,
             When::Charging { .. } => &icons::BATTERY_CHARGING,
             When::Script(_) => &icons::TERMINAL,
@@ -80,6 +84,7 @@ pub fn sign(load: &Load) -> &'static Icon {
             Step::Notify { .. } => &icons::BELL,
             Step::Web { .. } => &icons::GLOBE,
             Step::Wait { .. } => &icons::CLOCK,
+            Step::Until { .. } => &icons::HOURGLASS,
             Step::If { .. } => &icons::FORK,
         },
         Load::Card(_) => &icons::LIST,
@@ -123,6 +128,7 @@ pub fn over(when: &When) -> String {
         When::Running { .. } => "When it closes".into(),
         When::Time { to, .. } => format!("At {}", auto::clock(*to)),
         When::Plugged { .. } => "When unplugged".into(),
+        When::Unplugged { .. } => "When plugged in".into(),
         When::Charging { .. } => "When charging ends".into(),
         _ => "When it ends".into(),
     }
@@ -157,16 +163,27 @@ fn step_value(s: &Step) -> Option<String> {
         Step::Notify { text } => (!text.is_empty()).then(|| text.clone()),
         Step::Web { url } => (!url.is_empty()).then(|| url.split_once("://").map_or(url.as_str(), |(_, u)| u).into()),
         Step::Wait { seconds } => Some(auto::long(*seconds)),
-        Step::If { when, .. } => when.ready().then(|| match when {
-            When::Running { program: Some(p), .. } => format!("{} is open", p.name),
-            When::Streaming { source: None } => "something streams".into(),
-            When::Streaming { source: Some(s) } => format!("{s} streams"),
-            When::Time { from, to, days } => format!("{} to {}{}", auto::clock(*from), auto::clock(*to), if *days == [true; 7] { String::new() } else { format!(", {}", auto::days(days)) }),
-            When::Script(s) => format!("{} succeeds", file(&s.path)),
-            When::Battery { device: Some(d), under } => format!("{} under {under}%", d.title()),
-            when => when.to_string(),
-        }),
+        // What it asks is on rows of its own.
+        Step::If { .. } | Step::Until { .. } => None,
     }
+}
+
+/// What is asked, as a card shows it: a device's name may be cut short, what is asked about it not.
+fn asked(when: &When) -> Option<(String, String)> {
+    let whole = |s: String| (s, String::new());
+    when.ready().then(|| match when {
+        When::Running { program: Some(p), .. } => (p.name.clone(), "is open".into()),
+        When::Streaming { source: None } => whole("something streams".into()),
+        When::Streaming { source: Some(s) } => whole(format!("{s} streams")),
+        When::Time { from, to, days } => whole(format!("{} to {}{}", auto::clock(*from), auto::clock(*to), if *days == [true; 7] { String::new() } else { format!(", {}", auto::days(days)) })),
+        When::Script(s) => (file(&s.path).into(), "succeeds".into()),
+        When::Battery { device: Some(d), under } => (d.title().into(), format!("under {under}%")),
+        When::Unplugged { device: Some(d) } => (d.title().into(), "is unplugged".into()),
+        when => match when.device() {
+            Some(d) => (d.title().into(), when.to_string().strip_prefix(d.title()).unwrap_or_default().trim_start().into()),
+            None => whole(when.to_string()),
+        },
+    })
 }
 
 /// The value of what starts a card, and the smaller words under it.
@@ -177,7 +194,7 @@ fn start_value(w: &When) -> (Option<String>, String) {
         When::Running { program, .. } => (program.as_ref().map(|p| p.name.clone()), under),
         When::Streaming { source } => (Some(source.clone().unwrap_or_else(|| "Any app".into())), under),
         When::Time { from, to, days } => (Some(format!("{} to {}", auto::clock(*from), auto::clock(*to))), format!("{under}, {}", auto::days(days))),
-        When::Plugged { device: d } | When::Charging { device: d } => (device(d), under),
+        When::Plugged { device: d } | When::Unplugged { device: d } | When::Charging { device: d } => (device(d), under),
         When::Battery { device: d, under: level } => (device(d), format!("Under {level}%")),
         When::Shortcut { keys } => ((!keys.is_empty()).then(|| auto::keys(keys)), under),
         When::Script(s) => ((!s.path.is_empty()).then(|| file(&s.path).into()), under),
@@ -228,12 +245,6 @@ pub fn page(s: &App, l: &Look, layer: &mut Vec<El>) -> El {
         })
         .child(side(s, l))
         .child(canvas(s, l))
-}
-
-/// The value in two: a device's name, which may be cut short, and what is asked about it, which may not.
-fn halves(shown: &str, when: &When) -> (String, String) {
-    let (When::Plugged { device: Some(d) } | When::Charging { device: Some(d) } | When::Battery { device: Some(d), .. }) = when else { return (shown.into(), String::new()) };
-    shown.strip_prefix(d.title()).map_or_else(|| (shown.into(), String::new()), |rest| (d.title().into(), rest.trim_start().into()))
 }
 
 /// What can be put on the canvas.
@@ -364,7 +375,7 @@ fn card(s: &App, l: &Look, a: &Automation) -> El {
     }
     c = c.child(steps.key("steps").px(PAD).py(PAD).opacity(faint));
     if plan::has_foot(a) {
-        let pop = Pop { id: a.id, place: None, what: What::Back };
+        let pop = Pop { id: a.id, place: None, ask: 0, what: What::Back };
         c = c.child(l.rule("foot-rule")).child(
             row().key("foot").w_full().h(FOOT - 1.0).px(PAD).center_y().opacity(faint).child(opens(l, row().w_full().h(FOOT - 9.0).pl(8.0).pr(10.0).gap(8.0).center_y()
                 .child(el().key("sign").size(20.0, 20.0).center().child(icon(&icons::ROTATE_CCW, 15.0).key("icon").color(l.dim)))
@@ -399,7 +410,7 @@ fn head(s: &App, l: &Look, a: &Automation, when: &When, doing: Option<&Doing>, f
     let load = Load::When(when.clone());
     let own = match when {
         When::Running { program: Some(p), .. } => choose::program_picture(s, &p.id, if p.id.starts_with("steam:") { 36.0 } else { 26.0 }),
-        When::Plugged { device: Some(Which::One(d)) } | When::Battery { device: Some(Which::One(d)), .. } | When::Charging { device: Some(Which::One(d)) } => Some(picture(l, d.kind, 26.0)),
+        When::Plugged { device: Some(Which::One(d)) } | When::Unplugged { device: Some(Which::One(d)) } | When::Battery { device: Some(Which::One(d)), .. } | When::Charging { device: Some(Which::One(d)) } => Some(picture(l, d.kind, 26.0)),
         When::Streaming { source: Some(source) } => Some(icon(icons::app(source), 24.0).key("app").color(l.ink)),
         _ => None,
     };
@@ -434,7 +445,7 @@ fn head(s: &App, l: &Look, a: &Automation, when: &When, doing: Option<&Doing>, f
     let about = row().grow(1.0).shrink().min_w(0.0).h(HEAD - 11.0).pl(4.0).pr(8.0).gap(10.0).center_y()
         .child(cover)
         .child(col().key("words").grow(1.0).shrink().min_w(0.0).gap(1.0).opacity(faint).child(row().key("line").w_full().min_w(0.0).child(title)).child(note));
-    let about = if matches!(when, When::Wake | When::Start) { about.key("about") } else { opens(l, about, Pop { id, place: None, what: What::Value }, name(&load).into()) };
+    let about = if matches!(when, When::Wake | When::Start) { about.key("about") } else { opens(l, about, Pop { id, place: None, ask: 0, what: What::Value }, name(&load).into()) };
     row().key("head").w_full().h(HEAD - 1.0).pl(5.0).pr(11.0).gap(6.0).center_y().child(about).child(buttons)
 }
 
@@ -470,19 +481,19 @@ fn list(s: &App, l: &Look, a: &Automation, steps: &[Step], place: &mut Place, to
 
 /// The first row of a step: its sign, its word and its value.
 fn line(s: &App, l: &Look, step: &Step, pop: Option<Pop>, problem: Option<String>) -> El {
-    let group = matches!(step, Step::If { .. });
+    let (group, ask) = (matches!(step, Step::If { .. }), step.ask());
     let own = match step {
         Step::Connect { device: Some(Which::One(d)) } | Step::Disconnect { device: Some(Which::One(d)) } | Step::Reconnect { device: Some(Which::One(d)) } => Some(picture(l, d.kind, 20.0)),
         Step::Open { program: Some(p) } | Step::Close { program: Some(p) } => choose::program_picture(s, &p.id, 20.0),
         _ => None,
     };
     let sign = own.unwrap_or_else(|| icon(sign(&Load::Step(step.clone())), 17.0).key("icon").color(if group { l.violet } else { l.dim }));
-    let now = step_value(step);
+    let now = ask.map_or_else(|| step_value(step).map(|n| (n, String::new())), |a| asked(&a.when));
     let mut r = row().key("line").w_full().h(if group { GROUP } else { ROW }).pl(8.0).pr(10.0).gap(8.0).center_y()
         .child(el().key("sign").size(20.0, 20.0).center().child(sign))
         .child(row().key("words").grow(1.0).shrink().min_w(0.0).gap(6.0).center_y()
             .child(text(word(step)).key("word").font(look::BODY).color(l.dim))
-            .child(value(l, now.map(|n| if let Step::If { when, .. } = step { halves(&n, when) } else { (n, String::new()) }), VALUE)));
+            .child(value(l, now, VALUE)));
     if let Some(why) = problem {
         r = r.child(el().key("problem").size(24.0, 24.0).center().hit().label(why.clone()).help(why).child(icon(&icons::CIRCLE_ALERT, 16.0).key("icon").color(l.danger)));
     }
@@ -492,19 +503,34 @@ fn line(s: &App, l: &Look, step: &Step, pop: Option<Pop>, problem: Option<String
     }
 }
 
+/// The rows for what else a step asks.
+fn more(l: &Look, step: &Step, pop: &Pop) -> Vec<El> {
+    let Some(ask) = step.ask() else { return Vec::new() };
+    let word = if ask.any { "or" } else { "and" };
+    ask.also.iter().enumerate().map(|(n, when)| {
+        let r = row().w_full().h(ROW).pl(8.0).pr(10.0).gap(8.0).center_y()
+            .child(el().key("sign").size(20.0, 20.0))
+            .child(row().key("words").grow(1.0).shrink().min_w(0.0).gap(6.0).center_y()
+                .child(text(word).key("word").font(look::BODY).color(l.dim))
+                .child(value(l, asked(when), VALUE)));
+        opens(l, r, Pop { ask: n + 1, ..pop.clone() }, word.into())
+    }).collect()
+}
+
 fn step(s: &App, l: &Look, a: &Automation, step: &Step, place: &mut Place, to: Option<&[usize]>, doing: Option<&Doing>) -> El {
-    let pop = Pop { id: a.id, place: Some(place.clone()), what: What::Value };
+    let pop = Pop { id: a.id, place: Some(place.clone()), ask: 0, what: What::Value };
     let problem = doing.and_then(|d| d.problems.iter().find(|(p, _)| p == place)).map(|(_, why)| why.clone());
     let now = doing.is_some_and(|d| d.step.as_ref() == Some(place));
     let lit = l.accent.alpha(if l.dark { 0.25 } else { 0.12 });
+    let more = more(l, step, &pop);
     let line = line(s, l, step, Some(pop), problem);
     let key = format!("step-{}", place.last().copied().unwrap_or(0));
     let parts = step.parts();
     if parts.is_empty() {
-        let e = el().key(key).w_full().h(ROW).radius(8.0).child(line);
+        let e = col().key(key).w_full().radius(8.0).child(line).children(more);
         return if now { e.fill(lit).border(1.5, l.violet) } else { e };
     }
-    let mut c = col().key("group").w_full().radius(10.0).fill(if now { lit } else { l.ink.alpha(0.045) }).pb(END).child(line);
+    let mut c = col().key("group").w_full().radius(10.0).fill(if now { lit } else { l.ink.alpha(0.045) }).pb(END).child(line).children(more);
     for (n, part) in parts.into_iter().enumerate() {
         if n > 0 {
             c = c.child(row().key("else").h(ELSE).pl(38.0).center_y().child(text("else").key("text").font(look::BODY).color(l.dim)));

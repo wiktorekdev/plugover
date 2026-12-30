@@ -12,7 +12,7 @@ pub use board::page;
 
 use super::{App, Page};
 use crate::{
-    automations::{Automation, Doing, Power, Script, Step, When},
+    automations::{Ask, Automation, Doing, Power, Script, Step, When},
     hostd::{self, Request},
 };
 use plan::{Hit, Place};
@@ -86,6 +86,8 @@ enum Load {
 struct Pop {
     id: u32,
     place: Option<Place>,
+    /// Which of the things a step asks.
+    ask: usize,
     what: What,
 }
 
@@ -423,12 +425,12 @@ impl App {
             },
             Some(place) => match plan::step(&a.steps, place) {
                 None => return,
-                Some(Step::If { .. }) => What::Question,
+                Some(s) if s.ask().is_some() => What::Question,
                 Some(s) if !s.ready() => What::Value,
                 Some(_) => return,
             },
         };
-        self.open_value(Pop { id, place, what });
+        self.open_value(Pop { id, place, ask: 0, what });
     }
 
     fn remove(&mut self, id: u32, place: Option<&Place>) {
@@ -472,6 +474,7 @@ impl App {
 fn blocks(streams: bool) -> Vec<(&'static str, Vec<Load>)> {
     let mut starts = vec![
         When::Plugged { device: None },
+        When::Unplugged { device: None },
         When::Time { from: 18 * 60, to: 23 * 60, days: [true; 7] },
         When::Shortcut { keys: String::new() },
         When::Running { program: None, game: true },
@@ -482,14 +485,14 @@ fn blocks(streams: bool) -> Vec<(&'static str, Vec<Load>)> {
         When::Start,
     ];
     if streams {
-        starts.insert(5, When::Streaming { source: None });
+        starts.insert(6, When::Streaming { source: None });
     }
-    let ask = When::Plugged { device: None };
+    let ask = Ask::one(When::Plugged { device: None });
     let steps = |list: Vec<Step>| list.into_iter().map(Load::Step).collect();
     vec![
         ("Starts when", starts.into_iter().map(Load::When).collect()),
         ("Devices", steps(vec![Step::Connect { device: None }, Step::Disconnect { device: None }, Step::Reconnect { device: None }])),
-        ("Logic", steps(vec![Step::If { when: ask.clone(), then: vec![], other: None }, Step::If { when: ask, then: vec![], other: Some(vec![]) }, Step::Wait { seconds: 5 }])),
+        ("Logic", steps(vec![Step::If { ask: ask.clone(), then: vec![], other: None }, Step::If { ask: ask.clone(), then: vec![], other: Some(vec![]) }, Step::Wait { seconds: 5 }, Step::Until { ask, limit: Some(300) }])),
         ("Computer", steps(vec![
             Step::Open { program: None },
             Step::Close { program: None },
@@ -617,7 +620,7 @@ mod tests {
         rt.frame(0.1);
         assert_eq!(rt.state.automations.list.len(), 3);
         // A new thing that never got to the canvas leaves nothing behind.
-        let from = middle(&rt, "new-Logic-Wait");
+        let from = middle(&rt, "new-Devices-Connect");
         drag(&mut rt, from, [60.0, 200.0]);
         assert_eq!(rt.state.automations.list.len(), 3);
     }
@@ -653,14 +656,16 @@ mod tests {
         assert!(rt.find("choices").is_some(), "it asks which device at once");
         rt.update(|s, _| s.close_value());
         rt.frame(0.3);
-        let from = middle(&rt, "new-Logic-Wait");
+        let from = middle(&rt, "new-Devices-Disconnect");
         let to = at(&rt, 260.0, 180.0);
         drag(&mut rt, from, to);
-        assert_eq!(words(&rt, 1), ["Wait"]);
+        assert_eq!(words(&rt, 1), ["Disconnect"]);
+        rt.update(|s, _| s.close_value());
+        rt.frame(0.3);
         // Pressed, it goes under the last one.
         rt.click("new-Devices-Connect");
         rt.frame(0.1);
-        assert_eq!(words(&rt, 1), ["Wait", "Connect"]);
+        assert_eq!(words(&rt, 1), ["Disconnect", "Connect"]);
         assert!(rt.state.automations.pop.is_some());
     }
 
@@ -677,7 +682,7 @@ mod tests {
             let turned = rt.state.automations.list.iter().zip(&before).filter(|(now, was)| now.on != was.on).count();
             assert_eq!(turned, usize::from(!on));
         }
-        let value = board::value_key(&Pop { id: 1, place: Some(vec![3]), what: What::Value });
+        let value = board::value_key(&Pop { id: 1, place: Some(vec![3]), ask: 0, what: What::Value });
         let [x, y] = middle(&rt, &value);
         rt.pointer_move(x, y);
         rt.pointer_down(x, y);
@@ -701,7 +706,7 @@ mod tests {
         let mut rt = window(sample::fill);
         let back = |rt: &Runtime<App>| rt.state.card(1).unwrap().back;
         for (open, want) in [("leave", None), ("undo", Some(0))] {
-            rt.click(&board::value_key(&Pop { id: 1, place: None, what: What::Back }));
+            rt.click(&board::value_key(&Pop { id: 1, place: None, ask: 0, what: What::Back }));
             rt.frame(0.3);
             rt.click(open);
             rt.frame(0.3);
@@ -714,7 +719,7 @@ mod tests {
         assert!(rt.state.automations.pop.is_some());
         rt.update(|s, _| s.close_value());
         rt.frame(0.3);
-        rt.click(&board::value_key(&Pop { id: 1, place: Some(vec![4]), what: What::Value }));
+        rt.click(&board::value_key(&Pop { id: 1, place: Some(vec![4]), ask: 0, what: What::Value }));
         rt.frame(0.3);
         assert!(rt.find("then-file").is_none());
         rt.click("then");
@@ -726,6 +731,37 @@ mod tests {
         rt.update(|s, _| s.close_value());
         let Step::Script { script, .. } = &rt.state.card(1).unwrap().steps[4] else { panic!() };
         assert_eq!(script.args, "--fast \"{program}\" {program}");
+    }
+
+    #[test]
+    fn a_step_can_ask_more_than_one_thing() {
+        let mut rt = window(sample::fill);
+        let row = |ask| board::value_key(&Pop { id: 2, place: Some(vec![0]), ask, what: What::Value });
+        let asked = |rt: &Runtime<App>| rt.state.card(2).unwrap().steps[0].ask().unwrap().clone();
+        let before = asked(&rt);
+        for keep in [false, true] {
+            rt.click(&row(0));
+            rt.frame(0.3);
+            rt.click("more");
+            rt.frame(0.3);
+            assert_eq!(asked(&rt).also.len(), 1);
+            if keep {
+                rt.click("Time of day-kind");
+                rt.frame(0.3);
+            }
+            rt.update(|s, _| s.close_value());
+            rt.frame(0.3);
+            assert_eq!(asked(&rt).also.len(), usize::from(keep), "nothing stays of one that was not chosen");
+        }
+        rt.click(&row(1));
+        rt.frame(0.3);
+        rt.click("any");
+        rt.frame(0.3);
+        assert!(asked(&rt).any);
+        rt.click("remove");
+        rt.frame(0.3);
+        assert_eq!(asked(&rt).all().count(), 1);
+        assert_eq!(asked(&rt).when, before.when);
     }
 
     #[test]

@@ -53,6 +53,11 @@ pub enum When {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         device: Option<Which>,
     },
+    /// Its sender is there and does not have the device, which it had before.
+    Unplugged {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        device: Option<Which>,
+    },
     Battery {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         device: Option<Which>,
@@ -99,7 +104,7 @@ pub fn keys(keys: &str) -> String {
 }
 
 /// How long, in the largest unit that fits.
-#[cfg(any(feature = "window", test))]
+#[cfg(any(target_os = "linux", feature = "window", test))]
 pub fn long(seconds: u32) -> String {
     match seconds {
         s if s > 0 && s % 3600 == 0 => format!("{} h", s / 3600),
@@ -139,6 +144,7 @@ impl std::fmt::Display for When {
             When::Streaming { source } => write!(f, "streaming with {}", source.as_deref().unwrap_or("any app")),
             When::Time { from, to, days: on } => write!(f, "{} to {} {}", clock(*from), clock(*to), days(on)),
             When::Plugged { device: d } => write!(f, "{} is plugged in", device(d)),
+            When::Unplugged { device: d } => write!(f, "{} is not plugged in", device(d)),
             When::Battery { device: d, under } => write!(f, "{} is under {under}%", device(d)),
             When::Charging { device: d } => write!(f, "{} is charging", device(d)),
             When::Script(s) => write!(f, "{} succeeds", s.path),
@@ -153,7 +159,7 @@ impl When {
     /// The device it is about.
     pub fn device(&self) -> Option<&Which> {
         match self {
-            When::Plugged { device } | When::Battery { device, .. } | When::Charging { device } => device.as_ref(),
+            When::Plugged { device } | When::Unplugged { device } | When::Battery { device, .. } | When::Charging { device } => device.as_ref(),
             _ => None,
         }
     }
@@ -162,7 +168,7 @@ impl When {
     #[cfg(target_os = "linux")]
     pub fn about(&self, d: &Device) -> When {
         let mut other = self.clone();
-        if let When::Plugged { device } | When::Battery { device, .. } | When::Charging { device } = &mut other {
+        if let When::Plugged { device } | When::Unplugged { device } | When::Battery { device, .. } | When::Charging { device } = &mut other {
             *device = Some(Which::One(d.clone()));
         }
         other
@@ -170,14 +176,14 @@ impl When {
 
     /// It is so for a while, so things can be put back when it is over.
     pub fn lasts(&self) -> bool {
-        matches!(self, When::Running { .. } | When::Streaming { .. } | When::Time { .. } | When::Plugged { .. } | When::Charging { .. })
+        matches!(self, When::Running { .. } | When::Streaming { .. } | When::Time { .. } | When::Plugged { .. } | When::Unplugged { .. } | When::Charging { .. })
     }
 
     /// What it is about was chosen.
     pub fn ready(&self) -> bool {
         match self {
             When::Running { program, .. } => program.is_some(),
-            When::Plugged { device } | When::Battery { device, .. } | When::Charging { device } => device.is_some(),
+            When::Plugged { device } | When::Unplugged { device } | When::Battery { device, .. } | When::Charging { device } => device.is_some(),
             When::Script(s) => !s.path.is_empty(),
             When::Shortcut { keys } => !keys.is_empty(),
             When::Time { days, .. } => days.contains(&true),
@@ -236,8 +242,17 @@ pub enum Step {
     /// Asks for a web address, as a browser would, and does nothing with the answer.
     Web { url: String },
     Wait { seconds: u32 },
+    /// Waits for something, for `limit` seconds at most, when there is one. The steps after it are
+    /// not done if it does not happen.
+    Until {
+        #[serde(flatten)]
+        ask: Ask,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
+    },
     If {
-        when: When,
+        #[serde(flatten)]
+        ask: Ask,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         then: Vec<Step>,
         /// None when there is no such part.
@@ -264,8 +279,25 @@ impl Step {
             Step::Script { script, .. } => !script.path.is_empty(),
             Step::Notify { text } => !text.trim().is_empty(),
             Step::Web { url } => url.starts_with("http://") || url.starts_with("https://"),
-            Step::If { when, .. } => when.ready(),
+            Step::If { ask, .. } | Step::Until { ask, .. } => ask.all().all(When::ready),
             Step::Volume { .. } | Step::Power { .. } | Step::Wait { .. } => true,
+        }
+    }
+
+    /// What it asks before it goes on.
+    #[cfg(feature = "window")]
+    pub fn ask(&self) -> Option<&Ask> {
+        match self {
+            Step::If { ask, .. } | Step::Until { ask, .. } => Some(ask),
+            _ => None,
+        }
+    }
+
+    #[cfg(feature = "window")]
+    pub fn ask_mut(&mut self) -> Option<&mut Ask> {
+        match self {
+            Step::If { ask, .. } | Step::Until { ask, .. } => Some(ask),
+            _ => None,
         }
     }
 
@@ -319,6 +351,7 @@ pub fn split(line: &str) -> Vec<String> {
 pub fn words_for(when: Option<&When>) -> &'static [&'static str] {
     match when {
         Some(When::Plugged { .. } | When::Battery { .. } | When::Charging { .. }) => &["device", "battery", "sender", "id"],
+        Some(When::Unplugged { .. }) => &["device", "sender", "id"],
         Some(When::Running { .. }) => &["program"],
         _ => &[],
     }
@@ -337,6 +370,42 @@ pub enum Power {
 pub struct Program {
     pub id: String,
     pub name: String,
+}
+
+/// What a step asks: one thing or more, and whether any one of them is enough.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Ask {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub any: bool,
+    pub when: When,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<When>,
+}
+
+impl Ask {
+    pub fn all(&self) -> impl Iterator<Item = &When> {
+        std::iter::once(&self.when).chain(&self.also)
+    }
+
+    #[cfg(any(feature = "window", test))]
+    pub fn one(when: When) -> Self {
+        Self { any: false, when, also: Vec::new() }
+    }
+
+    #[cfg(feature = "window")]
+    pub fn get_mut(&mut self, n: usize) -> Option<&mut When> {
+        if n == 0 { Some(&mut self.when) } else { self.also.get_mut(n - 1) }
+    }
+
+    /// The first one always stays.
+    #[cfg(feature = "window")]
+    pub fn remove(&mut self, n: usize) {
+        if n == 0 && !self.also.is_empty() {
+            self.when = self.also.remove(0);
+        } else if n > 0 && n <= self.also.len() {
+            self.also.remove(n - 1);
+        }
+    }
 }
 
 impl Program {
@@ -445,8 +514,11 @@ pub fn check(list: &[Automation]) -> Result<()> {
     fn steps(list: &[Step], depth: usize) -> Result<usize> {
         ensure!(depth <= 8, "steps can be inside each other only 8 deep");
         list.iter().try_fold(0, |n, s| {
-            if let Step::Wait { seconds } = s {
+            if let Step::Wait { seconds } | Step::Until { limit: Some(seconds), .. } = s {
                 ensure!(*seconds <= 24 * 3600, "a step waits a day at most");
+            }
+            if let Step::If { ask, .. } | Step::Until { ask, .. } = s {
+                ensure!(ask.also.len() < 20, "a step can ask 20 things at most");
             }
             s.parts().into_iter().try_fold(n + 1, |n, p| Ok(n + steps(p, depth + 1)?))
         })
@@ -479,9 +551,9 @@ mod tests {
                         Step::Connect { device: Some(Which::One(device.clone())) },
                         Step::Reconnect { device: Some(Which::Same) },
                         Step::If {
-                            when: When::Charging { device: Some(Which::One(device)) },
+                            ask: Ask { any: true, when: When::Charging { device: Some(Which::One(device)) }, also: vec![When::Unplugged { device: Some(Which::Same) }, When::Time { from: 0, to: 60, days: [true; 7] }] },
                             then: vec![Step::Wait { seconds: 5 }, Step::Open { program: Some(program) }],
-                            other: Some(vec![Step::If { when: When::Streaming { source: None }, then: vec![], other: None }]),
+                            other: Some(vec![Step::If { ask: Ask::one(When::Streaming { source: None }), then: vec![], other: None }, Step::Until { ask: Ask::one(When::Script(Script::default())), limit: Some(60) }]),
                         },
                         Step::Power { to: Power::Sleep },
                     ],

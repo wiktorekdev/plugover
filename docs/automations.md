@@ -24,6 +24,7 @@ turn the card off and on.
 | Start | When |
 |---|---|
 | **Plugged in** | A device is plugged into its sender |
+| **Unplugged** | A device is gone from its sender for more than 3 seconds. Not when the sender itself is off |
 | **Time of day** | Between two times, on the days you choose |
 | **Shortcut** | You press the keys, in any app |
 | **Playing**, **Program open** | A game or another program runs |
@@ -49,6 +50,8 @@ do not let apps have any; set the shortcut up in the desktop's own settings with
 - **If** and **If / else** ask something and do the steps inside only when it is so. A script can answer
   too: `exit 0` is yes, any other exit code is no. It has 10 seconds.
 - **Wait** a while. Type any time, such as `45 s` or `2 min`.
+- **Wait until** something is so, such as a program that is open. It gives up after 5 minutes, or the
+  time you choose, and the steps after it are then not done.
 - **Open** and **Close** a program. Closing asks it to close, so it can still save.
 - **Run a script**, and if you turn that on, another one when the game closes, the device is unplugged
   and so on, after the wait if the card has one.
@@ -56,6 +59,9 @@ do not let apps have any; set the shortcut up in the desktop's own settings with
 - **Notify** shows a notification.
 - **Web request** opens an address, for example of a smart plug at home. It needs `curl`.
 - **Lock or sleep** locks the screen, puts the computer to sleep or shuts it down.
+
+**If** and **Wait until** can ask more than one thing: press what it asks, then **Ask one more
+thing**, and choose whether all of them have to be so or one is enough.
 
 A step that does not work is skipped, and a red sign on it says why.
 
@@ -85,6 +91,6 @@ in the meantime, devices go back to the sender and the other steps stay as they 
 
 ## Trying one
 
-The play button does the steps now and lights up the one it is at. Waits are at most 2 seconds, and
-**Lock or sleep** is skipped. A card about something that lasts then stays on; press the
+The play button does the steps now and lights up the one it is at. Waits are at most 2 seconds,
+**Wait until** goes on after 10, and **Lock or sleep** is skipped. A card about something that lasts then stays on; press the
 button again to undo its steps.
