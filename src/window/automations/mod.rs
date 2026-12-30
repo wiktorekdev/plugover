@@ -220,6 +220,12 @@ impl App {
         x >= vx && y >= vy && x < vx + w && y < vy + h
     }
 
+    /// Over the list at the left, where things are let go to delete them.
+    fn over_list(&self, [x, y]: [f32; 2]) -> bool {
+        let [vx, vy, ..] = self.automations.view;
+        x < vx && y >= vy
+    }
+
     /// The card at a point of the canvas, the one on top first, and how far below its top that is.
     fn card_at(&self, [x, y]: [f32; 2]) -> Option<(&Automation, f32)> {
         self.automations.list.iter().rev().find(|a| x >= a.at[0] && x < a.at[0] + plan::WIDTH && y >= a.at[1] && y < a.at[1] + plan::card_height(a)).map(|a| (a, y - a.at[1]))
@@ -320,14 +326,19 @@ impl App {
             self.automations.list = m.before;
             return;
         }
-        let over = self.over_canvas(m.at);
+        // Anywhere else outside the canvas, such as on the top bar, a step goes back to its place.
+        if !self.over_canvas(m.at) && !self.over_list(m.at) && !matches!(m.load, Load::Card(_)) {
+            self.automations.list = m.before;
+            return;
+        }
+        let gone = self.over_list(m.at);
         let on = self.on_canvas(m.at);
         let corner = [(on[0] - m.grip[0]).max(0.0), (on[1] - m.grip[1]).max(0.0)];
         let mut placed = None;
         match m.load {
             // Let go over the list at the left, it is gone.
-            Load::Card(id) if !over => self.automations.list.retain(|a| a.id != id),
-            _ if !over => {}
+            Load::Card(id) if gone => self.automations.list.retain(|a| a.id != id),
+            _ if gone => {}
             Load::Card(_) => {}
             Load::Step(step) => {
                 let (id, place) = m.to.unwrap_or_else(|| (self.add_card(None, corner), vec![0]));
@@ -583,6 +594,26 @@ mod tests {
         let head = at(&rt, 30.0, 26.0);
         drag(&mut rt, head, away);
         assert!(rt.state.card(1).is_none());
+        assert_eq!(rt.state.automations.list.len(), 3);
+        // The top bar deletes nothing.
+        let mut rt = window(sample::fill);
+        let (step, head) = (at(&rt, 40.0, row(0)), at(&rt, 340.0, 26.0));
+        drag(&mut rt, step, [500.0, 20.0]);
+        assert_eq!(words(&rt, 1).len(), 5);
+        drag(&mut rt, head, [500.0, 20.0]);
+        assert_eq!(rt.state.card(2).unwrap().at[1], 0.0);
+        let mut rt = window(sample::fill);
+        // On its way it is where the pointer is, also over the list.
+        let head = at(&rt, 30.0, 26.0);
+        rt.pointer_move(head[0], head[1]);
+        rt.pointer_down(head[0], head[1]);
+        rt.pointer_move(60.0, 300.0);
+        rt.frame(0.1);
+        rt.frame(0.1);
+        let x = middle(&rt, "card-1")[0];
+        assert!((x - (60.0 - 14.0 + plan::WIDTH / 2.0)).abs() < 1.0, "{x}");
+        rt.pointer_up(60.0, 300.0);
+        rt.frame(0.1);
         assert_eq!(rt.state.automations.list.len(), 3);
         // A new thing that never got to the canvas leaves nothing behind.
         let from = middle(&rt, "new-Logic-Wait");

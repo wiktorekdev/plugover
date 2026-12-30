@@ -47,6 +47,11 @@ pub const SCENES: &[Scene] = &[
         super::automations::sample::fill(s);
         super::automations::sample::drag(s);
     }),
+    ("automations-drop", |s| {
+        devices(s);
+        super::automations::sample::fill(s);
+        super::automations::sample::drop(s);
+    }),
     ("automations-game", |s| {
         scene(s, "automations");
         super::automations::sample::open(s, 1, None, false);

@@ -57,6 +57,12 @@ pub fn drag(s: &mut App) {
     s.automations.moving = Some(super::Moving { load: super::Load::Step(step), fresh: false, before: Vec::new(), grip: super::GRIP, at: [600.0, 330.0], to: Some((2, vec![0, 1, 1])) });
 }
 
+/// A whole card on its way to be deleted.
+pub fn drop(s: &mut App) {
+    s.automations.view = [168.0, 54.0, 872.0, 646.0];
+    s.automations.moving = Some(super::Moving { load: super::Load::Card(1), fresh: false, before: Vec::new(), grip: [150.0, 26.0], at: [120.0, 330.0], to: None });
+}
+
 pub fn empty(s: &mut App) {
     s.automations.loaded = true;
 }

@@ -174,10 +174,14 @@ pub fn page(s: &App, l: &Look, layer: &mut Vec<El>) -> El {
         choose::overlay(s, l, layer);
         menu(s, l, layer);
     }
-    if let Some(m) = &s.automations.moving
-        && !matches!(m.load, Load::Card(_))
-    {
-        layer.push(carried(s, l, &m.load).absolute(m.at[0] - m.grip[0], m.at[1] - m.grip[1]));
+    // It is above everything while it moves, so it can also go over the list at the left.
+    if let Some(m) = &s.automations.moving {
+        let what = match m.load {
+            Load::Card(id) => s.card(id).map(|a| card(s, l, a).shadow(14.0, 34.0, Color::BLACK.alpha(if l.dark { 0.55 } else { 0.2 })).cursor(Cursor::Grabbing)),
+            _ => Some(carried(s, l, &m.load)),
+        };
+        let gone = !m.fresh && s.over_list(m.at);
+        layer.extend(what.map(|e| e.absolute(m.at[0] - m.grip[0], m.at[1] - m.grip[1])).map(|e| if gone { e.border(1.5, l.danger) } else { e }));
     }
     row().key("editor").w_full().h_full().min_h(0.0)
         .key_layer(|s: &mut App, ev: &KeyEvent, tx: &mut Tx| {
@@ -218,14 +222,16 @@ fn side(s: &App, l: &Look) -> El {
                 .child(text(what).key("name").font(look::STRONG).color(l.ink).a11y_hidden())
         }));
     }
-    let mut side = el().key("side").w(SIDE).h_full().child(col().key("scroll").w_full().h_full().scroll(ScrollSpec::default()).scroll_edge_fade(28.0).child(list));
-    if s.automations.moving.as_ref().is_some_and(|m| !m.fresh) {
+    let moving = s.automations.moving.as_ref().filter(|m| !m.fresh);
+    let mut side = el().key("side").w(SIDE).h_full().child(col().key("scroll").w_full().h_full().scroll(ScrollSpec::default()).scroll_edge_fade(28.0).opacity(if moving.is_some() { 0.0 } else { 1.0 }).child(list));
+    if let Some(m) = moving {
+        let over = s.over_list(m.at);
+        let (near, ink) = (l.danger.alpha(if over { 0.26 } else { 0.12 }), l.danger.alpha(if over { 1.0 } else { 0.8 }));
         side = side.child(
-            col().key("trash").absolute(8.0, 8.0).w(SIDE - 16.0).h_full().pb(16.0).child(
-                col().key("box").w_full().h_full().center().gap(8.0).radius(10.0).fill(if l.dark { Color::srgb(0x2b1820) } else { Color::srgb(0xf8e4e8) })
-                    .child(icon(&icons::TRASH_2, 18.0).key("icon").color(l.danger))
-                    .child(text("Drop to delete").key("text").font(look::STRONG).color(l.danger)),
-            ),
+            // It fades out towards the canvas, where nothing is deleted.
+            col().key("trash").absolute(0.0, 0.0).w_full().h_full().center().gap(8.0).linear_gradient(std::f32::consts::FRAC_PI_2, [(0.0, near), (1.0, l.danger.alpha(0.0))])
+                .child(icon(&icons::TRASH_2, 20.0).key("icon").color(ink))
+                .child(text("Drop to delete").key("text").font(look::STRONG).color(ink)),
         );
     }
     side
@@ -273,7 +279,8 @@ fn canvas(s: &App, l: &Look) -> El {
             let found = s.card_at(s.on_canvas(at)).map(|(a, y)| (a.id, plan::hit(a, y)));
             s.automations.menu = found.map(|(id, hit)| (id, if let Hit::Step(place) = hit { Some(place) } else { None }, at));
         });
-    for card in &a.list {
+    let carried = a.moving.as_ref().and_then(|m| if let Load::Card(id) = m.load { Some(id) } else { None });
+    for card in a.list.iter().filter(|a| Some(a.id) != carried) {
         all = all.child(self::card(s, l, card));
     }
     let empty = a.list.is_empty() && a.loaded && a.moving.is_none();
