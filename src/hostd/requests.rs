@@ -322,6 +322,20 @@ impl Daemon {
             Request::BtPair { relay, address } => self.bluetooth(relay, proto::RelayRequest::BtPair { address })?,
             Request::BtForget { relay, address } => self.bluetooth(relay, proto::RelayRequest::BtForget { address })?,
             Request::App { action, body } => crate::desktop::run(&action, &body, self)?,
+            #[cfg(target_os = "linux")]
+            Request::Automations { set } => {
+                if let Some(list) = set {
+                    self.set_automations(list)?;
+                }
+                json!({ "ok": true, "automations": self.automations() })
+            }
+            #[cfg(target_os = "linux")]
+            Request::Automation { id, on, trial } => {
+                self.run_automation(id, on, trial)?;
+                json!({ "ok": true })
+            }
+            #[cfg(not(target_os = "linux"))]
+            Request::Automations { .. } | Request::Automation { .. } => bail!("automations work on Linux receivers"),
             Request::Quit => {
                 let me = self.clone();
                 // The answer leaves first.

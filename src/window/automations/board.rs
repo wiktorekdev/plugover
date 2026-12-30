@@ -1,0 +1,510 @@
+//! How the Automations page looks: the list at the left, the canvas and its cards.
+
+use super::{App, Hit, Load, Place, Pop, What, blocks, choose, plan::{self, ELSE, END, FOOT, GAP, GROUP, HEAD, PAD, ROW, WIDTH}};
+use crate::{
+    automations::{self as auto, Automation, Device, Doing, Power, Step, When},
+    window::{devices::picture, icons, look::{self, Look, switch}},
+};
+use rune::{Color, Cursor, Drag, El, Icon, Key, KeyEvent, PixelsWrap, PointerPress, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
+use rune_kit::{Menu, MenuItem};
+use std::sync::OnceLock;
+
+const SIDE: f32 = 168.0;
+const VALUE: TextStyle = TextStyle::new(13.5, 600.0);
+
+/// The key of a value on a card, which its panel opens under.
+pub fn value_key(p: &Pop) -> String {
+    let place = p.place.as_ref().map(|p| p.iter().map(|n| n.to_string()).collect::<Vec<_>>().join("."));
+    format!("value-{}-{}{}", p.id, place.unwrap_or_else(|| "start".into()), if p.what == What::Back { "-back" } else { "" })
+}
+
+/// What a block is called in the list at the left.
+pub fn name(load: &Load) -> &'static str {
+    match load {
+        Load::When(w) => match w {
+            When::Running { game: true, .. } => "Playing",
+            When::Running { game: false, .. } => "Program open",
+            When::Streaming { .. } => "Streaming",
+            When::Time { .. } => "Time of day",
+            When::Plugged { .. } => "Plugged in",
+            When::Battery { .. } => "Low battery",
+            When::Charging { .. } => "Charging",
+            When::Script { .. } => "Script",
+            When::Shortcut { .. } => "Shortcut",
+            When::Wake => "PC wakes up",
+            When::Start => "Signing in",
+        },
+        Load::Step(s) => match s {
+            Step::Connect { .. } => "Connect",
+            Step::Disconnect { .. } => "Disconnect",
+            Step::Reconnect { .. } => "Reconnect",
+            Step::Open { .. } => "Open",
+            Step::Close { .. } => "Close",
+            Step::Script { .. } => "Run a script",
+            Step::Volume { .. } => "Volume",
+            Step::Power { .. } => "Lock or sleep",
+            Step::Notify { .. } => "Notify",
+            Step::Web { .. } => "Web request",
+            Step::Wait { .. } => "Wait",
+            Step::If { other: None, .. } => "If",
+            Step::If { .. } => "If / else",
+        },
+        Load::Card(_) => "",
+    }
+}
+
+pub fn sign(load: &Load) -> &'static Icon {
+    match load {
+        Load::When(w) => match w {
+            When::Running { game: true, .. } => &icons::GAMEPAD,
+            When::Running { .. } => &icons::APP_WINDOW,
+            When::Streaming { .. } => &icons::RADIO,
+            When::Time { .. } => &icons::CLOCK,
+            When::Plugged { .. } => &icons::USB,
+            When::Battery { .. } => &icons::BATTERY_LOW,
+            When::Charging { .. } => &icons::BATTERY_CHARGING,
+            When::Script { .. } => &icons::TERMINAL,
+            When::Shortcut { .. } => &icons::KEYBOARD,
+            When::Wake => &icons::POWER,
+            When::Start => &icons::MONITOR,
+        },
+        Load::Step(s) => match s {
+            Step::Connect { .. } => &icons::USB,
+            Step::Disconnect { .. } => &icons::UNPLUG,
+            Step::Reconnect { .. } => &icons::REFRESH_CW,
+            Step::Open { .. } => &icons::APP_WINDOW,
+            Step::Close { .. } => &icons::X,
+            Step::Script { .. } => &icons::TERMINAL,
+            Step::Volume { .. } => &icons::VOLUME,
+            Step::Power { .. } => &icons::MOON,
+            Step::Notify { .. } => &icons::BELL,
+            Step::Web { .. } => &icons::GLOBE,
+            Step::Wait { .. } => &icons::CLOCK,
+            Step::If { .. } => &icons::FORK,
+        },
+        Load::Card(_) => &icons::LIST,
+    }
+}
+
+pub fn back(b: Option<u32>) -> String {
+    match b {
+        None => "never".into(),
+        Some(0) => "right away".into(),
+        Some(s) => format!("after {}", auto::long(s)),
+    }
+}
+
+/// A step's first word on a card.
+fn word(s: &Step) -> &'static str {
+    match s {
+        Step::Script { .. } => "Run",
+        Step::Web { .. } => "Call",
+        Step::Power { .. } => "PC",
+        Step::If { .. } => "If",
+        s => name(&Load::Step(s.clone())),
+    }
+}
+
+fn file(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+/// The value of a step as its card shows it; none while nothing is chosen.
+fn step_value(s: &Step) -> Option<String> {
+    let device = |d: &Option<Device>| d.as_ref().map(|d| d.title.clone());
+    match s {
+        Step::Connect { device: d } | Step::Disconnect { device: d } | Step::Reconnect { device: d } => device(d),
+        Step::Open { program } | Step::Close { program } => program.as_ref().map(|p| p.name.clone()),
+        Step::Script { path } => (!path.is_empty()).then(|| file(path).into()),
+        Step::Volume { percent: 0 } => Some("mute".into()),
+        Step::Volume { percent } => Some(format!("{percent}%")),
+        Step::Power { to } => Some(match to { Power::Lock => "Lock the screen", Power::Sleep => "Sleep", Power::Off => "Shut down" }.into()),
+        Step::Notify { text } => (!text.is_empty()).then(|| text.clone()),
+        Step::Web { url } => (!url.is_empty()).then(|| url.split_once("://").map_or(url.as_str(), |(_, u)| u).into()),
+        Step::Wait { seconds } => Some(auto::long(*seconds)),
+        Step::If { when, .. } => when.ready().then(|| match when {
+            When::Running { program: Some(p), .. } => format!("{} is open", p.name),
+            When::Streaming { source: None } => "something streams".into(),
+            When::Streaming { source: Some(s) } => format!("{s} streams"),
+            When::Time { from, to, days } => format!("{} to {}{}", auto::clock(*from), auto::clock(*to), if *days == [true; 7] { String::new() } else { format!(", {}", auto::days(days)) }),
+            When::Script { path } => format!("{} says yes", file(path)),
+            When::Battery { device: Some(d), under } => format!("{} under {under}%", d.title),
+            when => when.to_string(),
+        }),
+    }
+}
+
+/// The value of what starts a card, and the smaller words under it.
+fn start_value(w: &When) -> (Option<String>, String) {
+    let device = |d: &Option<Device>| d.as_ref().map(|d| d.title.clone());
+    let under = name(&Load::When(w.clone())).to_string();
+    match w {
+        When::Running { program, .. } => (program.as_ref().map(|p| p.name.clone()), under),
+        When::Streaming { source } => (Some(source.clone().unwrap_or_else(|| "Any app".into())), under),
+        When::Time { from, to, days } => (Some(format!("{} to {}", auto::clock(*from), auto::clock(*to))), format!("{under}, {}", auto::days(days))),
+        When::Plugged { device: d } | When::Charging { device: d } => (device(d), under),
+        When::Battery { device: d, under: level } => (device(d), format!("Under {level}%")),
+        When::Shortcut { keys } => ((!keys.is_empty()).then(|| auto::keys(keys)), under),
+        When::Script { path } => ((!path.is_empty()).then(|| file(path).into()), under),
+        When::Wake | When::Start => (None, "Power".into()),
+    }
+}
+
+impl App {
+    /// Something here streams, or did lately.
+    pub fn streams(&self) -> bool {
+        self.status.as_ref().is_some_and(|s| s.session || s.watching)
+            || self.automations.list.iter().any(|a| matches!(a.when, Some(When::Streaming { .. })))
+    }
+
+    /// Streaming apps by the name their streams are reported under.
+    pub fn stream_sources(&self) -> Vec<(String, String)> {
+        let mut known: Vec<(String, String)> = self.settings.sources();
+        for s in self.status.iter().flat_map(|s| &s.sessions) {
+            if !known.iter().any(|(id, _)| id == s) {
+                known.push((s.clone(), s.clone()));
+            }
+        }
+        known
+    }
+}
+
+pub fn page(s: &App, l: &Look, layer: &mut Vec<El>) -> El {
+    if s.automations.moving.is_none() {
+        choose::overlay(s, l, layer);
+        menu(s, l, layer);
+    }
+    if let Some(m) = &s.automations.moving
+        && !matches!(m.load, Load::Card(_))
+    {
+        layer.push(carried(s, l, &m.load).absolute(m.at[0] - m.grip[0], m.at[1] - m.grip[1]));
+    }
+    row().key("editor").w_full().h_full().min_h(0.0)
+        .key_layer(|s: &mut App, ev: &KeyEvent, tx: &mut Tx| {
+            let undo = s.automations.pop.is_none() && s.automations.moving.is_none() && ev.key == Key::Command('z') && !ev.mods.shift && s.undo();
+            if undo {
+                tx.instant();
+            }
+            undo
+        })
+        .child(side(s, l))
+        .child(canvas(s, l))
+}
+
+/// The value in two: a device's name, which may be cut short, and what is asked about it, which may not.
+fn halves(shown: &str, when: &When) -> (String, String) {
+    let (When::Plugged { device: Some(d) } | When::Charging { device: Some(d) } | When::Battery { device: Some(d), .. }) = when else { return (shown.into(), String::new()) };
+    shown.strip_prefix(d.title.as_str()).map_or_else(|| (shown.into(), String::new()), |rest| (d.title.clone(), rest.trim_start().into()))
+}
+
+/// What can be put on the canvas.
+fn side(s: &App, l: &Look) -> El {
+    let mut list = col().key("blocks").w_full().px(8.0).pt(14.0).pb(24.0).gap(1.0);
+    for (i, (title, of)) in blocks(s.streams()).into_iter().enumerate() {
+        list = list.child(text(title).key(title).font(look::SMALL).color(l.dim).pl(8.0).pb(5.0).pt(if i == 0 { 0.0 } else { 14.0 }));
+        list = list.children(of.into_iter().map(|load| {
+            let what = name(&load);
+            let (drag, press) = (load.clone(), load.clone());
+            row().key(format!("new-{title}-{what}")).role("button").label(what).focusable(true).cursor(Cursor::Grab).w_full().h(32.0).px(8.0).gap(10.0).center_y().radius(8.0).hover(l.hover)
+                .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| {
+                    tx.instant();
+                    s.drag_new(&drag, d);
+                })
+                .on_press(move |s: &mut App, tx: &mut Tx| {
+                    tx.instant();
+                    s.add(&press);
+                })
+                .child(icon(sign(&load), 17.0).key("icon").color(l.dim))
+                .child(text(what).key("name").font(look::STRONG).color(l.ink).a11y_hidden())
+        }));
+    }
+    let mut side = el().key("side").w(SIDE).h_full().child(col().key("scroll").w_full().h_full().scroll(ScrollSpec::default()).scroll_edge_fade(28.0).child(list));
+    if s.automations.moving.as_ref().is_some_and(|m| !m.fresh) {
+        side = side.child(
+            col().key("trash").absolute(8.0, 8.0).w(SIDE - 16.0).h_full().pb(16.0).child(
+                col().key("box").w_full().h_full().center().gap(8.0).radius(10.0).fill(if l.dark { Color::srgb(0x2b1820) } else { Color::srgb(0xf8e4e8) })
+                    .child(icon(&icons::TRASH_2, 18.0).key("icon").color(l.danger))
+                    .child(text("Drop to delete").key("text").font(look::STRONG).color(l.danger)),
+            ),
+        );
+    }
+    side
+}
+
+/// A small dot in each corner of a square, for the whole canvas.
+fn dots(l: &Look) -> &'static rune::Pixels {
+    static DOTS: OnceLock<[rune::Pixels; 2]> = OnceLock::new();
+    let both = DOTS.get_or_init(|| {
+        [255u8, 0].map(|ink| {
+            const N: usize = 40;
+            let mut rgba = Vec::with_capacity(N * N * 4);
+            for y in 0..N {
+                for x in 0..N {
+                    let from = |v: usize| (v as f32 + 0.5 - N as f32 / 2.0).powi(2);
+                    let near = (2.6 - (from(x) + from(y)).sqrt()).clamp(0.0, 1.0);
+                    rgba.extend([ink, ink, ink, (near * if ink > 0 { 20.0 } else { 26.0 }) as u8]);
+                }
+            }
+            rune::Pixels::from_rgba(N as u32, N as u32, rgba)
+        })
+    });
+    &both[usize::from(!l.dark)]
+}
+
+fn canvas(s: &App, l: &Look) -> El {
+    let a = &s.automations;
+    let far = |f: fn(&Automation) -> f32| a.list.iter().map(f).fold(0.0, f32::max);
+    let (right, bottom) = (far(|a| a.at[0] + WIDTH), far(|a| a.at[1] + plan::card_height(a)));
+    // While something is moved, there is room to move it further.
+    let room = if a.moving.is_some() { 400.0 } else { 24.0 };
+    let (w, h) = ((right + room).max(a.view[2]), (bottom + room).max(a.view[3]));
+    let mut all = el().key("all").size(w, h).cursor(Cursor::Grab)
+        .pixels_wrap(dots(l), [0.0, 0.0, 20.0, 20.0], PixelsWrap::Repeat)
+        .on_layout_tx(|s: &mut App, [x, y, _, _], tx| {
+            tx.instant();
+            s.automations.origin = [x, y];
+        })
+        .on_drag(|s: &mut App, d: &mut Drag, tx: &mut Tx| {
+            tx.instant();
+            s.drag_canvas(d, tx);
+        })
+        .on_secondary_press(|s: &mut App, p: PointerPress, _: &mut Tx| {
+            let at = [p.x, p.y];
+            let found = s.card_at(s.on_canvas(at)).map(|(a, y)| (a.id, plan::hit(a, y)));
+            s.automations.menu = found.map(|(id, hit)| (id, if let Hit::Step(place) = hit { Some(place) } else { None }, at));
+        });
+    for card in &a.list {
+        all = all.child(self::card(s, l, card));
+    }
+    let empty = a.list.is_empty() && a.loaded && a.moving.is_none();
+    el().key("board").grow(1.0).min_w(0.0).h_full()
+        .on_layout_tx(|s: &mut App, r, tx| {
+            tx.instant();
+            s.automations.view = r;
+        })
+        .child(el().key("canvas").w_full().h_full().scroll_xy().child(all))
+        .children(empty.then(|| {
+            col().key("empty").absolute(0.0, 0.0).w_full().h_full().center().gap(5.0)
+                .child(text("Nothing happens by itself yet").key("title").font(look::HEAD).color(l.ink))
+                .children(["Drag something from Starts when to here,", "then what should be done under it."].map(|line| text(line).key(line).font(look::BODY).color(l.dim)))
+        }))
+}
+
+fn sheet(l: &Look) -> Color {
+    if l.dark { Color::srgb(0x1f1d24) } else { Color::WHITE }
+}
+
+fn card(s: &App, l: &Look, a: &Automation) -> El {
+    let doing = s.card_doing(a.id);
+    let running = doing.is_some_and(|d| d.running);
+    let to = s.automations.moving.as_ref().and_then(|m| m.to.as_ref()).filter(|(id, _)| *id == a.id);
+    let step_to = to.filter(|_| matches!(s.automations.moving.as_ref().map(|m| &m.load), Some(Load::Step(_)))).map(|(_, p)| p.as_slice());
+    let loose = a.when.is_none();
+    let steps = list(s, l, a, &a.steps, &mut Vec::new(), step_to, doing);
+    let mut c = col().key(format!("card-{}", a.id)).absolute(a.at[0], a.at[1]).w(WIDTH).radius(12.0).fill(sheet(l));
+    c = if loose {
+        c.border(1.0, l.ink.alpha(0.2)).border_dash(4.0, 4.0)
+    } else if to.is_some() && step_to.is_none() {
+        c.border(1.5, l.violet)
+    } else if running {
+        c.border(1.0, l.violet.alpha(0.6))
+    } else {
+        c.border(1.0, l.line)
+    };
+    // It is read and pressed the same when it is off, only fainter.
+    let faint = if a.on || loose { 1.0 } else { 0.45 };
+    if let Some(when) = &a.when {
+        c = c.child(head(s, l, a, when, doing, faint)).child(l.rule("rule"));
+    }
+    c = c.child(steps.key("steps").px(PAD).py(PAD).opacity(faint));
+    if plan::has_foot(a) {
+        let pop = Pop { id: a.id, place: None, what: What::Back };
+        c = c.child(l.rule("foot-rule")).child(
+            row().key("foot").w_full().h(FOOT - 1.0).px(14.0).gap(10.0).center_y().opacity(faint)
+                .child(icon(&icons::ROTATE_CCW, 15.0).key("icon").color(l.dim))
+                .child(row().key("words").center_y().gap(0.0).shrink().min_w(0.0)
+                    .child(text("Put back").key("text").font(look::SMALL).color(l.dim))
+                    .child(value(l, pop, Some((back(a.back), String::new())), look::SMALL))),
+        );
+    }
+    c
+}
+
+/// Something that can be chosen, with a small arrow.
+fn value(l: &Look, pop: Pop, now: Option<(String, String)>, font: TextStyle) -> El {
+    let ink = if now.is_some() { l.ink } else { l.violet };
+    let (shown, rest) = now.unwrap_or_else(|| ("Choose".into(), String::new()));
+    let key = value_key(&pop);
+    row().key(key).role("button").label(format!("{shown} {rest}").trim_end()).focusable(true).cursor(Cursor::Pointer).h(26.0).px(6.0).gap(3.0).center_y().shrink().min_w(0.0).radius(6.0).hover(l.press)
+        .on_press(move |s: &mut App, tx: &mut Tx| {
+            let script = |s: &App| {
+                let step = s.card(pop.id).and_then(|a| plan::step(&a.steps, pop.place.as_ref()?));
+                matches!(step, Some(Step::Script { .. }))
+            };
+            if script(s) {
+                return s.choose_file(pop.clone(), tx);
+            }
+            // An If without an answer yet is first asked what it is about.
+            let unasked = pop.place.is_some() && matches!(s.card(pop.id).and_then(|a| plan::step(&a.steps, pop.place.as_ref()?)), Some(Step::If { when, .. }) if !when.ready() || matches!(when, When::Script { .. }));
+            s.open_value(Pop { what: if unasked { What::Question } else { pop.what }, ..pop.clone() });
+        })
+        .child(text(shown).key("text").font(font).color(ink).shrink().min_w(0.0).truncate().a11y_hidden())
+        .children((!rest.is_empty()).then(|| text(rest).key("rest").font(font).color(ink).pl(1.0).a11y_hidden()))
+        .child(icon(&icons::CHEVRON_DOWN, 12.0).key("arrow").color(l.dim.alpha(0.7)))
+}
+
+fn head(s: &App, l: &Look, a: &Automation, when: &When, doing: Option<&Doing>, faint: f32) -> El {
+    let (now, under) = start_value(when);
+    let load = Load::When(when.clone());
+    let own = match when {
+        When::Running { program: Some(p), .. } => choose::program_picture(s, &p.id, if p.id.starts_with("steam:") { 36.0 } else { 26.0 }),
+        When::Plugged { device: Some(d) } | When::Battery { device: Some(d), .. } | When::Charging { device: Some(d) } => Some(picture(l, d.kind, 26.0)),
+        When::Streaming { source: Some(source) } => Some(icon(icons::app(source), 24.0).key("app").color(l.ink)),
+        _ => None,
+    };
+    let cover = el().key("cover").size(36.0, 36.0).radius(8.0).center().fill(l.violet.alpha(0.13)).opacity(faint).child(own.unwrap_or_else(|| icon(sign(&load), 19.0).key("icon").color(l.violet)));
+    let problem = doing.and_then(|d| d.problems.iter().find(|(place, _)| place.is_empty())).map(|(_, why)| why.clone());
+    let running = doing.is_some_and(|d| d.running);
+    let title = match when {
+        When::Wake => text("This PC wakes up").key("title").font(VALUE).color(l.ink).pl(6.0),
+        When::Start => text("You sign in").key("title").font(VALUE).color(l.ink).pl(6.0),
+        _ => value(l, Pop { id: a.id, place: None, what: What::Value }, now.map(|n| (n, String::new())), VALUE),
+    };
+    let (note, ink) = match (&problem, running) {
+        (Some(why), _) => (why.clone(), l.danger),
+        (None, true) => ("Running".into(), l.good),
+        (None, false) => (under, l.dim),
+    };
+    let mut note = text(note).key("under").font(look::SMALL).color(ink).pl(6.0).truncate();
+    if let Some(why) = problem {
+        note = note.hit().help(why);
+    }
+    let id = a.id;
+    let mut buttons = row().key("buttons").gap(6.0).center_y();
+    if !a.steps.is_empty() {
+        let (what, i) = if running { ("Stop", &icons::SQUARE) } else { ("Try it", &icons::PLAY) };
+        buttons = buttons.child(
+            el().key("try").role("button").label(what).help(what).focusable(true).cursor(Cursor::Pointer).size(26.0, 28.0).center().radius(8.0).hover(l.press)
+                .on_press(move |s: &mut App| s.try_out(id))
+                .child(icon(i, 14.0).key("icon").color(l.dim)),
+        );
+    }
+    buttons = buttons.child(switch(l, "on", if a.on { "Turn off" } else { "Turn on" }, a.on, true, move |s, _| s.change(|list| if let Some(a) = list.iter_mut().find(|a| a.id == id) { a.on = !a.on })));
+    row().key("head").w_full().h(HEAD - 1.0).pl(9.0).pr(11.0).gap(6.0).center_y()
+        .child(cover)
+        .child(col().key("words").grow(1.0).shrink().min_w(0.0).opacity(faint).child(row().key("line").w_full().min_w(0.0).child(title)).child(note))
+        .child(buttons)
+}
+
+fn slot(l: &Look) -> El {
+    el().key("slot").w_full().h(ROW - 2.0).my(1.0).radius(8.0).fill(l.accent.alpha(if l.dark { 0.22 } else { 0.12 })).border(1.5, l.violet.alpha(0.6))
+}
+
+/// The steps of a list, and the room for one that would land in it.
+fn list(s: &App, l: &Look, a: &Automation, steps: &[Step], place: &mut Place, to: Option<&[usize]>, doing: Option<&Doing>) -> El {
+    // It lands here when only its number in this list is left.
+    let here = to.and_then(|to| if let [n] = to { Some(*n) } else { None });
+    let mut c = col().w_full();
+    if steps.is_empty() && here.is_none() {
+        return c.child(row().key("none").h(ROW).px(9.0).center_y().child(text("Drop something here").key("text").font(look::SMALL).color(l.dim.alpha(0.75))));
+    }
+    for (i, step) in steps.iter().enumerate() {
+        if here == Some(i) {
+            c = c.child(slot(l));
+        }
+        place.push(i);
+        let inside = to.and_then(|to| match to {
+            [n, rest @ ..] if *n == i && !rest.is_empty() => Some(rest),
+            _ => None,
+        });
+        c = c.child(self::step(s, l, a, step, place, inside, doing));
+        place.pop();
+    }
+    if here.is_some_and(|n| n >= steps.len()) {
+        c = c.child(slot(l));
+    }
+    c
+}
+
+/// The first row of a step: its sign, its word and its value.
+fn line(s: &App, l: &Look, step: &Step, pop: Option<Pop>, problem: Option<String>) -> El {
+    let group = matches!(step, Step::If { .. });
+    let own = match step {
+        Step::Connect { device: Some(d) } | Step::Disconnect { device: Some(d) } | Step::Reconnect { device: Some(d) } => Some(picture(l, d.kind, 20.0)),
+        Step::Open { program: Some(p) } | Step::Close { program: Some(p) } => choose::program_picture(s, &p.id, 20.0),
+        _ => None,
+    };
+    let sign = own.unwrap_or_else(|| icon(sign(&Load::Step(step.clone())), 17.0).key("icon").color(if group { l.violet } else { l.dim }));
+    let now = step_value(step);
+    let mut r = row().key("line").w_full().h(if group { GROUP } else { ROW }).pl(8.0).pr(4.0).gap(8.0).center_y()
+        .child(el().key("sign").size(20.0, 20.0).center().child(sign))
+        .child(row().key("words").grow(1.0).shrink().min_w(0.0).center_y()
+            .child(text(word(step)).key("word").font(look::BODY).color(l.dim))
+            .child(match pop {
+                Some(pop) => value(l, pop, now.map(|n| if let Step::If { when, .. } = step { halves(&n, when) } else { (n, String::new()) }), VALUE),
+                None => text(now.unwrap_or_else(|| "…".into())).key("value").font(VALUE).color(l.ink).pl(6.0).shrink().truncate(),
+            }));
+    if let Some(why) = problem {
+        r = r.child(el().key("problem").size(24.0, 24.0).center().hit().label(why.clone()).help(why).child(icon(&icons::CIRCLE_ALERT, 16.0).key("icon").color(l.danger)));
+    }
+    r
+}
+
+fn step(s: &App, l: &Look, a: &Automation, step: &Step, place: &mut Place, to: Option<&[usize]>, doing: Option<&Doing>) -> El {
+    let pop = Pop { id: a.id, place: Some(place.clone()), what: What::Value };
+    let problem = doing.and_then(|d| d.problems.iter().find(|(p, _)| p == place)).map(|(_, why)| why.clone());
+    let now = doing.is_some_and(|d| d.step.as_ref() == Some(place));
+    let lit = l.accent.alpha(if l.dark { 0.25 } else { 0.12 });
+    let line = line(s, l, step, Some(pop), problem);
+    let key = format!("step-{}", place.last().copied().unwrap_or(0));
+    let parts = step.parts();
+    if parts.is_empty() {
+        let e = el().key(key).w_full().h(ROW).radius(8.0).hover(l.hover).child(line);
+        return if now { e.fill(lit).border(1.5, l.violet) } else { e };
+    }
+    let mut c = col().key("group").w_full().radius(10.0).fill(if now { lit } else { l.ink.alpha(0.045) }).pb(END).child(line);
+    for (n, part) in parts.into_iter().enumerate() {
+        if n > 0 {
+            c = c.child(row().key("else").h(ELSE).pl(38.0).center_y().child(text("else").key("text").font(look::BODY).color(l.dim)));
+        }
+        place.push(n);
+        let inside = to.and_then(|to| match to {
+            [p, rest @ ..] if *p == n => Some(rest),
+            _ => None,
+        });
+        c = c.child(row().key(format!("part-{n}")).w_full().pl(17.0).pr(PAD)
+            .child(el().key("rail").w(1.5).fill(l.violet.alpha(0.4)))
+            .child(list(s, l, a, part, place, inside, doing).key("list").grow(1.0).shrink().min_w(0.0).pl(7.0)));
+        place.pop();
+    }
+    el().key(key).w_full().py(GAP).child(c)
+}
+
+/// What is under the pointer on its way to a card.
+fn carried(s: &App, l: &Look, load: &Load) -> El {
+    let inside = match load {
+        Load::Step(step) => line(s, l, step, None, None),
+        load => row().h(ROW).pl(8.0).pr(14.0).gap(10.0).center_y()
+            .child(icon(sign(load), 17.0).key("icon").color(l.violet))
+            .child(text(name(load)).key("name").font(VALUE).color(l.ink)),
+    };
+    el().key("carried").w(240.0).radius(10.0).fill(if l.dark { Color::srgb(0x2a2732) } else { Color::WHITE }).border(1.0, l.line).shadow(14.0, 34.0, Color::BLACK.alpha(if l.dark { 0.55 } else { 0.2 })).cursor(Cursor::Grabbing).child(inside)
+}
+
+/// The menu of a card or a step.
+fn menu(s: &App, l: &Look, layer: &mut Vec<El>) {
+    let Some((id, place, at)) = s.automations.menu.clone() else { return };
+    let (p1, p2) = (place.clone(), place.clone());
+    let what = if place.is_some() { "step" } else { "card" };
+    Menu::new("block-menu").label(format!("Options for this {what}")).at(at[0], at[1]).open(true)
+        .on_close(|s: &mut App| s.automations.menu = None)
+        .item(MenuItem::new("Duplicate").icon(&icons::COPY).on_select(move |s: &mut App| {
+            s.automations.menu = None;
+            s.duplicate(id, p1.as_ref());
+        }))
+        .item(MenuItem::new("Delete").icon(&icons::TRASH_2).danger(true).on_select(move |s: &mut App| {
+            s.automations.menu = None;
+            s.remove(id, p2.as_ref());
+        }))
+        .build_overlay(&l.k, layer);
+}

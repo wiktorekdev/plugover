@@ -510,6 +510,27 @@ pub fn find_device(st: &Status, relay: Option<&str>, query: Option<&str>, models
     }
 }
 
+/// The `automations` command.
+#[cfg(target_os = "linux")]
+pub(crate) fn automations(list: &[crate::automations::Automation], status: &Status) {
+    if list.is_empty() {
+        println!("No automations yet. Put one together in the window: {}", cmd("plugover open"));
+        return;
+    }
+    let starts: Vec<String> = list.iter().map(|a| a.when.as_ref().map_or_else(|| "nothing starts it yet".into(), |w| w.to_string())).collect();
+    let width = widest(starts.iter().map(String::as_str));
+    for (a, starts) in list.iter().zip(&starts) {
+        let running = status.automations.iter().flatten().any(|d| d.id == a.id && d.running);
+        let (dot, state) = match (running, a.on) {
+            (true, _) => (paint(GOOD, "●"), ", running"),
+            (false, true) => (paint(DIM, "●"), ""),
+            (false, false) => (paint(DIM, "○"), ", off"),
+        };
+        let steps = if a.steps.len() == 1 { "1 step".to_string() } else { format!("{} steps", a.steps.len()) };
+        println!("{:>3} {dot} {}  {}", a.id, cell(if a.on { BOLD } else { DIM }, starts, width), paint(DIM, format!("{steps}{state}")));
+    }
+}
+
 /// The `games` command.
 #[cfg(target_os = "linux")]
 pub(crate) fn games(chosen: &[String], programs: bool, watch: bool) {

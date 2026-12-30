@@ -115,7 +115,7 @@ impl App {
         });
     }
 
-    fn scan_apps(&mut self) {
+    pub fn scan_apps(&mut self) {
         if std::mem::replace(&mut self.settings.scanning, true) {
             return;
         }
@@ -502,6 +502,13 @@ impl State {
     #[cfg(test)]
     pub fn follows(&self, app: &str) -> bool {
         self.found.as_ref().is_some_and(|f| if app == "punktfunk" { f.punktfunk_on } else { f.apps.iter().any(|a| a.id == app && a.enabled) })
+    }
+
+    /// The streaming apps here that Plugover can follow, by the name their streams come under.
+    pub fn sources(&self) -> Vec<(String, String)> {
+        let Some(found) = &self.found else { return Vec::new() };
+        let own = found.punktfunk.then(|| ("punktfunk".to_string(), "punktfunk".to_string()));
+        own.into_iter().chain(found.apps.iter().filter(|a| a.enabled).map(|a| (a.id.clone(), a.title.clone()))).collect()
     }
 
     #[cfg(any(test, debug_assertions))]

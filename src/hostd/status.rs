@@ -3,6 +3,16 @@
 use super::*;
 
 impl Daemon {
+    #[cfg(target_os = "linux")]
+    fn doing(&self) -> Option<Vec<crate::automations::Doing>> {
+        Some(self.automations.doing())
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn doing(&self) -> Option<Vec<crate::automations::Doing>> {
+        None
+    }
+
     pub(crate) fn status(&self) -> api::Status {
         let (watching, sessions) = (self.watching(), self.sessions());
         let (cfg, live) = (self.cfg.lock().unwrap(), self.live.lock().unwrap());
@@ -134,6 +144,6 @@ impl Daemon {
                 }
             })
             .collect();
-        api::Status { host: self.name.clone(), version: proto::VERSION.into(), session: self.session.load(Ordering::SeqCst), sessions, watching, bluetooth: cfg!(any(target_os = "linux", windows)), screens: cfg!(target_os = "linux"), tests: cfg!(any(target_os = "linux", windows)), update: self.update.lock().unwrap().clone(), relays, ports, quitting: self.quitting.load(Ordering::SeqCst) }
+        api::Status { host: self.name.clone(), version: proto::VERSION.into(), session: self.session.load(Ordering::SeqCst), sessions, watching, bluetooth: cfg!(any(target_os = "linux", windows)), screens: cfg!(target_os = "linux"), tests: cfg!(any(target_os = "linux", windows)), update: self.update.lock().unwrap().clone(), relays, ports, quitting: self.quitting.load(Ordering::SeqCst), automations: self.doing() }
     }
 }

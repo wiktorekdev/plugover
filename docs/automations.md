@@ -1,0 +1,69 @@
+# Automations
+
+From version 0.14, a Linux receiver can do things by itself: connect a wheel when a game starts,
+turn the volume down in the evening, tell you that a mouse needs charging. You put them together in
+the **Automations** tab of the Plugover window. They run in the background, also while the window is
+closed.
+
+## Putting one together
+
+1. Drag something from **Starts when** to the empty space. It becomes a card. Choose what it is about,
+   such as the game or the device.
+2. Drag steps under it. They are done from top to bottom.
+3. Press the play button to try it.
+
+Pressing something in the list, without dragging, adds it to the card you used last. Drag a step to
+move it, also to another card, and drag it back over the list to delete it. The right mouse button
+has **Duplicate** and **Delete**. Ctrl+Z takes back the last change. Everything is saved by itself.
+
+A new or changed card waits for the next time. If its game already runs, close and open the game, or
+turn the card off and on.
+
+## What can start one
+
+| Start | When |
+|---|---|
+| **Plugged in** | A device is plugged into its sender |
+| **Time of day** | Between two times, on the days you choose |
+| **Shortcut** | You press the keys, in any app |
+| **Playing**, **Program open** | A game or another program runs |
+| **Streaming** | A streaming app streams from this computer. Only there if you use one |
+| **Low battery**, **Charging** | A wireless device says so |
+| **PC wakes up**, **Signing in** | After sleep, and once each time you sign in |
+
+Games come from Steam, Heroic, Lutris and the applications menu. For anything else, choose its file.
+
+For a shortcut, KDE, GNOME and Hyprland ask once whether Plugover may have the keys. Other desktops
+do not let apps have any; set the shortcut up in the desktop's own settings with
+`plugover run <number>`. `plugover automations` lists the numbers.
+
+## Steps
+
+- **Connect**, **Disconnect** and **Reconnect** a device. **Reconnect** unplugs it for a second, for one
+  that hangs. The next step waits until the device is there, up to 10 seconds.
+- **If** and **If / else** ask something and do the steps inside only when it is so. A script can answer
+  too: it is run with the word `ask`, and says yes by ending without an error.
+- **Wait** a while. Type any time, such as `45 s` or `2 min`.
+- **Open** and **Close** a program. Closing asks it to close, so it can still save.
+- **Run a script**. It gets the word `start`, and `end` when things are put back.
+- **Volume** of the default speakers, through PipeWire.
+- **Notify** shows a notification.
+- **Web request** opens an address, for example of a smart plug at home. It needs `curl`.
+- **Lock or sleep** locks the screen, puts the computer to sleep or shuts it down.
+
+A step that does not work is skipped, and a red sign on it says why.
+
+## Putting things back
+
+A card whose start lasts a while, such as a game that runs, has a **Put back** row. When the game
+ends, Plugover undoes the steps from the last to the first: devices it connected go back to the
+sender, programs it opened close, and the volume is what it was. What was already so before stays as
+it is: a device you connected yourself stays connected.
+
+**Put back** can also wait, so a short break changes nothing, or never happen.
+
+## Trying one
+
+The play button does the steps now and lights up the one it is at. Waits are at most 2 seconds, and
+**Lock or sleep** is skipped. A card with a **Put back** row then stays on; press the button again
+to put things back.

@@ -34,6 +34,40 @@ pub const SCENES: &[Scene] = &[
         (status.session, status.watching) = (false, false);
         status.sessions.clear();
     }),
+    ("automations", |s| {
+        devices(s);
+        super::automations::sample::fill(s);
+    }),
+    ("automations-busy", |s| {
+        devices(s);
+        super::automations::sample::busy(s);
+    }),
+    ("automations-drag", |s| {
+        devices(s);
+        super::automations::sample::fill(s);
+        super::automations::sample::drag(s);
+    }),
+    ("automations-game", |s| {
+        scene(s, "automations");
+        super::automations::sample::open(s, 1, None, false);
+    }),
+    ("automations-device", |s| {
+        scene(s, "automations");
+        super::automations::sample::open(s, 4, None, false);
+    }),
+    ("automations-question", |s| {
+        scene(s, "automations");
+        super::automations::sample::open(s, 2, Some(vec![0]), true);
+    }),
+    ("automations-keys", |s| {
+        scene(s, "automations");
+        super::automations::sample::open(s, 3, None, false);
+    }),
+    ("automations-empty", |s| {
+        scene(s, "automations");
+        s.automations = Default::default();
+        super::automations::sample::empty(s);
+    }),
     ("offline", |s| {
         devices(s);
         let r = &mut s.status.as_mut().unwrap().relays[0];

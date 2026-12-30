@@ -4,6 +4,7 @@
 mod alerts;
 mod api;
 mod auth;
+mod automations;
 mod bluetooth;
 mod catalog;
 mod cli;
@@ -28,6 +29,8 @@ mod relay;
 #[cfg(target_os = "linux")]
 mod route;
 mod setup;
+#[cfg(target_os = "linux")]
+mod shortcuts;
 mod state;
 mod sunshine;
 mod sysfs;
@@ -228,6 +231,17 @@ enum Cmd {
         /// Say when a game starts and when it ends, until stopped with Ctrl+C.
         #[arg(long, short)]
         watch: bool,
+    },
+    /// List the automations of this receiver and what starts each.
+    ///
+    /// They are put together in the Plugover window.
+    #[cfg(target_os = "linux")]
+    Automations,
+    /// Start an automation now, for a script or a shortcut of the desktop.
+    #[cfg(target_os = "linux")]
+    Run {
+        /// Its number, from `plugover automations`.
+        number: u32,
     },
     /// Show the log of the sender or the receiver daemon.
     Logs {
@@ -505,6 +519,13 @@ fn run(cli: Cli) -> Result<()> {
         }
         #[cfg(target_os = "linux")]
         Cmd::Games { program, programs, watch } => cli::games(&program, programs, watch),
+        #[cfg(target_os = "linux")]
+        Cmd::Automations => cli::automations(&serde_json::from_value::<Vec<automations::Automation>>(call(Request::Automations { set: None })?["automations"].take())?, &status()?),
+        #[cfg(target_os = "linux")]
+        Cmd::Run { number } => {
+            call(Request::Automation { id: number, on: true, trial: false })?;
+            done(format!("Started automation {number}."));
+        }
         Cmd::Logs { relay, host, follow, lines } => {
             let role = if relay { Some(setup::Role::Relay) } else if host { Some(setup::Role::Host) } else { None };
             setup::logs(role, follow, lines)?
@@ -713,6 +734,10 @@ const HOST_COMMANDS: &[&str] = &[
     "open", "status", "pair", "discover", "unpair", "attach", "detach", "auto", "label", "desktop", "session",
     #[cfg(target_os = "linux")]
     "games",
+    #[cfg(target_os = "linux")]
+    "automations",
+    #[cfg(target_os = "linux")]
+    "run",
     "quit",
 ];
 const RELAY_COMMANDS: [&str; 7] = ["open", "status", "code", "unpair", "share", "devices", "bluetooth"];

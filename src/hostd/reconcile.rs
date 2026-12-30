@@ -36,7 +36,7 @@ impl Daemon {
         let tracks = self.tracks.lock().unwrap();
         let track = tracks.get(slot);
         let Some(key) = DeviceKey::attached(slot, devices, track) else { return false };
-        key.active_rule(slot, &cfg.auto, track).map_or_else(|| track.is_some_and(|t| t.always), |a| a.always(watching))
+        key.active_rule(slot, &self.rules(&cfg), track).map_or_else(|| track.is_some_and(|t| t.always), |a| a.always(watching))
     }
 
     /// Lets `key` on `slot` connect again after Return, also under the id it was chosen by.
@@ -106,12 +106,13 @@ impl Daemon {
             let (cfg, live) = (self.cfg.lock().unwrap(), self.live.lock().unwrap());
             let (attached, manual) = (self.attached.lock().unwrap(), self.manual.lock().unwrap());
             let tracks = self.tracks.lock().unwrap();
+            let rules = self.rules(&cfg);
             attached.keys().filter(|slot| {
                 if manual.contains(*slot) { return false; }
                 let devices = live.get(&slot.0).map_or(&[][..], |s| &s.devices[..]);
                 let track = tracks.get(*slot);
                 DeviceKey::attached(slot, devices, track)
-                    .and_then(|key| key.active_rule(slot, &cfg.auto, track))
+                    .and_then(|key| key.active_rule(slot, &rules, track))
                     .is_some_and(|a| !a.always(watching))
             }).cloned().collect()
         };
@@ -122,6 +123,7 @@ impl Daemon {
             let (cfg, live) = (self.cfg.lock().unwrap(), self.live.lock().unwrap());
             let (attached, held, failed) = (self.attached.lock().unwrap(), self.held.lock().unwrap(), self.failed.lock().unwrap());
             let tracks = self.tracks.lock().unwrap();
+            let rules = self.rules(&cfg);
             let mut todo = Vec::new();
             for relay in &cfg.relay {
                 let Some(snap) = live.get(&relay.id) else { continue };
@@ -133,7 +135,7 @@ impl Daemon {
                     }
                     let key = DeviceKey::seen(d, &snap.devices);
                     if held.contains(&key.instance(&slot)) { continue; }
-                    if let Some(always) = wanted(&cfg.auto, &slot, &key, d, tracks.get(&slot), session, watching) {
+                    if let Some(always) = wanted(&rules, &slot, &key, d, tracks.get(&slot), session, watching) {
                         todo.push((relay.clone(), d.busid.clone(), key.model, key.serial, d.identity.kind, always));
                     }
                 }

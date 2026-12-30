@@ -1,0 +1,386 @@
+//! Automations: what Plugover does by itself when something happens here. This is what they are and
+//! how they are kept; `hostd::automate` runs them and `window::automations` edits them.
+
+use crate::state::{AutoRule, Mode};
+use anyhow::{Result, ensure};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct File {
+    #[serde(default)]
+    pub automation: Vec<Automation>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Automation {
+    pub id: u32,
+    #[serde(default)]
+    pub on: bool,
+    /// Where its card lies in the window.
+    #[serde(default)]
+    pub at: [f32; 2],
+    /// What starts it. A card without it only keeps steps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<When>,
+    /// How long after it is over things are put back, in seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub back: Option<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<Step>,
+}
+
+/// Something that happens, or that is so for a while. The latter can also be asked about by a step.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum When {
+    /// A game or another program runs.
+    Running {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        program: Option<Program>,
+        /// It was chosen as a game, which only changes the words for it.
+        #[serde(default)]
+        game: bool,
+    },
+    /// Some streaming app streams, or this one.
+    Streaming {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<String>,
+    },
+    /// Between two times, in minutes since midnight. Past midnight the days are those it began on.
+    Time { from: u16, to: u16, days: [bool; 7] },
+    /// A sender has the device, whoever uses it.
+    Plugged {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        device: Option<Device>,
+    },
+    Battery {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        device: Option<Device>,
+        under: u8,
+    },
+    Charging {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        device: Option<Device>,
+    },
+    /// A script ends without an error.
+    Script { path: String },
+    /// Keys, such as `ctrl+alt+d`.
+    Shortcut { keys: String },
+    /// This computer wakes up from sleep.
+    Wake,
+    /// Someone signs in here.
+    Start,
+}
+
+/// `1110` minutes is 18:30.
+pub fn clock(minutes: u16) -> String {
+    format!("{:02}:{:02}", minutes / 60 % 24, minutes % 60)
+}
+
+/// The days someone chose, as briefly as people say them.
+pub fn days(on: &[bool; 7]) -> String {
+    const NAMES: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    match on.map(u8::from) {
+        [1, 1, 1, 1, 1, 1, 1] => "every day".into(),
+        [1, 1, 1, 1, 1, 0, 0] => "on weekdays".into(),
+        [0, 0, 0, 0, 0, 1, 1] => "at weekends".into(),
+        _ => NAMES.iter().zip(on).filter(|(_, on)| **on).map(|(n, _)| *n).collect::<Vec<_>>().join(", "),
+    }
+}
+
+/// `ctrl+alt+d` as it is printed on the keys.
+pub fn keys(keys: &str) -> String {
+    let name = |k: &str| match k {
+        "super" => "Super".to_string(),
+        k if k.chars().count() == 1 => k.to_uppercase(),
+        k => k.chars().take(1).flat_map(char::to_uppercase).chain(k.chars().skip(1)).collect(),
+    };
+    keys.split('+').map(name).collect::<Vec<_>>().join(" + ")
+}
+
+/// How long, in the largest unit that fits.
+#[cfg(any(feature = "window", test))]
+pub fn long(seconds: u32) -> String {
+    match seconds {
+        s if s > 0 && s % 3600 == 0 => format!("{} h", s / 3600),
+        s if s > 0 && s % 60 == 0 => format!("{} min", s / 60),
+        s => format!("{s} s"),
+    }
+}
+
+/// Reads what someone typed for how long: `5`, `90 s`, `2 min`, `1 h`.
+#[cfg(any(feature = "window", test))]
+pub fn seconds(typed: &str) -> Option<u32> {
+    let typed = typed.trim().to_lowercase();
+    let end = typed.find(|c: char| !c.is_ascii_digit()).unwrap_or(typed.len());
+    let n: u32 = typed[..end].parse().ok()?;
+    let unit = match typed[end..].trim() {
+        "" | "s" | "sec" | "second" | "seconds" => 1,
+        "m" | "min" | "minute" | "minutes" => 60,
+        "h" | "hour" | "hours" => 3600,
+        _ => return None,
+    };
+    n.checked_mul(unit).filter(|s| *s <= 24 * 3600)
+}
+
+/// Reads a time of day: `18:30`, `7`, `7.05`.
+#[cfg(any(feature = "window", test))]
+pub fn minutes(typed: &str) -> Option<u16> {
+    let (h, m) = typed.trim().split_once([':', '.']).unwrap_or((typed.trim(), "0"));
+    let (h, m): (u16, u16) = (h.parse().ok()?, m.parse().ok()?);
+    (h < 24 && m < 60).then_some(h * 60 + m)
+}
+
+impl std::fmt::Display for When {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let device = |d: &Option<Device>| d.as_ref().map_or("a device", |d| d.title.as_str()).to_string();
+        match self {
+            When::Running { program, game } => write!(f, "{} {}", if *game { "playing" } else { "using" }, program.as_ref().map_or("a program", |p| &p.name)),
+            When::Streaming { source } => write!(f, "streaming with {}", source.as_deref().unwrap_or("any app")),
+            When::Time { from, to, days: on } => write!(f, "{} to {} {}", clock(*from), clock(*to), days(on)),
+            When::Plugged { device: d } => write!(f, "{} is plugged in", device(d)),
+            When::Battery { device: d, under } => write!(f, "{} is under {under}%", device(d)),
+            When::Charging { device: d } => write!(f, "{} is charging", device(d)),
+            When::Script { path } => write!(f, "{path} says yes"),
+            When::Shortcut { keys: k } => write!(f, "{}", keys(k)),
+            When::Wake => write!(f, "this computer wakes up"),
+            When::Start => write!(f, "you sign in"),
+        }
+    }
+}
+
+impl When {
+    /// It is so for a while, so things can be put back when it is over.
+    pub fn lasts(&self) -> bool {
+        matches!(self, When::Running { .. } | When::Streaming { .. } | When::Time { .. } | When::Plugged { .. } | When::Charging { .. })
+    }
+
+    /// What it is about was chosen.
+    pub fn ready(&self) -> bool {
+        match self {
+            When::Running { program, .. } => program.is_some(),
+            When::Plugged { device } | When::Battery { device, .. } | When::Charging { device } => device.is_some(),
+            When::Script { path } => !path.is_empty(),
+            When::Shortcut { keys } => !keys.is_empty(),
+            When::Time { days, .. } => days.contains(&true),
+            _ => true,
+        }
+    }
+
+    /// Whether `minute` of `day` (0 is Monday) is between its two times.
+    pub fn covers(from: u16, to: u16, days: &[bool; 7], day: usize, minute: u16) -> bool {
+        let yesterday = days[(day + 6) % 7];
+        match from.cmp(&to) {
+            std::cmp::Ordering::Less => days[day] && (from..to).contains(&minute),
+            std::cmp::Ordering::Equal => (days[day] && minute >= from) || (yesterday && minute < to),
+            std::cmp::Ordering::Greater => (days[day] && minute >= from) || (yesterday && minute < to),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub enum Step {
+    Connect {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        device: Option<Device>,
+    },
+    Disconnect {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        device: Option<Device>,
+    },
+    /// Out and in again, for a device that hangs.
+    Reconnect {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        device: Option<Device>,
+    },
+    Open {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        program: Option<Program>,
+    },
+    Close {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        program: Option<Program>,
+    },
+    /// Run with `start`, and with `end` when things are put back.
+    Script { path: String },
+    /// Percent; 0 turns the sound off.
+    Volume { percent: u8 },
+    Power { to: Power },
+    Notify { text: String },
+    /// Asks for a web address, as a browser would, and does nothing with the answer.
+    Web { url: String },
+    Wait { seconds: u32 },
+    If {
+        when: When,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        then: Vec<Step>,
+        /// None when there is no such part.
+        #[serde(default, rename = "else", skip_serializing_if = "Option::is_none")]
+        other: Option<Vec<Step>>,
+    },
+}
+
+impl Step {
+    pub fn ready(&self) -> bool {
+        match self {
+            Step::Connect { device } | Step::Disconnect { device } | Step::Reconnect { device } => device.is_some(),
+            Step::Open { program } | Step::Close { program } => program.is_some(),
+            Step::Script { path } => !path.is_empty(),
+            Step::Notify { text } => !text.trim().is_empty(),
+            Step::Web { url } => url.starts_with("http://") || url.starts_with("https://"),
+            Step::If { when, .. } => when.ready(),
+            Step::Volume { .. } | Step::Power { .. } | Step::Wait { .. } => true,
+        }
+    }
+
+    /// The lists of steps inside it.
+    pub fn parts(&self) -> Vec<&Vec<Step>> {
+        match self {
+            Step::If { then, other, .. } => std::iter::once(then).chain(other).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    #[cfg(feature = "window")]
+    pub fn part_mut(&mut self, part: usize) -> Option<&mut Vec<Step>> {
+        match self {
+            Step::If { then, .. } if part == 0 => Some(then),
+            Step::If { other, .. } if part == 1 => other.as_mut(),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Power {
+    Lock,
+    Sleep,
+    Off,
+}
+
+/// A game or another program, as `games` knows it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Program {
+    pub id: String,
+    pub name: String,
+}
+
+fn other() -> crate::catalog::Kind {
+    crate::catalog::Kind::Other
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Device {
+    /// The sender's id.
+    pub relay: String,
+    /// vendor:product.
+    pub device: String,
+    pub title: String,
+    #[serde(default = "other")]
+    pub kind: crate::catalog::Kind,
+    /// Set to mean only the one at this port, or with this serial number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub serial: Option<String>,
+}
+
+impl Device {
+    pub fn rule(&self) -> AutoRule {
+        AutoRule { relay: self.relay.clone(), device: self.device.clone(), title: Some(self.title.clone()), port: self.port.clone(), serial: self.serial.clone(), mode: Mode::Always }
+    }
+}
+
+/// How an automation is doing, for the window. A step is named by its place: its number in the
+/// list, then for one inside another the part and its number there.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Doing {
+    pub id: u32,
+    /// It started and is not over yet.
+    pub running: bool,
+    /// The step it is at now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<Vec<usize>>,
+    /// What did not work the last time; an empty place is what starts it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub problems: Vec<(Vec<usize>, String)>,
+}
+
+pub fn check(list: &[Automation]) -> Result<()> {
+    fn steps(list: &[Step], depth: usize) -> Result<usize> {
+        ensure!(depth <= 8, "steps can be inside each other only 8 deep");
+        list.iter().try_fold(0, |n, s| {
+            if let Step::Wait { seconds } = s {
+                ensure!(*seconds <= 24 * 3600, "a step waits a day at most");
+            }
+            s.parts().into_iter().try_fold(n + 1, |n, p| Ok(n + steps(p, depth + 1)?))
+        })
+    }
+    ensure!(list.len() <= 200, "there can be 200 automations at most");
+    for (i, a) in list.iter().enumerate() {
+        ensure!(!list[..i].iter().any(|o| o.id == a.id), "two automations have the number {}", a.id);
+        ensure!(steps(&a.steps, 0)? <= 200, "an automation can have 200 steps at most");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_saved_automation_loads_as_it_was() {
+        let device = Device { relay: "r".into(), device: "046d:c24f".into(), title: "Logitech G29".into(), kind: crate::catalog::Kind::Wheel, port: None, serial: Some("A".into()) };
+        let program = Program { id: "menu:simhub.desktop".into(), name: "SimHub".into() };
+        let list = File {
+            automation: vec![
+                Automation {
+                    id: 1,
+                    on: true,
+                    at: [12.0, 40.5],
+                    when: Some(When::Running { program: Some(Program { id: "steam:730".into(), name: "Counter-Strike 2".into() }), game: true }),
+                    back: Some(30),
+                    steps: vec![
+                        Step::Connect { device: Some(device.clone()) },
+                        Step::If {
+                            when: When::Charging { device: Some(device) },
+                            then: vec![Step::Wait { seconds: 5 }, Step::Open { program: Some(program) }],
+                            other: Some(vec![Step::If { when: When::Streaming { source: None }, then: vec![], other: None }]),
+                        },
+                        Step::Power { to: Power::Sleep },
+                    ],
+                },
+                Automation { id: 2, on: false, at: [0.0; 2], when: Some(When::Time { from: 1080, to: 60, days: [true; 7] }), back: None, steps: vec![Step::Connect { device: None }] },
+                Automation { id: 3, on: true, at: [0.0; 2], when: Some(When::Wake), back: None, steps: vec![] },
+            ],
+        };
+        let text = toml::to_string_pretty(&list).unwrap();
+        assert_eq!(toml::from_str::<File>(&text).unwrap().automation, list.automation, "{text}");
+        check(&list.automation).unwrap();
+        let mut twice = list.automation.clone();
+        twice.push(twice[0].clone());
+        assert!(check(&twice).is_err());
+    }
+
+    #[test]
+    fn times_are_read_as_people_type_them() {
+        assert_eq!(["5", "90 s", "2min", "1 H", "x", "2 days", "9999999999"].map(seconds), [Some(5), Some(90), Some(120), Some(3600), None, None, None]);
+        assert_eq!(["18:30", "7", "7.05", "24", "7:60", ""].map(minutes), [Some(1110), Some(420), Some(425), None, None, None]);
+        assert_eq!([0, 90, 120, 7200].map(long), ["0 s", "90 s", "2 min", "2 h"]);
+        assert_eq!(keys("ctrl+alt+d"), "Ctrl + Alt + D");
+        assert_eq!(days(&[true, false, true, false, false, false, false]), "Mon, Wed");
+    }
+
+    #[test]
+    fn a_time_past_midnight_belongs_to_the_day_it_began_on() {
+        let friday = [false, false, false, false, true, false, false];
+        let at = |from, to, day, minute| When::covers(from, to, &friday, day, minute);
+        assert!(at(1080, 1380, 4, 1080) && !at(1080, 1380, 4, 1380), "the end is not part of it");
+        assert!(!at(1080, 1380, 5, 1100));
+        assert!(at(1320, 120, 4, 1400) && at(1320, 120, 5, 60));
+        assert!(!at(1320, 120, 4, 60), "Friday's early hours are Thursday's evening");
+        assert!(at(0, 0, 4, 700) && !at(0, 0, 5, 700), "the same time twice is the whole day");
+    }
+}

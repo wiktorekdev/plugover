@@ -8,6 +8,9 @@ plugover auto g29 on                  # a name, a port or vendor:product
 plugover auto g29 off
 ```
 
+To connect it only while a certain game or program is open, or to do more than connect, use an
+[automation](automations.md).
+
 ## When it connects
 
 | Mode | Connects |

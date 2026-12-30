@@ -3,6 +3,7 @@
 //! device.
 #![allow(clippy::too_many_arguments)]
 
+mod automations;
 mod battery;
 mod bluetooth;
 mod controls;
@@ -54,6 +55,7 @@ pub struct Args {
 enum Page {
     #[default]
     Devices,
+    Automations,
     /// The relay on this computer.
     Sharing,
     Settings,
@@ -135,6 +137,7 @@ pub struct App {
     prefs: Prefs,
     width: f32,
     devices: devices::State,
+    automations: automations::State,
     network: network::State,
     battery: battery::State,
     pairing: pairing::State,
@@ -167,6 +170,7 @@ impl App {
             notes: Vec::new(),
             next_note: 0,
             devices: Default::default(),
+            automations: Default::default(),
             network: Default::default(),
             pairing: Default::default(),
             bluetooth: Default::default(),
@@ -341,7 +345,7 @@ const HEADER: f32 = 54.0;
 fn header(s: &App, l: &Look, controls: (f32, f32)) -> El {
     let mut tabs = row().key("tabs").role("tablist").label("Pages").gap(4.0);
     let (host, relay) = s.roles;
-    for (page, name, there) in [(Page::Devices, "Devices", host || !relay), (Page::Sharing, "Sharing", relay), (Page::Settings, "Settings", true)] {
+    for (page, name, there) in [(Page::Devices, "Devices", host || !relay), (Page::Automations, "Automations", s.automates()), (Page::Sharing, "Sharing", relay), (Page::Settings, "Settings", true)] {
         if !there {
             continue;
         }
@@ -405,9 +409,14 @@ fn stream_line(s: &Status) -> String {
 impl App {
     fn go(&mut self, page: Page) {
         self.menu = None;
+        self.close_value();
         self.page = page;
         match page {
             Page::Settings => self.load_settings(),
+            Page::Automations => {
+                self.scan_apps();
+                self.load_automations();
+            }
             Page::Devices | Page::Sharing => {}
         }
     }
@@ -431,11 +440,14 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         (None, _) => waiting(s, l),
         (Some(status), Page::Devices) if status.relays.is_empty() => pairing::first(s, l),
         (Some(status), Page::Devices) => devices::page(s, l, status, &mut layer),
+        (Some(_), Page::Automations) => automations::page(s, l, &mut layer),
         (Some(status), Page::Settings) => settings::page(s, l, status, &mut layer),
     };
     // Rows of devices reach further out than their text, to light up under the pointer.
     let side = if matches!(s.page, Page::Devices | Page::Sharing) { 12.0 } else { 24.0 };
-    let mut page = col().key("inner").w_full().max_w(1180.0).px(side).pt(14.0).pb(24.0).gap(16.0);
+    // Automations have the whole pane, and scroll by themselves.
+    let whole = s.page == Page::Automations && s.status.is_some();
+    let mut page = if whole { col().key("inner").w_full().h_full() } else { col().key("inner").w_full().max_w(1180.0).px(side).pt(14.0).pb(24.0).gap(16.0) };
     if let Some(why) = s.down.as_ref().filter(|_| s.status.is_some()) {
         page = page.child(look::notice(l, "down", &format!("Plugover does not answer: {why}")));
     }
@@ -473,17 +485,15 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         layer.push(region.build(&l.k));
     }
     // Pages change on the pane, which stays.
-    let page = col()
-        .key(match s.page { Page::Devices => "devices", Page::Sharing => "sharing", Page::Settings => "settings" })
+    let holder = col()
+        .key(match s.page { Page::Devices => "devices", Page::Automations => "automations", Page::Sharing => "sharing", Page::Settings => "settings" })
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .items_center()
-        .transition(look::through())
-        .scroll(ScrollSpec::default())
-        // What goes on under an edge fades out before it, so nothing looks cut or stuck to it.
-        .scroll_edge_fade(28.0)
-        .child(page);
+        .transition(look::through());
+    // What goes on under an edge fades out before it, so nothing looks cut or stuck to it.
+    let page = if whole { holder } else { holder.scroll(ScrollSpec::default()).scroll_edge_fade(28.0) }.child(page);
     let pane = col()
         .key("pane")
         .w_full()

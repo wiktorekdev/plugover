@@ -108,6 +108,12 @@ pub fn start(d: Arc<Daemon>) {
     });
 }
 
+/// What an automation was told to say.
+#[cfg(target_os = "linux")]
+pub fn say(text: &str) -> Result<()> {
+    show(&Alert { title: text.into(), body: String::new() })
+}
+
 #[cfg(target_os = "linux")]
 fn show(a: &Alert) -> Result<()> {
     const SERVICE: &str = "org.freedesktop.Notifications";

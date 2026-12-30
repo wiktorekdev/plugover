@@ -9,6 +9,7 @@ use std::{
     collections::HashSet,
     fs,
     path::{Path, PathBuf},
+    process::Command,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -17,6 +18,10 @@ pub struct Game {
     pub id: String,
     pub name: String,
     pub signs: Signs,
+    /// The command that starts it, where there is one.
+    pub start: Option<Vec<String>>,
+    /// Its icon's name in the desktop's theme, or a picture's path.
+    pub icon: Option<String>,
 }
 
 /// What tells that a game runs. Any one of them is enough.
@@ -32,11 +37,18 @@ pub struct Signs {
     name: Option<String>,
     /// `KEY=value` in the environment.
     env: Option<String>,
+    /// The name of its applications menu entry. Desktops start each app in a control group named
+    /// after that, which also tells apps that are started by a script of another name.
+    entry: Option<String>,
 }
 
 impl Game {
     fn new(store: &str, id: &str, name: &str, signs: Signs) -> Game {
-        Game { id: format!("{store}:{id}"), name: name.into(), signs }
+        Game { id: format!("{store}:{id}"), name: name.into(), signs, start: None, icon: None }
+    }
+
+    fn started_by(self, command: &[&str]) -> Game {
+        Game { start: Some(command.iter().map(|w| w.to_string()).collect()), ..self }
     }
 
     /// A program someone chose: the path of a file, or only the name of a process.
@@ -44,7 +56,16 @@ impl Game {
         let path = Path::new(what);
         let name = file_name(path);
         let signs = if name == what { Signs { name: Some(name.clone()), ..Signs::default() } } else { of_file(path, false) };
-        Game::new("program", what, &name, signs)
+        Game { start: path.is_absolute().then(|| vec![what.to_string()]), ..Game::new("program", what, &name, signs) }
+    }
+
+    /// The game or program with this id. One that is not here any more is looked for by nothing.
+    pub fn find(id: &str) -> Option<Game> {
+        match id.split_once(':')? {
+            ("program", what) => Some(Game::program(what)),
+            ("menu", _) => apps().into_iter().find(|g| g.id == id),
+            _ => installed().into_iter().find(|g| g.id == id),
+        }
     }
 
     /// Where it comes from, as a person would say it.
@@ -87,6 +108,9 @@ fn file_name(path: &Path) -> String {
 
 /// One running program.
 struct Process {
+    pid: i32,
+    /// The last part of its control group's name.
+    group: String,
     /// The files it runs: its own image, and what it runs for Wine or an interpreter.
     files: Vec<PathBuf>,
     args: Vec<String>,
@@ -113,7 +137,7 @@ impl Process {
             files.push(image);
         }
         files.extend(args.first().filter(|a| a.starts_with('/')).map(PathBuf::from));
-        Process { files, args, env }
+        Process { pid: 0, group: String::new(), files, args, env }
     }
 
     fn is(&self, s: &Signs) -> bool {
@@ -124,6 +148,7 @@ impl Process {
             || s.program.as_ref().is_some_and(|p| self.files.contains(p))
             || s.name.as_ref().is_some_and(named)
             || s.env.as_ref().is_some_and(env)
+            || s.entry.as_ref().is_some_and(|e| in_group(&self.group, e))
     }
 
     /// The game Steam started this for. Steam prepares shaders and runs installers the same way.
@@ -136,6 +161,18 @@ impl Process {
     }
 }
 
+/// Whether a control group named `app-<launcher>-<entry>@<number>.service` or
+/// `app-<launcher>-<entry>-<number>.scope` is of the app with this menu entry.
+fn in_group(group: &str, entry: &str) -> bool {
+    let entry = escaped(entry);
+    group.strip_prefix("app-").is_some_and(|rest| rest.split(['-', '@']).any(|part| part.trim_end_matches(".service").trim_end_matches(".scope") == entry))
+}
+
+/// A name as systemd writes it inside the name of a unit.
+fn escaped(name: &str) -> String {
+    name.bytes().map(|b| if b.is_ascii_alphanumeric() || b":_.".contains(&b) { char::from(b).to_string() } else { format!("\\x{b:02x}") }).collect()
+}
+
 /// Wine shows the whole disk as Z:. Its other drives depend on the prefix and stay as they are.
 fn unix(arg: &str) -> PathBuf {
     match arg.strip_prefix("Z:").or_else(|| arg.strip_prefix("z:")) {
@@ -145,7 +182,7 @@ fn unix(arg: &str) -> PathBuf {
 }
 
 /// This user's processes, read from `proc`.
-fn processes(proc: &Path, env: bool) -> Vec<Process> {
+fn processes(proc: &Path, env: bool, group: bool) -> Vec<Process> {
     use std::os::unix::fs::MetadataExt;
     // SAFETY: takes nothing and cannot fail.
     let me = unsafe { libc::getuid() };
@@ -165,7 +202,12 @@ fn processes(proc: &Path, env: bool) -> Vec<Process> {
         if image.is_none() && args.is_empty() {
             continue;
         }
-        found.push(Process::new(image, args, if env { list(dir.join("environ")) } else { Vec::new() }));
+        let mut p = Process::new(image, args, if env { list(dir.join("environ")) } else { Vec::new() });
+        p.pid = dir.file_name().and_then(|n| n.to_str()?.parse().ok()).unwrap_or(0);
+        if group {
+            p.group = fs::read_to_string(dir.join("cgroup")).ok().and_then(|g| Some(g.trim_end().rsplit_once('/')?.1.to_string())).unwrap_or_default();
+        }
+        found.push(p);
     }
     found
 }
@@ -176,14 +218,37 @@ pub fn running(games: &[Game]) -> Vec<bool> {
 }
 
 fn running_in(proc: &Path, games: &[Game]) -> Vec<bool> {
-    let processes = processes(proc, games.iter().any(|g| g.signs.env.is_some()));
+    let processes = of_interest(proc, games);
     games.iter().map(|g| processes.iter().any(|p| p.is(&g.signs))).collect()
+}
+
+fn of_interest(proc: &Path, games: &[Game]) -> Vec<Process> {
+    processes(proc, games.iter().any(|g| g.signs.env.is_some()), games.iter().any(|g| g.signs.entry.is_some()))
+}
+
+/// Starts a game or a program, apart from this process, so it goes on when Plugover restarts.
+pub fn start(g: &Game) -> anyhow::Result<()> {
+    let command = g.start.as_ref().ok_or_else(|| anyhow::anyhow!("Plugover does not know how to start {}", g.name))?;
+    let name = g.id.split_once(':').map_or(g.id.as_str(), |(_, n)| n).trim_end_matches(".desktop");
+    let unit = format!("app-plugover-{}@{}.service", escaped(name), hex::encode(crate::auth::random::<4>()));
+    crate::setup::exec(Command::new("systemd-run").args(["--user", "--collect", "--quiet", "--slice=app.slice", "--unit", &unit, "--"]).args(command)).map(drop)
+}
+
+/// Asks a game or a program to close. True when it ran.
+pub fn close(g: &Game) -> bool {
+    let me = std::process::id() as i32;
+    let its: Vec<i32> = of_interest(Path::new("/proc"), std::slice::from_ref(g)).iter().filter(|p| p.pid > 1 && p.pid != me && p.is(&g.signs)).map(|p| p.pid).collect();
+    for pid in &its {
+        // SAFETY: only sends a signal, to a process of this user.
+        unsafe { libc::kill(*pid, libc::SIGTERM) };
+    }
+    !its.is_empty()
 }
 
 /// The programs that run now, to choose one from: each file once, by name.
 pub fn programs() -> Vec<Game> {
     let mut seen = HashSet::new();
-    let mut found: Vec<Game> = processes(Path::new("/proc"), false)
+    let mut found: Vec<Game> = processes(Path::new("/proc"), false, false)
         .iter()
         .filter_map(|p| p.files.first())
         // Services of the desktop and Wine's own programs are never what someone looks for.
@@ -197,19 +262,31 @@ pub fn programs() -> Vec<Game> {
 
 // -------------------------------------------------------------- what is installed
 
-/// The games installed here, by name.
-pub fn installed() -> Vec<Game> {
+/// The folders of the applications menu, the ones that count most first.
+fn menus() -> Vec<PathBuf> {
     let data = std::env::var_os("XDG_DATA_DIRS").and_then(|d| d.into_string().ok()).filter(|d| !d.is_empty()).unwrap_or_else(|| "/usr/local/share:/usr/share".into());
     let home = crate::home();
     let mut menus = vec![home.join(".local/share/applications"), home.join(".local/share/flatpak/exports/share/applications"), "/var/lib/flatpak/exports/share/applications".into()];
     menus.extend(data.split(':').map(|d| Path::new(d).join("applications")));
-    installed_in(&home, &menus)
+    menus
+}
+
+/// The games installed here, by name.
+pub fn installed() -> Vec<Game> {
+    installed_in(&crate::home(), &menus())
+}
+
+/// The programs in the applications menu, games too, by name.
+pub fn apps() -> Vec<Game> {
+    let mut apps: Vec<Game> = entries(&menus()).iter().filter(|e| !e.terminal).filter_map(|e| e.app(true)).collect();
+    apps.sort_by_key(|g| g.name.to_lowercase());
+    apps
 }
 
 fn installed_in(home: &Path, menus: &[PathBuf]) -> Vec<Game> {
     let mut games: Vec<Game> = Vec::new();
     // Stores first: the applications menu often has the same games again.
-    for g in steam(home).into_iter().chain(heroic(home)).chain(lutris(home)).chain(menu(menus)) {
+    for g in steam(home).into_iter().chain(heroic(home)).chain(lutris(home)).chain(entries(menus).iter().filter(|e| e.game).filter_map(|e| e.app(false))) {
         let again = games.iter().any(|o| {
             let inside = |p: &PathBuf| o.signs.folder.as_ref().is_some_and(|d| p.starts_with(d)) || o.signs.program.as_ref() == Some(p);
             o.id == g.id || g.signs.program.as_ref().is_some_and(inside) || g.signs.folder.as_ref().is_some_and(inside)
@@ -222,12 +299,48 @@ fn installed_in(home: &Path, menus: &[PathBuf]) -> Vec<Game> {
     games
 }
 
+/// The file with the picture of a game or program.
+#[cfg(feature = "window")]
+pub fn picture(g: &Game) -> Option<PathBuf> {
+    let icon = g.icon.as_deref()?;
+    if icon.starts_with('/') {
+        return Some(icon.into()).filter(|p: &PathBuf| p.is_file());
+    }
+    static THEME: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let theme = THEME.get_or_init(theme).as_deref();
+    let home = crate::home();
+    let shares = [home.join(".local/share"), home.join(".local/share/flatpak/exports/share"), "/var/lib/flatpak/exports/share".into(), "/usr/local/share".into(), "/usr/share".into()];
+    let sizes = ["scalable/apps", "48x48/apps", "64x64/apps", "128x128/apps", "256x256/apps", "512x512/apps", "apps/48", "apps/64", "32x32/apps"];
+    let names = [format!("{icon}.svg"), format!("{icon}.png")];
+    let in_theme = |theme: &str| shares.iter().flat_map(|s| sizes.iter().map(move |z| s.join("icons").join(theme).join(z))).flat_map(|d| names.iter().map(move |n| d.join(n))).find(|p| p.is_file());
+    theme.and_then(in_theme).or_else(|| in_theme("hicolor")).or_else(|| shares.iter().flat_map(|s| names.iter().map(move |n| s.join("pixmaps").join(n))).find(|p| p.is_file())).or_else(|| in_theme("breeze"))
+}
+
+/// The desktop's icon theme.
+#[cfg(feature = "window")]
+fn theme() -> Option<String> {
+    let config = crate::home().join(".config");
+    let kde = fs::read_to_string(config.join("kdeglobals")).ok().and_then(|t| {
+        let icons = t.split("\n[").find(|s| s.trim_start_matches('[').starts_with("Icons]"))?;
+        Some(icons.lines().find_map(|l| l.strip_prefix("Theme="))?.trim().to_string())
+    });
+    let gtk = || fs::read_to_string(config.join("gtk-3.0/settings.ini")).ok()?.lines().find_map(|l| Some(l.strip_prefix("gtk-icon-theme-name")?.trim().strip_prefix('=')?.trim().to_string()));
+    if std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.contains("KDE")) { kde.or_else(gtk) } else { gtk() }
+}
+
 /// The value of a `"key"  "value"` line in Steam's text files.
 fn steam_value<'a>(text: &'a str, key: &'a str) -> impl Iterator<Item = &'a str> {
     text.lines().filter_map(move |l| {
         let mut parts = l.split('"').skip(1).step_by(2);
         (parts.next()? == key).then(|| parts.next())?
     })
+}
+
+/// The tall cover in a game's folder; newer ones are each in a folder of their own there.
+fn cover(folder: &Path) -> Option<PathBuf> {
+    let inside = fs::read_dir(folder).into_iter().flatten().flatten().map(|d| d.path()).filter(|p| p.is_dir());
+    let folders: Vec<PathBuf> = std::iter::once(folder.to_path_buf()).chain(inside).collect();
+    ["library_600x900.jpg", "library_capsule.jpg"].iter().flat_map(|name| folders.iter().map(move |f| f.join(name))).find(|p| p.is_file())
 }
 
 fn steam(home: &Path) -> Vec<Game> {
@@ -249,7 +362,9 @@ fn steam(home: &Path) -> Vec<Game> {
                     continue;
                 }
                 let folder = apps.join("common").join(dir);
-                games.push(Game::new("steam", id, name, Signs { steam: id.parse().ok(), folder: Some(real(&folder)), ..Signs::default() }));
+                let cover = cover(&root.join("appcache/librarycache").join(id));
+                let game = Game::new("steam", id, name, Signs { steam: id.parse().ok(), folder: Some(real(&folder)), ..Signs::default() });
+                games.push(Game { icon: cover.map(|p| p.to_string_lossy().into_owned()), ..game.started_by(&["steam", &format!("steam://rungameid/{id}")]) });
             }
         }
         for user in fs::read_dir(root.join("userdata")).into_iter().flatten().flatten() {
@@ -283,9 +398,9 @@ fn shortcuts(mut raw: &[u8]) -> Vec<Game> {
                 if key.eq_ignore_ascii_case("AppName") {
                     name = value;
                 } else if key.eq_ignore_ascii_case("Exe")
-                    && let Some(signs) = command(&value, true)
+                    && let Some(signs) = command(&value, true, false)
                 {
-                    games.push(Game::new("shortcut", &value, &name, signs));
+                    games.push(Game { start: Some(words(&value)), ..Game::new("shortcut", &value, &name, signs) });
                 }
             }
             2 if raw.len() >= 4 => raw = &raw[4..],
@@ -323,7 +438,7 @@ fn heroic(home: &Path) -> Vec<Game> {
                 let mut signs = added.map(|e| of_file(Path::new(e), true)).unwrap_or_default();
                 signs.folder = folder.map(|f| real(Path::new(f))).or(signs.folder);
                 signs.env.get_or_insert(format!("HEROIC_APP_NAME={id}"));
-                games.push(Game::new("heroic", id, title, signs));
+                games.push(Game::new("heroic", id, title, signs).started_by(&["xdg-open", &format!("heroic://launch/{id}")]));
             }
         }
     }
@@ -345,41 +460,72 @@ fn lutris(home: &Path) -> Vec<Game> {
             // A relative path starts in the folder of Wine's drive.
             let exe = if exe.starts_with('/') { PathBuf::from(exe) } else { value("prefix").map(Path::new).unwrap_or(home).join(exe) };
             let name = text.lines().find_map(|l| l.strip_prefix("name:")).map(|n| n.trim().trim_matches(['"', '\'']).to_string());
-            games.push(Game::new("lutris", slug, &name.unwrap_or_else(|| slug.replace('-', " ")), of_file(&real(&exe), true)));
+            games.push(Game::new("lutris", slug, &name.unwrap_or_else(|| slug.replace('-', " ")), of_file(&real(&exe), true)).started_by(&["xdg-open", &format!("lutris:rungame/{slug}")]));
         }
     }
     games
 }
 
-/// Everything the applications menu calls a game.
-fn menu(dirs: &[PathBuf]) -> Vec<Game> {
-    let mut games = Vec::new();
+/// One thing in the applications menu.
+struct Entry {
+    file: String,
+    name: String,
+    exec: String,
+    icon: Option<String>,
+    game: bool,
+    /// It needs a terminal to be of any use.
+    terminal: bool,
+}
+
+impl Entry {
+    /// With `any`, also stores and things that stream from elsewhere, which are not games.
+    fn app(&self, any: bool) -> Option<Game> {
+        let mut signs = command(&self.exec, false, any)?;
+        if any {
+            signs.entry = Some(self.file.trim_end_matches(".desktop").to_string());
+        }
+        // What stands for a file to open is left out: nothing is opened.
+        let start = words(&self.exec).into_iter().filter(|w| !(w.len() == 2 && w.starts_with('%'))).map(|w| w.replace("%%", "%")).collect();
+        Some(Game { start: Some(start), icon: self.icon.clone(), ..Game::new("menu", &self.file, &self.name, signs) })
+    }
+}
+
+/// What the applications menu shows. A file found again in a later folder is the same thing.
+fn entries(dirs: &[PathBuf]) -> Vec<Entry> {
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+    let mut seen = HashSet::new();
+    let mut found = Vec::new();
     for file in dirs.iter().flat_map(|d| fs::read_dir(d).into_iter().flatten().flatten()) {
         let path = file.path();
-        if path.extension().is_none_or(|e| e != "desktop") {
+        let name = file.file_name().to_string_lossy().into_owned();
+        if path.extension().is_none_or(|e| e != "desktop") || !seen.insert(name.clone()) {
             continue;
         }
         let text = fs::read_to_string(&path).unwrap_or_default();
         // Only the entry itself, not its extra actions.
         let entry = text.split("\n[").next().unwrap_or_default();
-        let value = |key: &str| entry.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix('=')).map(str::trim);
-        let game = value("Categories").is_some_and(|c| c.split(';').any(|c| c == "Game"));
-        if !game || value("NoDisplay") == Some("true") || value("Hidden") == Some("true") {
+        let value = |key: &str| entry.lines().find_map(|l| l.strip_prefix(key)?.trim_start().strip_prefix('=')).map(str::trim);
+        let yes = |key: &str| value(key) == Some("true");
+        let elsewhere = value("OnlyShowIn").is_some_and(|only| !desktop.is_empty() && !only.split(';').any(|d| desktop.split(':').any(|is| is == d)));
+        if yes("NoDisplay") || yes("Hidden") || elsewhere {
             continue;
         }
-        if let (Some(name), Some(signs)) = (value("Name"), value("Exec").and_then(|e| command(e, false))) {
-            games.push(Game::new("menu", &file.file_name().to_string_lossy(), name, signs));
+        if let (Some(title), Some(exec)) = (value("Name"), value("Exec")) {
+            found.push(Entry {
+                file: name,
+                name: title.into(),
+                exec: exec.into(),
+                icon: value("Icon").filter(|i| !i.is_empty()).map(Into::into),
+                game: value("Categories").is_some_and(|c| c.split(';').any(|c| c == "Game")),
+                terminal: yes("Terminal"),
+            });
         }
     }
-    games
+    found
 }
 
-/// What a command starts, unless that is a store or something that streams from elsewhere.
-fn command(line: &str, whole: bool) -> Option<Signs> {
-    const NOT_GAMES: [&str; 18] = [
-        "steam", "steam-runtime", "heroic", "lutris", "bottles", "bottles-cli", "hydralauncher", "legendary", "itch", "xdg-open", "wine", "protonup-qt", "net.davidotek.pupgui2", "oversteer", "moonlight",
-        "punktfunk-client", "chiaki", "plugover",
-    ];
+/// The words of a command, without the quotes around them.
+fn words(line: &str) -> Vec<String> {
     let mut words = Vec::new();
     let mut rest = line.trim_start();
     while !rest.is_empty() {
@@ -387,22 +533,38 @@ fn command(line: &str, whole: bool) -> Option<Signs> {
             Some(quoted) => quoted.split_once('"').unwrap_or((quoted, "")),
             None => rest.split_once(char::is_whitespace).unwrap_or((rest, "")),
         };
-        words.push(word);
+        words.push(word.to_string());
         rest = after.trim_start();
     }
-    let mut words = words.into_iter().skip_while(|w| *w == "env" || *w == "/usr/bin/env" || (w.contains('=') && !w.starts_with('/')));
+    words
+}
+
+/// What a command starts, unless that is a store or something that streams from elsewhere and only
+/// games are wanted.
+fn command(line: &str, whole: bool, any: bool) -> Option<Signs> {
+    const NOT_GAMES: [&str; 18] = [
+        "steam", "steam-runtime", "heroic", "lutris", "bottles", "bottles-cli", "hydralauncher", "legendary", "itch", "xdg-open", "wine", "protonup-qt", "net.davidotek.pupgui2", "oversteer", "moonlight",
+        "punktfunk-client", "chiaki", "plugover",
+    ];
+    let words = words(line);
+    let mut words = words.iter().map(String::as_str).skip_while(|w| *w == "env" || *w == "/usr/bin/env" || (w.contains('=') && !w.starts_with('/')));
     let first = Path::new(words.next()?);
     let name = file_name(first);
-    if NOT_GAMES.contains(&name.to_lowercase().as_str()) {
+    if !any && NOT_GAMES.contains(&name.to_lowercase().as_str()) {
         return None;
     }
     if name == "flatpak" {
         let app = words.skip_while(|w| *w != "run").skip(1).find(|w| !w.starts_with('-'))?;
         let store = ["com.valvesoftware.Steam", "com.heroicgameslauncher.hgl", "net.lutris.Lutris", "com.usebottles.bottles", "com.moonlight_stream.Moonlight", "net.davidotek.pupgui2"].contains(&app);
-        return (!store).then(|| Signs { env: Some(format!("FLATPAK_ID={app}")), ..Signs::default() });
+        return (any || !store).then(|| Signs { env: Some(format!("FLATPAK_ID={app}")), ..Signs::default() });
     }
     let file = if first.is_absolute() { first.to_path_buf() } else { std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join(first)).find(|p| p.is_file())? };
-    Some(of_file(&real(&file), whole))
+    let mut signs = of_file(&real(&file), whole);
+    // A program that runs others, such as Python or a browser for web apps, says nothing by itself.
+    if any && (INTERPRETERS.contains(&name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.')) || words.any(|w| w.starts_with("--app"))) {
+        signs.program = None;
+    }
+    Some(signs)
 }
 
 /// The path the kernel shows for it. One that is gone stays as written.
@@ -473,6 +635,38 @@ mod tests {
         let wine = Game::program("C:\\Program Files\\SimHub\\SimHub.exe");
         assert_eq!(wine.name, "SimHub.exe");
         assert!(process("/usr/bin/wine", &["C:\\Program Files\\SimHub\\SimHub.exe"]).is(&wine.signs));
+    }
+
+    #[test]
+    fn an_app_is_known_by_the_group_the_desktop_started_it_in() {
+        assert_eq!(escaped("org.kde.konsole"), "org.kde.konsole");
+        assert_eq!(escaped("obs-studio"), "obs\\x2dstudio");
+        for group in ["app-discord@0a1b2c.service", "app-gnome-discord-4242.scope", "app-discord-12.scope", "app-plugover-discord@ff.service"] {
+            assert!(in_group(group, "discord"), "{group}");
+        }
+        assert!(in_group(r"app-obs\x2dstudio@12.service", "obs-studio"));
+        for group in ["app-discord\\x2dcanary@0a.service", "discord.service", "session-2.scope", ""] {
+            assert!(!in_group(group, "discord"), "{group}");
+        }
+    }
+
+    #[test]
+    fn a_menu_entry_can_be_started() {
+        let menu = dir("menu");
+        let entry = |file: &str, more: &str| write(menu.join(file), format!("[Desktop Entry]\nName={file}\n{more}\n"));
+        entry("a.desktop", "Exec=/opt/a/run --open %U --at 5%%\nIcon=a-icon");
+        entry("hidden.desktop", "Exec=/opt/b\nNoDisplay=true");
+        entry("top.desktop", "Exec=/usr/bin/top\nTerminal=true");
+        entry("steam.desktop", "Exec=/usr/bin/steam %U");
+        let found = entries(std::slice::from_ref(&menu));
+        assert!(!found.iter().any(|e| e.name == "hidden.desktop"));
+        let app = |name: &str, any| found.iter().find(|e| e.name == name).unwrap().app(any);
+        let a = app("a.desktop", true).unwrap();
+        assert_eq!((a.id.as_str(), a.icon.as_deref()), ("menu:a.desktop", Some("a-icon")));
+        assert_eq!(a.start.unwrap(), ["/opt/a/run", "--open", "--at", "5%"]);
+        assert!(app("steam.desktop", false).is_none(), "a store is not a game");
+        assert!(app("steam.desktop", true).is_some(), "but it can be opened");
+        fs::remove_dir_all(menu).unwrap();
     }
 
     #[test]

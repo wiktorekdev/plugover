@@ -10,6 +10,8 @@ use crate::{
     vhci,
 };
 
+#[cfg(target_os = "linux")]
+mod automate;
 mod identity;
 use identity::{DeviceKey, Returned, unique_serial};
 mod reconcile;
@@ -127,6 +129,19 @@ pub enum Request {
     BtForget { relay: Option<String>, address: String },
     /// What the window asks beyond the devices: updates, diagnostics, streaming apps (`desktop`).
     App { action: String, #[serde(default)] body: Value },
+    /// The automations here; with `set`, these from now on.
+    Automations {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        set: Option<Vec<crate::automations::Automation>>,
+    },
+    /// Starts an automation now, or with `on` false ends it. A `trial` shortens waits, leaves the
+    /// computer on, and puts things back when it is ended.
+    Automation {
+        id: u32,
+        on: bool,
+        #[serde(default)]
+        trial: bool,
+    },
     /// Return every device and stop until Plugover is started again.
     Quit,
     /// A stream started or stopped. Each `source` (the punktfunk plugin, a host app's hook, the
@@ -273,6 +288,8 @@ pub struct Daemon {
     #[cfg(target_os = "linux")]
     runtime: PathBuf,
     reconciling: Mutex<()>,
+    #[cfg(target_os = "linux")]
+    automations: automate::Automations,
     /// What `remember` last wrote.
     #[cfg(target_os = "linux")]
     remembered: Mutex<Option<Remembered>>,
@@ -282,6 +299,8 @@ impl Daemon {
     pub fn open(sys: PathBuf, config_path: PathBuf) -> Result<Arc<Self>> {
         Ok(Arc::new(Self {
             sys,
+            #[cfg(target_os = "linux")]
+            automations: automate::Automations::load(&config_path),
             cfg: Mutex::new({
                 let mut cfg: HostConfig = state::load(&config_path)?;
                 cfg.remembered_sources();
@@ -327,6 +346,8 @@ impl Daemon {
         }
         crate::tray::start(self.clone());
         crate::alerts::start(self.clone());
+        #[cfg(target_os = "linux")]
+        self.automate();
         let probe = self.clone();
         thread::spawn(move || probe.probe_hosts());
         let releases = self.clone();
@@ -353,6 +374,15 @@ impl Daemon {
             me.reconcile();
         });
         self.serve(socket)
+    }
+
+    /// Everything that wants devices connected: the rules and the automations that run.
+    fn rules(&self, cfg: &HostConfig) -> Vec<AutoRule> {
+        #[allow(unused_mut)]
+        let mut rules = cfg.auto.clone();
+        #[cfg(target_os = "linux")]
+        rules.extend(self.automations.rules());
+        rules
     }
 
     /// How many devices are connected here, and whether a stream runs.

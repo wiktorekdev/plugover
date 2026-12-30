@@ -1,0 +1,923 @@
+//! Runs the automations: notices what starts them, does their steps one after another, and puts
+//! things back when what started them is over. Each one that runs has a thread of its own.
+
+use super::*;
+use crate::{
+    alerts,
+    automations::{self as auto, Automation, Device, Doing, Power, Program, Step, When},
+    games::{self, Game},
+    shortcuts::Shortcuts,
+};
+use std::process::{Command, Stdio};
+
+const TICK: Duration = Duration::from_secs(1);
+/// How often the process list and the batteries are read.
+const PROGRAMS: Duration = Duration::from_secs(2);
+const BATTERIES: Duration = Duration::from_secs(5);
+/// A game that restarts itself and a device whose cable moved are not gone yet.
+const GRACE: Duration = Duration::from_secs(3);
+/// How long a step waits for a device to connect, and for a script to end.
+const CONNECT: Duration = Duration::from_secs(10);
+const SCRIPT: Duration = Duration::from_secs(60);
+/// How long a step waits at most when an automation is only tried.
+const TRIAL_WAIT: u32 = 2;
+
+pub(super) struct Automations {
+    path: PathBuf,
+    list: Mutex<Vec<Automation>>,
+    runs: Mutex<HashMap<u32, Arc<Run>>>,
+    /// Devices that automations keep connected, by automation.
+    asked: Mutex<HashMap<u32, Vec<AutoRule>>>,
+    /// Automations made or changed while what starts them was so already. They wait for the next
+    /// time, or one being put together would run half finished.
+    unready: Mutex<HashSet<u32>>,
+    /// Programs looked up lately; reading every store's lists takes a while.
+    known: Mutex<HashMap<String, (Instant, Option<Game>)>>,
+    shortcuts: Shortcuts,
+}
+
+struct Run {
+    what: Automation,
+    /// Started by its Try it button.
+    trial: bool,
+    /// Things are put back when it is over, which is when `off` says so.
+    held: bool,
+    /// Since when what started it is over.
+    off: Mutex<Option<Instant>>,
+    /// Someone ended it, so there is nothing to wait for.
+    stopped: AtomicBool,
+    ended: AtomicBool,
+    doing: Mutex<Doing>,
+}
+
+/// How an automation starts.
+#[derive(Clone, Copy, PartialEq)]
+enum How {
+    /// For as long as something is so.
+    Held,
+    Once,
+    Trial,
+}
+
+/// What puts one step back.
+enum Undo {
+    Return(Device),
+    Connect(Vec<Slot>),
+    Close(Game),
+    Open(Game),
+    Volume(String),
+    Script(String),
+}
+
+impl Run {
+    fn set(&self, on: bool) {
+        let mut off = self.off.lock().unwrap();
+        *off = if on { None } else { off.or_else(|| Some(Instant::now())) };
+    }
+
+    /// What started it is over, and has been for as long as it was told to wait.
+    fn over(&self) -> bool {
+        let grace = if matches!(self.what.when, Some(When::Running { .. } | When::Plugged { .. })) { GRACE } else { Duration::ZERO };
+        let wait = Duration::from_secs(self.what.back.unwrap_or(0).into()).max(grace);
+        self.stopped.load(Ordering::SeqCst) || (self.held && self.off.lock().unwrap().is_some_and(|at| at.elapsed() >= wait))
+    }
+
+    fn stop(&self) {
+        self.stopped.store(true, Ordering::SeqCst);
+    }
+
+    fn at(&self, place: &[usize]) {
+        self.doing.lock().unwrap().step = Some(place.to_vec());
+    }
+
+    fn problem(&self, place: &[usize], why: String) {
+        eprintln!("automation {}, step {}: {why}", self.what.id, place.iter().map(|n| (n + 1).to_string()).collect::<Vec<_>>().join("."));
+        self.doing.lock().unwrap().problems.push((place.to_vec(), why));
+    }
+
+    fn ended(&self) -> bool {
+        self.ended.load(Ordering::SeqCst)
+    }
+
+    /// Waits, but not longer than it goes on. False when it is over.
+    fn wait(&self, how_long: Duration) -> bool {
+        let until = Instant::now() + how_long;
+        while !self.over() {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return true;
+            }
+            thread::sleep(left.min(Duration::from_millis(100)));
+        }
+        false
+    }
+}
+
+impl Automations {
+    pub(super) fn load(config: &Path) -> Self {
+        let path = config.with_file_name("automations.toml");
+        let list = state::load::<auto::File>(&path).unwrap_or_else(|e| {
+            eprintln!("the automations were not read: {e:#}");
+            Default::default()
+        });
+        Self { path, list: Mutex::new(list.automation), runs: Mutex::default(), asked: Mutex::default(), unready: Mutex::default(), known: Mutex::default(), shortcuts: Shortcuts::default() }
+    }
+
+    /// The devices automations want connected now.
+    pub(super) fn rules(&self) -> Vec<AutoRule> {
+        self.asked.lock().unwrap().values().flatten().cloned().collect()
+    }
+
+    pub(super) fn doing(&self) -> Vec<Doing> {
+        let runs = self.runs.lock().unwrap();
+        let of = |a: &Automation| {
+            let mut doing = runs.get(&a.id).map(|r| Doing { running: !r.ended(), ..r.doing.lock().unwrap().clone() }).unwrap_or_default();
+            doing.id = a.id;
+            if let Some(why) = self.shortcuts.problem(a.id).filter(|_| a.on) {
+                doing.problems.insert(0, (Vec::new(), why));
+            }
+            doing
+        };
+        self.list.lock().unwrap().iter().map(of).collect()
+    }
+
+    fn game(&self, id: &str) -> Option<Game> {
+        if let Some((at, game)) = self.known.lock().unwrap().get(id)
+            && at.elapsed() < Duration::from_secs(if game.is_some() { 300 } else { 30 })
+        {
+            return game.clone();
+        }
+        let game = Game::find(id);
+        self.known.lock().unwrap().insert(id.into(), (Instant::now(), game.clone()));
+        game
+    }
+
+    /// Which of these programs run, by id.
+    fn running<'a>(&self, programs: impl Iterator<Item = &'a Program>) -> HashSet<String> {
+        let wanted: Vec<Game> = programs.filter_map(|p| self.game(&p.id)).collect();
+        if wanted.is_empty() {
+            return HashSet::new();
+        }
+        games::running(&wanted).into_iter().zip(wanted).filter(|(on, _)| *on).map(|(_, g)| g.id).collect()
+    }
+
+    fn bind(&self) {
+        let list = self.list.lock().unwrap();
+        let keys = list.iter().filter(|a| a.on).filter_map(|a| match &a.when {
+            Some(When::Shortcut { keys }) if !keys.is_empty() => Some((a.id, keys.clone())),
+            _ => None,
+        });
+        self.shortcuts.set(keys.collect());
+    }
+}
+
+/// What the ticks remember.
+#[derive(Default)]
+struct Seen {
+    /// Programs that run, and when that was looked up.
+    running: (Option<Instant>, HashSet<String>),
+    batteries: HashMap<u32, (Instant, bool)>,
+    /// Automations whose battery was already low.
+    low: HashSet<u32>,
+    /// Seconds this computer slept since it started.
+    slept: Option<u64>,
+}
+
+/// Seconds since this computer started, with and without the time it slept.
+fn uptime() -> (u64, u64) {
+    let read = |clock| {
+        let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+        // SAFETY: fills `t`.
+        unsafe { libc::clock_gettime(clock, &mut t) };
+        t.tv_sec as u64
+    };
+    (read(libc::CLOCK_BOOTTIME), read(libc::CLOCK_MONOTONIC))
+}
+
+/// Today's number (0 is Monday) and the minute of the day, by this computer's clock.
+fn today() -> (usize, u16) {
+    let now = state::now() as _;
+    // SAFETY: fills `tm`, plain integers and a pointer nobody reads, from a valid time.
+    let tm = unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&now, &mut tm);
+        tm
+    };
+    ((tm.tm_wday as usize + 6) % 7, (tm.tm_hour * 60 + tm.tm_min) as u16)
+}
+
+/// True once after someone signed in, however often this daemon restarts.
+fn just_signed_in() -> bool {
+    let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") else { return false };
+    fs::OpenOptions::new().write(true).create_new(true).open(Path::new(&dir).join("plugover-signed-in")).is_ok()
+}
+
+impl Daemon {
+    pub(super) fn automate(self: &Arc<Self>) {
+        self.automations.bind();
+        let me = self.clone();
+        self.automations.shortcuts.start(move |id| {
+            if let Some(a) = me.automation(id).filter(|a| a.on) {
+                me.begin(a, How::Once);
+            }
+        });
+        let me = self.clone();
+        thread::spawn(move || {
+            let mut seen = Seen::default();
+            if just_signed_in() {
+                me.fire(|w| *w == When::Start);
+            }
+            loop {
+                me.look(&mut seen);
+                thread::sleep(TICK);
+            }
+        });
+    }
+
+    fn automation(&self, id: u32) -> Option<Automation> {
+        self.automations.list.lock().unwrap().iter().find(|a| a.id == id).cloned()
+    }
+
+    fn fire(self: &Arc<Self>, which: impl Fn(&When) -> bool) {
+        let due: Vec<Automation> = self.automations.list.lock().unwrap().iter().filter(|a| a.on && a.when.as_ref().is_some_and(&which)).cloned().collect();
+        for a in due {
+            self.begin(a, How::Once);
+        }
+    }
+
+    /// One look at everything that starts or ends an automation.
+    fn look(self: &Arc<Self>, seen: &mut Seen) {
+        let list: Vec<Automation> = self.automations.list.lock().unwrap().iter().filter(|a| a.on && a.when.as_ref().is_some_and(When::ready)).cloned().collect();
+        let (boot, awake) = uptime();
+        let slept = boot - awake.min(boot);
+        if seen.slept.replace(slept).is_some_and(|before| slept > before + 1) {
+            self.fire(|w| *w == When::Wake);
+        }
+        if seen.running.0.is_none_or(|at| at.elapsed() >= PROGRAMS) {
+            let programs = list.iter().filter_map(|a| match &a.when {
+                Some(When::Running { program, .. }) => program.as_ref(),
+                _ => None,
+            });
+            seen.running = (Some(Instant::now()), self.automations.running(programs));
+        }
+        for a in list {
+            let when = a.when.as_ref().expect("only those with one were taken");
+            let now = match when {
+                When::Running { program, .. } => program.as_ref().is_some_and(|p| seen.running.1.contains(&p.id)),
+                When::Battery { .. } | When::Charging { .. } => match seen.batteries.get(&a.id).filter(|(at, _)| at.elapsed() < BATTERIES) {
+                    Some((_, now)) => *now,
+                    None => {
+                        let now = self.is_so(when).unwrap_or(false);
+                        seen.batteries.insert(a.id, (Instant::now(), now));
+                        now
+                    }
+                },
+                _ if when.lasts() => self.is_so(when).unwrap_or(false),
+                _ => continue,
+            };
+            if !now {
+                self.automations.unready.lock().unwrap().remove(&a.id);
+            }
+            let waits = self.automations.unready.lock().unwrap().contains(&a.id);
+            if !when.lasts() {
+                if !now {
+                    seen.low.remove(&a.id);
+                } else if !waits && seen.low.insert(a.id) {
+                    self.begin(a, How::Once);
+                }
+                continue;
+            }
+            let run = self.automations.runs.lock().unwrap().get(&a.id).filter(|r| !r.ended()).cloned();
+            match run {
+                Some(run) if !run.trial && run.what.when == a.when => run.set(now),
+                None if now && !waits => self.begin(a, How::Held),
+                _ => {}
+            }
+        }
+    }
+
+    /// Whether something is so now. Fails when that cannot be known.
+    fn is_so(&self, when: &When) -> Result<bool> {
+        let battery = |d: &Option<Device>| -> Result<proto::Battery> {
+            let d = d.as_ref().context("Choose a device")?;
+            let spots = self.spots(d);
+            let status = self.status();
+            let devices = status.relays.iter().filter(|r| r.id == d.relay).flat_map(|r| &r.devices);
+            devices.filter(|s| spots.iter().any(|(slot, _)| slot.1 == s.info.busid)).find_map(|s| s.info.battery).with_context(|| format!("{} does not say how full its battery is", d.title))
+        };
+        Ok(match when {
+            When::Running { program, .. } => !self.automations.running(program.iter()).is_empty(),
+            When::Streaming { source } => match (self.sessions(), source) {
+                (on, None) => !on.is_empty(),
+                (on, Some(source)) => on.contains(source),
+            },
+            When::Time { from, to, days } => {
+                let (day, minute) = today();
+                When::covers(*from, *to, days, day, minute)
+            }
+            When::Plugged { device } => device.as_ref().is_some_and(|d| !self.spots(d).is_empty()),
+            When::Battery { device, under } => battery(device).map(|b| !b.charging && b.percent < *under)?,
+            When::Charging { device } => battery(device)?.charging,
+            When::Script { path } => script(path, "ask", Duration::from_secs(10))?.context("The script took too long to answer")?.status.success(),
+            When::Shortcut { .. } | When::Wake | When::Start => false,
+        })
+    }
+
+    /// Where a device is now: its slots, and what the sender says about each.
+    fn spots(&self, d: &Device) -> Vec<(Slot, proto::DeviceInfo)> {
+        let live = self.live.lock().unwrap();
+        let tracks = self.tracks.lock().unwrap();
+        let Some(snap) = live.get(&d.relay) else { return Vec::new() };
+        let rule = [d.rule()];
+        let is = |i: &&proto::DeviceInfo| {
+            let slot = (d.relay.clone(), i.busid.clone());
+            DeviceKey::seen(i, &snap.devices).active_rule(&slot, &rule, tracks.get(&slot)).is_some()
+        };
+        snap.devices.iter().filter(is).map(|i| ((d.relay.clone(), i.busid.clone()), i.clone())).collect()
+    }
+
+    fn here(&self, d: &Device) -> Vec<Slot> {
+        let spots = self.spots(d);
+        let attached = self.attached.lock().unwrap();
+        spots.into_iter().map(|(slot, _)| slot).filter(|slot| attached.contains_key(slot)).collect()
+    }
+
+    /// Starts an automation unless it runs already.
+    fn begin(self: &Arc<Self>, what: Automation, how: How) {
+        if what.steps.is_empty() || self.quitting.load(Ordering::SeqCst) {
+            return;
+        }
+        let held = how == How::Held || (how == How::Trial && what.when.as_ref().is_some_and(When::lasts));
+        let run = {
+            let mut runs = self.automations.runs.lock().unwrap();
+            if runs.get(&what.id).is_some_and(|r| !r.ended()) {
+                return;
+            }
+            let run = Arc::new(Run { trial: how == How::Trial, held, off: Mutex::default(), stopped: AtomicBool::new(false), ended: AtomicBool::new(false), doing: Mutex::default(), what });
+            runs.insert(run.what.id, run.clone());
+            run
+        };
+        let because = run.what.when.as_ref().map(|w| format!(" ({w})")).unwrap_or_default();
+        eprintln!("automation {}{because} {}", run.what.id, if run.trial { "is tried" } else { "starts" });
+        let me = self.clone();
+        thread::spawn(move || {
+            me.perform(&run);
+            run.doing.lock().unwrap().step = None;
+            run.ended.store(true, Ordering::SeqCst);
+        });
+    }
+
+    fn perform(self: &Arc<Self>, run: &Run) {
+        let mut undo = Vec::new();
+        self.steps(run, &run.what.steps, &mut Vec::new(), &mut undo);
+        run.doing.lock().unwrap().step = None;
+        if run.held {
+            while !run.over() {
+                thread::sleep(Duration::from_millis(100));
+            }
+            // A trial always leaves things as they were.
+            if run.what.back.is_some() || run.trial {
+                eprintln!("automation {} is over; putting things back", run.what.id);
+                for u in undo.into_iter().rev() {
+                    self.put_back(run.what.id, u);
+                }
+            } else {
+                eprintln!("automation {} is over", run.what.id);
+            }
+        }
+        self.leave(run.what.id);
+    }
+
+    /// Does the steps in turn. False when it was over before the last one.
+    fn steps(self: &Arc<Self>, run: &Run, list: &[Step], place: &mut Vec<usize>, undo: &mut Vec<Undo>) -> bool {
+        for (i, step) in list.iter().enumerate() {
+            if run.over() || self.quitting.load(Ordering::SeqCst) {
+                return false;
+            }
+            place.push(i);
+            run.at(place);
+            let done = match step {
+                _ if !step.ready() => Err(anyhow::anyhow!("Nothing is chosen here yet")),
+                Step::If { when, then, other } => match self.is_so(when) {
+                    Ok(yes) => {
+                        place.push(usize::from(!yes));
+                        let part = if yes { Some(then) } else { other.as_ref() };
+                        let on = part.is_none_or(|part| self.steps(run, part, place, undo));
+                        place.pop();
+                        if !on {
+                            return false;
+                        }
+                        Ok(())
+                    }
+                    Err(e) => Err(e),
+                },
+                step => self.step(run, step, undo),
+            };
+            if let Err(e) = done {
+                run.problem(place, format!("{e:#}"));
+            }
+            place.pop();
+        }
+        true
+    }
+
+    fn step(self: &Arc<Self>, run: &Run, step: &Step, undo: &mut Vec<Undo>) -> Result<()> {
+        let game = |p: &Option<Program>| {
+            let p = p.as_ref().context("Choose a program")?;
+            self.automations.game(&p.id).with_context(|| format!("{} is not installed here", p.name))
+        };
+        let chosen = |d: &Option<Device>| d.clone().context("Choose a device");
+        match step {
+            Step::Connect { device } => {
+                let d = chosen(device)?;
+                if self.here(&d).is_empty() {
+                    undo.push(Undo::Return(d.clone()));
+                }
+                self.want(run, &d)?;
+            }
+            Step::Disconnect { device } => {
+                let here = self.here(&chosen(device)?);
+                for (relay, busid) in &here {
+                    self.handle(Request::Detach { relay: Some(relay.clone()), busid: busid.clone() })?;
+                }
+                if !here.is_empty() {
+                    undo.push(Undo::Connect(here));
+                }
+            }
+            Step::Reconnect { device } => {
+                let d = chosen(device)?;
+                let here = self.here(&d);
+                anyhow::ensure!(!here.is_empty(), "{} is not connected", d.title);
+                for (relay, busid) in &here {
+                    self.handle(Request::Detach { relay: Some(relay.clone()), busid: busid.clone() })?;
+                }
+                thread::sleep(Duration::from_secs(1));
+                self.connect_again(&here)?;
+            }
+            Step::Open { program } => {
+                let g = game(program)?;
+                if games::running(std::slice::from_ref(&g)) != [true] {
+                    games::start(&g)?;
+                    undo.push(Undo::Close(g));
+                }
+            }
+            Step::Close { program } => {
+                let g = game(program)?;
+                if games::close(&g) && g.start.is_some() {
+                    undo.push(Undo::Open(g));
+                }
+            }
+            Step::Script { path } => {
+                undo.push(Undo::Script(path.clone()));
+                said(script(path, "start", SCRIPT)?)?;
+            }
+            Step::Volume { percent } => {
+                undo.push(Undo::Volume(volume()?));
+                set_volume(&if *percent == 0 { "0 muted".into() } else { format!("{:.2}", f32::from(*percent) / 100.0) })?;
+            }
+            // Trying things out must not turn the computer off.
+            Step::Power { .. } if run.trial => {}
+            Step::Power { to } => power(*to)?,
+            Step::Notify { text } => alerts::say(text.trim())?,
+            Step::Web { url } => {
+                crate::setup::exec(Command::new("curl").args(["-fsS", "-m", "15", "-o", "/dev/null", "--proto", "=http,https", "--"]).arg(url))?;
+            }
+            Step::Wait { seconds } => _ = run.wait(Duration::from_secs(if run.trial { (*seconds).min(TRIAL_WAIT) } else { *seconds }.into())),
+            Step::If { .. } => unreachable!("steps does these"),
+        }
+        Ok(())
+    }
+
+    /// Has a device connected for as long as this automation runs, and waits until it is.
+    fn want(&self, run: &Run, d: &Device) -> Result<()> {
+        let rule = d.rule();
+        {
+            let mut asked = self.automations.asked.lock().unwrap();
+            let its = asked.entry(run.what.id).or_default();
+            if !its.contains(&rule) {
+                its.push(rule);
+            }
+        }
+        let began = Instant::now();
+        let sender = self.relay(&d.relay).map(|r| r.name).context("Its sender is not paired any more")?;
+        for (slot, info) in self.spots(d) {
+            // It may have been returned by hand before.
+            self.release(&slot, &DeviceKey { model: info.id.clone(), serial: info.serial.as_deref().and_then(crate::sysfs::real_serial) });
+            self.release(&slot, &DeviceKey { model: info.id, serial: None });
+            self.failed.lock().unwrap().remove(&slot);
+        }
+        loop {
+            self.reconcile();
+            if !self.here(d).is_empty() {
+                return Ok(());
+            }
+            let spots = self.spots(d);
+            let online = self.live.lock().unwrap().contains_key(&d.relay);
+            anyhow::ensure!(online || began.elapsed() < CONNECT, "{sender} does not answer");
+            anyhow::ensure!(!online || !spots.is_empty(), "{} is not plugged into {sender}", d.title);
+            if let Some(owner) = spots.iter().find_map(|(_, i)| i.lent_to.as_ref()).filter(|o| **o != self.name) {
+                bail!("{owner} uses {} now", d.title);
+            }
+            if let Some(why) = spots.iter().find_map(|(_, i)| i.identity.blocked.as_ref()) {
+                bail!("{sender} does not share {} ({why})", d.title);
+            }
+            if began.elapsed() >= CONNECT {
+                let why = spots.iter().find_map(|(slot, _)| self.failed.lock().unwrap().get(slot).map(|(why, _)| why.clone()));
+                bail!("{}", why.unwrap_or_else(|| format!("{} did not connect in time", d.title)));
+            }
+            if !run.wait(Duration::from_millis(250)) {
+                return Ok(());
+            }
+        }
+    }
+
+    /// What nothing puts back stays connected, as if someone had connected it.
+    fn leave(&self, id: u32) {
+        let Some(rules) = self.automations.asked.lock().unwrap().remove(&id) else { return };
+        let _pass = self.reconciling.lock().unwrap();
+        for slot in self.only_wanted_by(&rules) {
+            self.manual.lock().unwrap().insert(slot);
+        }
+    }
+
+    /// Connected devices these rules cover and nothing else does.
+    fn only_wanted_by(&self, rules: &[AutoRule]) -> Vec<Slot> {
+        let (session, watching) = (self.session.load(Ordering::SeqCst), self.watching());
+        let (cfg, live) = (self.cfg.lock().unwrap(), self.live.lock().unwrap());
+        let others = self.rules(&cfg);
+        let (attached, manual, tracks) = (self.attached.lock().unwrap(), self.manual.lock().unwrap(), self.tracks.lock().unwrap());
+        let only = |slot: &&Slot| {
+            let devices = live.get(&slot.0).map_or(&[][..], |s| &s.devices[..]);
+            let track = tracks.get(*slot);
+            !manual.contains(*slot) && DeviceKey::attached(slot, devices, track).is_some_and(|key| {
+                key.active_rule(slot, rules, track).is_some() && !key.active_rule(slot, &others, track).is_some_and(|r| session || r.always(watching))
+            })
+        };
+        attached.keys().filter(only).cloned().collect()
+    }
+
+    fn put_back(self: &Arc<Self>, id: u32, undo: Undo) {
+        let done = match undo {
+            Undo::Return(d) => {
+                let rule = d.rule();
+                if let Some(its) = self.automations.asked.lock().unwrap().get_mut(&id) {
+                    its.retain(|r| *r != rule);
+                }
+                let _pass = self.reconciling.lock().unwrap();
+                let going = self.only_wanted_by(&[rule]);
+                self.unplug(|slot| going.contains(slot));
+                Ok(())
+            }
+            Undo::Connect(slots) => self.connect_again(&slots),
+            Undo::Close(g) => {
+                games::close(&g);
+                Ok(())
+            }
+            Undo::Open(g) => games::start(&g),
+            Undo::Volume(was) => set_volume(&was),
+            Undo::Script(path) => script(&path, "end", SCRIPT).and_then(said),
+        };
+        if let Err(e) = done {
+            eprintln!("automation {id}, putting things back: {e:#}");
+        }
+    }
+
+    /// Connects devices that were just disconnected. One with a rule goes back under that rule.
+    fn connect_again(self: &Arc<Self>, slots: &[Slot]) -> Result<()> {
+        for slot in slots {
+            let ruled = {
+                let (cfg, live) = (self.cfg.lock().unwrap(), self.live.lock().unwrap());
+                let devices = live.get(&slot.0).map_or(&[][..], |s| &s.devices[..]);
+                let rules = self.rules(&cfg);
+                let tracks = self.tracks.lock().unwrap();
+                let key = devices.iter().find(|d| d.busid == slot.1).map(|d| DeviceKey::seen(d, devices));
+                key.filter(|key| key.active_rule(slot, &rules, tracks.get(slot)).is_some())
+            };
+            match ruled {
+                Some(key) => self.release(slot, &key),
+                None => _ = self.handle(Request::Attach { relay: Some(slot.0.clone()), busid: slot.1.clone(), take: false, expected_owner: None })?,
+            }
+        }
+        self.reconcile();
+        Ok(())
+    }
+
+    pub(super) fn set_automations(&self, list: Vec<Automation>) -> Result<()> {
+        auto::check(&list)?;
+        let a = &self.automations;
+        {
+            let mut current = a.list.lock().unwrap();
+            let mut unready = a.unready.lock().unwrap();
+            for n in list.iter().filter(|n| n.on) {
+                match current.iter().find(|o| o.id == n.id) {
+                    // Turned on by hand, it starts at once.
+                    Some(o) if !o.on => _ = unready.remove(&n.id),
+                    Some(o) if o.when == n.when && o.steps == n.steps => {}
+                    _ => _ = unready.insert(n.id),
+                }
+            }
+            drop(unready);
+            state::save(&a.path, &auto::File { automation: list.clone() })?;
+            *current = list.clone();
+        }
+        // One that is on its way goes on as it was; what no longer starts it ends it.
+        a.runs.lock().unwrap().retain(|id, run| {
+            let now = list.iter().find(|n| n.id == *id);
+            if !run.ended() && !now.is_some_and(|n| run.trial || (n.on && n.when == run.what.when)) {
+                run.stop();
+            }
+            !run.ended() || now.is_some_and(|n| n.when == run.what.when && n.steps == run.what.steps)
+        });
+        a.bind();
+        Ok(())
+    }
+
+    /// Starts one now, or ends one that runs.
+    pub(super) fn run_automation(self: &Arc<Self>, id: u32, on: bool, trial: bool) -> Result<()> {
+        let a = self.automation(id).context("no such automation; plugover automations lists them")?;
+        if !on {
+            if let Some(run) = self.automations.runs.lock().unwrap().get(&id) {
+                run.stop();
+            }
+            return Ok(());
+        }
+        anyhow::ensure!(!a.steps.is_empty(), "this automation has no steps yet");
+        self.begin(a, if trial { How::Trial } else { How::Once });
+        Ok(())
+    }
+
+    pub(super) fn automations(&self) -> Vec<Automation> {
+        self.automations.list.lock().unwrap().clone()
+    }
+}
+
+/// Runs a script with one word that says why. None when it still runs after `patience`; it goes on.
+fn script(path: &str, why: &str, patience: Duration) -> Result<Option<std::process::Output>> {
+    use std::os::unix::fs::PermissionsExt;
+    let file = Path::new(path);
+    let able = fs::metadata(file).with_context(|| format!("{path} is not there"))?.permissions().mode() & 0o111 != 0;
+    let mut cmd = if able { Command::new(file) } else { Command::new("sh") };
+    if !able {
+        cmd.arg(file);
+    }
+    if let Some(dir) = file.parent() {
+        cmd.current_dir(dir);
+    }
+    let child = cmd.arg(why).env("PLUGOVER_EVENT", why).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().with_context(|| format!("starting {path}"))?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    thread::spawn(move || _ = tx.send(child.wait_with_output()));
+    match rx.recv_timeout(patience) {
+        Ok(out) => Ok(Some(out?)),
+        Err(_) => Ok(None),
+    }
+}
+
+/// A script's own last words, when it failed.
+fn said(out: Option<std::process::Output>) -> Result<()> {
+    let Some(out) = out.filter(|o| !o.status.success()) else { return Ok(()) };
+    let text = String::from_utf8_lossy(&out.stderr);
+    bail!("The script failed: {}", text.lines().rfind(|l| !l.trim().is_empty()).map_or_else(|| out.status.to_string(), |l| l.trim().chars().take(200).collect()))
+}
+
+const SOUND: &str = "@DEFAULT_AUDIO_SINK@";
+
+/// `0.45`, or `0.45 muted`.
+fn volume() -> Result<String> {
+    let out = crate::setup::exec(Command::new("wpctl").args(["get-volume", SOUND])).context("Plugover changes the volume through PipeWire (wpctl)")?;
+    let mut words = out.split_whitespace().skip(1);
+    let level = words.next().context("wpctl did not say how loud it is")?;
+    Ok(format!("{level}{}", if words.next().is_some() { " muted" } else { "" }))
+}
+
+fn set_volume(to: &str) -> Result<()> {
+    let (level, muted) = to.split_once(' ').map_or((to, false), |(l, _)| (l, true));
+    // Turning the sound off leaves how loud it was.
+    if to != "0 muted" {
+        crate::setup::exec(Command::new("wpctl").args(["set-volume", SOUND, level]))?;
+    }
+    crate::setup::exec(Command::new("wpctl").args(["set-mute", SOUND, if muted { "1" } else { "0" }])).map(drop)
+}
+
+fn power(to: Power) -> Result<()> {
+    match to {
+        Power::Sleep => crate::setup::exec(Command::new("systemctl").arg("suspend")).map(drop),
+        Power::Off => crate::setup::exec(Command::new("systemctl").arg("poweroff")).map(drop),
+        Power::Lock => {
+            // SAFETY: takes nothing and cannot fail.
+            let me = unsafe { libc::getuid() }.to_string();
+            let session = crate::setup::exec(Command::new("loginctl").args(["show-user", &me, "-p", "Display", "--value"]))?;
+            anyhow::ensure!(!session.trim().is_empty(), "Nobody is signed in on this computer's screen");
+            crate::setup::exec(Command::new("loginctl").args(["lock-session", session.trim()])).map(drop)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Bench {
+        root: PathBuf,
+        d: Arc<Daemon>,
+    }
+
+    impl Bench {
+        fn new(name: &str) -> Self {
+            let root = std::env::temp_dir().join(format!("plugover-automate-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&root);
+            let vhci = root.join("sys/devices/platform/vhci_hcd.0");
+            fs::create_dir_all(&vhci).unwrap();
+            fs::write(vhci.join("detach"), "").unwrap();
+            fs::write(vhci.join("status"), "hub port sta\nhs 1 6\nhs 2 6\n").unwrap();
+            let d = Daemon::open(root.join("sys"), root.join("host.toml")).unwrap();
+            Self { root, d }
+        }
+
+        /// A script that writes down its name and what it was run with.
+        fn script(&self, name: &str) -> Step {
+            let path = self.root.join(name);
+            fs::write(&path, format!("echo {name} $1 >> {}\n", self.root.join("log").display())).unwrap();
+            Step::Script { path: path.to_string_lossy().into() }
+        }
+
+        fn log(&self) -> Vec<String> {
+            fs::read_to_string(self.root.join("log")).unwrap_or_default().lines().map(Into::into).collect()
+        }
+
+        fn stream(&self, source: &str, on: bool) {
+            self.d.set_session(source, on, None);
+            self.d.look(&mut Seen::default());
+        }
+
+        fn until(&self, what: &str, so: impl Fn() -> bool) {
+            for _ in 0..200 {
+                if so() {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(25));
+            }
+            panic!("never: {what}; {:?} {:?}", self.log(), self.d.automations.doing());
+        }
+
+        fn ended(&self) -> bool {
+            self.d.automations.runs.lock().unwrap().values().all(|r| r.ended())
+        }
+    }
+
+    impl Drop for Bench {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn automation(when: When, steps: Vec<Step>) -> Automation {
+        Automation { id: 1, on: true, at: [0.0; 2], when: Some(when), back: Some(0), steps }
+    }
+
+    const ANY: When = When::Streaming { source: None };
+
+    #[test]
+    fn steps_run_in_turn_and_are_put_back_the_other_way_round() {
+        let b = Bench::new("order");
+        let choice = Step::If {
+            when: When::Streaming { source: Some("cli".into()) },
+            then: vec![b.script("cli")],
+            other: Some(vec![b.script("other")]),
+        };
+        b.d.set_automations(vec![automation(ANY, vec![b.script("a"), choice, b.script("b")])]).unwrap();
+        b.d.look(&mut Seen::default());
+        assert!(b.log().is_empty());
+        b.stream("cli", true);
+        b.until("started", || b.log().len() == 3);
+        b.stream("cli", true);
+        assert_eq!(b.log(), ["a start", "cli start", "b start"], "it starts once");
+        b.stream("cli", false);
+        b.until("ended", || b.ended());
+        assert_eq!(b.log()[3..], ["b end", "cli end", "a end"]);
+        b.stream("steam", true);
+        b.until("started again", || b.log().contains(&"other start".into()));
+        // Turned off while it runs, it is over at once.
+        let mut off = b.d.automations();
+        off[0].on = false;
+        b.d.set_automations(off).unwrap();
+        b.until("ended", || b.ended());
+        assert_eq!(b.log().last().unwrap(), "a end");
+    }
+
+    #[test]
+    fn a_short_break_does_not_put_things_back() {
+        let b = Bench::new("break");
+        let mut a = automation(ANY, vec![b.script("a")]);
+        a.back = Some(600);
+        b.d.set_automations(vec![a.clone()]).unwrap();
+        b.d.look(&mut Seen::default());
+        b.stream("cli", true);
+        b.until("started", || b.log().len() == 1);
+        b.stream("cli", false);
+        thread::sleep(Duration::from_millis(250));
+        b.stream("cli", true);
+        assert!(!b.ended() && b.log() == ["a start"]);
+        b.d.run_automation(1, false, false).unwrap();
+        b.until("ended", || b.ended());
+        assert_eq!(b.log(), ["a start", "a end"]);
+
+        // Never put back.
+        b.stream("cli", false);
+        a.back = None;
+        b.d.set_automations(vec![a]).unwrap();
+        b.d.look(&mut Seen::default());
+        b.stream("cli", true);
+        b.until("started", || b.log().len() == 3);
+        b.stream("cli", false);
+        b.until("ended", || b.ended());
+        assert_eq!(b.log().len(), 3);
+    }
+
+    #[test]
+    fn one_made_while_its_start_is_so_waits_for_the_next_time() {
+        let b = Bench::new("waits");
+        b.stream("cli", true);
+        let mut a = automation(ANY, vec![b.script("a")]);
+        b.d.set_automations(vec![a.clone()]).unwrap();
+        b.stream("cli", true);
+        a.steps.push(b.script("b"));
+        b.d.set_automations(vec![a.clone()]).unwrap();
+        // Moving its card changes nothing about that.
+        a.at = [50.0, 50.0];
+        b.d.set_automations(vec![a.clone()]).unwrap();
+        b.stream("cli", true);
+        thread::sleep(Duration::from_millis(100));
+        assert!(b.log().is_empty(), "it is only being put together");
+        b.stream("cli", false);
+        b.stream("cli", true);
+        b.until("the next time", || b.log() == ["a start", "b start"]);
+        // Turning it off and on by hand does not wait.
+        a.on = false;
+        b.d.set_automations(vec![a.clone()]).unwrap();
+        b.until("ended", || b.ended());
+        a.on = true;
+        b.d.set_automations(vec![a]).unwrap();
+        b.stream("cli", true);
+        b.until("at once", || b.log().len() == 6);
+    }
+
+    #[test]
+    fn a_trial_is_quick_and_says_what_did_not_work() {
+        let b = Bench::new("trial");
+        let bad = b.root.join("bad");
+        fs::write(&bad, "echo first >&2; echo no such lamp >&2; exit 3").unwrap();
+        let steps = vec![Step::Power { to: Power::Off }, Step::Connect { device: None }, Step::Script { path: bad.to_string_lossy().into() }, Step::Wait { seconds: 3600 }, b.script("last")];
+        b.d.set_automations(vec![automation(ANY, steps)]).unwrap();
+        b.d.run_automation(1, true, true).unwrap();
+        b.until("the last step", || b.log() == ["last start"]);
+        let doing = &b.d.automations.doing()[0];
+        assert!(doing.running, "it stays until it is ended");
+        assert_eq!(doing.problems, [(vec![1], "Nothing is chosen here yet".to_string()), (vec![2], "The script failed: no such lamp".into())]);
+        b.d.run_automation(1, false, true).unwrap();
+        b.until("ended", || b.ended());
+        assert_eq!(b.log(), ["last start", "last end"]);
+        // Its problems go once it was changed.
+        let mut changed = b.d.automations();
+        changed[0].steps.pop();
+        b.d.set_automations(changed).unwrap();
+        assert!(b.d.automations.doing()[0].problems.is_empty());
+    }
+
+    #[test]
+    fn a_device_stays_for_as_long_as_the_automation_and_no_longer() {
+        let b = Bench::new("device");
+        let d = &b.d;
+        let info = |busid: &str| -> proto::DeviceInfo {
+            serde_json::from_value(json!({"title":"G29","name":"G29","maker":"","kind":"wheel","source":"catalog","blocked":null,"lent_to":null,"id":"046d:c24f","busid":busid})).unwrap()
+        };
+        d.live.lock().unwrap().insert("r".into(), Snapshot { free_only: false, management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(), devices: vec![info("1-1"), info("1-2")], version: proto::VERSION.into() });
+        d.cfg.lock().unwrap().relay.push(PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), named: None, host_id: "00".repeat(8), key: "00".repeat(32) });
+        let wheel = Device { relay: "r".into(), device: "046d:c24f".into(), title: "G29".into(), kind: catalog::Kind::Wheel, port: Some("1-1".into()), serial: None };
+        let slot: Slot = ("r".into(), "1-1".into());
+        assert_eq!(d.spots(&wheel).len(), 1, "only the one at its port");
+        assert!(d.is_so(&When::Plugged { device: Some(wheel.clone()) }).unwrap());
+        d.set_automations(vec![automation(ANY, vec![Step::Connect { device: Some(wheel) }, b.script("next")])]).unwrap();
+        d.look(&mut Seen::default());
+        let plug = |slot: &Slot| {
+            d.plugged(slot, "046d:c24f", None, Some(catalog::Kind::Wheel), true);
+            d.attached.lock().unwrap().insert(slot.clone(), vhci::Attachment { port: 1, devid: 0, hid: None });
+        };
+        b.stream("cli", true);
+        b.until("asked for", || !d.automations.rules().is_empty());
+        assert!(b.log().is_empty(), "the next step waits for the device");
+        plug(&slot);
+        b.until("the next step", || b.log().len() == 1);
+        b.stream("cli", false);
+        b.until("ended", || b.ended());
+        assert!(!d.attached.lock().unwrap().contains_key(&slot) && d.automations.rules().is_empty());
+
+        // One that was connected before stays.
+        plug(&slot);
+        d.manual.lock().unwrap().insert(slot.clone());
+        d.run_automation(1, true, true).unwrap();
+        b.until("the next step", || b.log().iter().filter(|l| *l == "next start").count() == 2);
+        d.run_automation(1, false, true).unwrap();
+        b.until("ended", || b.ended());
+        assert!(d.attached.lock().unwrap().contains_key(&slot));
+    }
+}

@@ -31,6 +31,7 @@ The names here come from before version 0.14, when the sender was called relay a
 | Kernel modules at boot | `/etc/modules-load.d/plugover-vhci-hcd.conf` |
 | Permissions, where needed | udev rules `/etc/udev/rules.d/70-plugover-{vhci,uhid,input}.rules`, and a `plugover` group you are added to |
 | App menu entry and icon | `~/.local/share/applications/plugover.desktop` and `~/.local/share/icons/hicolor/scalable/apps/plugover.svg`; under `/usr/share` from a package |
+| Automations (from 0.14) | `~/.config/plugover/automations.toml`, and `plugover-signed-in` in `$XDG_RUNTIME_DIR` to notice that you signed in |
 | Window settings and battery history | `~/.config/plugover/window.toml` and `battery.toml` |
 | punktfunk plugin | `~/.config/punktfunk/plugins/vendor/punktfunk-plugin-plugover-<version>.tgz` |
 | Sunshine and its forks | A prep command in the app's config (`sunshine.conf` or the fork's own), with a copy of the original next to it |

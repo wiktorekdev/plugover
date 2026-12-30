@@ -1,0 +1,535 @@
+//! Choosing the value of something on a card, in a small panel under it.
+
+use super::{App, Load, Pictures, Pop, What, plan};
+use crate::{
+    automations::{self as auto, Device, Power, Program, Step, When},
+    window::{devices::picture, icons, look::{self, Look, Tone, button, input}},
+};
+use rune::{Cursor, El, FileDialogOptions, Icon, Key, KeyEvent, ScrollSpec, SurfaceFit, TextEdit, Tx, col, el, icon, row, text};
+use rune_kit::{Popover, TextInput};
+use std::sync::Arc;
+
+/// A game or program to choose.
+pub struct Choice {
+    pub program: Program,
+    pub from: &'static str,
+}
+
+#[derive(Default)]
+pub struct State {
+    pub games: Vec<Choice>,
+    pub apps: Vec<Choice>,
+    pub listed: bool,
+    listing: bool,
+    pictures: Pictures,
+    /// Pictures are gone when nothing holds these.
+    _images: Vec<rune::Image>,
+    find: TextEdit,
+    /// What is typed: words, an address, how long, or the first of two times.
+    text: TextEdit,
+    until: TextEdit,
+}
+
+const WAITS: [u32; 8] = [5, 10, 30, 60, 300, 900, 1800, 3600];
+const BACKS: [Option<u32>; 6] = [Some(0), Some(30), Some(120), Some(600), Some(3600), None];
+
+impl App {
+    /// Looks up the games and programs here, once for each time the page is opened.
+    pub fn load_lists(&mut self) {
+        let Some((_, handle)) = self.api.clone() else { return };
+        if std::mem::replace(&mut self.automations.choose.listing, true) {
+            return;
+        }
+        self.aside(|| Ok(lists()), move |s, answer, tx| {
+            tx.instant();
+            let c = &mut s.automations.choose;
+            c.listing = false;
+            let Ok((games, apps, files)) = answer else { return };
+            (c.games, c.apps, c.listed) = (games, apps, true);
+            if c.pictures.is_empty() {
+                let cache = rune::ImageCache::new(Arc::new(move || handle.update(|_: &mut App, tx| tx.instant())));
+                for (id, file) in files {
+                    let image = cache.file(file, 40.0, 2.0);
+                    c.pictures.insert(id, image.pixels().clone());
+                    c._images.push(image);
+                }
+            }
+        });
+    }
+
+    fn value_step(&self) -> Option<&Step> {
+        let p = self.automations.pop.as_ref()?;
+        plan::step(&self.card(p.id)?.steps, p.place.as_ref()?)
+    }
+
+    fn value_when(&self) -> Option<&When> {
+        let p = self.automations.pop.as_ref()?;
+        match &p.place {
+            None => self.card(p.id)?.when.as_ref(),
+            Some(_) => match self.value_step()? {
+                Step::If { when, .. } => Some(when),
+                _ => None,
+            },
+        }
+    }
+
+    fn set_step(&mut self, pop: &Pop, change: impl FnOnce(&mut Step)) {
+        self.change(|list| {
+            if let (Some(a), Some(place)) = (list.iter_mut().find(|a| a.id == pop.id), &pop.place)
+                && let Some(step) = plan::step_mut(&mut a.steps, place)
+            {
+                change(step);
+            }
+        });
+    }
+
+    fn change_when(&mut self, pop: &Pop, change: impl FnOnce(&mut When)) {
+        if pop.place.is_some() {
+            return self.set_step(pop, |s| if let Step::If { when, .. } = s { change(when) });
+        }
+        self.change(|list| {
+            if let Some(when) = list.iter_mut().find(|a| a.id == pop.id).and_then(|a| a.when.as_mut()) {
+                change(when);
+            }
+        });
+    }
+
+    /// The device, or the program, this value is about.
+    fn put_device(&mut self, pop: &Pop, d: Device) {
+        let put = |to: &mut When| if let When::Plugged { device } | When::Battery { device, .. } | When::Charging { device } = to { *device = Some(d.clone()) };
+        if self.value_when().is_some() {
+            return self.change_when(pop, put);
+        }
+        self.set_step(pop, |s| if let Step::Connect { device } | Step::Disconnect { device } | Step::Reconnect { device } = s { *device = Some(d) });
+    }
+
+    fn put_program(&mut self, pop: &Pop, p: Program) {
+        if self.value_when().is_some() {
+            return self.change_when(pop, |w| if let When::Running { program, .. } = w { *program = Some(p) });
+        }
+        self.set_step(pop, |s| if let Step::Open { program } | Step::Close { program } = s { *program = Some(p) });
+    }
+
+    pub(super) fn open_value(&mut self, pop: Pop) {
+        self.automations.last = Some(pop.id);
+        self.automations.pop = Some(pop);
+        let text = match (self.value_step(), self.value_when()) {
+            (Some(Step::Notify { text }), _) => text.clone(),
+            (Some(Step::Web { url }), _) => url.clone(),
+            (Some(Step::Wait { seconds }), _) => auto::long(*seconds),
+            (_, Some(When::Time { from, .. })) => auto::clock(*from),
+            _ => String::new(),
+        };
+        let until = if let Some(When::Time { to, .. }) = self.value_when() { auto::clock(*to) } else { String::new() };
+        let c = &mut self.automations.choose;
+        (c.find, c.text, c.until) = (TextEdit::default(), TextEdit::new(text), TextEdit::new(until));
+    }
+
+    /// Closes the panel, keeping what was typed in it.
+    pub fn close_value(&mut self) {
+        let Some(pop) = self.automations.pop.clone() else { return };
+        let typed = self.automations.choose.text.text.trim().to_string();
+        let until = self.automations.choose.until.text.clone();
+        match self.value_step() {
+            Some(Step::Notify { .. }) => self.set_step(&pop, |s| if let Step::Notify { text } = s { *text = typed.clone() }),
+            Some(Step::Web { .. }) => {
+                let whole = if typed.is_empty() || typed.contains("://") { typed.clone() } else { format!("http://{typed}") };
+                self.set_step(&pop, |s| if let Step::Web { url } = s { *url = whole });
+            }
+            Some(Step::Wait { .. }) => {
+                if let Some(n) = auto::seconds(&typed) {
+                    self.set_step(&pop, |s| if let Step::Wait { seconds } = s { *seconds = n });
+                }
+            }
+            _ => {}
+        }
+        if let Some(When::Time { .. }) = self.value_when() && pop.what == What::Value {
+            self.change_when(&pop, |w| if let When::Time { from, to, .. } = w {
+                *from = auto::minutes(&typed).unwrap_or(*from);
+                *to = auto::minutes(&until).unwrap_or(*to);
+            });
+        }
+        self.automations.pop = None;
+    }
+
+    /// Chooses a file: a script, or a program that is not in the list.
+    pub(super) fn choose_file(&mut self, pop: Pop, tx: &mut Tx) {
+        self.automations.pop = None;
+        let script = |s: &App| matches!(s.card(pop.id).and_then(|a| plan::step(&a.steps, pop.place.as_ref()?)), Some(Step::Script { .. })) || matches!(s.card(pop.id).and_then(|a| plan::step(&a.steps, pop.place.as_ref()?)), Some(Step::If { when: When::Script { .. }, .. }));
+        let title = if script(self) { "Choose a script" } else { "Choose a program" };
+        let is_script = script(self);
+        let options = FileDialogOptions { title: title.into(), ..Default::default() };
+        tx.open_file(options, move |s: &mut App, answer, _| match answer {
+            Ok(Some(file)) => {
+                let path = file.to_string_lossy().into_owned();
+                s.automations.pop = Some(pop.clone());
+                if is_script {
+                    s.set_step(&pop, |step| match step {
+                        Step::Script { path: to } | Step::If { when: When::Script { path: to }, .. } => *to = path,
+                        _ => {}
+                    });
+                } else {
+                    let name = file.file_name().map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned());
+                    s.put_program(&pop, Program { id: format!("program:{path}"), name });
+                }
+                s.automations.pop = None;
+            }
+            Ok(None) => {}
+            Err(e) => s.problem("The file dialog did not open", e.to_string()),
+        });
+    }
+}
+
+/// The picture of a program, when it has one.
+pub fn program_picture(s: &App, id: &str, size: f32) -> Option<El> {
+    let p = s.automations.choose.pictures.get(id)?;
+    // Covers are tall and fill their box; icons are drawn whole.
+    let fit = if id.starts_with("steam:") { SurfaceFit::Fill } else { SurfaceFit::Fit };
+    Some(el().key("picture").size(size, size).radius(if fit == SurfaceFit::Fill { size * 0.2 } else { 0.0 }).pixels_fit(p, fit).a11y_hidden())
+}
+
+pub fn overlay(s: &App, l: &Look, layer: &mut Vec<El>) {
+    let Some(pop) = s.automations.pop.clone() else { return };
+    let Some((body, width)) = body(s, l, &pop) else { return };
+    // As round as the rows inside it need.
+    let mut kit = l.k.clone();
+    kit.radius.md = 12.0;
+    Popover::new("value")
+        .anchor_key(super::board::value_key(&pop))
+        .label("Choose")
+        .open(true)
+        .placement(rune_kit::Placement::BottomStart)
+        .padding(6.0)
+        .width(width)
+        .on_close(|s: &mut App| s.close_value())
+        .child(body.key("choices").w_full().shrink().min_h(0.0))
+        .build_overlay(&kit, layer);
+}
+
+/// One thing to choose.
+fn option(l: &Look, key: String, lead: Option<El>, title: &str, note: &str, on: bool, f: impl Fn(&mut App, &mut Tx) + 'static) -> El {
+    let mut r = row().key(key).role("option").label(title).checked(on).focusable(true).cursor(Cursor::Pointer).w_full().h(34.0).px(8.0).gap(10.0).center_y().radius(8.0)
+        .fill(if on { l.violet.alpha(0.14) } else { rune::Color::TRANSPARENT }).hover(l.hover).press(l.press).on_press(f);
+    if let Some(lead) = lead {
+        r = r.child(el().key("lead").size(22.0, 22.0).center().child(lead));
+    }
+    r = r.child(text(title).key("title").font(look::STRONG).color(if on { l.violet } else { l.ink }).grow(1.0).shrink().truncate().a11y_hidden());
+    if !note.is_empty() {
+        r = r.child(text(note).key("note").font(look::SMALL).color(l.dim).a11y_hidden());
+    }
+    r
+}
+
+fn glyph(l: &Look, i: &'static Icon) -> El {
+    icon(i, 17.0).key("icon").color(l.dim)
+}
+
+fn note(l: &Look, what: &str) -> El {
+    text(what).key("note").font(look::SMALL).color(l.dim).wrap().px(8.0).py(8.0)
+}
+
+fn body(s: &App, l: &Look, pop: &Pop) -> Option<(El, f32)> {
+    match pop.what {
+        What::Back => Some((backs(s, l, pop), 190.0)),
+        What::Question => Some((questions(s, l, pop), 230.0)),
+        What::Value => match s.value_step() {
+            Some(Step::If { .. }) | None => {
+                let when = s.value_when()?;
+                let (inside, width) = state(s, l, pop, when)?;
+                // Back to what is asked about.
+                let whole = if pop.place.is_some() {
+                    let back = pop.clone();
+                    let name = super::board::name(&Load::When(when.clone()));
+                    col().gap(4.0).child(row().key("kind").role("button").label("Ask about something else").focusable(true).cursor(Cursor::Pointer).w_full().h(32.0).px(8.0).gap(8.0).center_y().radius(8.0).hover(l.hover).press(l.press)
+                        .on_press(move |s: &mut App| {
+                            s.close_value();
+                            s.open_value(Pop { what: What::Question, ..back.clone() });
+                        })
+                        .child(icon(&icons::ARROW_LEFT, 15.0).key("icon").color(l.dim))
+                        .child(text(name).key("name").font(look::STRONG).color(l.dim).a11y_hidden()))
+                        .child(inside.key("inside").w_full().shrink().min_h(0.0))
+                } else {
+                    inside
+                };
+                Some((whole, width))
+            }
+            Some(step) => value(s, l, pop, step),
+        },
+    }
+}
+
+fn value(s: &App, l: &Look, pop: &Pop, step: &Step) -> Option<(El, f32)> {
+    Some(match step {
+        Step::Connect { device } | Step::Disconnect { device } | Step::Reconnect { device } => (devices(s, l, pop, device.as_ref(), false), 290.0),
+        Step::Open { program } | Step::Close { program } => (programs(s, l, pop, program.as_ref(), false), 320.0),
+        Step::Notify { .. } => (typed(s, l, "What it says", "Time to charge the pad"), 300.0),
+        Step::Web { .. } => (typed(s, l, "Address", "http://192.168.1.20/on"), 340.0),
+        Step::Wait { seconds } => {
+            let list = WAITS.iter().map(|&n| {
+                let to = pop.clone();
+                option(l, format!("wait-{n}"), None, &auto::long(n), "", n == *seconds, move |s, _| {
+                    s.set_step(&to, |step| if let Step::Wait { seconds } = step { *seconds = n });
+                    s.automations.pop = None;
+                })
+            });
+            (col().gap(6.0).child(field(l, "how-long", "How long", "45 s", &s.automations.choose.text, |s| &mut s.automations.choose.text)).child(col().key("list").w_full().gap(2.0).children(list)), 170.0)
+        }
+        Step::Volume { percent } => {
+            let list = [0u8, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100].map(|n| {
+                let to = pop.clone();
+                option(l, format!("volume-{n}"), None, &if n == 0 { "Mute".into() } else { format!("{n}%") }, "", n == *percent, move |s, _| {
+                    s.set_step(&to, |step| if let Step::Volume { percent } = step { *percent = n });
+                    s.automations.pop = None;
+                })
+            });
+            (scrolled(col().key("list").w_full().gap(2.0).children(list)), 130.0)
+        }
+        Step::Power { to: now } => {
+            let list = [(Power::Lock, "Lock the screen", &icons::LOCK), (Power::Sleep, "Sleep", &icons::MOON), (Power::Off, "Shut down", &icons::POWER)].map(|(p, name, i)| {
+                let to = pop.clone();
+                option(l, name.into(), Some(glyph(l, i)), name, "", p == *now, move |s, _| {
+                    s.set_step(&to, |step| if let Step::Power { to } = step { *to = p });
+                    s.automations.pop = None;
+                })
+            });
+            (col().gap(2.0).children(list), 200.0)
+        }
+        Step::Script { .. } | Step::If { .. } => return None,
+    })
+}
+
+/// What an If or a start is about.
+fn state(s: &App, l: &Look, pop: &Pop, when: &When) -> Option<(El, f32)> {
+    Some(match when {
+        When::Plugged { device } => (devices(s, l, pop, device.as_ref(), false), 290.0),
+        When::Charging { device } => (devices(s, l, pop, device.as_ref(), true), 290.0),
+        When::Battery { device, under } => {
+            let levels = row().key("levels").w_full().px(2.0).gap(4.0).children([5u8, 10, 15, 20, 30, 50].map(|n| {
+                let to = pop.clone();
+                chip(l, format!("{n}%"), n == *under).label(format!("Under {n}%")).on_press(move |s: &mut App| s.change_when(&to, |w| if let When::Battery { under, .. } = w { *under = n }))
+            }));
+            (col().gap(8.0).child(devices(s, l, pop, device.as_ref(), true).key("devices").w_full().shrink().min_h(0.0)).child(levels), 300.0)
+        }
+        When::Running { program, game } => (programs(s, l, pop, program.as_ref(), *game), 320.0),
+        When::Streaming { source } => {
+            let known = s.stream_sources();
+            let list = std::iter::once((None, "Any app".to_string(), &icons::RADIO)).chain(known.into_iter().map(|(id, name)| (Some(id.clone()), name, icons::app(&id)))).map(|(id, name, i)| {
+                let (to, on) = (pop.clone(), *source == id);
+                option(l, name.clone(), Some(icon(i, 18.0).key("icon").color(l.dim)), &name, "", on, move |s, _| {
+                    let id = id.clone();
+                    s.change_when(&to, |w| if let When::Streaming { source } = w { *source = id });
+                    s.automations.pop = None;
+                })
+            });
+            (col().gap(2.0).children(list), 210.0)
+        }
+        When::Time { days, .. } => {
+            let c = &s.automations.choose;
+            let times = row().key("times").w_full().gap(8.0).center_y()
+                .child(el().key("from").grow(1.0).flex_basis(0.0).child(field(l, "time-from", "From", "18:00", &c.text, |s| &mut s.automations.choose.text)))
+                .child(text("to").key("to").font(look::BODY).color(l.dim))
+                .child(el().key("until").grow(1.0).flex_basis(0.0).child(field(l, "time-to", "To", "23:00", &c.until, |s| &mut s.automations.choose.until)));
+            const NAMES: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+            let week = row().key("days").w_full().gap(4.0).children(NAMES.iter().enumerate().map(|(i, name)| {
+                let to = pop.clone();
+                chip(l, name[..2].into(), days[i]).label(*name).on_press(move |s: &mut App| s.change_when(&to, |w| if let When::Time { days, .. } = w { days[i] = !days[i] }))
+            }));
+            (col().gap(10.0).padding(4.0).child(times).child(week), 290.0)
+        }
+        When::Shortcut { keys } => (shortcut(l, pop, keys), 270.0),
+        When::Script { .. } | When::Wake | When::Start => return None,
+    })
+}
+
+fn chip(l: &Look, name: String, on: bool) -> El {
+    row().key(name.clone()).role("checkbox").checked(on).focusable(true).cursor(Cursor::Pointer).grow(1.0).flex_basis(0.0).h(30.0).center().radius(8.0)
+        .fill(if on { l.violet.alpha(0.2) } else { l.raised }).hover(l.hover)
+        .child(text(name).key("name").font(look::STRONG).color(if on { l.violet } else { l.dim }).a11y_hidden())
+}
+
+fn scrolled(list: El) -> El {
+    el().w_full().max_h(330.0).scroll(ScrollSpec::default()).child(list)
+}
+
+fn field(l: &Look, key: &str, label: &str, hint: &str, edit: &TextEdit, access: impl Fn(&mut App) -> &mut TextEdit + 'static) -> El {
+    input(l, key, label, hint, edit, None, access, |s, _| s.close_value()).w_full()
+}
+
+fn typed(s: &App, l: &Look, label: &str, hint: &str) -> El {
+    row().padding(4.0).gap(8.0).center_y()
+        .child(el().key("field").grow(1.0).child(field(l, "typed", label, hint, &s.automations.choose.text, |s| &mut s.automations.choose.text)))
+        .child(button(l, "done", "Done", None, Tone::Main).on_press(|s: &mut App| s.close_value()))
+}
+
+fn devices(s: &App, l: &Look, pop: &Pop, now: Option<&Device>, batteries: bool) -> El {
+    let mut list = col().key("list").w_full().gap(2.0);
+    let mut any = false;
+    let mut known = false;
+    for r in s.status.iter().flat_map(|s| &s.relays) {
+        for d in r.devices.iter().filter(|d| d.available_or_connected() && (!batteries || d.info.battery.is_some())) {
+            any = true;
+            let twin = r.devices.iter().any(|o| o.info.busid != d.info.busid && o.info.id == d.info.id);
+            let (port, serial) = if twin { d.only_this() } else { (None, None) };
+            let chosen = Device { relay: r.id.clone(), device: d.info.id.clone(), title: d.info.identity.title.clone(), kind: d.info.identity.kind, port: port.clone(), serial: serial.clone() };
+            let on = now.is_some_and(|n| (&n.relay, &n.device, &n.port, &n.serial) == (&chosen.relay, &chosen.device, &port, &serial));
+            known |= on;
+            let to = pop.clone();
+            let place = if twin { d.info.busid.clone() } else if s.status.as_ref().is_some_and(|s| s.relays.len() > 1) { r.name.clone() } else { String::new() };
+            list = list.child(option(l, format!("{}/{}", r.id, d.info.busid), Some(picture(l, chosen.kind, 20.0)), &chosen.title.clone(), &place, on, move |s, _| {
+                s.put_device(&to, chosen.clone());
+                // A level is chosen next to the device.
+                if !batteries || !matches!(s.value_when(), Some(When::Battery { .. })) {
+                    s.automations.pop = None;
+                }
+            }));
+        }
+    }
+    if let Some(n) = now.filter(|_| !known) {
+        any = true;
+        list = list.child(option(l, "gone".into(), Some(picture(l, n.kind, 20.0)), &n.title, "Not here now", true, |s, _| s.automations.pop = None));
+    }
+    if !any {
+        list = list.child(note(l, if batteries { "No device here says how full its battery is." } else { "Plug a device into a sender first." }));
+    }
+    scrolled(list)
+}
+
+fn programs(s: &App, l: &Look, pop: &Pop, now: Option<&Program>, games: bool) -> El {
+    let c = &s.automations.choose;
+    let find = c.find.text.trim().to_lowercase();
+    let all = if games { &c.games } else { &c.apps };
+    let mut found: Vec<&Choice> = all.iter().filter(|p| p.program.name.to_lowercase().contains(&find)).collect();
+    // What starts with the words first.
+    found.sort_by_key(|p| !p.program.name.to_lowercase().starts_with(&find));
+    let mut list = col().key("list").w_full().gap(2.0);
+    if let Some(n) = now.filter(|n| find.is_empty() && !all.iter().any(|p| p.program.id == n.id)) {
+        list = list.child(option(l, "chosen".into(), Some(glyph(l, &icons::APP_WINDOW)), &n.name, "", true, |s, _| s.automations.pop = None));
+    }
+    for p in found.iter().take(60) {
+        let (to, program) = (pop.clone(), p.program.clone());
+        let lead = program_picture(s, &p.program.id, 20.0).unwrap_or_else(|| glyph(l, if games { &icons::GAMEPAD } else { &icons::APP_WINDOW }));
+        list = list.child(option(l, p.program.id.clone(), Some(lead), &p.program.name, p.from, now.is_some_and(|n| n.id == p.program.id), move |s, _| {
+            s.put_program(&to, program.clone());
+            s.automations.pop = None;
+        }));
+    }
+    if found.is_empty() {
+        list = list.child(note(l, if !c.listed { "Looking…" } else if find.is_empty() { "No games were found here." } else { "Nothing is called that." }));
+    }
+    let to = pop.clone();
+    let search = TextInput::new(&c.find).label("Search").placeholder(if games { "Search games" } else { "Search programs" }).large().on_edit(|s: &mut App| &mut s.automations.choose.find).build(&l.k).key("find").w_full().border(1.0, l.edge());
+    col().gap(6.0).child(search)
+        .child(scrolled(list).key("found").shrink())
+        .child(l.rule("rule"))
+        .child(option(l, "file".into(), Some(glyph(l, &icons::FILE)), "Choose a file…", "", false, move |s, tx| s.choose_file(to.clone(), tx)))
+}
+
+fn questions(s: &App, l: &Look, pop: &Pop) -> El {
+    let now = s.value_when().cloned();
+    let mut kinds = vec![
+        When::Plugged { device: None },
+        When::Charging { device: None },
+        When::Battery { device: None, under: 15 },
+        When::Running { program: None, game: true },
+        When::Running { program: None, game: false },
+        When::Time { from: 18 * 60, to: 23 * 60, days: [true; 7] },
+        When::Script { path: String::new() },
+    ];
+    if s.streams() {
+        kinds.insert(5, When::Streaming { source: None });
+    }
+    col().gap(2.0).children(kinds.into_iter().map(|kind| {
+        let load = Load::When(kind.clone());
+        let name = if matches!(kind, When::Script { .. }) { "A script says yes" } else { super::board::name(&load) };
+        let same = now.as_ref().is_some_and(|n| std::mem::discriminant(n) == std::mem::discriminant(&kind) && !matches!((n, &kind), (When::Running { game: a, .. }, When::Running { game: b, .. }) if a != b));
+        let to = pop.clone();
+        let ready = now.as_ref().is_some_and(When::ready);
+        option(l, format!("{name}-kind"), Some(glyph(l, super::board::sign(&load))), name, "", same && ready, move |s, tx| {
+            if !same {
+                let kind = kind.clone();
+                s.change_when(&to, |w| *w = kind);
+            }
+            let next = Pop { what: What::Value, ..to.clone() };
+            if matches!(s.value_when(), Some(When::Script { .. })) {
+                s.choose_file(next, tx);
+            } else {
+                s.open_value(next);
+            }
+        })
+    }))
+}
+
+fn backs(s: &App, l: &Look, pop: &Pop) -> El {
+    let now = s.card(pop.id).and_then(|a| a.back);
+    col().gap(2.0).children(BACKS.map(|b| {
+        let id = pop.id;
+        option(l, format!("back-{b:?}"), None, &super::board::back(b), "", b == now, move |s, _| {
+            s.change(|list| if let Some(a) = list.iter_mut().find(|a| a.id == id) { a.back = b });
+            s.automations.pop = None;
+        })
+    }))
+}
+
+fn shortcut(l: &Look, pop: &Pop, keys: &str) -> El {
+    let to = pop.clone();
+    col().padding(4.0).gap(8.0)
+        .child(
+            row().key("keys").role("textbox").label("Press the keys").focusable(true).autofocus().w_full().h(52.0).center().radius(10.0).fill(l.raised).border(1.0, l.violet)
+                .on_key(move |s: &mut App, ev: &KeyEvent, _: &mut Tx| match chord(ev) {
+                    Some(keys) => {
+                        s.change_when(&to, |w| if let When::Shortcut { keys: k } = w { *k = keys });
+                        s.automations.pop = None;
+                        true
+                    }
+                    None => false,
+                })
+                .child(text(if keys.is_empty() { "Press the keys".into() } else { auto::keys(keys) }).key("now").font(look::HEAD).color(if keys.is_empty() { l.dim } else { l.ink }).a11y_hidden()),
+        )
+        .child(text("With Ctrl, Alt or Super, or one of F1 to F24. Your desktop may ask whether Plugover can have them.").key("how").font(look::SMALL).color(l.dim).wrap())
+}
+
+/// The keys as an automation keeps them, when they make a shortcut that disturbs nobody's typing.
+pub fn chord(ev: &KeyEvent) -> Option<String> {
+    let name = match &ev.key {
+        Key::Command(' ') => "space".to_string(),
+        Key::Command(c) => c.to_lowercase().to_string(),
+        Key::Text(t) if t == " " => "space".into(),
+        Key::Text(t) if t.chars().count() == 1 => t.to_lowercase(),
+        Key::Function(n) => format!("f{n}"),
+        Key::Enter => "enter".into(),
+        Key::Left => "left".into(),
+        Key::Right => "right".into(),
+        Key::Up => "up".into(),
+        Key::Down => "down".into(),
+        Key::Home => "home".into(),
+        Key::End => "end".into(),
+        Key::PageUp => "pageup".into(),
+        Key::PageDown => "pagedown".into(),
+        Key::Insert => "insert".into(),
+        Key::Delete => "delete".into(),
+        _ => return None,
+    };
+    let m = ev.mods;
+    if name == "+" || !(m.ctrl || m.alt || m.logo || matches!(ev.key, Key::Function(_))) {
+        return None;
+    }
+    let held = [(m.ctrl, "ctrl"), (m.alt, "alt"), (m.shift, "shift"), (m.logo, "super")];
+    Some(held.iter().filter(|(on, _)| *on).map(|(_, n)| *n).chain([name.as_str()]).collect::<Vec<_>>().join("+"))
+}
+
+type Lists = (Vec<Choice>, Vec<Choice>, Vec<(String, std::path::PathBuf)>);
+
+/// The games and programs here, and the files of their pictures.
+#[cfg(target_os = "linux")]
+fn lists() -> Lists {
+    use crate::games;
+    let (games, apps) = (games::installed(), games::apps());
+    let files = games.iter().chain(&apps).filter_map(|g| Some((g.id.clone(), games::picture(g)?))).collect();
+    let choices = |list: Vec<games::Game>, source: bool| list.into_iter().map(|g| Choice { from: if source { g.source() } else { "" }, program: Program { id: g.id, name: g.name } }).collect();
+    (choices(games, true), choices(apps, false), files)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn lists() -> Lists {
+    Default::default()
+}

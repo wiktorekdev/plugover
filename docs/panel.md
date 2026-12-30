@@ -53,6 +53,11 @@ This identifies the connection, not the USB speed.
 - The details of a wireless device show up to seven days of battery levels seen while the window
   was open. The time left needs a drop of three points over ten minutes without charging.
 
+## Automations
+
+From version 0.14, on Linux, the **Automations** tab has the receiver do things by itself, such as
+connecting a wheel when a game starts. See [Automations](automations.md).
+
 ## Testing the controls
 
 On Linux, and on Windows from version 0.14, choose **Test** beside a connected controller, wheel, pedal set,
