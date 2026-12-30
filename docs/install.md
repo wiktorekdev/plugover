@@ -14,13 +14,16 @@ curl -fsSL https://github.com/wiktorekdev/plugover/releases/latest/download/inst
 
 Download the `.exe` from the [latest release](https://github.com/wiktorekdev/plugover/releases/latest)
 and open it. If SmartScreen stops it, choose **More info**, then **Run anyway**. Opened again later, it
-updates or uninstalls. To set up in PowerShell instead:
+updates or uninstalls. If you would rather use PowerShell, this does the same,
+and SmartScreen does not ask:
 
 ```powershell
 irm https://github.com/wiktorekdev/plugover/releases/latest/download/installer.ps1 | iex
 ```
 
-There are also `.deb` packages on the [releases page](https://github.com/wiktorekdev/plugover/releases/latest).
+The Linux installer is the same for every distribution. There are also `.deb` packages on the
+[releases page](https://github.com/wiktorekdev/plugover/releases/latest), but no repository for them: to
+update, download and install the newer one.
 
 ## What setup does
 

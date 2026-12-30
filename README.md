@@ -37,11 +37,7 @@ curl -fsSL https://github.com/wiktorekdev/plugover/releases/latest/download/inst
 **Windows** · x86-64, arm64
 
 Download the `.exe` from the [latest release](https://github.com/wiktorekdev/plugover/releases/latest)
-and open it. If SmartScreen stops it, choose **More info**, then **Run anyway**. Or, in PowerShell:
-
-```powershell
-irm https://github.com/wiktorekdev/plugover/releases/latest/download/installer.ps1 | iex
-```
+and open it. If SmartScreen stops it, choose **More info**, then **Run anyway**.
 
 [How releases are made](https://wiktorekdev.github.io/plugover/code-signing.html) ·
 [Privacy policy](https://wiktorekdev.github.io/plugover/privacy.html)
