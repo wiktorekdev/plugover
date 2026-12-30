@@ -314,6 +314,7 @@ fn within<T>(limit: Duration, what: &str, mut f: impl FnMut() -> Option<T>) -> T
             return v;
         }
         if start.elapsed() > limit {
+            println!("{}", powershell(r"reg query HKLM\SYSTEM\CurrentControlSet\Control\MediaProperties\PrivateProperties\Joystick\OEM /s"));
             println!("{}", powershell("Get-PnpDevice | Where-Object InstanceId -like '*VID_*' | Format-List InstanceId,Status,Problem,ProblemDescription"));
             panic!("{what}: not within {limit:?}");
         }
@@ -509,6 +510,7 @@ fn a_device_works_through_the_real_driver() {
         println!("attached to port {} in {:.1} s", a.port, start.elapsed().as_secs_f32());
         let id = within(Duration::from_secs(40), "Windows uses it", hid_instance);
         let path = format!(r"\\?\{}#{{4d1e55b2-f16f-11cf-88cb-001111000030}}", id.replace('\\', "#"));
+        hid::check_descriptor(&path);
         let mut device = fs::File::options().read(true).write(true).open(&path).unwrap();
         let mut times = Vec::new();
         for n in 0..200u8 {
