@@ -1,7 +1,7 @@
 //! Plugover has full rights on Windows. What it starts for someone gets only the rights of whoever
 //! uses the desktop, as if they had started it themselves.
 
-use super::{Ended, Volume};
+use super::{Ended, Output, Volume};
 use crate::automations::Power;
 use anyhow::{Context, Result, bail, ensure};
 use std::{
@@ -27,7 +27,7 @@ use windows_sys::{
         Security::{DuplicateTokenEx, GetTokenInformation, SecurityImpersonation, TOKEN_ADJUST_DEFAULT, TOKEN_ADJUST_SESSIONID, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation, TokenPrimary},
         Storage::FileSystem::{FILE_FLAG_DELETE_ON_CLOSE, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE},
         System::{
-            Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx},
+            Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree},
             Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock},
             Power::{GetPwrCapabilities, SYSTEM_POWER_CAPABILITIES, SetSuspendState},
             Registry::{HKEY_CURRENT_USER, KEY_WRITE, REG_CREATED_NEW_KEY, REG_OPTION_VOLATILE, RegCloseKey, RegCreateKeyExW},
@@ -342,22 +342,123 @@ fn good(r: HRESULT) -> Result<()> {
     if r < 0 { Err(Error::from_raw_os_error(r).into()) } else { Ok(()) }
 }
 
-/// The volume of the default speakers (IAudioEndpointVolume).
-fn speakers() -> Result<Com> {
+/// Everything sound can go to and come from (IMMDeviceEnumerator).
+fn sound() -> Result<Com> {
     const DEVICES: GUID = GUID::from_u128(0xbcde0395_e52f_467c_8e3d_c4579291692e);
     const DEVICE_ENUMERATOR: GUID = GUID::from_u128(0xa95664d2_9614_4f35_a746_de8db63617e6);
-    const VOLUME: GUID = GUID::from_u128(0x5cdf2c82_841e_4546_9722_0cf74078229a);
-    type GetDefault = unsafe extern "system" fn(*mut c_void, i32, i32, *mut *mut c_void) -> HRESULT;
-    type Activate = unsafe extern "system" fn(*mut c_void, *const GUID, u32, *const c_void, *mut *mut c_void) -> HRESULT;
-    // SAFETY: the places and types of the functions are those of mmdeviceapi.h.
+    // SAFETY: plain values, and `to` takes the object.
     unsafe {
         // Already done on this thread is fine.
         CoInitializeEx(null(), COINIT_MULTITHREADED as u32);
-        let devices = Com::got(|to| CoCreateInstance(&DEVICES, null_mut(), CLSCTX_ALL, &DEVICE_ENUMERATOR, to))?;
-        // What plays (0) for the default use (0).
-        let speakers = Com::got(|to| devices.at::<GetDefault>(4)(devices.0.cast(), 0, 0, to)).context("This computer has no speakers")?;
-        Com::got(|to| speakers.at::<Activate>(3)(speakers.0.cast(), &VOLUME, CLSCTX_ALL, null(), to))
+        Com::got(|to| CoCreateInstance(&DEVICES, null_mut(), CLSCTX_ALL, &DEVICE_ENUMERATOR, to))
     }
+}
+
+/// The default speakers (IMMDevice).
+fn default_speakers(devices: &Com) -> Result<Com> {
+    type GetDefault = unsafe extern "system" fn(*mut c_void, i32, i32, *mut *mut c_void) -> HRESULT;
+    // SAFETY: the place and type are those of mmdeviceapi.h: what plays (0) for the default use (0).
+    Com::got(|to| unsafe { devices.at::<GetDefault>(4)(devices.0.cast(), 0, 0, to) }).context("This computer has no speakers")
+}
+
+/// The volume of the default speakers (IAudioEndpointVolume).
+fn speakers() -> Result<Com> {
+    const VOLUME: GUID = GUID::from_u128(0x5cdf2c82_841e_4546_9722_0cf74078229a);
+    type Activate = unsafe extern "system" fn(*mut c_void, *const GUID, u32, *const c_void, *mut *mut c_void) -> HRESULT;
+    let speakers = default_speakers(&sound()?)?;
+    // SAFETY: the place and type are those of mmdeviceapi.h.
+    Com::got(|to| unsafe { speakers.at::<Activate>(3)(speakers.0.cast(), &VOLUME, CLSCTX_ALL, null(), to) })
+}
+
+/// Takes a text Windows made, and frees it.
+///
+/// # Safety
+/// `from` is null or a text that ends with a zero, made with CoTaskMemAlloc.
+unsafe fn taken(from: *mut u16) -> String {
+    if from.is_null() {
+        return String::new();
+    }
+    // SAFETY: the caller promises that.
+    unsafe {
+        let n = (0..).take_while(|&i| *from.add(i) != 0).count();
+        let text = String::from_utf16_lossy(std::slice::from_raw_parts(from, n));
+        CoTaskMemFree(from.cast());
+        text
+    }
+}
+
+fn speakers_id(device: &Com) -> Result<String> {
+    let mut id = null_mut();
+    // SAFETY: GetId, by mmdeviceapi.h.
+    unsafe {
+        good(device.at::<unsafe extern "system" fn(*mut c_void, *mut *mut u16) -> HRESULT>(5)(device.0.cast(), &mut id))?;
+        Ok(taken(id))
+    }
+}
+
+/// What Windows calls them, such as `Headphones (USB Audio)`.
+fn speakers_name(device: &Com) -> Result<String> {
+    /// PROPERTYKEY and PROPVARIANT of propidlbase.h, the latter for a text only.
+    #[repr(C)]
+    struct Property(GUID, u32);
+    #[repr(C)]
+    struct Variant {
+        kind: u16,
+        _unused: [u16; 3],
+        text: *mut u16,
+        _more: usize,
+    }
+    const NAME: Property = Property(GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0), 14);
+    const TEXT: u16 = 31;
+    type Store = unsafe extern "system" fn(*mut c_void, u32, *mut *mut c_void) -> HRESULT;
+    type GetValue = unsafe extern "system" fn(*mut c_void, *const Property, *mut Variant) -> HRESULT;
+    let mut v = Variant { kind: 0, _unused: [0; 3], text: null_mut(), _more: 0 };
+    // SAFETY: OpenPropertyStore for reading (0), by mmdeviceapi.h, and GetValue, by propsys.h.
+    unsafe {
+        let store = Com::got(|to| device.at::<Store>(4)(device.0.cast(), 0, to))?;
+        good(store.at::<GetValue>(5)(store.0.cast(), &NAME, &mut v))?;
+        ensure!(v.kind == TEXT, "these speakers have no name");
+        Ok(taken(v.text))
+    }
+}
+
+pub fn outputs() -> Result<Vec<Output>> {
+    const ACTIVE: u32 = 1;
+    type Enum = unsafe extern "system" fn(*mut c_void, i32, u32, *mut *mut c_void) -> HRESULT;
+    type Item = unsafe extern "system" fn(*mut c_void, u32, *mut *mut c_void) -> HRESULT;
+    let devices = sound()?;
+    let now = default_speakers(&devices).and_then(|d| speakers_id(&d)).ok();
+    let (mut n, mut all) = (0u32, Vec::new());
+    // SAFETY: EnumAudioEndpoints, GetCount and Item, by mmdeviceapi.h.
+    unsafe {
+        let list = Com::got(|to| devices.at::<Enum>(3)(devices.0.cast(), 0, ACTIVE, to))?;
+        good(list.at::<unsafe extern "system" fn(*mut c_void, *mut u32) -> HRESULT>(3)(list.0.cast(), &mut n))?;
+        for i in 0..n {
+            let d = Com::got(|to| list.at::<Item>(4)(list.0.cast(), i, to))?;
+            let id = speakers_id(&d)?;
+            all.push(Output { name: speakers_name(&d).unwrap_or_else(|_| id.clone()), now: now.as_ref() == Some(&id), id });
+        }
+    }
+    Ok(all)
+}
+
+/// Windows documents no way for this. Everything that switches speakers uses this one
+/// (IPolicyConfig), which has stayed the same since Windows 7.
+pub fn set_output(id: &str) -> Result<()> {
+    const POLICY: GUID = GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
+    const POLICY_CONFIG: GUID = GUID::from_u128(0xf8679f50_850a_41cf_9c72_430f290290c8);
+    type SetDefault = unsafe extern "system" fn(*mut c_void, *const u16, i32) -> HRESULT;
+    let id = wide(id);
+    // SAFETY: SetDefaultEndpoint takes a text that ends with a zero, and a use.
+    unsafe {
+        CoInitializeEx(null(), COINIT_MULTITHREADED as u32);
+        let policy = Com::got(|to| CoCreateInstance(&POLICY, null_mut(), CLSCTX_ALL, &POLICY_CONFIG, to))?;
+        // Sounds (0) and music (1). Calls (2) have speakers of their own.
+        for role in [0, 1] {
+            good(policy.at::<SetDefault>(13)(policy.0.cast(), id.as_ptr(), role))?;
+        }
+    }
+    Ok(())
 }
 
 pub fn volume() -> Result<Volume> {
@@ -465,6 +566,15 @@ mod tests {
                 set_volume(&was).unwrap();
             }
             Err(e) => std::println!("volume: {e:#}"),
+        }
+        match outputs() {
+            Ok(all) => {
+                std::println!("speakers: {all:?}");
+                if let Some(now) = all.iter().find(|o| o.now) {
+                    set_output(&now.id).unwrap();
+                }
+            }
+            Err(e) => std::println!("speakers: {e:#}"),
         }
     }
 }

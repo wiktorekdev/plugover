@@ -1,6 +1,6 @@
 //! Updating Plugover, here and on relays.
 
-use super::{App, Sheet, time::clock, icons, look::{self, Look, Tone, button, notice}};
+use super::{App, Sheet, icons, look::{self, Look, Tone, button, notice}};
 use crate::{api::Status, relay::local::Ask, state};
 use rune::{El, Tx, col, el, icon, row, text};
 use serde::Deserialize;
@@ -174,7 +174,7 @@ pub fn panel(s: &App, l: &Look, relay: Option<String>, name: &str, current: Opti
     };
     let running = u.running();
     let busy = running || u.asking.is_some_and(|a| a != "info");
-    let mut summary = if running {
+    let summary = if running {
         u.stage().map_or("Waiting for the service…", |i| STAGES[i].1).to_string()
     } else if u.asking == Some("check") {
         "Checking GitHub…".into()
@@ -185,11 +185,8 @@ pub fn panel(s: &App, l: &Look, relay: Option<String>, name: &str, current: Opti
     } else if u.checked.is_some() {
         "Up to date".into()
     } else {
-        "Installed version".into()
+        String::new()
     };
-    if let Some(at) = u.checked.filter(|_| !busy && u.error.is_none()) {
-        summary += &format!(" · Checked {}", clock(at));
-    }
     let end = if busy {
         look::spinner(l)
     } else {
@@ -202,7 +199,7 @@ pub fn panel(s: &App, l: &Look, relay: Option<String>, name: &str, current: Opti
             .child(
                 col().key("text").grow(1.0).shrink().gap(2.0)
                     .child(text(format!("Plugover {}", info.map(|i| i.current.as_str()).or(current).unwrap_or_default())).key("title").font(look::STRONG).color(l.ink))
-                    .child(text(summary).key("summary").font(look::SMALL).color(l.dim).wrap().live_region(rune::LiveRegion::Polite)),
+                    .children((!summary.is_empty()).then(|| text(summary).key("summary").font(look::SMALL).color(l.dim).wrap().live_region(rune::LiveRegion::Polite))),
             )
             .child(end),
     );

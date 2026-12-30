@@ -76,6 +76,10 @@ pub const SCENES: &[Scene] = &[
         scene(s, "automations");
         super::automations::sample::until(s);
     }),
+    ("automations-sender", |s| {
+        scene(s, "automations");
+        super::automations::sample::sender(s);
+    }),
     ("automations-ask", |s| {
         scene(s, "automations");
         super::automations::sample::ask_script(s);

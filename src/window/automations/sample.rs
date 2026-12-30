@@ -34,6 +34,7 @@ pub fn fill(s: &mut App) {
     let c = &mut s.automations.choose;
     let choice = |id: &str, name: &str, from| super::choose::Choice { program: crate::automations::Program { id: id.into(), name: name.into() }, from };
     c.listed = true;
+    c.speakers = [("hdmi", "Screen"), ("usb", "USB Headphones")].map(|(id, name)| crate::automations::Named { id: id.into(), name: name.into() }).into();
     c.games = vec![choice("steam:1849250", "EA SPORTS WRC", "Steam"), choice("heroic:x", "Euro Truck Simulator 2", "Heroic"), choice("menu:x", "SuperTuxKart", "Applications menu")];
     c.apps = vec![choice("menu:discord.desktop", "Discord", ""), choice("menu:obs.desktop", "OBS Studio", ""), choice("menu:simhub.desktop", "SimHub", "")];
 }
@@ -94,4 +95,13 @@ pub fn drop(s: &mut App) {
 
 pub fn empty(s: &mut App) {
     s.automations.loaded = true;
+}
+
+/// A card about a sender, choosing where its sound goes.
+pub fn sender(s: &mut App) {
+    let steps: Vec<crate::automations::Step> = serde_json::from_value(json!([{"do": "output"}, {"do": "volume", "percent": 40}])).expect("valid");
+    let first = &mut s.automations.list[0];
+    first.when = Some(crate::automations::When::Online { sender: Some(crate::automations::Named { id: crate::window::sample::RELAY.into(), name: "Sim Rig".into() }) });
+    first.steps = steps;
+    open(s, 1, Some(vec![0]), false);
 }

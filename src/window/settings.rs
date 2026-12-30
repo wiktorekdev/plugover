@@ -281,7 +281,7 @@ fn diagnostics(s: &App, l: &Look) -> El {
         "diagnostics",
         &icons::STETHOSCOPE,
         "Diagnostics",
-        &d.map_or("Drivers, permissions and connectivity".into(), |(d, at)| format!("{} · {}", verdict(d), clock(*at))),
+        &d.map_or(String::new(), |(d, _)| verdict(d)),
         button(l, "run", if d.is_some() { "View report" } else { "Run diagnostics" }, None, Tone::Plain).on_press(|s: &mut App| {
             s.open(Sheet::Report);
             if s.settings.diagnosis.is_none() {
@@ -295,7 +295,7 @@ fn computer(s: &App, l: &Look, status: &Status) -> El {
     let (on, checks) = (s.settings.autostart, s.settings.update_checks);
     let rows = [
         updates::panel(s, l, None, &status.host, Some(&status.version), status.update.as_deref()),
-        line(l, "update-checks", &icons::DOWNLOAD, "Look for updates", "Asks GitHub twice a day", switch(l, "switch", "Look for updates by itself", checks == Some(true), checks.is_some(), move |s, _| {
+        line(l, "update-checks", &icons::DOWNLOAD, "Look for updates", "", switch(l, "switch", "Look for updates by itself", checks == Some(true), checks.is_some(), move |s, _| {
             let on = checks != Some(true);
             s.settings.update_checks = Some(on);
             s.app_action::<Setting>("update-checks", json!({ "on": on }), move |s, answer, _| match answer {
@@ -306,7 +306,7 @@ fn computer(s: &App, l: &Look, status: &Status) -> El {
                 }
             });
         })),
-        line(l, "autostart", &icons::POWER, "Start at login", "Devices connect without this window", switch(l, "switch", "Start Plugover at login", on == Some(true), on.is_some(), move |s, _| {
+        line(l, "autostart", &icons::POWER, "Start at login", "", switch(l, "switch", "Start Plugover at login", on == Some(true), on.is_some(), move |s, _| {
             let on = on != Some(true);
             // The switch moves at once, like the others, and goes back if that did not work.
             s.settings.autostart = Some(on);

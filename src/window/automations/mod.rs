@@ -451,7 +451,7 @@ impl App {
     /// What names in a text mean here.
     fn known(&self) -> cards::Known {
         let programs = self.automations.choose.games.iter().chain(&self.automations.choose.apps).map(|c| c.program.clone()).collect();
-        self.status.as_ref().map(|s| cards::Known::new(s, programs, &self.automations.list)).unwrap_or_default()
+        self.status.as_ref().map(|s| cards::Known::new(s, programs, self.automations.choose.speakers.clone(), &self.automations.list)).unwrap_or_default()
     }
 
     /// A card as a text to keep, send to someone or have an AI change.
@@ -522,6 +522,8 @@ fn blocks(streams: bool) -> Vec<(&'static str, Vec<Load>)> {
     let mut starts = vec![
         When::Plugged { device: None },
         When::Unplugged { device: None },
+        When::Online { sender: None },
+        When::Offline { sender: None },
         When::Time { from: 18 * 60, to: 23 * 60, days: [true; 7] },
         When::Shortcut { keys: String::new() },
         When::Running { program: None, game: true },
@@ -532,7 +534,7 @@ fn blocks(streams: bool) -> Vec<(&'static str, Vec<Load>)> {
         When::Start,
     ];
     if streams {
-        starts.insert(6, When::Streaming { source: None });
+        starts.insert(8, When::Streaming { source: None });
     }
     let ask = Ask::one(When::Plugged { device: None });
     let steps = |list: Vec<Step>| list.into_iter().map(Load::Step).collect();
@@ -545,6 +547,7 @@ fn blocks(streams: bool) -> Vec<(&'static str, Vec<Load>)> {
             Step::Close { program: None },
             Step::Script { script: Script::default(), then: None },
             Step::Volume { percent: 30 },
+            Step::Output { speakers: None },
             Step::Notify { text: String::new() },
             Step::Web { url: String::new() },
             Step::Power { to: Power::Lock },

@@ -58,6 +58,16 @@ pub enum When {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         device: Option<Which>,
     },
+    /// This computer is connected to the sender.
+    Online {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sender: Option<Named>,
+    },
+    /// The sender does not answer, which it did before.
+    Offline {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sender: Option<Named>,
+    },
     Battery {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         device: Option<Which>,
@@ -138,12 +148,15 @@ pub fn minutes(typed: &str) -> Option<u16> {
 impl std::fmt::Display for When {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let device = |d: &Option<Which>| d.as_ref().map_or("a device", Which::title).to_string();
+        let name = |s: &Option<Named>| s.as_ref().map_or("a sender", |s| &s.name).to_string();
         match self {
             When::Running { program, game } => write!(f, "{} {}", if *game { "playing" } else { "using" }, program.as_ref().map_or("a program", |p| &p.name)),
             When::Streaming { source } => write!(f, "streaming with {}", source.as_deref().unwrap_or("any app")),
             When::Time { from, to, days: on } => write!(f, "{} to {} {}", clock(*from), clock(*to), days(on)),
             When::Plugged { device: d } => write!(f, "{} is plugged in", device(d)),
             When::Unplugged { device: d } => write!(f, "{} is not plugged in", device(d)),
+            When::Online { sender } => write!(f, "{} is online", name(sender)),
+            When::Offline { sender } => write!(f, "{} is offline", name(sender)),
             When::Battery { device: d, under } => write!(f, "{} is under {under}%", device(d)),
             When::Charging { device: d } => write!(f, "{} is charging", device(d)),
             When::Script(s) => write!(f, "{} succeeds", s.path),
@@ -175,7 +188,7 @@ impl When {
 
     /// It is so for a while, so things can be put back when it is over.
     pub fn lasts(&self) -> bool {
-        matches!(self, When::Running { .. } | When::Streaming { .. } | When::Time { .. } | When::Plugged { .. } | When::Unplugged { .. } | When::Charging { .. })
+        matches!(self, When::Running { .. } | When::Streaming { .. } | When::Time { .. } | When::Plugged { .. } | When::Unplugged { .. } | When::Online { .. } | When::Offline { .. } | When::Charging { .. })
     }
 
     /// What it is about was chosen.
@@ -183,6 +196,7 @@ impl When {
         match self {
             When::Running { program, .. } => program.is_some(),
             When::Plugged { device } | When::Unplugged { device } | When::Battery { device, .. } | When::Charging { device } => device.is_some(),
+            When::Online { sender } | When::Offline { sender } => sender.is_some(),
             When::Script(s) => !s.path.is_empty(),
             When::Shortcut { keys } => !keys.is_empty(),
             When::Time { days, .. } => days.contains(&true),
@@ -236,6 +250,11 @@ pub enum Step {
     },
     /// Percent; 0 turns the sound off.
     Volume { percent: u8 },
+    /// Where sound goes.
+    Output {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        speakers: Option<Named>,
+    },
     Power { to: Power },
     Notify { text: String },
     /// Asks for a web address, as a browser would, and does nothing with the answer.
@@ -265,7 +284,7 @@ impl Step {
     #[cfg(feature = "window")]
     pub fn undone(&self) -> bool {
         match self {
-            Step::Connect { .. } | Step::Disconnect { .. } | Step::Open { .. } | Step::Close { .. } | Step::Volume { .. } => true,
+            Step::Connect { .. } | Step::Disconnect { .. } | Step::Open { .. } | Step::Close { .. } | Step::Volume { .. } | Step::Output { .. } => true,
             Step::If { .. } => self.parts().into_iter().flatten().any(Step::undone),
             _ => false,
         }
@@ -275,6 +294,7 @@ impl Step {
         match self {
             Step::Connect { device } | Step::Disconnect { device } | Step::Reconnect { device } => device.is_some(),
             Step::Open { program } | Step::Close { program } => program.is_some(),
+            Step::Output { speakers } => speakers.is_some(),
             Step::Script { script, .. } => !script.path.is_empty(),
             Step::Notify { text } => !text.trim().is_empty(),
             Step::Web { url } => url.starts_with("http://") || url.starts_with("https://"),
@@ -351,6 +371,7 @@ pub fn words_for(when: Option<&When>) -> &'static [&'static str] {
     match when {
         Some(When::Plugged { .. } | When::Battery { .. } | When::Charging { .. }) => &["device", "battery", "sender", "id"],
         Some(When::Unplugged { .. }) => &["device", "sender", "id"],
+        Some(When::Online { .. } | When::Offline { .. }) => &["sender"],
         Some(When::Running { .. }) => &["program"],
         _ => &[],
     }
@@ -367,6 +388,13 @@ pub enum Power {
 /// A game or another program, as `games` knows it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Program {
+    pub id: String,
+    pub name: String,
+}
+
+/// A sender, or speakers, by what tells them apart and what people call them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Named {
     pub id: String,
     pub name: String,
 }
