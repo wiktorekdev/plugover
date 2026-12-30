@@ -401,6 +401,7 @@ fn a_device_works_through_the_real_driver() {
     fs::write(&stand_in, format!("@type \"{}\"\r\n", state_file.display())).unwrap();
     // SAFETY: this test runs alone, and no other thread runs yet.
     unsafe { std::env::set_var("PLUGOVER_USBIPD", &stand_in) };
+    crate::winnet::check_stack();
     let served = Arc::new(Mutex::new(0));
     let (usbipd, count) = (TcpListener::bind(("127.0.0.1", usbipd::PORT)).unwrap(), served.clone());
     thread::spawn(move || {

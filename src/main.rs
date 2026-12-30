@@ -50,6 +50,8 @@ mod window;
 #[cfg(any(windows, test))]
 mod winhid;
 #[cfg(any(windows, test))]
+mod winnet;
+#[cfg(any(windows, test))]
 mod winpad;
 
 use anstream::{eprintln, print, println};

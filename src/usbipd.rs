@@ -197,7 +197,9 @@ mod imp {
     }
 
     pub fn list() -> Result<Vec<Device>> {
-        parse(&run(&["state"])?, cm::classes)
+        let mut devices = parse(&run(&["state"])?, cm::classes)?;
+        crate::winnet::identify(&mut devices)?;
+        Ok(devices)
     }
 
     /// Serves one import that already passed Plugover's challenge, until either side hangs up,

@@ -503,7 +503,7 @@ impl Relay {
                 ensure!(!used.iter().any(|m| crate::sysfs::part_of_system(m)), "{} runs from this drive", self.name);
                 ensure!(used.is_empty(), "{} uses this drive itself ({}); unmount it there first", self.name, used.join(", "));
             }
-            Some(Risk::Network) => ensure!(!self.reached_over(s, &dev.dev), "this computer reaches {} through this adapter, so it cannot be connected here", self.name),
+            Some(Risk::Network) => ensure!(!self.reached_over(s, &dev)?, "this computer reaches {} through this adapter, so it cannot be connected here", self.name),
             None => {}
         }
         ensure!(!dev.attached, "{busid} is already in use");
@@ -529,17 +529,19 @@ impl Relay {
     }
 
     /// Whether `s` comes in through the network adapter `dev`: once that is gone, so is `s`.
-    fn reached_over(&self, s: &TcpStream, dev: &crate::sysfs::UsbDevice) -> bool {
+    fn reached_over(&self, s: &TcpStream, dev: &Device) -> Result<bool> {
+        #[cfg(windows)]
+        return crate::winnet::reached(s.local_addr()?.ip(), &dev.instance_id);
         #[cfg(target_os = "linux")]
         {
-            let Ok(at) = s.local_addr() else { return false };
+            let at = s.local_addr()?;
             let at = at.ip().to_canonical();
-            if_addrs::get_if_addrs().unwrap_or_default().iter().any(|i| i.ip() == at && sysfs::net_runs_over(&self.sys, &i.name, dev))
+            Ok(if_addrs::get_if_addrs()?.iter().any(|i| i.ip() == at && sysfs::net_runs_over(&self.sys, &i.name, &dev.dev)))
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(windows, target_os = "linux")))]
         {
             let _ = (s, dev);
-            false
+            Ok(false)
         }
     }
 

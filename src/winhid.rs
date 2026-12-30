@@ -111,7 +111,7 @@ fn advice(vid: u16) -> NoForceFeedback {
 }
 
 #[cfg(windows)]
-pub use imp::{Part, Pipe, Place, Watch, interfaces, parts, preparsed};
+pub use imp::{lineage, node, instances, wide, Part, Pipe, Place, Watch, interfaces, parts, preparsed};
 
 /// The numbers in a `vendor:product` id.
 pub fn numbers(id: &str) -> Option<(u16, u16)> {
@@ -206,23 +206,23 @@ mod imp {
         }
     }
 
-    fn wide(s: &str) -> Vec<u16> {
+    pub fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain([0]).collect()
     }
 
     /// The strings in a list where each ends with a NUL.
-    fn strings(list: &[u16]) -> Vec<String> {
+    pub fn strings(list: &[u16]) -> Vec<String> {
         list.split(|&c| c == 0).filter(|s| !s.is_empty()).map(String::from_utf16_lossy).collect()
     }
 
-    fn node(instance_id: &str) -> Option<u32> {
+    pub fn node(instance_id: &str) -> Option<u32> {
         let (id, mut node) = (wide(instance_id), 0);
         // SAFETY: `id` is NUL-terminated.
         (unsafe { CM_Locate_DevNodeW(&mut node, id.as_ptr(), CM_LOCATE_DEVNODE_NORMAL) } == CR_SUCCESS).then_some(node)
     }
 
     /// A device's name, and those of what it is part of or plugged into, up to the computer.
-    fn lineage(mut node: u32) -> Vec<(u32, String)> {
+    pub fn lineage(mut node: u32) -> Vec<(u32, String)> {
         let mut all = Vec::new();
         loop {
             // The longest name Windows gives (MAX_DEVICE_ID_LEN), and its NUL.
@@ -285,18 +285,22 @@ mod imp {
 
     /// What Windows made of the device at `place` in one branch ("HID", "USB") of its device tree.
     fn present(branch: &str, place: &Place, vid: u16) -> Vec<String> {
-        let (filter, flags, mut len) = (wide(branch), CM_GETIDLIST_FILTER_ENUMERATOR | CM_GETIDLIST_FILTER_PRESENT, 0);
+        instances(branch, CM_GETIDLIST_FILTER_ENUMERATOR).unwrap_or_default().into_iter()
+            .filter(|id| node(id).is_some_and(|n| is_at(place, vid, &lineage(n)))).collect()
+    }
+
+    pub fn instances(branch: &str, kind: u32) -> Option<Vec<String>> {
+        let (filter, flags, mut len) = (wide(branch), kind | CM_GETIDLIST_FILTER_PRESENT, 0);
         // SAFETY: `filter` is NUL-terminated.
         if unsafe { CM_Get_Device_ID_List_SizeW(&mut len, filter.as_ptr(), flags) } != CR_SUCCESS {
-            return Vec::new();
+            return None;
         }
         let mut buf = vec![0u16; len as usize];
         // SAFETY: `buf` holds `len` characters.
         if unsafe { CM_Get_Device_ID_ListW(filter.as_ptr(), buf.as_mut_ptr(), len, flags) } != CR_SUCCESS {
-            return Vec::new();
+            return None;
         }
-        let ours = |id: &String| node(id).is_some_and(|n| is_at(place, vid, &lineage(n)));
-        strings(&buf).into_iter().filter(ours).collect()
+        Some(strings(&buf))
     }
 
     fn path(name: &str, class: &GUID) -> Option<String> {
