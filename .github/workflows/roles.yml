@@ -1,0 +1,48 @@
+# Both roles on one computer, the way the window turns the second one on.
+name: Roles
+
+on:
+  push:
+    branches: [main, "windows-*"]
+    paths: [src/setup/**, src/relay/local.rs, .github/workflows/roles.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo build
+      - name: The modules this runner's kernel comes without
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy "linux-modules-extra-$(uname -r)"
+          sudo loginctl enable-linger "$USER"
+      - name: A sender, through the way the window keeps to it
+        run: |
+          printf '{"op":"status"}\n{"op":"code","anywhere":false}\n{"op":"status"}\n' | sudo ./target/debug/plugover relay-bridge --setup | tee said
+          test "$(wc -l < said)" = 3
+          ! grep '"ok":false' said
+          sed -n 3p said | grep -E '"code":"[0-9]{6}"'
+          systemctl is-active plugover-relay
+      - name: A receiver, with root only for what takes it
+        run: |
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus"
+          sudo ./target/debug/plugover fix vhci-hcd input uhid plug-in
+          # Nobody is signed in at a screen here, so udev gives the rights to no one.
+          sudo setfacl -m "u:$USER:rw" /dev/uhid
+          sudo mv /usr/bin/sudo /usr/bin/sudo.away
+          /usr/local/bin/plugover setup --receiver --yes
+          systemctl --user is-active plugover-host
+          systemctl is-active plugover-relay
+          ~/.local/bin/plugover status

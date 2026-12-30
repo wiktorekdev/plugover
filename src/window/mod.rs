@@ -78,6 +78,8 @@ enum Sheet {
     Invite,
     /// A computer the relay here is paired with.
     Unpair { id: String },
+    /// Asks before this computer is set up as the other role too.
+    AddRole,
     Report,
     Change { relay: Option<String>, name: String, version: String },
 }
@@ -203,6 +205,18 @@ impl App {
 
     fn app_action<T: DeserializeOwned + Send + 'static>(&self, action: &str, body: Value, then: impl FnOnce(&mut App, Result<T, String>, &mut Tx) + Send + 'static) {
         self.ask(Request::App { action: action.into(), body }, then);
+    }
+
+    /// Looks at the daemon again and again, from now on.
+    fn follow(&self) {
+        let Some((socket, handle)) = self.api.clone() else { return };
+        thread::spawn(move || {
+            loop {
+                let answer = hostd::ask::<Status>(&socket, &Request::Status).map_err(|e| format!("{e:#}"));
+                handle.update(move |s, tx| s.take_status(answer, tx));
+                thread::sleep(POLL);
+            }
+        });
     }
 
     /// Runs `then` after a while.
@@ -464,6 +478,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             Sheet::Careful => devices::careful(s, l, &mut layer),
             Sheet::Invite => sharing::invite(s, l, &mut layer),
             Sheet::Unpair { id } => sharing::unpair(s, l, id, &mut layer),
+            Sheet::AddRole => settings::add_role(s, l, &mut layer),
             Sheet::Report => settings::report(s, l, &mut layer),
             Sheet::Change { relay, name, version } => updates::confirm(l, relay, name, version, &mut layer),
         }
@@ -582,19 +597,17 @@ pub fn run(socket: PathBuf, roles: (bool, bool), _args: Args) {
         return;
     }
     let app = RuneApp::new(spec());
-    let handle = app.handle();
-    let polling = (socket.clone(), handle.clone());
+    let (window, handle) = (app.handle(), app.handle());
     let mut started = false;
     app.centered()
         // For the round corners, see `shaped`.
         .transparent(cfg!(target_os = "linux"))
         .titlebar(rune::Titlebar::new(HEADER).own_frame(true))
-        .init(move || App::new(Some((socket, handle)), roles))
+        .init(move || App::new(Some((socket, window)), roles))
         .on_ready(move |_| {
             if std::mem::replace(&mut started, true) {
                 return;
             }
-            let (socket, handle) = polling.clone();
             // A laptop's screen can be lower than the window, title bar and taskbar together.
             let low = |d: &rune::Display| d.primary && f64::from(d.size.1) / d.scale < f64::from(SIZE.1) + 90.0;
             if rune::displays().iter().any(low) {
@@ -603,16 +616,9 @@ pub fn run(socket: PathBuf, roles: (bool, bool), _args: Args) {
             if roles.1 {
                 handle.update(|s, _| s.open_relay(false));
             }
-            if roles == (false, true) {
-                return;
+            if roles != (false, true) {
+                handle.update(|s, _| s.follow());
             }
-            thread::spawn(move || {
-                loop {
-                    let answer = hostd::ask::<Status>(&socket, &Request::Status).map_err(|e| format!("{e:#}"));
-                    handle.update(move |s, tx| s.take_status(answer, tx));
-                    thread::sleep(POLL);
-                }
-            });
         })
         .run();
 }

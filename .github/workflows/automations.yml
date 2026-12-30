@@ -5,7 +5,7 @@ name: Automations
 on:
   push:
     branches: [main, "windows-*"]
-    paths: [src/automations.rs, src/computer.rs, src/computer/**, src/games.rs, src/games/**, src/winkeys.rs, src/hostd/automate.rs, src/cards.rs, .github/workflows/automations.yml]
+    paths: [src/automations.rs, src/computer.rs, src/computer/**, src/games.rs, src/games/**, src/winkeys.rs, src/hostd/automate.rs, src/cards.rs, src/setup/**, .github/workflows/automations.yml]
   workflow_dispatch:
 
 permissions:
@@ -103,6 +103,23 @@ jobs:
           Get-Process charmap | ForEach-Object CloseMainWindow
           Said 'Character Map|start,closed,end'
           Get-Content "$env:ProgramData\Plugover\host.log" -Tail 20
+
+          # The other role, from Settings. The receiver and its window stay as they are.
+          $before = (Get-CimInstance Win32_Process -Filter "Name='plugover.exe'" | Where-Object CommandLine -match 'exe"? host$').ProcessId
+          Press 256 28; Start-Sleep 4; Shot 4-settings
+          Press 447 417; Shot 5-ask
+          Press 678 408; Start-Sleep 3; Shot 6-working
+          foreach ($n in 1..90) {
+            if (Get-NetTCPConnection -LocalPort 7275 -State Listen -ErrorAction SilentlyContinue) { break }
+            Start-Sleep 1
+          }
+          Start-Sleep 5
+          Shot 7-sharing
+          $after = (Get-CimInstance Win32_Process -Filter "Name='plugover.exe'" | Where-Object CommandLine -match 'exe"? host$').ProcessId
+          "receiver $before, then $after"
+          & $plugover status
+          if (-not $before -or "$before" -ne "$after") { "the receiver was stopped"; exit 1 }
+          if ((Get-ScheduledTask 'Plugover relay').State -ne 'Running') { "the sender does not run"; exit 1 }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

@@ -47,7 +47,7 @@ impl App {
             let mut open = match at.take() {
                 Some(open) => open,
                 None => {
-                    let bridge = unlock.then(|| crate::setup::service_binary(true).unwrap_or_else(|| "plugover".into()));
+                    let bridge = unlock.then(relay_program);
                     Link::open(&crate::relay_state(), bridge.as_deref())?
                 }
             };
@@ -69,6 +69,44 @@ impl App {
             match answer {
                 Ok(_) => s.open_relay(true),
                 Err(e) => s.sharing.error = Some(e),
+            }
+        });
+    }
+
+    /// Makes this computer a sender too, and shows the code that pairs the first receiver.
+    pub fn add_relay(&mut self, over: impl FnOnce(&mut App) + Send + 'static) {
+        let link = self.sharing.link.clone();
+        let work = move || {
+            #[cfg(windows)]
+            let (then, mut open) = {
+                let then = crate::setup::add_relay()?;
+                let mut open = None;
+                crate::setup::wait_for("the sender", || {
+                    open = Link::open(&crate::relay_state(), None).ok();
+                    open.is_some()
+                })?;
+                (then, open.expect("it was just opened"))
+            };
+            #[cfg(unix)]
+            let (then, mut open) = (String::new(), Link::set_up(&crate::setup::program())?);
+            let here = open.ask::<Here>(&Ask::Status)?.map_err(anyhow::Error::msg)?;
+            *link.lock().unwrap() = Some(open);
+            Ok((here, then))
+        };
+        self.aside(work, move |s, answer: Result<(Here, String), String>, _| {
+            over(s);
+            match answer {
+                Ok((here, then)) => {
+                    s.roles.1 = true;
+                    s.take_here(here);
+                    s.watch_relay();
+                    s.go(super::Page::Sharing);
+                    s.invite();
+                    if !then.is_empty() {
+                        s.note("The sender is set up", Some(then));
+                    }
+                }
+                Err(e) => s.problem("The sender was not set up", e),
             }
         });
     }
@@ -169,6 +207,14 @@ impl App {
         }
         self.open(Sheet::Invite);
     }
+}
+
+/// What asks for the password to reach the sender here.
+fn relay_program() -> std::path::PathBuf {
+    #[cfg(unix)]
+    return crate::setup::program();
+    #[cfg(windows)]
+    "plugover".into()
 }
 
 /// Width of the column of switches, and of what is right of it.

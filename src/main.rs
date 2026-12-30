@@ -332,13 +332,20 @@ enum Cmd {
         #[arg(long, default_value_os_t = relay_state())]
         state: PathBuf,
     },
-    /// One thing the window's Fix button does.
+    /// What the window's Fix buttons do.
     #[command(hide = true)]
-    Fix { what: String },
+    Fix {
+        #[arg(required = true)]
+        what: Vec<String>,
+    },
     /// Join the window to the sender here, with the rights the window lacks.
     #[cfg(unix)]
     #[command(hide = true)]
-    RelayBridge,
+    RelayBridge {
+        /// Set the sender up first.
+        #[arg(long)]
+        setup: bool,
+    },
     /// Run the receiver daemon (the receiver service runs this).
     #[command(hide = true)]
     Host {
@@ -483,9 +490,13 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Setup(args) => setup::run(args)?,
         Cmd::Devices { json } => cli::devices(json, &state::load::<state::HostConfig>(&config_dir().join("host.toml")).unwrap_or_default().label)?,
         Cmd::Relay { port, state } => std::sync::Arc::new(relay::Relay::open(SYS.into(), state)?).serve(port)?,
-        Cmd::Fix { what } => print!("{}", setup::fix(&what)?),
+        Cmd::Fix { what } => {
+            for what in what {
+                print!("{}", setup::fix(&what)?);
+            }
+        }
         #[cfg(unix)]
-        Cmd::RelayBridge => relay::local::bridge(&relay_state())?,
+        Cmd::RelayBridge { setup } => relay::local::bridge(&relay_state(), setup)?,
         Cmd::Code { anywhere, state } => print_code(&relay::open_pairing(&state, anywhere)?, anywhere),
         Cmd::Unpair { name, state } => {
             let (host, relay) = roles();

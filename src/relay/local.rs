@@ -250,23 +250,32 @@ impl Link {
         #[cfg(unix)]
         match std::os::unix::net::UnixStream::connect(&at) {
             Ok(s) => Ok(Self { r: BufReader::new(Box::new(s.try_clone()?)), w: Box::new(s), token: None, bridge: None }),
-            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-                let bridge = bridge.context(LOCKED)?;
-                let mut child = std::process::Command::new("pkexec")
-                    .arg(bridge)
-                    .arg("relay-bridge")
-                    .stdin(std::process::Stdio::piped())
-                    .stdout(std::process::Stdio::piped())
-                    .spawn()
-                    .map_err(|e| match e.kind() {
-                        std::io::ErrorKind::NotFound => anyhow!("this system has no pkexec, which asks for the password; the plugover commands on this computer do the same with sudo"),
-                        _ => anyhow!(e).context("asking for the password"),
-                    })?;
-                let (r, w) = (child.stdout.take().context("no way to read")?, child.stdin.take().context("no way to write")?);
-                Ok(Self { r: BufReader::new(Box::new(r)), w: Box::new(w), token: None, bridge: Some(child) })
-            }
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Self::through(bridge.context(LOCKED)?, &["relay-bridge"]),
             Err(e) => Err(anyhow!(e).context("the sender on this computer does not answer; it may be stopped, or older than 0.14")),
         }
+    }
+
+    /// Sets the sender up on this computer, and stays as the way to it: one password for both.
+    #[cfg(all(unix, feature = "window"))]
+    pub fn set_up(program: &Path) -> Result<Self> {
+        Self::through(program, &["relay-bridge", "--setup"])
+    }
+
+    /// Runs `program` as root, for which the desktop asks for a password.
+    #[cfg(unix)]
+    fn through(program: &Path, args: &[&str]) -> Result<Self> {
+        let mut child = std::process::Command::new("pkexec")
+            .arg(program)
+            .args(args)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|e| match e.kind() {
+                std::io::ErrorKind::NotFound => anyhow!("this system has no pkexec, which asks for the password; the plugover commands on this computer do the same with sudo"),
+                _ => anyhow!(e).context("asking for the password"),
+            })?;
+        let (r, w) = (child.stdout.take().context("no way to read")?, child.stdin.take().context("no way to write")?);
+        Ok(Self { r: BufReader::new(Box::new(r)), w: Box::new(w), token: None, bridge: Some(child) })
     }
 
     /// Asks one thing. The outer error means the link is gone, the inner one that the relay said no.
@@ -289,11 +298,29 @@ impl Link {
     }
 }
 
-/// Joins this process's input and output to the relay's socket, for a window without its rights.
+/// `plugover setup --sender` with its words kept from this process's output, where answers go.
 #[cfg(unix)]
-pub fn bridge(state_path: &Path) -> Result<()> {
+fn set_up(state_path: &Path) -> Result<()> {
+    let done = std::process::Command::new(std::env::current_exe()?).args(["setup", "--sender", "--yes"]).stdin(std::process::Stdio::null()).output()?;
+    if !done.status.success() {
+        let said = String::from_utf8_lossy(&done.stderr).into_owned();
+        let why = said.lines().map(str::trim).find_map(|l| l.strip_prefix("error: ")).unwrap_or("setup did not finish");
+        return Err(anyhow!("{why}"));
+    }
+    crate::setup::wait_for("the sender", || std::os::unix::net::UnixStream::connect(endpoint(state_path)).is_ok())
+}
+
+/// Joins this process's input and output to the relay's socket, for a window without its rights.
+/// `setup`: there is no relay yet, so it is set up first.
+#[cfg(unix)]
+pub fn bridge(state_path: &Path, setup: bool) -> Result<()> {
     use std::os::unix::net::UnixStream;
     let (mut asked, mut out) = (std::io::stdin().lock(), std::io::stdout().lock());
+    if setup && let Err(e) = set_up(state_path) {
+        proto::read_line(&mut asked)?;
+        writeln!(out, "{}", json!({ "ok": false, "error": format!("{e:#}") }))?;
+        return Ok(());
+    }
     // An update restarts the relay. The window should not ask for the password again after that.
     let mut open: Option<BufReader<UnixStream>> = None;
     while let Some(line) = proto::read_line(&mut asked)? {

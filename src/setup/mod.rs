@@ -569,7 +569,11 @@ pub fn open_to_all(networks: &[String]) -> bool {
 // --- Terminal --------------------------------------------------------------------------------
 
 #[cfg(feature = "window")]
-pub use os::run_fix;
+pub use os::{add_host, run_fix};
+#[cfg(all(windows, feature = "window"))]
+pub use os::add_relay;
+#[cfg(all(not(windows), feature = "window"))]
+pub use os::program;
 
 const TAGLINE: &str = "USB devices from another computer, over your network";
 

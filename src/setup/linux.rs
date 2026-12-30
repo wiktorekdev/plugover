@@ -647,8 +647,9 @@ RestartSec=2
 WantedBy=default.target
 ";
 
+/// By the system's own list: this process keeps the groups it started with.
 fn user_in_group(group: &str) -> bool {
-    probe("id", &["-nG"]).is_some_and(|g| g.split_whitespace().any(|x| x == group))
+    probe("id", &["-un"]).and_then(|me| probe("id", &["-nG", &me])).is_some_and(|g| g.split_whitespace().any(|x| x == group))
 }
 
 /// Lets the logged-in user read a relay's keyboards and mice.
@@ -695,6 +696,57 @@ fn vhci_group() -> &'static str {
     if Path::new(PUNKTFUNK_RULE).exists() && probe("getent", &["group", "punktfunk"]).is_some() { "punktfunk" } else { "plugover" }
 }
 
+/// Whether this user may plug devices in, by writing vhci-hcd's attach file.
+fn may_plug_in() -> bool {
+    fs::OpenOptions::new().write(true).open(Path::new(VHCI).join("attach")).is_ok()
+}
+
+/// Loaded by hand is not enough; they must come back after a reboot.
+fn vhci_loaded() -> bool {
+    Path::new(VHCI).is_dir() && tls_loaded() && loads_at_boot("vhci-hcd")
+}
+
+fn may_use_uhid() -> bool {
+    fs::OpenOptions::new().write(true).open("/dev/uhid").is_ok()
+}
+
+/// What a receiver lacks here that takes root, as [`fix`] calls it.
+#[cfg(feature = "window")]
+fn host_needs() -> Vec<&'static str> {
+    let group = vhci_group();
+    let grouped = user_in_group(group) && (group != "plugover" || Path::new(VHCI_RULE).exists());
+    [("vhci-hcd", vhci_loaded()), ("input", input_readable()), ("uhid", may_use_uhid()), ("plug-in", may_plug_in() || grouped)]
+        .into_iter()
+        .filter(|(_, there)| !there)
+        .map(|(what, _)| what)
+        .collect()
+}
+
+/// The installed program. A window runs from memory, so its own process does not say where.
+#[cfg(feature = "window")]
+pub fn program() -> PathBuf {
+    let units = [host_unit(), RELAY_UNIT.into()];
+    units.iter().filter_map(|u| unit_bin(u)).find(|b| b.exists()).or_else(|| std::env::current_exe().ok()).unwrap_or_else(|| "plugover".into())
+}
+
+/// Makes this computer a receiver too, for the window of a sender. The desktop asks for a password
+/// once, for all of what takes root. Answers what is left to do.
+#[cfg(feature = "window")]
+pub fn add_host() -> Result<String> {
+    anyhow::ensure!(has_module("vhci-hcd"), "this kernel has no vhci-hcd module, which the receiver needs");
+    let needs = host_needs();
+    if !needs.is_empty() {
+        fix_as_root(&needs)?;
+        // udev gives the rights a moment later.
+        let start = Instant::now();
+        while !host_needs().is_empty() && start.elapsed() < Duration::from_secs(10) {
+            thread::sleep(Duration::from_millis(200));
+        }
+    }
+    exec(Command::new(program()).args(["setup", "--receiver", "--yes"]))?;
+    Ok(if needs.contains(&"plug-in") { "Log out and back in, then devices can be plugged in here." } else { "" }.into())
+}
+
 /// What the window's Fix buttons do, each as setup does it. The words go to the person who asked.
 pub fn fix(what: &str) -> Result<&'static str> {
     match what {
@@ -733,12 +785,15 @@ pub fn fix(what: &str) -> Result<&'static str> {
 /// Runs [`fix`] with the rights it needs; the desktop asks for a password.
 #[cfg(feature = "window")]
 pub fn run_fix(what: &str) -> Result<String> {
-    // A window runs from memory, so its own program has no path.
-    let bin = service_binary(false).or_else(|| service_binary(true)).map_or_else(std::env::current_exe, Ok)?;
     if what == "punktfunk" || is_root() {
-        return exec(Command::new(bin).args(["fix", what]));
+        return exec(Command::new(program()).args(["fix", what]));
     }
-    let out = Command::new("pkexec").arg(bin).args(["fix", what]).stdin(Stdio::null()).output().map_err(|e| match e.kind() {
+    fix_as_root(&[what])
+}
+
+#[cfg(feature = "window")]
+fn fix_as_root(what: &[&str]) -> Result<String> {
+    let out = Command::new("pkexec").arg(program()).arg("fix").args(what).stdin(Stdio::null()).output().map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => anyhow::anyhow!("this system has no pkexec, which asks for the password; run plugover setup in a terminal instead"),
         _ => anyhow::anyhow!(e),
     })?;
@@ -757,8 +812,7 @@ fn plan_host(found: &Found) -> Result<Plan> {
     anyhow::ensure!(has_module("vhci-hcd"), "this kernel has no vhci-hcd module, which the receiver needs");
     let mut lines = vec![install_line(&found.host, "receiver", &format!("{}, systemd user service", host_bin().display()))];
     let vhci = Path::new(VHCI).is_dir();
-    // Loaded by hand is not enough; they must come back after a reboot.
-    let loaded = vhci && tls_loaded() && loads_at_boot("vhci-hcd");
+    let loaded = vhci_loaded();
     lines.push(if loaded {
         line(Mark::Ok, "vhci-hcd and tls", "loaded")
     } else {
@@ -774,10 +828,10 @@ fn plan_host(found: &Found) -> Result<Plan> {
     // Writing vhci-hcd's attach file creates a USB device, so it stays with one group. punktfunk's
     // udev rule gives it to the punktfunk group; without punktfunk, Plugover's own rule gives it to
     // a plugover group. Either may come or go later; running setup again picks the one there is.
-    let writable = fs::OpenOptions::new().write(true).open(Path::new(VHCI).join("attach")).is_ok();
+    let writable = may_plug_in();
     let group = vhci_group();
-    let own_rule = vhci && !writable && group == "plugover" && !Path::new(VHCI_RULE).exists();
-    let join_group = vhci && !writable && !user_in_group(group);
+    let own_rule = !writable && group == "plugover" && !Path::new(VHCI_RULE).exists();
+    let join_group = !writable && !user_in_group(group);
     if own_rule {
         lines.push(line(Mark::Todo, "Let the plugover group plug devices in", format!("a udev rule, {VHCI_RULE}")));
     }
@@ -788,7 +842,7 @@ fn plan_host(found: &Found) -> Result<Plan> {
     }
 
     // Bluetooth devices from a relay are recreated through uhid.
-    let uhid = fs::OpenOptions::new().write(true).open("/dev/uhid").is_ok();
+    let uhid = may_use_uhid();
     if !uhid {
         lines.push(line(Mark::Todo, "Let you use Bluetooth devices from a sender", format!("a udev rule, {UHID_RULE}")));
     }

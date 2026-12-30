@@ -520,7 +520,17 @@ fn stop_plugover() -> Result<()> {
     .map(drop)
 }
 
-/// Stops whatever runs the old binary, then copies this one into Program Files.
+/// Stops one role, whatever started it, and leaves the other and the window alone.
+fn stop_role(task: &str, arg: &str) -> Result<()> {
+    ps(&format!(
+        "Stop-ScheduledTask -TaskName {} -ErrorAction SilentlyContinue
+         Get-CimInstance Win32_Process -Filter \"Name='plugover.exe'\" | Where-Object {{ $_.CommandLine -match 'plugover\\.exe\"?\\s+{arg}(\\s|$)' }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}
+         Start-Sleep -Milliseconds 500",
+        q(task)
+    ))
+    .map(drop)
+}
+
 pub fn binary(_role: Role) -> PathBuf {
     installed_exe()
 }
@@ -529,10 +539,17 @@ pub fn delete(file: &Path) {
     let _ = fs::remove_file(file);
 }
 
-fn install_self() -> Result<()> {
-    stop_plugover()?;
+/// Copies this program into Program Files, which nothing may be running from then. Set up again by
+/// the installed one, only the role it is about stops.
+fn install_self(role: Role) -> Result<()> {
     fs::create_dir_all(install_dir())?;
-    if !is_me(&installed_exe()) {
+    if is_me(&installed_exe()) {
+        match role {
+            Role::Relay => stop_role(RELAY_TASK, "relay")?,
+            _ => stop_role(HOST_TASK, "host")?,
+        }
+    } else {
+        stop_plugover()?;
         let old = previous(&installed_exe());
         if worth_keeping(&installed_exe()) && !is_me(&old) {
             fs::copy(installed_exe(), old).context("keeping the version that runs now")?;
@@ -727,6 +744,23 @@ pub fn fix(what: &str) -> Result<&'static str> {
     Ok(if RESTART.load(Ordering::SeqCst) { "Restart Windows once to finish it." } else { "" })
 }
 
+/// The other role beside the one here, for the window. Answers what is left to do.
+#[cfg(feature = "window")]
+fn add(role: Role) -> Result<String> {
+    super::guided::carry_out(role, super::guided::plan(role, false)?, |_| ())?;
+    Ok(std::mem::take(&mut *crate::term::WARNED.lock().unwrap()).join("\n"))
+}
+
+#[cfg(feature = "window")]
+pub fn add_host() -> Result<String> {
+    add(Role::Host)
+}
+
+#[cfg(feature = "window")]
+pub fn add_relay() -> Result<String> {
+    add(Role::Relay)
+}
+
 /// The window has every right already.
 #[cfg(feature = "window")]
 pub fn run_fix(what: &str) -> Result<String> {
@@ -778,7 +812,7 @@ fn plan_relay(found: &Found, d: &Detected, ctx: &Ctx) -> Result<Plan> {
     if need_usbipd {
         steps.push((format!("Installing usbipd-win {USBIPD_VERSION}"), Box::new(install_usbipd)));
     }
-    steps.push((format!("Installing plugover {VERSION}"), Box::new(install_self)));
+    steps.push((format!("Installing plugover {VERSION}"), Box::new(|| install_self(Role::Relay))));
     steps.push(("Setting up the firewall".into(), Box::new(move || relay_firewall(&remote))));
     steps.push(("Starting the sender".into(), Box::new(|| register_task(RELAY_TASK, "relay", "relay.log"))));
     if found.host.is_none() {
@@ -791,6 +825,9 @@ fn plan_relay(found: &Found, d: &Detected, ctx: &Ctx) -> Result<Plan> {
             }
             register_window(&user)
         })));
+    } else {
+        // Replacing the program stopped it.
+        steps.push(("Starting the receiver daemon again".into(), Box::new(|| run_task(HOST_TASK))));
     }
     steps.push(("Checking that the sender answers".into(), Box::new(|| wait_for("the sender", relay_answers))));
     let after: Action = Box::new(move || {
@@ -877,7 +914,7 @@ fn plan_host(found: &Found, d: &Detected) -> Result<Plan> {
     if need_usbip && !postpone {
         steps.push((format!("Installing usbip-win2 {USBIP_VERSION}"), Box::new(install_usbip)));
     }
-    steps.push((format!("Installing plugover {VERSION}"), Box::new(install_self)));
+    steps.push((format!("Installing plugover {VERSION}"), Box::new(|| install_self(Role::Host))));
     if postpone {
         steps.push((format!("Getting usbip-win2 {USBIP_VERSION} ready for the restart"), Box::new(postpone_usbip)));
     }
@@ -894,6 +931,10 @@ fn plan_host(found: &Found, d: &Detected) -> Result<Plan> {
         Box::new(|| wait_for("the receiver daemon", || crate::hostd::call(&crate::endpoint(), &crate::hostd::Request::Status).is_ok())),
     ));
     super::hook_streaming_hosts(found, &installed_exe(), &mut lines, &mut steps);
+    if found.relay.is_some() {
+        // Replacing the program stopped it.
+        steps.push(("Starting the sender again".into(), Box::new(|| run_task(RELAY_TASK))));
+    }
     let after: Action = Box::new(|| {
         restart_note("the USB/IP driver loads");
         crate::doctor::checks(&crate::endpoint(), &crate::config_dir().join("host.toml"), &crate::relay_state());

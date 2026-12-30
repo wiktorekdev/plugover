@@ -58,6 +58,8 @@ pub struct State {
     undiagnosed: Option<String>,
     /// What is being put right.
     fixing: Option<String>,
+    /// The other role is being set up here.
+    adding: bool,
 }
 
 #[derive(Deserialize)]
@@ -148,6 +150,28 @@ impl App {
         }
     }
 
+    /// Sets up the role this computer does not have yet.
+    fn add_role(&mut self) {
+        if std::mem::replace(&mut self.settings.adding, true) {
+            return;
+        }
+        if self.roles.0 {
+            return self.add_relay(|s| s.settings.adding = false);
+        }
+        self.aside(crate::setup::add_host, |s, answer, _| {
+            s.settings.adding = false;
+            match answer {
+                Ok(then) => {
+                    s.roles.0 = true;
+                    s.follow();
+                    s.go(super::Page::Devices);
+                    s.note("This computer can use devices from others now", Some(then).filter(|t| !t.is_empty()));
+                }
+                Err(e) => s.problem("The receiver was not set up", e),
+            }
+        });
+    }
+
     fn fix(&mut self, what: &str) {
         if self.settings.fixing.is_some() {
             return;
@@ -213,7 +237,7 @@ pub fn page(s: &App, l: &Look, status: &Status, layer: &mut Vec<El>) -> El {
 /// Settings where only a relay runs.
 pub fn relay_page(s: &App, l: &Look) -> El {
     let rows = match &s.sharing.here {
-        Some(here) => vec![updates::panel(s, l, None, &here.name, Some(&here.version), None), diagnostics(s, l)],
+        Some(here) => [updates::panel(s, l, None, &here.name, Some(&here.version), None), diagnostics(s, l)].into_iter().chain(other_role(s, l)).collect(),
         None => vec![line(l, "locked", &icons::LOCK, "Updates and diagnostics", "Unlock this sender to use them.", button(l, "unlock", "Unlock", None, Tone::Plain).on_press(|s: &mut App| {
             s.go(super::Page::Sharing);
             s.open_relay(true);
@@ -225,6 +249,29 @@ pub fn relay_page(s: &App, l: &Look) -> El {
     if narrow { col() } else { row() }.key("settings").w_full().gap(32.0).items_start()
         .child(side("left").child(section(l, "computer", name, el().key("end"), look::rows(l, l.panel("panel"), rows))))
         .child(side("right").child(appearance(s, l)))
+}
+
+/// Turns on the role this computer lacks; none when it has both.
+fn other_role(s: &App, l: &Look) -> Option<El> {
+    let (glyph, what) = match s.roles {
+        (true, false) => (&icons::USB, "Share devices plugged in here"),
+        (false, true) => (&icons::MONITOR, "Use devices from another computer"),
+        _ => return None,
+    };
+    let adding = s.settings.adding;
+    let end = if adding { look::spinner(l) } else { button(l, "add", "Turn on", None, Tone::Plain).label(format!("Turn on: {what}")).on_press(|s: &mut App| s.open(Sheet::AddRole)) };
+    Some(line(l, "other-role", glyph, what, if adding { "Setting it up. This can take a minute." } else { "" }, end))
+}
+
+/// Asks before the other role is set up, and says what that changes.
+pub fn add_role(s: &App, l: &Look, layer: &mut Vec<El>) {
+    let password = if cfg!(target_os = "linux") { " Your system asks for an administrator's password." } else { "" };
+    let (what, how) = if s.roles.0 {
+        ("Share devices plugged in here?", format!("Adds the sender, which starts with this computer, and lets your local network reach it. Other computers need a code from you.{password}"))
+    } else {
+        ("Use devices from another computer?", format!("Adds the receiver and the driver it needs.{password}"))
+    };
+    look::ask(l, "add-role", what, &how, "Turn on", Tone::Main, layer, |s, _| s.add_role());
 }
 
 fn diagnostics(s: &App, l: &Look) -> El {
@@ -273,7 +320,7 @@ fn computer(s: &App, l: &Look, status: &Status) -> El {
         })),
         diagnostics(s, l),
     ];
-    section(l, "computer", &status.host, el().key("end"), look::rows(l, l.panel("panel"), rows))
+    section(l, "computer", &status.host, el().key("end"), look::rows(l, l.panel("panel"), rows.into_iter().chain(other_role(s, l))))
 }
 
 fn streams(s: &App, l: &Look, status: &Status) -> El {
