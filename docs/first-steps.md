@@ -1,39 +1,40 @@
 # First steps
 
-You need two computers on the same network. The one with the devices plugged in is the **sender**,
-the one that will use them is the **receiver**.
+You need two computers on the same network: the **sender**, where the devices are plugged in, and
+the **receiver**, which will use them.
 
-## 1. Install on both
+## 1. Install Plugover on both
 
-On Linux:
+On Linux, run this in a terminal:
 
 ```sh
 curl -fsSL https://github.com/wiktorekdev/plugover/releases/latest/download/installer.sh | sh
 ```
 
-On Windows, download the `.exe` from the
-[latest release](https://github.com/wiktorekdev/plugover/releases/latest) and open it. If SmartScreen
-stops it, choose **More info**, then **Run anyway**.
+On Windows, download the `.exe` from the [latest
+release](https://github.com/wiktorekdev/plugover/releases/latest) and open it. If SmartScreen stops
+it, choose **More info**, then **Run anyway**.
 
-Choose **Sender** on one computer and **Receiver** on the other. More about it is in
-[Install](install.md).
+Setup asks what the computer is. Choose **Sender** on one and **Receiver** on the other.
 
 ## 2. Get a code on the sender
 
-Setup shows it at the end. Later, open Plugover there and choose **Add receiver**.
+Setup shows a pairing code when it is done. For a new one, open Plugover on the sender and choose
+**Add receiver**.
 
 ![A pairing code on the sender](img/code.png)
 
 ## 3. Pair on the receiver
 
-Open Plugover, choose the sender from the list and type the code.
+Open Plugover on the receiver and choose **Add sender**. Select the sender from the list and type
+the code.
 
 ![Choosing a sender](img/pair.png)
 
 ## 4. Connect a device
 
-Choose **Connect** beside a device. This computer now sees it as if it were plugged in here. Turn on
-**Auto** to have it connect by itself, and choose **Return** to give it back.
+The sender's devices are now listed on the receiver. Choose **Connect** beside one to use it, and
+**Return** to give it back. Turn on **Auto** to have it connect by itself from now on.
 
 ![The devices of a sender](img/devices.png)
 

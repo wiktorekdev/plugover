@@ -1,50 +1,54 @@
 # Over the internet
 
-Plugover is made for a local network, but it works wherever the receiver can reach the sender on TCP
-port 7275. The receiver is the one that connects, so it is the sender's side that has to be reachable.
+Plugover works wherever the receiver can reach the sender on TCP port 7275. The receiver is the one
+that connects, so only the sender has to be reachable.
 
-Every USB transfer makes one trip to the other computer and back, so the delay you feel is the
-delay of the link. A controller copes with more of it than a wheel's force feedback does.
-`plugover doctor` on the receiver shows the latency and how much it varies.
+Every USB transfer waits for the network, so the delay you feel is the delay of the connection. A
+controller copes with more of it than the force feedback of a wheel. The number beside the sender in
+the Plugover app shows it.
 
 ## Over Tailscale
 
-This is the way to go. Tailscale puts your computers on one private network through any router,
-so nothing is opened to the internet, and it works when the sender is the one away from home (a
-laptop in a hotel, say) where you cannot forward a port. Other VPNs work the same way.
+[Tailscale](https://tailscale.com) puts your computers on one private network, wherever they are.
+Nothing is opened to the internet and no router has to be set up, so this is the best way for most
+people.
 
-1. Install Tailscale on the sender and on the receiver, signed in to the same account.
-2. Set the sender up. When Tailscale already runs there, setup lets receivers in over it. If Plugover was there
-   first, run `plugover setup --sender` again.
-3. On the sender, choose **Add receiver** in Plugover to get a code. On the receiver, choose **Add sender** and
-   type the sender's Tailscale name, such as `rig.tail1234.ts.net`, and the code. The receiver does not
-   find senders over a VPN by itself. In a terminal, that is `sudo plugover code` and
-   `plugover pair rig.tail1234.ts.net`.
+1. Install Tailscale on the sender and the receiver and sign in to the same account.
+2. Set up Plugover on the sender. It lets receivers in over Tailscale if Tailscale is running at
+   that moment. If you installed Tailscale later, run `plugover setup --sender` again.
+3. On the sender, choose **Add receiver** to get a code.
+4. On the receiver, choose **Add sender**, type the sender's Tailscale name under **Connect by
+   address**, such as `rig.tail1234.ts.net`, and then the code.
 
-The receiver keeps the name, so it finds the sender after its address changes. If the name stops
-answering while the sender is on the same LAN, the receiver finds it there, and tries the name again
-once the LAN address stops working.
+When both computers are at home, the receiver may use the local network instead, and it returns to
+the Tailscale name when you are away.
 
-For another VPN, pass its network to `--remote` instead.
+Other VPNs work the same way, except that you give setup the VPN's network:
+
+```sh
+plugover setup --sender --remote 10.8.0.0/24
+```
 
 ## With an open port
 
-If the sender sits on a network whose router you control:
+Without a VPN, the sender's router has to forward the port.
 
-1. Forward TCP 7275 on that router to the sender. Nothing else: not mDNS, and on Windows never
-   usbipd's port 3240.
-2. On the sender: `plugover setup --sender --remote 0.0.0.0/0,::/0`.
-3. Give the sender's network a fixed address or a dynamic DNS name.
-4. A pairing code works from the internet only if you ask for that: turn on **From the internet too** under
-   the code, or run `sudo plugover code --anywhere`. Then on the receiver, add the sender by its name or
-   address, such as `home.example.org`.
+1. Forward TCP port 7275 on the router to the sender. Do not forward anything else.
+2. Open the sender's firewall to every address:
 
-Some internet providers put you behind carrier-grade NAT (CGNAT): there is no port to forward on
-IPv4. IPv6 usually still works there. Let TCP 7275 through to the sender's IPv6 address in the
-router and use a name that has an AAAA record. To give an IPv6 address by hand, put it in
-brackets when it has a port: `plugover pair [2001:db8::20]:7275`.
+   ```sh
+   plugover setup --sender --remote 0.0.0.0/0,::/0
+   ```
 
-What an open port gives away: anyone can see that something answers on 7275, and that it is
-Plugover. Without the key from pairing they get no device list and no devices; see
-[Security](security.md). An address whose connections keep failing is turned away for ten
-minutes. On Linux, `plugover doctor` on the sender warns while its port is open to every address.
+3. Get a fixed address or a dynamic DNS name for the sender's network.
+4. On the sender, choose **Add receiver** and turn on **From the internet too**, or run `sudo
+   plugover code --anywhere`.
+5. On the receiver, add the sender by that name or address and type the code.
+
+If your provider uses carrier-grade NAT, there is no IPv4 port to forward. IPv6 usually still works:
+let TCP port 7275 through to the sender's IPv6 address in the router and use a name with an AAAA
+record. An IPv6 address with a port is written in brackets, such as `[2001:db8::20]:7275`.
+
+Anyone on the internet can then see that Plugover runs there, but without pairing they get neither
+the list of devices nor a device. An address whose connections keep failing is blocked for ten
+minutes. [Security](security.md) has the details.

@@ -1,65 +1,61 @@
-# Choosing what the sender shares
+# Sharing
 
-By default a sender lends every device except storage and network adapters. Those two are
-[turned on one by one](#drives-and-network-adapters). USB hubs never leave the sender.
+The sender decides what it lends. At first that is every device plugged into it, except drives and
+network adapters, which you [turn on one by one](#drives-and-network-adapters). USB hubs always stay
+with the sender.
 
-In the [Plugover window on the sender](panel.md#on-the-sender), each device has a **Shared** switch,
-and its details have one for every paired computer. In a terminal:
+## Choosing devices
 
-```sh
-sudo plugover status             # what is plugged in, and what is shared
-sudo plugover share g29 on       # once one device is on the list, only listed ones are shared
-sudo plugover share g29 off
-sudo plugover share --all        # share everything again, except storage and network adapters
-```
+Open the [Plugover app on the sender](panel.md#sharing) and use the **Shared** switch beside a
+device. The details of a device have a switch for each paired receiver, so one computer can use
+fewer devices than another. A receiver still sees the devices it may not use, but cannot connect
+them.
 
-A device is named like everywhere else: by its vendor:product id, its port or its name. One that
-is not plugged in right now can still be put on the list by its id. Sharing applies to **every
-device of that model**, even if you pick it by port. To choose which one a receiver connects
-automatically, use [Auto-connect](auto-connect.md).
+A switch covers every device of that model. **Share new devices** sets whether models you plug in
+later are shared from the start.
 
-Without a list, turning one device off keeps the others shared.
-
-The list applies to every paired receiver. One computer can be allowed less:
+In a terminal:
 
 ```sh
-sudo plugover share dualsense on --with laptop   # laptop may use only the devices you turn on for it
-sudo plugover share --with laptop                # what laptop may use
-sudo plugover share --all --with laptop          # everything the sender shares again
+sudo plugover status                             # what is plugged in and what is shared
+sudo plugover share g29 off                      # stop sharing a device
+sudo plugover share g29 on                       # share it
+sudo plugover share --all                        # share everything again, except drives and network adapters
+sudo plugover share dualsense on --with laptop   # the same for one receiver
+sudo plugover share --with laptop                # what that receiver may use
 ```
 
-That computer sees the other devices but cannot connect them or take them over.
+If you turn on a device that was not turned off before, it starts a list: from then on only the
+devices on it are shared, until you run `share --all`. A device that is not plugged in can be named
+by its vendor:product id. On Windows, leave out `sudo` and use an administrator terminal.
 
 ## Drives and network adapters
 
-A drive or a network adapter is shared once you turn it on:
+Losing the connection to one of these can cost data or access to the sender, so each has to be
+turned on by itself.
 
-```sh
-sudo plugover share 0781:5581 on
-```
+**Drives.** Eject the drive on the receiver before you return it. If the network drops, the drive is
+returned without ejecting or another computer takes it over, it is as if it were pulled out, and
+files being written can be damaged. For the same reason, do not have a drive connect only during
+streams: it is returned as soon as the stream ends.
 
-- **Drives:** eject the drive on the computer that uses it before you return it. Losing the
-  network, returning it without ejecting, or another computer taking it over is like pulling the
-  drive out, and files can be damaged. Auto-connect returns it when the stream ends, so leave
-  **Auto** off for a drive you write to.
-- **Network adapters:** the sender loses the adapter's connection while another computer uses it.
+**Network adapters.** The sender loses the connection it has through the adapter while a receiver
+uses it. Keep another way to reach the sender.
 
-The sender keeps what it needs itself: the drive it runs from, a drive in use there (mounted on Linux,
-with something open on Windows), and the adapter that carries the connection to the computer asking.
+The sender refuses to lend what it needs itself: the drive it runs from, a drive in use there and
+the adapter that carries the connection to the receiver. Unmount a drive on the sender before you
+connect it elsewhere.
 
-## Let a computer use free devices only
+## Devices in use
 
-By default, a computer can take an allowed device from another receiver. To let a laptop use a
-wheel without interrupting a race on another computer, run this on the sender:
+A receiver may [take over](connecting.md#taking-over-a-device) a device that another one is using.
+To forbid that to one computer, open its **...** menu under **Paired receivers** and turn off **May
+take over devices in use**, or run:
 
 ```sh
 sudo plugover share --with laptop --takeover off
 ```
 
-It can still connect them when they are free. `--takeover on` allows taking over again. In the window it
-is in the computer's **...** menu.
-
-## When a change takes effect
-
-Only the sender can change what a computer may use. A device already in use stays connected until it is
-returned. To take away a receiver's access, unpair it on the sender.
+If you stop sharing a device while a receiver uses it, the receiver keeps it until it returns it.
+**Take back** beside the device returns it at once. To take everything away from a computer, [unpair
+it](pairing.md#removing-a-pairing).

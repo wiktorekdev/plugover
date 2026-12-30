@@ -2,56 +2,81 @@
 
 ## Reporting a vulnerability
 
-Report it privately with **Report a vulnerability** on the
-[Security tab](https://github.com/wiktorekdev/plugover/security), not in a public issue. Say which
-version you tested and how to reproduce it.
+Report it privately with **Report a vulnerability** on the [Security
+tab](https://github.com/wiktorekdev/plugover/security), not in a public issue. Say which version you
+tested and how to reproduce it. Only the latest release gets fixes.
 
-Only the latest release gets fixes.
+## Pairing
 
-## What Plugover protects, and what it does not
+A receiver pairs with a one-time six-digit code. The code is used in a SPAKE2 key exchange, so it
+never crosses the network and cannot be guessed from recorded traffic. It works once, for 15
+minutes, and the sender closes pairing after five wrong guesses.
 
-- **Pairing** uses a one-time six-digit code in a SPAKE2 key exchange, so the code never crosses
-  the network and cannot be guessed offline. A code works once, for 15 minutes, and the sender
-  closes pairing after five wrong guesses. It works only for receivers on a local network or a VPN
-  (private, link-local and Tailscale addresses), unless it was made with `plugover code --anywhere`.
-- **Every connection** to the sender must prove it holds the key from pairing. Unpaired machines get
-  no device list and cannot connect devices. An internet address whose connections fail ten times
-  is turned away for ten minutes, so it cannot keep the sender busy; local networks never are.
-- **Pair only receivers you trust.** Every paired receiver, including one paired before an
-  upgrade, can use any device the sender shares, unless `plugover share --with` allows it only
-  some. A sender can also limit a receiver to free devices with `plugover share --with NAME --takeover off`.
-  The sender enforces this for takeover requests and reports the restriction in its device list.
-  Only the sender itself can change these settings. Over the encrypted connection a receiver can manage the sender's Bluetooth input devices, including
-  pairing, disconnecting, forgetting or enabling automatic reconnection. It can read service
-  details, request the latest signed Plugover release or restore the previously
-  installed signed release. No further approval on the sender is required,
-  except that Windows asks there before it pairs a Bluetooth device. When the sender refuses a
-  device, for example a drive in use, it tells a paired receiver why; anyone else learns nothing.
-  The sender chooses the download location and verifies the signature and checksum.
-  The receiver cannot supply a binary, a URL or an arbitrary older version.
-  Hubs stay local. Storage and network adapters do too until someone turns one on at the sender;
-  the drive the sender runs from, a mounted one and the adapter carrying the
-  connection are refused even then. Unpair a receiver on the sender to
-  revoke its access.
-- **The window on the sender** needs an administrator. On Linux the service listens
-  on a socket only root can open, and a window run by anyone else has the desktop ask for the
-  password (`pkexec plugover relay-bridge`) once each time it opens. On Windows the window
-  runs with administrator rights, and the service takes requests on loopback only with a token
-  that administrators can read.
-- **On Windows**, setup blocks usbipd-win's own port (TCP 3240), which has no authentication, so
-  Plugover's pairing is the only way in.
-- **The device list and USB traffic are encrypted** with AES-128-GCM in TLS 1.3 records. There is
-  no TLS handshake: both sides derive the keys from the pairing key, a fresh nonce from each side and
-  the kind of connection, so every connection gets its own keys and none can be replayed or passed
-  off as another. This is the only handshake: receivers and senders older than 0.10 used a weaker one and
-  need an update before they work with this one. A record that was tampered with ends the
-  connection. On Linux the kernel encrypts USB traffic (kTLS) when its `tls` module is there, and
-  Plugover does otherwise.
-- **Nothing connects unencrypted.**
-- **Releases** are signed: `plugover update` installs only a release whose `SHA256SUMS` carries a
-  valid signature from the key in `packaging/release-key.pem`.
-- **Not hidden:** that two machines run Plugover, which sender port a receiver asks for, and how much
-  traffic flows when. Someone on the network can also cut a connection; they cannot read or change
-  it.
-- **The input test** can send a short force feedback pulse to a connected controller or wheel. The
-  receiver limits it to 180 ms at 15% strength. The punktfunk plugin can only report streams.
+A code works only for receivers on a local network or a VPN, which means private, link-local and
+Tailscale addresses. A receiver on the internet can use one only if it was made for that, with
+**From the internet too** or `plugover code --anywhere`.
+
+## Connections
+
+Every connection to the sender has to prove that it holds the key from pairing. Without it, a
+computer gets no list of devices and cannot connect any. An internet address whose connections fail
+ten times is turned away for ten minutes; addresses on local networks never are.
+
+The device list and all USB traffic are encrypted with AES-128-GCM in TLS 1.3 records. There is no
+TLS handshake: both sides derive the keys from the pairing key, a fresh random value from each side
+and the kind of connection. Every connection therefore has its own keys, and none can be replayed or
+passed off as another. A record that was changed on the way ends the connection. On Linux, the
+kernel does the encryption of USB traffic when its `tls` module is loaded, and Plugover does it
+otherwise.
+
+There is no unencrypted mode and no older handshake to fall back to.
+
+## What a paired receiver can do
+
+Pair only computers you trust. A paired receiver can:
+
+- use every device the sender shares, and take over one that another receiver is using
+- pair, connect, disconnect and forget the sender's Bluetooth input devices, and set whether the
+  sender reconnects them
+- read the sender's computer name, system, uptime and Plugover version
+- have the sender install the latest Plugover release
+
+The sender does not ask before any of these, except that Windows asks there before it pairs a
+Bluetooth device. For an update, the sender itself chooses where to download from and checks the
+signature and checksum. The receiver cannot supply a file or an address, or choose an older version.
+
+On the sender, you can limit a receiver to some devices, forbid it to take over devices in use, or
+unpair it, which ends its access at once. A receiver cannot change these settings.
+
+Some devices are never lent: USB hubs, the drive the sender runs from, a drive in use there and the
+network adapter that carries the connection. Other drives and network adapters are lent only after
+someone turns them on at the sender. A paired receiver is told why a device was refused; anyone else
+is told nothing.
+
+## On the sender
+
+Changing what the sender shares takes administrator rights. On Linux, the service listens on a
+socket that only root can open, and the app has the desktop ask for the password once each time it
+opens (`pkexec plugover relay-bridge`). On Windows, the app runs with administrator rights, and the
+service accepts requests only from the computer itself, with a token that only administrators can
+read.
+
+On Windows, setup blocks usbipd-win's own port, TCP 3240. That port has no authentication, and
+blocking it leaves Plugover's pairing as the only way in.
+
+## On the receiver
+
+The controls test can send a short force feedback pulse to a connected controller or wheel. The
+receiver limits it to 180 ms at 15% strength. The punktfunk plugin can only report when streams
+start and end.
+
+## Releases
+
+`plugover update` installs a release only if its `SHA256SUMS` has a valid signature from the key in
+`packaging/release-key.pem` and the file matches its checksum.
+
+## What others on the network can see
+
+Someone who can watch the network sees that two computers run Plugover, which port of the sender a
+receiver asks for, and how much traffic flows when. They can also cut a connection. They cannot read
+or change what it carries.

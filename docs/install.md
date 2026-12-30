@@ -1,71 +1,84 @@
 # Install
 
-Run the installer on both computers. It downloads and checks the release, then asks which
-role this computer has: **sender** where the devices are plugged in, **receiver** where you use them.
-You can choose both, or change it later in **Settings**.
+Install Plugover on both computers. Setup asks which role each one has: **sender** where the devices
+are plugged in, **receiver** where you use them. A computer can have both roles, and you can change
+them later in **Settings**.
 
-**Linux** (x86_64, aarch64 and armv7, so a Raspberry Pi works too):
+## Linux
 
 ```sh
 curl -fsSL https://github.com/wiktorekdev/plugover/releases/latest/download/installer.sh | sh
 ```
 
-**Windows** (x86_64 and ARM64):
+The installer works on any distribution with systemd, on x86-64, ARM64 and 32-bit ARM (ARMv7). On
+32-bit ARM Plugover has no window, only the [command line](cli.md).
 
-Download the `.exe` from the [latest release](https://github.com/wiktorekdev/plugover/releases/latest)
-and open it. If SmartScreen stops it, choose **More info**, then **Run anyway**. Opened again later, it
-updates or uninstalls. If you would rather use PowerShell, this does the same,
-and SmartScreen does not ask:
+The sender needs the `usbip-host` kernel module and the receiver `vhci-hcd`. Most distributions
+include both; some keep them in a separate package, usually called `linux-modules-extra` or `usbip`.
+
+The [latest release](https://github.com/wiktorekdev/plugover/releases/latest) also has `.deb`
+packages. After installing one, run `plugover setup` to choose the role.
+
+## Windows
+
+Download the `.exe` for your processor, `x86_64` or `aarch64` (ARM), from the [latest
+release](https://github.com/wiktorekdev/plugover/releases/latest) and open it. If SmartScreen stops
+it, choose **More info**, then **Run anyway**.
+
+You can also install from PowerShell, where SmartScreen does not ask:
 
 ```powershell
 irm https://github.com/wiktorekdev/plugover/releases/latest/download/installer.ps1 | iex
 ```
 
-The Linux installer is the same for every distribution. There are also `.deb` packages on the
-[releases page](https://github.com/wiktorekdev/plugover/releases/latest), but no repository for them: to
-update, download and install the newer one.
-
 ## What setup does
 
-It shows its plan first and changes nothing until you agree.
+Setup shows its plan first and changes nothing until you agree. [Files and services](files.md) lists
+everything it adds.
 
-On the **sender** it loads the `usbip-host` kernel module (or installs usbipd-win on Windows), starts
-the sender service, and opens TCP port 7275 and mDNS in the firewall for your local network. It asks
-which networks to let receivers in from; give more than one with commas, such as
-`192.168.1.0/24,10.0.0.0/24`. If Tailscale runs there, it asks whether to let receivers in over it too
-([Over the internet](remote.md)). At the end it shows a pairing code.
+On the **sender** it:
 
-On the **receiver** it loads `vhci-hcd` (or installs the usbip-win2 driver on Windows) and starts the
-receiver daemon as your user, with an icon in the system tray ([The Plugover app](panel.md)). Where needed it adds udev rules and a `plugover` group, so you may plug
-devices in and use Bluetooth devices and keyboards from a sender; after joining the group, log out
-and back in. It adds Plugover to the app menu, a plugin to punktfunk that tells it when a stream runs, and a prep command to Sunshine and
-its forks, if it finds them.
+- prepares USB sharing: the `usbip-host` module on Linux,
+  [usbipd-win](https://github.com/dorssel/usbipd-win) on Windows
+- installs a service that starts with the computer
+- lets your local network in through the firewall, on TCP port 7275 and mDNS, and receivers [over
+  Tailscale](remote.md#over-tailscale) if it runs there
+- shows a pairing code
 
-It also installs tab completion for bash, zsh, fish and [PowerShell](cli.md). [Files and services](files.md)
-lists everything it touches.
+On the **receiver** it:
 
-To skip the questions:
+- prepares virtual USB ports: the `vhci-hcd` module on Linux, the
+  [usbip-win2](https://github.com/vadimgrn/usbip-win2) driver on Windows
+- installs Plugover to run in the background when you sign in
+- on Linux, gives your user the rights to plug devices in, which may take signing out and back in
+- if it finds Sunshine, one of its forks or punktfunk, has them tell Plugover when a stream runs
+
+Both get Plugover in the app menu and tab completion in the terminal.
+
+## Without questions
+
+Options passed to the installer go to setup:
 
 ```sh
 curl -fsSL https://github.com/wiktorekdev/plugover/releases/latest/download/installer.sh | sh -s -- --sender --lan 192.168.1.0/24 --yes
 ```
 
-## SteamOS
-
-The sender keeps its binary in `/var/lib/plugover`, because a SteamOS update wipes `/usr`. Nothing
-else is different.
+`--lan` names the networks receivers may connect from, separated by commas. `plugover setup --help`
+lists the other options.
 
 ## Updating
 
-```sh
-plugover update
-```
+Open **Settings** and choose **Check for updates**, or run `plugover update`. Update the receiver
+and every sender; a receiver can also [update its senders](panel.md#senders). Pairings and settings
+stay.
 
-Run it on the receiver and on every sender. Pairings and settings stay. It only installs a release with
-a valid signature. The receiver also looks for new releases twice a day and tells you, but installs
-nothing by itself. `plugover update --notify off` stops that.
+Plugover installs only releases with a valid signature. If a new version does not work, the previous
+one comes back.
 
-If the new version does not run, the one from before comes back, and Plugover says what went wrong.
+The receiver looks for new releases twice a day and tells you about them, but installs nothing by
+itself. `plugover update --notify off` turns this off.
+
+If you installed a `.deb`, update by installing the newer one.
 
 ## Removing
 
@@ -73,4 +86,7 @@ If the new version does not run, the one from before comes back, and Plugover sa
 plugover setup --uninstall
 ```
 
-Add `--purge` to delete pairings and settings too, or `--sender` / `--receiver` to remove only one role.
+This removes both roles; add `--sender` or `--receiver` to remove only one. Pairings and settings
+are kept for a later install unless you add `--purge`. On Windows you can also open the installer
+again. The USB drivers it installed stay, and you can remove them in the Windows settings under
+**Apps**.

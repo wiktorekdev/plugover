@@ -1,24 +1,39 @@
 # What has been tested
 
-**Works:** Linux sender and receiver, Windows receiver, punktfunk, Sunshine on Linux, Logitech G29,
-DualShock 4 over USB and Bluetooth.
+Plugover forwards USB devices without having to know them, so one that is missing here may well
+work. This page says what has been tried on real hardware.
 
-**Not tested yet:** printers, scanners, cameras, audio devices, USB keys, Raspberry Pi, Steam Deck, Windows sender, Sunshine on Windows, Parsec, Steam Remote Play,
-direct drive wheels.
+**Works**
 
-Tried something from the second list, or a device not mentioned here?
-[Tell us how it went](https://github.com/wiktorekdev/plugover/issues/new?template=2-works-with.yml),
-whether it worked or not.
+- Linux as sender and receiver, Windows as receiver
+- Logitech G29
+- DualShock 4, over USB and Bluetooth
+- Streams from punktfunk, and from Sunshine on Linux
+
+**Tested only with simulated devices**
+
+- Windows as sender
+- Bluetooth on Windows, both as sender and as receiver
+- Battery levels and the controls test on Windows
+
+**Not tried yet**
+
+- Raspberry Pi and Steam Deck
+- Direct drive wheels
+- Drives and network adapters
+- Printers, scanners, cameras, audio devices and security keys
+- Sunshine on Windows, Parsec and Steam Remote Play
+
+If you use something that is not under **Works**, please [say how it
+went](https://github.com/wiktorekdev/plugover/issues/new?template=2-works-with.yml), also when it
+worked.
 
 ## Linux and Windows
 
-Forwarding USB devices, pairing and auto-connect work the same on both. The rest:
+USB devices, pairing, sharing, auto-connect and automations work on both systems. These differ:
 
 | | Linux | Windows |
 |---|---|---|
-| [Bluetooth controllers](bluetooth.md) | Sender and receiver | Sender and receiver, with [limits](bluetooth.md#on-a-windows-sender); not tested with real controllers yet |
-| [Battery levels](controllers.md#battery) | Yes | The [common wireless devices](controllers.md#battery) |
-| [Testing the controls](controllers.md#testing-the-controls) | Receiver | Receiver |
-| [Missing force feedback driver](wheels.md) warning | Receiver | Receiver |
-| [Keyboards and mice in gamescope](keyboards.md) | Receiver | No gamescope there |
-| Tab completion | Installed by setup | Installed by setup [for PowerShell](cli.md) |
+| [Bluetooth](bluetooth.md) | Controllers, keyboards and mice | As a sender, [no keyboards or mice](bluetooth.md#on-a-windows-sender) |
+| [Battery levels](controllers.md#battery) | What the driver reports | The most common wireless devices |
+| [Keyboards and mice in gamescope](keyboards.md) | Yes | gamescope exists only on Linux |

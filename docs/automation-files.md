@@ -1,21 +1,25 @@
 # Automations as text
 
-An automation is also a short text that you can keep, send to someone, or write
-yourself or with an AI. Give the AI the address of this page and say what you want.
+Every [automation](automations.md) can be written as a short text, which you can keep, share, edit
+by hand or have an AI write. To use an AI, give it the address of this page and describe what you
+want.
 
-- In the window, right-click a card and choose **Copy as text**. Paste a text on the canvas with Ctrl+V;
-  the whole answer of an AI is fine too.
-- In a terminal:
+In the Plugover app, right-click a card and choose **Copy as text**, and press Ctrl+V in the
+**Automations** tab to paste one. You can paste an AI's whole answer; Plugover finds the automations
+in it.
+
+In a terminal:
 
 ```sh
-plugover automations export > cards.toml       # all of them, or: export 1 3
-plugover automations import cards.toml         # adds them to the ones here
-plugover automations import --check cards.toml # only says whether they are right
-plugover automations import --replace cards.toml
+plugover automations export > cards.toml         # all of them
+plugover automations export 1 3                  # only these
+plugover automations import --check cards.toml   # look for mistakes, change nothing
+plugover automations import cards.toml           # add them to the ones here
+plugover automations import --replace cards.toml # have only the ones in the file
 ```
 
-With a mistake in the text nothing changes, and the message says which automation and step it is in.
-Look at a card from someone else before you keep it: it can open programs and run scripts that are on
+If the text has a mistake, nothing changes and the message names the automation and step. Read an
+automation from someone else before you import it, because it can open programs and run scripts on
 your computer.
 
 ## Example
@@ -41,49 +45,53 @@ steps = [{ do = "notify", text = "Charge {device}, {battery}% left" }]
 
 The format is [TOML](https://toml.io).
 
-## An automation
+## Fields of an automation
 
 | Field | What it is |
 |---|---|
 | `when` | What starts it |
-| `steps` | What is done, from first to last |
-| `back` | Undo the steps this many seconds after what started it is over; 0 is right away. Without it they stay |
+| `steps` | What it does, from first to last |
+| `back` | Undoes the steps this many seconds after the start is over; `0` is right away. Without it, they stay |
 | `on` | `false` turns it off |
 | `id`, `at` | Its number and its place in the window. Leave them out of a new one |
 
-## What starts it: `is`
+## Starts
 
-| `is` | More fields | When |
+| `is` | Other fields | When |
 |---|---|---|
-| `running` | `program` | A game or program runs. `"any"` is any game |
-| `plugged`, `unplugged` | `device` | A device is plugged into its sender, or gone from it |
-| `charging` | `device` | |
-| `battery` | `device`, `under` | Its battery is under this many percent |
-| `time` | `from`, `to`, `days` | Between two times. `days` is `"every day"`, `"weekdays"`, `"weekends"` or a list such as `["mon", "fri"]`; without it, every day |
-| `streaming` | `source` | A streaming app streams. Without `source`, any |
+| `running` | `program` | A program runs. `"any"` is any game |
+| `plugged` | `device` | A device is plugged into its sender |
+| `unplugged` | `device` | A device is gone from its sender |
+| `charging` | `device` | A device is charging |
+| `battery` | `device`, `under` | Its battery is below this many percent |
+| `time` | `from`, `to`, `days` | It is between two times. `days` is `"every day"`, `"weekdays"`, `"weekends"` or a list such as `["mon", "fri"]`; without it, every day |
+| `streaming` | `source` | A streaming app streams. Without `source`, any app |
 
-## Steps: `do`
+## Steps
 
-| `do` | More fields | What it does |
+| `do` | Other fields | What it does |
 |---|---|---|
-| `connect`, `disconnect`, `reconnect` | `device` | `disconnect` with `"any"` is every device |
-| `open`, `close` | `program` | |
-| `script` | `path`, `args`, `then` | Runs a file. `then = { path = "…", args = "…" }` runs another when what started it is over |
-| `notify` | `text` | |
-| `web` | `url` | Opens an `http` or `https` address without showing it |
-| `wait` | `seconds` | |
-| `if` | `when`, `then`, `else` | Does the steps in `then` if it is so, and those in `else`, if there are any, when it is not |
-| `until` | `when`, `limit` | Waits until it is so, for `limit` seconds at most. If it does not happen, the steps after it are not done. Without `limit` it waits for as long as it takes |
+| `connect`, `disconnect`, `reconnect` | `device` | Connects, returns or replugs a device. `disconnect` with `"any"` returns every device |
+| `open`, `close` | `program` | Opens a program or asks it to close |
+| `script` | `path`, `args`, `then` | Runs a file. `then = { path = "…", args = "…" }` runs another when the start is over |
+| `notify` | `text` | Shows a notification |
+| `web` | `url` | Opens an `http` or `https` address in the background |
+| `wait` | `seconds` | Waits |
+| `until` | `when`, `limit` | Waits until `when` is true, for at most `limit` seconds, and skips the remaining steps if it never is. Without `limit` it waits as long as it takes |
+| `if` | `when`, `then`, `else` | Runs the steps in `then` if `when` is true, and those in `else` if not. `else` is optional |
 
-`if` and `until` ask one of the things in the table above, or
-`{ is = "script", path = "…", args = "…" }`, which is so when the script ends without an error. They can
-ask more: `also = [{ is = … }, { is = … }]`. All have to be so then, or one with `any = true`.
+The `when` of `if` and `until` takes any of the starts above, or a script: `{ is = "script", path =
+"…", args = "…" }` is true when the script ends without an error.
 
-## Names
+To check several things, add `also = [{ is = … }, { is = … }]` to it. All of them must be true, or
+only one if you add `any = true`.
 
-- `device`: its name as Plugover shows it, or a clear part of it. `"any"` is any device, and `"same"` in
-  a step is the one that started the automation. When two devices have the same name, write
-  its `vendor:product` id or its port.
-- `program`: its name as the window shows it, the path of its file, or the name of its process ending in
-  `.exe`.
-- Texts, addresses and arguments can have [words in braces](automations.md#names-and-numbers-in-texts).
+## Devices, programs and texts
+
+- **`device`** is the device's name as Plugover shows it, or enough of it to be clear. If two
+  devices share a name, use the `vendor:product` id or the port. `"any"` in a start is any device,
+  and `"same"` in a step is the one that started the automation.
+- **`program`** is the program's name as Plugover shows it, the path of its file, or the name of its
+  process ending in `.exe`.
+- **`text`**, **`url`** and **`args`** can contain [words in
+  braces](automations.md#names-and-numbers-in-texts).

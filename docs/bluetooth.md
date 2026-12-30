@@ -1,62 +1,52 @@
 # Bluetooth
 
-Bluetooth controllers and keyboards can be paired with the sender, and receivers use them like USB
-devices. Rumble, lights, motion sensors, touchpads and adaptive triggers work, because the receiver's
-own drivers handle the device.
+Bluetooth controllers and other input devices can be paired with the sender, and receivers use them
+like USB devices. The receiver's own drivers handle the device, so rumble, lights, motion sensors,
+touchpads and adaptive triggers work.
 
-The sender needs a Bluetooth adapter. Both computers can run Linux or Windows, with some
-[limits on Windows](#on-a-windows-sender).
+The sender needs a Bluetooth adapter. A Windows sender has some [limits](#on-a-windows-sender).
 
-On the receiver, choose **Bluetooth** beside the sender. Put the device in pairing
-mode, select **Find devices**, then **Pair**. Once the device connects to the
-sender, choose **Use on PC** to use it on the receiver. For a remembered device,
-choose **Reconnect** instead of pairing again.
+## Pairing a device
 
-A device's menu disconnects or forgets it. With **Auto-reconnect** there, the sender keeps looking for
-it, every 30 seconds unless you change that under **Manage sender**.
+1. On the receiver, choose **Bluetooth** beside the sender and put the device in pairing mode.
+2. Choose **Find devices**, then **Pair** beside the device.
+3. Choose **Use on PC**.
 
-You can also pair on the sender:
+The device stays paired with the sender and reconnects to it when you turn it on. If it does not,
+choose **Reconnect** beside it, or turn on **Auto-reconnect** in its menu to have the sender keep
+looking for it. The menu also disconnects and forgets the device. **Bluetooth retry** under **Manage
+sender** sets how often the sender looks.
+
+You can also pair on the sender itself:
 
 ```sh
-plugover bluetooth scan                 # put the controller in pairing mode first
+plugover bluetooth scan
 plugover bluetooth pair <address>
 plugover bluetooth forget <address>
 ```
 
-After that, turn the controller on and it reconnects to the sender by itself, a few seconds later.
-Battery level shows in the Plugover window and in `plugover status`.
-
 ## On a Windows sender
 
-- **Pairing asks on the sender's screen.** Someone has to be signed in there to confirm it.
-- **Keyboards and mice cannot be shared.** Windows keeps the Bluetooth ones for itself. With a USB
-  Bluetooth adapter you can share the whole adapter instead: it shows up among the sender's devices.
-  The receiver then uses it as its own, so pair the keyboard there. The sender has no Bluetooth
-  through it in the meantime.
-- **Xbox controllers** lose their Share button, and what a game sends to the motors in the triggers
-  goes to the ones in the grips.
-- **Programs on the sender still see the controller.** Close Steam and games there, or they react to
-  it too.
-
-This was never tried with real Bluetooth devices.
-[Tell us how it went](https://github.com/wiktorekdev/plugover/issues/new?template=2-works-with.yml)
-if you do.
+- Windows asks on the sender's screen before it pairs a device, so someone has to be signed in
+  there.
+- Keyboards and mice cannot be shared, because Windows keeps Bluetooth ones for itself. If the
+  sender has a USB Bluetooth adapter, you can share the whole adapter instead and pair the keyboard
+  with the receiver. The sender then has no Bluetooth through that adapter.
+- Xbox controllers lose their Share button, and vibration meant for the triggers goes to the grips.
+- Programs on the sender still see the controller. Close Steam and games there, or they react to it
+  too.
 
 ## On a Windows receiver
 
-Windows sees these devices as if they were plugged in with a cable:
+Windows sees these devices as if they were connected by cable:
 
-- **DualSense, DualSense Edge and DualShock 4** show up as the same controller on USB, so games with
-  their own support for them find it, with rumble, lights, motion sensors, touchpad and triggers.
-- **Xbox controllers** show up as an Xbox One or Series controller on USB, with the motors in the
-  triggers and the Share button. The paddles of an Elite only do what its own profile gives them.
-- **Everything else** is passed on as it is.
-
-So far this was tested with simulated controllers, not real ones.
-[Tell us how it went](https://github.com/wiktorekdev/plugover/issues/new?template=2-works-with.yml)
-if you try it.
+- DualSense, DualSense Edge and DualShock 4 appear as the same controller on USB, with all their
+  features, so games that support them recognise them.
+- Xbox controllers appear as an Xbox One or Series controller on USB, with trigger vibration and the
+  Share button. The paddles of an Elite controller do only what its own profile assigns to them.
+- Other devices are passed on unchanged.
 
 ## On a Linux receiver
 
-If `plugover doctor` on the receiver says `/dev/uhid` is not writable, run `plugover setup --receiver`
-again; it adds the rule that allows it.
+Plugover needs access to `/dev/uhid`, which setup arranges. If **Diagnostics** says it is not
+writable, choose **Fix** there or run `plugover setup --receiver` again.

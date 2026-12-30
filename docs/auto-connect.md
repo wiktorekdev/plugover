@@ -1,61 +1,64 @@
 # Auto-connect
 
-An auto-connect rule plugs a device in by itself. In the Plugover window, turn **Auto** on for the
-device. From a terminal:
+With **Auto** on, a device connects by itself whenever its sender is there. Turn it on beside the
+device in the [Plugover app](panel.md), or in a terminal:
 
 ```sh
-plugover auto g29 on                  # a name, a port or vendor:product
+plugover auto g29 on
 plugover auto g29 off
 ```
 
-To connect it only while a certain game or program is open, or to do more than connect, use an
+To connect a device only while a certain program runs, or to do more than connect it, use an
 [automation](automations.md).
 
 ## When it connects
 
-| Mode | Connects |
-|---|---|
-| `always` | Whenever the sender is there. |
-| `session` | Only while a stream runs. |
-| `auto` (default) | Always, unless something on the receiver reports streams: then only during those. |
+You can choose this under **Connects** in the device's details, or with `--mode`:
 
-In the window these are **Always** and **During streams**, under **Connects** in the device's
-details. Until you choose there, `auto` applies.
+| In the app | `--mode` | The device is connected |
+|---|---|---|
+| **Always** | `always` | Whenever its sender is there |
+| **During streams** | `session` | Only while a stream runs |
+
+If you choose neither, the mode is `auto`: during streams when a streaming app here [reports
+them](#streams), and always otherwise.
+
+## Several of the same model
+
+**Auto** covers every device of that model on the sender. When there are two or more, **Auto
+covers** in the details can narrow it to one. In a terminal:
 
 ```sh
-plugover auto g29 on --mode always
+plugover auto 1-11 on --only-this
 ```
 
-## Which streams Plugover sees
+This follows the device now on port 1-11. If it has a serial number of its own, it is recognised on
+any port; if not, the rule stays with the port. `--serial` and `--port` choose one of the two
+yourself.
 
-This part matters only if you stream games from the receiver.
+## Streams
 
-- **punktfunk** reports streams through its plugin, which setup installs.
-- **Sunshine** and the hosts built from it (Apollo, Vibeshine, Vibepollo, Polaris and others):
-  setup adds a prep command, so devices are in before the game starts. If the client goes away
-  while the game keeps running (Moonlight closed or minimized, the network dropped), devices go
-  back after a minute and come back when it reconnects.
-- **Parsec** and **Steam Remote Play**: from their logs. Experimental.
+This section matters only if you stream games from the receiver.
 
-For anything else, tell the receiver yourself, for example from your app's start and stop scripts:
+| Streaming app | How Plugover knows |
+|---|---|
+| Sunshine and its forks (Apollo, Vibeshine, Vibepollo, Polaris and others) | Setup adds a command that runs before the game starts |
+| punktfunk | Setup installs a plugin |
+| Parsec (on Windows), Steam Remote Play | Plugover reads their logs; experimental |
+
+With Sunshine and its forks, a client can go away while the game keeps running, for example when
+Moonlight is closed or the network drops. Devices then go back to the sender after a minute and
+return when the client does.
+
+If you install Sunshine or a fork after Plugover, turn it on under **Stream detection** in
+**Settings**. For punktfunk, run `plugover setup --receiver` again.
+
+For any other app, tell Plugover from the scripts it runs at the start and end of a stream:
 
 ```sh
 plugover session start
 plugover session stop
 ```
 
-`--ttl <seconds>` ends the session on its own unless repeated, for scripts that might never get to
-say stop.
-
-## One device or every one of a model
-
-A rule is for the model by default, so any G29 on that sender connects. If you have several of the
-same model:
-
-- `plugover auto 1-11 on --only-this` picks the device now on port 1-11. It follows that device to
-  any port if it has a serial number of its own, and stays with the port if not.
-- `--port 1-11` and `--serial <serial>` choose one of the two yourself.
-
-In the window, open the device's details and choose **Auto covers**.
-
-If the same model is on two senders, use `--sender` to pick one.
+If the second one might never run, add `--ttl <seconds>` to the first. The session then ends by
+itself unless `start` is repeated.

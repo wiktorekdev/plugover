@@ -1,51 +1,46 @@
 # Wheels, pedals and shifters
 
-Plugover forwards the wheel itself, not its inputs, so force feedback is handled by the driver on
-the **receiver**, as if the wheel were plugged in there. The sender needs nothing.
+Plugover forwards the wheel itself, so its force feedback is handled by a driver on the
+**receiver**, as if it were plugged in there. The sender needs no driver.
 
-That also means the receiver needs the wheel's driver, even if the wheel was never plugged into it.
+If a connected wheel has no force feedback, the Plugover app says so and names the missing driver
+when it knows it. After installing the driver, return the wheel and connect it again.
 
-## Linux receivers
+## Drivers on Linux
 
 | Wheel | Driver |
 |---|---|
-| Logitech G25, G27, G29, G920 | In the kernel. |
-| Moza, Cammus, VRS, PXN, Asetek, FFBeast | In the kernel since Linux 6.15 (also 6.12.24, 6.13.12, 6.14.3). On older kernels, [universal-pidff](https://github.com/JacKeTUs/universal-pidff). |
+| Logitech G25, G27, G29, G920 | Part of Linux |
+| Moza, Cammus, VRS, PXN, Asetek, FFBeast | Part of Linux 6.15 and newer, and of 6.12.24, 6.13.12 and 6.14.3. On older versions, [universal-pidff](https://github.com/JacKeTUs/universal-pidff) |
 | Fanatec | [hid-fanatecff](https://github.com/gotzl/hid-fanatecff) |
 | Thrustmaster T300RS, T248, TX, TS-XW, TS-PC | [hid-tmff2](https://github.com/Kimplul/hid-tmff2) |
 | Simagic | [simagic-ff](https://github.com/JacKeTUs/simagic-ff) |
 
-When a connected wheel has no force feedback, `plugover status`, `plugover doctor` and the
-Plugover window say so and name the driver if Plugover knows it. After installing a driver, connect
-the wheel again: one click in the Plugover window, no need to touch the cable.
+[Oversteer](https://github.com/berarma/oversteer) sets the rotation range and other options, also on
+the receiver.
 
-[Oversteer](https://github.com/berarma/oversteer) works on the receiver for rotation range and other
-settings.
+## Drivers on Windows
 
-## Windows receivers
-
-Install the maker's driver and app on the receiver, even though the wheel is plugged in elsewhere.
-Logitech (G HUB), Fanatec and Thrustmaster wheels need the driver for force feedback; for most
-direct drive bases it is only the app for settings such as rotation range. Plugover warns about a wheel without force feedback here too. No direct drive wheel has been tried with
-Plugover yet, so [tell us how it goes](https://github.com/wiktorekdev/plugover/issues/new?template=2-works-with.yml).
-
-## Firmware
-
-Update firmware on the computer the wheel is plugged into, not over Plugover. During an update the
-wheel restarts as a different device, and a network hiccup at that moment can leave it half
-updated.
-
-## Network
-
-Use a cable for both computers. Force feedback suffers from Wi-Fi jitter more than buttons do;
-`plugover doctor` warns when the link is uneven.
-
-## Mode switches
-
-Some wheels restart as a different USB device when they switch modes (Thrustmaster does this at
-start). Plugover follows the switch as long as it stays the same kind of device.
+Install the maker's driver and app on the receiver. Logitech, Fanatec and Thrustmaster wheels need
+them for force feedback. Most direct drive bases need them only for settings such as the rotation
+range.
 
 ## Pedals and shifters
 
-Ones plugged into the wheel base come along with it. Ones with their own USB cable are separate
-devices; connect them too.
+Pedals and shifters connected to the wheel base come with it. Those with a USB cable of their own
+are separate devices, so connect them too.
+
+## Wheels that change modes
+
+Some wheels, such as Thrustmaster's, restart as a different USB device when they are plugged in or
+switch modes. Plugover recognises the wheel again and keeps its **Auto** setting.
+
+## Network
+
+Connect both computers by cable. Force feedback needs a steady connection, and it suffers from the
+uneven delay of Wi-Fi long before buttons do. **Diagnostics** warns when the connection is uneven.
+
+## Firmware updates
+
+Update firmware on the computer the wheel is plugged into, not over Plugover. The wheel restarts
+during an update, and a network problem at that moment could leave it unusable.

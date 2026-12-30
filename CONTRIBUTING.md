@@ -22,7 +22,7 @@ bun test
 bun run typecheck
 ```
 
-- The version in `Cargo.toml` and `plugin/package.json` stays the same.
+Leave the version in `Cargo.toml` and `plugin/package.json` as it is; it changes with a release.
 
 ## Pull requests
 

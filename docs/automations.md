@@ -1,88 +1,99 @@
 # Automations
 
-A receiver can do things by itself: connect a wheel when a game starts,
-open a program with it, tell you that a mouse needs charging. You put them together in
-the **Automations** tab of the Plugover window. They run in the background, also while the window is
-closed.
+An automation has the receiver do something by itself: connect a wheel and open its software when a
+game starts, or tell you that a mouse needs charging. You put them together in the **Automations**
+tab of the Plugover app. They run in the background, also with the window closed.
 
-![Cards on the Automations page](img/automations.png)
+![Cards in the Automations tab](img/automations.png)
 
-## Putting one together
+## Making one
 
-1. Drag something from **Starts when** to the empty space. It becomes a card. Choose what it is about,
-   such as the game or the device.
-2. Drag steps under it. They are done from top to bottom.
+1. Drag something from **Starts when** to the empty space. It becomes a card. Choose the program or
+   device it is about.
+2. Drag steps onto the card. They run from top to bottom.
 3. Press the play button to try it.
 
-Pressing something in the list, without dragging, adds it to the card you used last. Drag a step to
-move it, also to another card, and drag it back over the list to delete it. The right mouse button
-has **Duplicate**, **Copy as text** and **Delete**; a card can also be [written as a text](automation-files.md),
-for example by an AI, and pasted with Ctrl+V. Ctrl+Z takes back the last change. Everything is saved by itself.
+Clicking an item in the list adds it to the card you used last. Drag a step to move it, also to
+another card, or back over the list to delete it. Right-click a card to duplicate, copy or delete
+it, and press Ctrl+Z to undo a change. Everything is saved as you go.
 
-A new or changed card waits for the next time. If its game already runs, close and open the game, or
-turn the card off and on.
+An automation you just made or changed waits for the next time its start happens. If its program is
+already open, restart it, or turn the card off and on.
 
-## What can start one
+## Starts
 
 | Start | When |
 |---|---|
 | **Plugged in** | A device is plugged into its sender |
-| **Unplugged** | A device is gone from its sender for more than 3 seconds. Not when the sender itself is off |
+| **Unplugged** | A device has been gone from its sender for 3 seconds, while the sender itself is on |
 | **App running** | A game or another program runs |
-| **Streaming** | A streaming app streams from this computer. Only there if you use one |
-| **Low battery**, **Charging** | A wireless device says so |
-| **Time of day** | Between two times, on the days you choose |
+| **Streaming** | A streaming app streams from this computer; shown only if you have one |
+| **Low battery** | A wireless device is below the level you choose |
+| **Charging** | A wireless device is charging |
+| **Time of day** | It is between two times, on the days you choose |
 
-On Linux, games come from Steam, Heroic, Lutris and the applications menu; on Windows from Steam, Epic
-Games, GOG, Ubisoft Connect, the Xbox app and Heroic. Other programs come from the applications menu or
-the Start menu. For anything else, choose its file. **Any game** means those of the stores, as menus
-also have launchers that run all the time.
+**App running** offers the games installed from Steam, Heroic and Lutris on Linux, and from Steam,
+Epic Games, GOG, Ubisoft Connect, the Xbox app and Heroic on Windows, together with the programs in
+the applications or Start menu. For anything else, choose its file. **Any game** means the games
+from those stores.
 
-With **Any device**, each device starts the card for itself. Its steps can then be about **The same
-device**, the one that started it, and a notification says its name.
+With **Any device**, the card runs separately for each device. Its steps can use **The same
+device**, which is the one that started it.
 
-To start one with a key, set up a shortcut in your desktop's settings that runs `plugover run <number>`.
-`plugover automations` lists the numbers.
+You can also start an automation yourself with `plugover run <number>`, for example from a keyboard
+shortcut set up in your desktop. `plugover automations` lists the numbers.
 
 ## Steps
 
-- **Connect**, **Disconnect** and **Reconnect** a device. **Reconnect** unplugs it for a second, for one
-  that hangs. **Every device** disconnects all of them. The next step waits until the device is there, up to 10 seconds.
-- **If** and **If / else** ask something and do the steps inside only when it is so. A script can answer
-  too: it is yes when the script succeeds, and no when it ends with an error (any exit code but 0).
-  It has 10 seconds.
-- **Wait** a while. Type any time, such as `45 s` or `2 min`.
-- **Wait until** something is so, such as a program that is open. It waits 5 minutes at most, or
-  for as long as you choose. If it does not happen by then, the steps after it are not done.
-- **Open** and **Close** a program. Closing asks it to close, so it can still save. On Windows that is
-  what the button in the corner of its window does, so a program without a window stays open.
-- **Run a script**, and if you turn that on, another one when the game closes, the device is unplugged
-  and so on, after the wait if the card has one. On Windows it can be a `.ps1`, `.bat`, `.cmd`, `.py`
-  or `.exe` file.
-- **Notify** shows a notification.
-- **Web request** opens an address, for example of a smart plug at home. On Linux it needs `curl`.
+| Step | What it does |
+|---|---|
+| **Connect**, **Disconnect** | Connects a device or gives it back. **Disconnect** can also take **Every device** |
+| **Reconnect** | Unplugs a device for a second, for one that hangs |
+| **If**, **If / else** | Runs the steps inside only when something is true |
+| **Wait** | Waits for a time you type, such as `45 s` or `2 min` |
+| **Wait until** | Waits until something is true |
+| **Open**, **Close** | Opens a program, or asks it to close so it can still save |
+| **Run a script** | Runs a file, and if you want, another one when the start is over |
+| **Notify** | Shows a notification |
+| **Web request** | Opens a web address in the background, for example of a smart plug |
 
-**If** and **Wait until** can ask more than one thing: press what it asks, then **Ask one more
-thing**, and choose whether all of them have to be so or one is enough.
+If a step fails, the automation goes on with the next one, and a red mark on the step says what went
+wrong.
 
-Programs and scripts start with the rights of whoever is signed in, never as administrator. Set up on
-Windows while no administrator was logged in, Plugover runs apart from the desktop and cannot open or
-close anything there; run setup again as an administrator who is logged in.
-
-A step that does not work is skipped, and a red sign on it says why.
+- **Connect** waits up to 10 seconds for the device before the next step.
+- **Wait until** gives up after 5 minutes unless you choose another limit, and the steps after it
+  are then skipped.
+- **If** and **Wait until** can check several things at once. Click the condition, choose **Ask one
+  more thing**, and decide whether all of them must be true or one is enough.
+- A script can be a condition too. It counts as true when it ends without an error (exit code 0)
+  within 10 seconds.
+- Programs and scripts run as the user who is signed in, not as an administrator. On Windows,
+  scripts can be `.ps1`, `.bat`, `.cmd`, `.py` or `.exe` files.
+- On Windows, **Close** works like the button in the corner of a window, so a program without a
+  window stays open.
+- On Linux, **Web request** needs `curl`.
 
 ### Names and numbers in texts
 
-Arguments of a script, a notification and a web address can have words in braces, which Plugover fills
-in: `{device}`, `{battery}`, `{sender}` and `{id}` (such as `054c:0ce6`) in a card that a device starts,
-and `{program}` in one that a game or program starts. So `Charge {device}, {battery}% left` says which
-one. In arguments, a filled in name stays one argument even with spaces in it.
+Notifications, script arguments and web addresses can contain words in braces that Plugover fills
+in:
 
-## Undoing the steps
+| Word | Available when the start is about | Example |
+|---|---|---|
+| `{device}`, `{sender}` | A device | `DualSense`, `Sim Rig` |
+| `{battery}` | A device that reports its battery | `12` |
+| `{id}` | A device | `054c:0ce6` |
+| `{program}` | A program | `SimHub` |
 
-A card whose start lasts a while, such as a game that runs, has a last row that says what happens when
-it is over. At first that is **leave it as it is**. Choose to undo the steps instead, right away or after
-a while, so a short break changes nothing. They are then undone from the last to the first:
+`Charge {device}, {battery}% left` then names the device that needs it. In script arguments, a name
+with spaces stays one argument.
+
+## When the start is over
+
+Some starts last, such as a program that runs or a device that is plugged in. Their cards end with a
+row that says what happens afterwards. By default it is **leave it as it is**. You can have the
+steps undone instead, right away or after a delay, in which case a short break changes nothing.
+Steps are undone from the last to the first:
 
 | Step | Undone |
 |---|---|
@@ -91,11 +102,10 @@ a while, so a short break changes nothing. They are then undone from the last to
 | **Open** | The program is asked to close, unless it was open before |
 | **Close** | The program is opened again, if it was open |
 
-The rest cannot be undone, and without a step that can, the row is not there. If Plugover itself stops
-in the meantime, devices go back to the sender and the other steps stay as they are.
+Other steps cannot be undone, and a card with none of these four has no such row.
 
 ## Trying one
 
-The play button does the steps now and lights up the one it is at. Waits are at most 2 seconds,
-and **Wait until** goes on after 10. A card about something that lasts then stays on; press the
-button again to undo its steps.
+The play button runs the steps now and highlights the current one. To keep it short, **Wait** takes
+2 seconds at most and **Wait until** 10. If the start is something that lasts, the card stays on
+afterwards; press the button again to undo its steps.

@@ -1,32 +1,52 @@
 # Building
 
-```sh
-cargo test
-scripts/build.sh    # release files in dist/
-```
-
-`scripts/build.sh` needs Rust, cargo-zigbuild, bun and dpkg-deb.
-
-These docs are built with [mdBook](https://rust-lang.github.io/mdBook/):
+Plugover is written in Rust. To build and test it:
 
 ```sh
-mdbook serve        # http://localhost:3000, rebuilds on save
+cargo build --features window
+cargo test --features window
 ```
 
-To update the controllers and wheels taken from SDL and SDL_GameControllerDB, see
-`scripts/sdl-devices.py`.
+Without the `window` feature you get only the command line and the background services.
+[CONTRIBUTING](https://github.com/wiktorekdev/plugover/blob/main/CONTRIBUTING.md) lists the checks
+to run before a pull request.
 
-## The window
+## The app window
 
-The window is drawn with [Rune](https://github.com/anomalyco/rune) and compiled only with the
-`window` feature:
+The window is drawn with [Rune](https://github.com/anomalyco/rune). To open the one you built:
 
 ```sh
 cargo run --features window -- open
+```
+
+To see a screen without opening a window, draw it with sample data into a picture.
+`src/window/sample.rs` lists the scenes:
+
+```sh
 cargo run --features window,rune/devtools -- window --snap devices.png --scene devices
 ```
 
-The second command draws a screen with sample data into a picture without opening a window;
-`src/window/sample.rs` lists the scenes. `scripts/pictures.sh` draws the pictures in these docs again. Release builds for Linux are static, which graphics
-drivers do not work with, so `scripts/build.sh` builds the window separately for glibc and packs
-it inside.
+`scripts/pictures.sh` draws the pictures in these docs again.
+
+## Release files
+
+```sh
+scripts/build.sh
+```
+
+This builds every release file into `dist/`. It needs Rust, cargo-zigbuild, bun and dpkg-deb. The
+Linux programs are static, so they run on any distribution. The window needs the desktop's own
+graphics drivers, which a static program cannot load, so it is built separately for glibc and packed
+inside.
+
+`scripts/sdl-devices.py` updates the list of controllers and wheels taken from SDL and
+SDL_GameControllerDB.
+
+## These docs
+
+The docs are built with [mdBook](https://rust-lang.github.io/mdBook/). This shows them at
+`http://localhost:3000` and rebuilds them when you save:
+
+```sh
+mdbook serve
+```
