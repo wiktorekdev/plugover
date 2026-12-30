@@ -181,7 +181,7 @@ impl Relay {
             .map(|info| Shared {
                 shared: info.identity.blocked.is_none() && st.shares(&info.id, info.risk),
                 used_here: match plugged.iter().find(|d| d.dev.busid == info.busid) {
-                    Some(d) if info.risk == Some(Risk::Storage) => self.in_use_here(&d.dev),
+                    Some(d) if info.risk == Some(Risk::Storage) => self.in_use_here(d).unwrap_or_default(),
                     _ => Vec::new(),
                 },
                 not_for: st.hosts.iter().filter(|h| !h.may_use(&info.id)).map(|h| h.id.clone()).collect(),

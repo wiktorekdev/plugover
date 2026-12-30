@@ -111,7 +111,7 @@ fn advice(vid: u16) -> NoForceFeedback {
 }
 
 #[cfg(windows)]
-pub use imp::{lineage, node, instances, wide, Part, Pipe, Place, Watch, interfaces, parts, preparsed};
+pub use imp::{lineage, node, instances, wide, strings, path, Part, Pipe, Place, Watch, interfaces, parts, preparsed};
 
 /// The numbers in a `vendor:product` id.
 pub fn numbers(id: &str) -> Option<(u16, u16)> {
@@ -303,7 +303,7 @@ mod imp {
         Some(strings(&buf))
     }
 
-    fn path(name: &str, class: &GUID) -> Option<String> {
+    pub fn path(name: &str, class: &GUID) -> Option<String> {
         let (id, mut len) = (wide(name), 0);
         // SAFETY: `id` is NUL-terminated.
         if unsafe { CM_Get_Device_Interface_List_SizeW(&mut len, class, id.as_ptr(), CM_GET_DEVICE_INTERFACE_LIST_PRESENT) } != CR_SUCCESS {

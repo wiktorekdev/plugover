@@ -5,7 +5,7 @@ name: Automations
 on:
   push:
     branches: [main, "windows-*"]
-    paths: [src/automations.rs, src/computer.rs, src/computer/**, src/games.rs, src/games/**, src/winkeys.rs, src/hostd/automate.rs, src/cards.rs, src/setup/**, .github/workflows/automations.yml]
+    paths: [src/windrive.rs, src/driver_test.rs, src/hostd/remember.rs, src/automations.rs, src/computer.rs, src/computer/**, src/games.rs, src/games/**, src/winkeys.rs, src/hostd/automate.rs, src/cards.rs, src/setup/**, .github/workflows/automations.yml]
   workflow_dispatch:
 
 permissions:
@@ -24,6 +24,32 @@ jobs:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo test --features window --no-run
+      - name: Open files and dismounts on a virtual disk
+        shell: pwsh
+        run: |
+          $image = "$env:RUNNER_TEMP\plugover.vhd"
+          $env:PLUGOVER_TEST_FOLDER = "$env:RUNNER_TEMP\volume"
+          New-Item -ItemType Directory $env:PLUGOVER_TEST_FOLDER | Out-Null
+          @"
+          create vdisk file="$image" maximum=256 type=expandable
+          select vdisk file="$image"
+          attach vdisk
+          convert mbr
+          "@ | diskpart | Out-Null
+          try {
+            $disk = Get-DiskImage -ImagePath $image | Get-Disk
+            if (!$disk -or $disk.IsBoot -or $disk.IsSystem) { throw 'Missing test disk' }
+            $p = $disk | New-Partition -Size 96MB
+            $p | Format-Volume -FileSystem NTFS -Confirm:$false | Out-Null
+            $p | Add-PartitionAccessPath -AccessPath $env:PLUGOVER_TEST_FOLDER
+            $disk | New-Partition -UseMaximumSize | Format-Volume -FileSystem NTFS -Confirm:$false | Out-Null
+            $env:PLUGOVER_TEST_DISK = (Get-CimInstance Win32_DiskDrive -Filter "Index=$($disk.Number)").PNPDeviceID
+            $os = Get-Partition -DriveLetter $env:SystemDrive[0]
+            $env:PLUGOVER_SYSTEM_DISK = (Get-CimInstance Win32_DiskDrive -Filter "Index=$($os.DiskNumber)").PNPDeviceID
+            cargo test --features window -- --ignored --exact driver_test::windows_volumes
+          } finally {
+            Dismount-DiskImage -ImagePath $image | Out-Null
+          }
       - name: The desktop
         if: ${{ !cancelled() }}
         run: |

@@ -51,6 +51,8 @@ mod window;
 mod winhid;
 #[cfg(any(windows, test))]
 mod winnet;
+#[cfg(windows)]
+mod windrive;
 #[cfg(any(windows, test))]
 mod winpad;
 

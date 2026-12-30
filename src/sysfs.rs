@@ -240,7 +240,7 @@ pub fn storage_in_use(sys: &Path, dev: &UsbDevice, mounts: &str, swaps: &str) ->
 
 /// Whether what is mounted there is part of the running system.
 pub fn part_of_system(mounted: &str) -> bool {
-    matches!(mounted, "/" | "/boot" | "/boot/efi" | "/efi" | "/usr" | "/var" | "/home" | "/etc" | "/nix" | "/nix/store" | "/gnu/store" | "/var/home" | "/sysroot" | "swap")
+    matches!(mounted, "Windows" | "/" | "/boot" | "/boot/efi" | "/efi" | "/usr" | "/var" | "/home" | "/etc" | "/nix" | "/nix/store" | "/gnu/store" | "/var/home" | "/sysroot" | "swap")
 }
 
 /// Whether the network interface `name` runs over the USB device, also through a bridge, a bond

@@ -501,3 +501,26 @@ fn a_device_works_through_the_real_driver() {
     bluetooth_works(&root, &paired_linux);
     let _ = fs::remove_dir_all(root);
 }
+
+#[test]
+#[ignore = "the automations workflow supplies an empty test VHD"]
+fn windows_volumes() {
+    use crate::windrive::{inspect, prepare};
+    let disk = std::env::var("PLUGOVER_TEST_DISK").unwrap();
+    let folder = std::env::var("PLUGOVER_TEST_FOLDER").unwrap();
+    let system = std::env::var("PLUGOVER_SYSTEM_DISK").unwrap();
+    assert!(inspect(&system).unwrap().iter().any(|v| v.system));
+    let volumes = inspect(&disk).unwrap();
+    assert_eq!(volumes.len(), 2);
+    assert!(volumes.iter().all(|v| !v.system));
+    assert!(volumes.iter().any(|v| v.mounts.iter().any(|m| m.trim_end_matches('\\').eq_ignore_ascii_case(&folder))));
+    assert!(volumes.iter().any(|v| v.mounts.iter().any(|m| m.starts_with(r"\\?\Volume"))));
+    let path = Path::new(&folder).join("open.txt");
+    fs::write(&path, "saved").unwrap();
+    let open = fs::File::open(&path).unwrap();
+    assert_eq!(inspect(&disk).unwrap().len(), 2);
+    assert!(prepare(&volumes).is_err());
+    drop(open);
+    drop(prepare(&volumes).unwrap());
+    assert_eq!(fs::read_to_string(path).unwrap(), "saved");
+}

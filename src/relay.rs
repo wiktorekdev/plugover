@@ -499,8 +499,9 @@ impl Relay {
         }
         match risk {
             Some(Risk::Storage) => {
-                let used = self.in_use_here(&dev.dev);
+                let used = self.in_use_here(&dev)?;
                 ensure!(!used.iter().any(|m| crate::sysfs::part_of_system(m)), "{} runs from this drive", self.name);
+                #[cfg(not(windows))]
                 ensure!(used.is_empty(), "{} uses this drive itself ({}); unmount it there first", self.name, used.join(", "));
             }
             Some(Risk::Network) => ensure!(!self.reached_over(s, &dev)?, "this computer reaches {} through this adapter, so it cannot be connected here", self.name),
@@ -514,17 +515,28 @@ impl Relay {
     }
 
     /// Where this computer uses a drive itself. Windows refuses to give up one it runs from.
-    fn in_use_here(&self, dev: &crate::sysfs::UsbDevice) -> Vec<String> {
+    fn in_use_here(&self, dev: &Device) -> Result<Vec<String>> {
+        #[cfg(windows)]
+        {
+            if dev.attached { return Ok(Vec::new()); }
+            let volumes = crate::windrive::inspect(&dev.instance_id)?;
+            let mut used = Vec::new();
+            for v in volumes {
+                if v.system { used.push("Windows".to_owned()); }
+                used.extend(v.mounts);
+            }
+            Ok(used)
+        }
         #[cfg(target_os = "linux")]
         {
             // The service has folders of its own hidden from it; the first process sees them all.
             let mounts = fs::read_to_string("/proc/1/mountinfo").or_else(|_| fs::read_to_string("/proc/self/mountinfo")).unwrap_or_default();
-            sysfs::storage_in_use(&self.sys, dev, &mounts, &fs::read_to_string("/proc/swaps").unwrap_or_default())
+            Ok(sysfs::storage_in_use(&self.sys, &dev.dev, &mounts, &fs::read_to_string("/proc/swaps").unwrap_or_default()))
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(windows, target_os = "linux")))]
         {
             let _ = dev;
-            Vec::new()
+            Ok(Vec::new())
         }
     }
 
@@ -791,7 +803,7 @@ impl Relay {
         let mut devices: Vec<DeviceInfo> = self
             .devices()?
             .iter()
-            .map(|Device { dev: d, attached, #[cfg(windows)] instance_id, .. }| {
+            .map(|device @ Device { dev: d, attached, #[cfg(windows)] instance_id, .. }| {
                 let key = (d.busid.clone(), d.vid, d.pid);
                 let fresh = (catalog::identify(d, self.ids.as_ref()), catalog::risk(d));
                 let (mut identity, risk) = if d.driver.as_deref() == Some("usbip-host") {
@@ -801,8 +813,12 @@ impl Relay {
                     fresh
                 };
                 let id = format!("{:04x}:{:04x}", d.vid, d.pid);
-                if risk == Some(Risk::Storage) && self.in_use_here(d).iter().any(|m| crate::sysfs::part_of_system(m)) {
-                    identity.blocked = Some(format!("{} runs from it", self.name));
+                if risk == Some(Risk::Storage) {
+                    match self.in_use_here(device) {
+                        Ok(used) if used.iter().any(|m| crate::sysfs::part_of_system(m)) => identity.blocked = Some(format!("{} runs from it", self.name)),
+                        Err(e) => identity.blocked = Some(format!("Check the drive on {} ({e})", self.name)),
+                        _ => {}
+                    }
                 }
                 DeviceInfo {
                     busid: d.busid.clone(),

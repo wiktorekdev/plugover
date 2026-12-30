@@ -307,6 +307,9 @@ fn device(s: &App, l: &Look, here: &Here, d: &Shared) -> El {
         about.push(kind);
     }
     if !d.used_here.is_empty() && info.identity.blocked.is_none() {
+        #[cfg(windows)]
+        about.push(format!("Close files here before connecting ({})", d.used_here.join(", ")));
+        #[cfg(not(windows))]
         about.push(format!("Unmount it here first ({})", d.used_here.join(", ")));
     }
     let off = here.computers.iter().filter(|c| d.not_for.contains(&c.id)).count();
