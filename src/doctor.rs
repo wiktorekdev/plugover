@@ -27,8 +27,7 @@ pub fn run(endpoint: &Path, host_config: &Path, relay_state: &Path) -> bool {
 
 /// The checks without the header, for the end of `plugover setup`.
 pub fn checks(endpoint: &Path, host_config: &Path, relay_state: &Path) -> bool {
-    let host = endpoint.exists() || host_config.exists();
-    let relay = relay_state.exists();
+    let (host, relay) = crate::roles_with(endpoint, host_config, relay_state);
     if !host && !relay {
         println!("\nPlugover is not set up here yet. Run {}, which asks whether this computer is the sender or", cmd("plugover setup"));
         println!("the receiver.");
