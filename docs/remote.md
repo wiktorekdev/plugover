@@ -14,12 +14,12 @@ so nothing is opened to the internet, and it works when the sender is the one aw
 laptop in a hotel, say) where you cannot forward a port. Other VPNs work the same way.
 
 1. Install Tailscale on the sender and on the receiver, signed in to the same account.
-2. Run `plugover setup --sender` on the sender again. It sees Tailscale and asks whether to let receivers
-   in over it. Without questions:
-   `plugover setup --sender --remote 100.64.0.0/10,fd7a:115c:a1e0::/48 --yes`.
-3. Get a code on the sender (`sudo plugover code`; on Windows, `plugover code` in an administrator
-   terminal) and pair by the sender's Tailscale name:
-   `plugover pair rig.tail1234.ts.net`. The receiver does not find senders over a VPN by itself.
+2. Set the sender up. When Tailscale already runs there, setup lets receivers in over it. If Plugover was there
+   first, run `plugover setup --sender` again.
+3. On the sender, choose **Add receiver** in Plugover to get a code. On the receiver, choose **Add sender** and
+   type the sender's Tailscale name, such as `rig.tail1234.ts.net`, and the code. The receiver does not
+   find senders over a VPN by itself. In a terminal, that is `sudo plugover code` and
+   `plugover pair rig.tail1234.ts.net`.
 
 The receiver keeps the name, so it finds the sender after its address changes. If the name stops
 answering while the sender is on the same LAN, the receiver finds it there, and tries the name again
@@ -35,8 +35,9 @@ If the sender sits on a network whose router you control:
    usbipd's port 3240.
 2. On the sender: `plugover setup --sender --remote 0.0.0.0/0,::/0`.
 3. Give the sender's network a fixed address or a dynamic DNS name.
-4. A pairing code works from the internet only if you ask for that:
-   `sudo plugover code --anywhere`. Then on the receiver: `plugover pair home.example.org`.
+4. A pairing code works from the internet only if you ask for that: turn on **From the internet too** under
+   the code, or run `sudo plugover code --anywhere`. Then on the receiver, add the sender by its name or
+   address, such as `home.example.org`.
 
 Some internet providers put you behind carrier-grade NAT (CGNAT): there is no port to forward on
 IPv4. IPv6 usually still works there. Let TCP 7275 through to the sender's IPv6 address in the
