@@ -1881,6 +1881,7 @@ dependencies = [
  "spake2",
  "toml",
  "trayicon",
+ "windows",
  "windows-sys 0.61.2",
  "zbus 6.3.0",
 ]

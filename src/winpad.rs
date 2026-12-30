@@ -88,6 +88,22 @@ fn sony_rumble(pid: u16, len: usize, strength: u8) -> Option<Vec<u8>> {
     Some(report)
 }
 
+// Nintendo's 320 Hz and 160 Hz pair. The amplitude steps are logarithmic.
+// Round down to the requested strength, including at the 15 percent limit.
+fn switch_rumble(len: usize, level: u8, counter: u8) -> Option<Vec<u8>> {
+    let steps = [0u16,10,12,14,17,20,24,28,33,40,47,56,67,80,95,112,117,123,128,134,140,146];
+    let code = steps.iter().rposition(|&a| a <= u16::from(level)*10)? as u8;
+    let motor = [0, 1 + code*2, 0x40 | (code & 1) << 7, 0x40 + code/2];
+    let mut report = vec![0; len];
+    report.get_mut(..2)?.copy_from_slice(&[0x10, counter & 15]);
+    report.get_mut(2..6)?.copy_from_slice(&motor);
+    report.get_mut(6..10)?.copy_from_slice(&motor);
+    Some(report)
+}
+
+#[cfg(windows)]
+mod force;
+
 #[cfg(windows)]
 pub use imp::{Controls, XUSB, XUSB_GET_STATE};
 
@@ -228,6 +244,7 @@ mod imp {
         part: Part,
         meaning: Meaning,
         xbox: Option<String>,
+        force: Option<&'static str>,
         heard: Mutex<Heard>,
     }
 
@@ -238,7 +255,8 @@ mod imp {
                 return None;
             }
             let xbox = if part.name.contains("&IG_") { winhid::interfaces(place, vid, &XUSB).into_iter().next() } else { None };
-            let node = Arc::new(Node { part, meaning, xbox, heard: Mutex::default() });
+            let force = if xbox.is_none() { force::feedback(&part.path) } else { None };
+            let node = Arc::new(Node { part, meaning, xbox, force, heard: Mutex::default() });
             let weak = Arc::downgrade(&node);
             thread::spawn(move || listen(&weak));
             Some(node)
@@ -275,7 +293,8 @@ mod imp {
             let code = |n: u16| if sony { sony_button(n) } else { button_code(self.meaning.gamepad, n) };
             node.buttons = self.meaning.buttons.iter().copied().map(code).collect();
             node.pressed = heard.reports.values().flat_map(|r| self.meaning.pressed(r)).map(code).collect();
-            node.feedback = sony.then(|| "rumble".into());
+            let switch = winhid::battery::switch(vid, pid) && self.part.output >= 10;
+            node.feedback = if sony || switch { Some("rumble".into()) } else { self.force.map(str::to_owned) };
             Ok(node)
         }
     }
@@ -382,18 +401,32 @@ mod imp {
             let send: Box<dyn Fn(u8) -> Result<()>> = if let Some(path) = &n.xbox {
                 let pipe = Pipe::open(path, true)?;
                 Box::new(move |s| Ok(pipe.control(XUSB_SET_STATE, &[0, 0, s, s, 2], &mut []).map(drop)?))
-            } else if id.0 == SONY {
+            } else if winhid::battery::switch(id.0, id.1) && n.part.output >= 10 {
+                use std::sync::atomic::{AtomicU8, Ordering};
+                static SEQ: AtomicU8 = AtomicU8::new(0);
+                let pipe = Pipe::open(&n.part.path, true)?;
+                Box::new(move |s| {
+                    let report = switch_rumble(n.part.output, if s == 0 { 0 } else { level }, SEQ.fetch_add(1, Ordering::Relaxed)).context("Invalid rumble report length")?;
+                    Ok(pipe.write(&report).map(drop)?)
+                })
+            } else if id.0 == SONY && sony_rumble(id.1, n.part.output, 0).is_some() {
                 let pipe = Pipe::open(&n.part.path, true)?;
                 Box::new(move |s| {
                     let report = sony_rumble(id.1, n.part.output, s).context("This controller has no supported feedback effect")?;
                     Ok(pipe.write(&report).map(drop)?)
                 })
+            } else if n.force.is_some() {
+                let result = force::pulse(&n.part.path, level);
+                thread::sleep(Duration::from_millis(820));
+                return result;
             } else {
                 bail!("This controller has no supported feedback effect")
             };
-            send(strength)?;
-            thread::sleep(Duration::from_millis(180));
-            send(0)?;
+            let start = send(strength);
+            if start.is_ok() { thread::sleep(Duration::from_millis(180)); }
+            let stop = send(0);
+            start?;
+            stop?;
             thread::sleep(Duration::from_millis(820));
             Ok(())
         }
@@ -403,6 +436,13 @@ mod imp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn switch_rumble_has_a_neutral_stop() {
+        assert_eq!(&switch_rumble(64, 15, 17).unwrap()[..10], &[16, 1, 0, 43, 192, 74, 0, 43, 192, 74]);
+        assert_eq!(&switch_rumble(10, 0, 2).unwrap()[..], &[16, 2, 0, 1, 64, 64, 0, 1, 64, 64]);
+        assert!(switch_rumble(9, 1, 3).is_none());
+    }
 
     #[test]
     fn controls_get_the_codes_linux_gives_them() {

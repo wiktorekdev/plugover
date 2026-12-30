@@ -50,6 +50,8 @@ zbus = { version = "6.3", default-features = false, features = ["default-rt", "p
 reis = { version = "0.7.1", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
+# DirectInput COM interfaces and Windows Runtime device enumeration and pairing.
+windows = { version = "0.62.2", features = ["Win32_Devices_HumanInterfaceDevice", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging", "Devices_Bluetooth", "Devices_Enumeration", "Foundation_Collections"] }
 # The punktfunk plugin's named pipe: its AppContainer may not reach loopback TCP. USB classes and
 # plug notifications on a Windows relay. Batteries and force feedback (winhid). What automations do
 # on Windows (computer, games, shortcuts).

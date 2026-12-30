@@ -108,6 +108,13 @@ fn fakes() -> Vec<Fake> {
             report_descriptor: vec![6, 0, 0xff, 9, 1, 0xa1, 1, 0x85, 7, 5, 6, 9, 0x20, 0x15, 0, 0x25, 100, 0x75, 8, 0x95, 1, 0x81, 2, 0xc0],
             says: |_| Some(vec![7, 64]),
         },
+        Fake {
+            busid: "1-9", vid: 0x057e, pid: 0x2009,
+            report_descriptor: [
+                &axis[..6], &[0x85, 0x30], &axis[8..], &[0x85, 0x10, 6, 0, 0xff, 9, 1, 0x75, 8, 0x95, 63, 0x91, 2, 0xc0],
+            ].concat(),
+            says: |w| w.is_none().then(|| vec![0x30, 0, 0x70]),
+        },
         Fake { busid: "1-6", vid: 0x346e, pid: 0x0004, report_descriptor: standard, says: quiet },
     ]
 }
@@ -286,11 +293,15 @@ fn controls_work(found: &[(Fake, vhci::Attachment)]) {
     assert_eq!((n.axes[0].code, n.axes[0].min, n.axes[0].max, n.feedback), (0, 0, 65535, None));
 
     WRITTEN.lock().unwrap().clear();
-    for (a, id) in [Some(sony), xbox].into_iter().flatten() {
+    let switch = at(found, "1-9");
+    assert_eq!(read(switch, |_| true).feedback.as_deref(), Some("rumble"));
+    assert!(switch.0.controls.pulse(switch.0.port, switch.1, 0, 16).is_err());
+    for (a, id) in [Some(sony), xbox, Some(switch)].into_iter().flatten() {
         a.controls.pulse(a.port, id, 0, 10).unwrap();
     }
     let written = WRITTEN.lock().unwrap().clone();
     let to = |vid| written.iter().filter(|w| w.0 == vid).map(|w| w.1[..6].to_vec()).collect::<Vec<_>>();
+    assert_eq!(to(0x057e), [[16, 0, 0, 29, 64, 71], [16, 1, 0, 1, 64, 64]]);
     assert_eq!(to(0x054c), [[2, 3, 0, 25, 25, 0], [2, 3, 0, 0, 0, 0]]);
     if xbox.is_some() {
         assert_eq!(to(0x045e), [[0, 8, 0, 25, 25, 0], [0, 8, 0, 0, 0, 0]]);
@@ -479,6 +490,8 @@ fn a_device_works_through_the_real_driver() {
     assert_eq!((b.percent, b.charging), (70, false));
     let b = within(limit, "a standard HID battery", || ask("1-8").0);
     assert_eq!(b.percent, 64);
+    let b = within(limit, "a Switch controller battery", || ask("1-9").0);
+    assert_eq!((b.percent, b.charging), (75, true));
     let missing = within(limit, "a wheel with no driver", || ask("1-5").1);
     assert_eq!(missing.driver.as_deref(), Some("Logitech G HUB"));
     // The other wheel was read by now too, as Windows had set it up after this one.
