@@ -491,7 +491,7 @@ fn blocks(streams: bool) -> Vec<(&'static str, Vec<Load>)> {
         ("Computer", steps(vec![
             Step::Open { program: None },
             Step::Close { program: None },
-            Step::Script { path: String::new() },
+            Step::Script { path: String::new(), again: false },
             Step::Volume { percent: 30 },
             Step::Notify { text: String::new() },
             Step::Web { url: String::new() },
@@ -705,11 +705,19 @@ mod tests {
             rt.frame(0.3);
             assert_eq!(back(&rt), want);
         }
-        assert!(rt.find("undo-3").is_some(), "it says what each of the four steps comes to");
+        assert!(rt.find("undo-2").is_some() && rt.find("undo-3").is_none(), "it says what the three steps that can be undone come to");
         rt.click("2 min");
         rt.frame(0.3);
         assert_eq!(back(&rt), Some(120));
         assert!(rt.state.automations.pop.is_some());
+        rt.update(|s, _| s.close_value());
+        rt.frame(0.3);
+        rt.click(&board::value_key(&Pop { id: 1, place: Some(vec![4]), what: What::Value }));
+        rt.frame(0.3);
+        assert!(rt.find("end").is_none());
+        rt.click("again");
+        rt.frame(0.3);
+        assert!(rt.find("end").is_some() && matches!(rt.state.card(1).unwrap().steps[4], Step::Script { again: true, .. }));
     }
 
     #[test]

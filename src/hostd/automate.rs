@@ -461,13 +461,10 @@ impl Daemon {
                 thread::sleep(Duration::from_millis(100));
             }
             // A trial always leaves things as they were.
-            if run.what.back.is_some() || run.trial {
-                eprintln!("automation {} is over; putting things back", run.what.id);
-                for u in undo.into_iter().rev() {
-                    self.put_back(&run.key, u);
-                }
-            } else {
-                eprintln!("automation {} is over", run.what.id);
+            let all = run.what.back.is_some() || run.trial;
+            eprintln!("automation {} is over{}", run.what.id, if all { "; putting things back" } else { "" });
+            for u in undo.into_iter().rev().filter(|u| all || matches!(u, Undo::Script(_))) {
+                self.put_back(&run.key, u);
             }
         }
         self.leave(&run.key);
@@ -555,8 +552,10 @@ impl Daemon {
                     undo.push(Undo::Open(g));
                 }
             }
-            Step::Script { path } => {
-                undo.push(Undo::Script(path.clone()));
+            Step::Script { path, again } => {
+                if *again {
+                    undo.push(Undo::Script(path.clone()));
+                }
                 said(script(path, "start", SCRIPT)?)?;
             }
             Step::Volume { percent } => {
@@ -842,7 +841,7 @@ mod tests {
         fn script(&self, name: &str) -> Step {
             let path = self.root.join(name);
             fs::write(&path, format!("echo {name} $1 >> {}\n", self.root.join("log").display())).unwrap();
-            Step::Script { path: path.to_string_lossy().into() }
+            Step::Script { path: path.to_string_lossy().into(), again: true }
         }
 
         fn log(&self) -> Vec<String> {
@@ -929,13 +928,14 @@ mod tests {
         // Never put back.
         b.stream("cli", false);
         a.back = None;
+        a.steps = vec![b.script("again"), Step::Script { path: b.root.join("a").to_string_lossy().into(), again: false }];
         b.d.set_automations(vec![a]).unwrap();
         b.d.look(&mut Seen::default());
         b.stream("cli", true);
-        b.until("started", || b.log().len() == 3);
+        b.until("started", || b.log().len() == 4);
         b.stream("cli", false);
         b.until("ended", || b.ended());
-        assert_eq!(b.log().len(), 3);
+        assert_eq!(b.log()[2..], ["again start", "a start", "again end"], "only what asked for it runs again");
     }
 
     #[test]
@@ -971,7 +971,7 @@ mod tests {
         let b = Bench::new("trial");
         let bad = b.root.join("bad");
         fs::write(&bad, "echo first >&2; echo no such lamp >&2; exit 3").unwrap();
-        let steps = vec![Step::Power { to: Power::Off }, Step::Connect { device: None }, Step::Script { path: bad.to_string_lossy().into() }, Step::Wait { seconds: 3600 }, b.script("last")];
+        let steps = vec![Step::Power { to: Power::Off }, Step::Connect { device: None }, Step::Script { path: bad.to_string_lossy().into(), again: false }, Step::Wait { seconds: 3600 }, b.script("last")];
         b.d.set_automations(vec![automation(ANY, steps)]).unwrap();
         b.d.run_automation(1, true, true).unwrap();
         b.until("the last step", || b.log() == ["last start"]);

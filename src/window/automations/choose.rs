@@ -3,7 +3,7 @@
 use super::{App, Load, Pictures, Pop, What, plan};
 use crate::{
     automations::{self as auto, Device, Power, Program, Step, When, Which},
-    window::{devices::picture, icons, look::{self, Look, Tone, button, input}},
+    window::{devices::picture, icons, look::{self, Look, Tone, button, input, switch}},
 };
 use rune::{Cursor, El, FileDialogOptions, Icon, Key, KeyEvent, ScrollSpec, SurfaceFit, TextEdit, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::{Popover, TextInput};
@@ -180,7 +180,7 @@ impl App {
                 s.automations.pop = Some(pop.clone());
                 if is_script {
                     s.set_step(&pop, |step| match step {
-                        Step::Script { path: to } | Step::If { when: When::Script { path: to }, .. } => *to = path,
+                        Step::Script { path: to, .. } | Step::If { when: When::Script { path: to }, .. } => *to = path,
                         _ => {}
                     });
                 } else {
@@ -312,13 +312,9 @@ fn value(s: &App, l: &Look, pop: &Pop, step: &Step) -> Option<(El, f32)> {
             });
             (col().gap(2.0).children(list), 200.0)
         }
-        Step::Script { path } => {
-            let a = s.card(pop.id)?;
-            let mut words = vec![("start", "when this step is done")];
-            if a.when.as_ref().is_some_and(When::lasts) {
-                words.push(("end", if a.back.is_some() { "when it is undone" } else { "when it is undone, which this card does not do" }));
-            }
-            (script(l, pop, path, &words, "The word is its first argument, $1."), 300.0)
+        Step::Script { path, again } => {
+            let when = s.card(pop.id)?.when.as_ref().filter(|w| w.lasts()).map(super::board::over);
+            (run(l, pop, path, *again, when), 300.0)
         }
         Step::If { .. } => return None,
     })
@@ -366,26 +362,43 @@ fn state(s: &App, l: &Look, pop: &Pop, when: &When) -> Option<(El, f32)> {
         When::Script { path } => {
             let other = matches!(s.value_step(), Some(Step::If { other: Some(_), .. }));
             let words = [("exit 0", "yes, the steps inside"), ("exit 1", if other { "no, the steps under else" } else { "no, the steps inside are skipped" })];
-            (script(l, pop, path, &words, "Any number but 0 is no. It has 10 seconds to answer, and what it prints does not matter."), 310.0)
+            (col().gap(8.0).child(script_file(l, pop, path)).child(l.rule("rule")).child(self::words(l, &words, "Any number but 0 is no. It has 10 seconds to answer, and what it prints does not matter.")), 310.0)
         }
         When::Wake | When::Start => return None,
     })
 }
 
-/// A script to choose, and what its words mean.
-fn script(l: &Look, pop: &Pop, path: &str, words: &[(&'static str, &'static str)], more: &str) -> El {
+/// The file of a script.
+fn script_file(l: &Look, pop: &Pop, path: &str) -> El {
     let to = pop.clone();
     let (name, change) = if path.is_empty() { ("Choose a file…", "") } else { (super::board::file(path), "Change") };
-    let table = col().key("words").w_full().px(8.0).gap(7.0).children(words.iter().map(|(word, means)| {
-        row().key(*word).w_full().gap(10.0)
-            .child(text(*word).key("word").font(TextStyle::new(12.5, 600.0).mono()).color(l.violet).w(48.0))
-            .child(text(*means).key("means").font(look::SMALL).color(l.ink).grow(1.0).shrink().wrap())
-    }));
-    col().gap(8.0)
-        .child(option(l, "file".into(), Some(glyph(l, &icons::FILE)), name, change, false, move |s, tx| s.choose_file(to.clone(), tx)))
-        .child(l.rule("rule"))
-        .child(table.pt(2.0))
-        .child(text(more).key("more").font(look::SMALL).color(l.dim).wrap().px(8.0).pb(6.0))
+    option(l, "file".into(), Some(glyph(l, &icons::FILE)), name, change, false, move |s, tx| s.choose_file(to.clone(), tx))
+}
+
+/// What the words between a script and Plugover mean.
+fn words(l: &Look, words: &[(&'static str, &str)], more: &str) -> El {
+    col().key("words").w_full().px(8.0).pt(2.0).pb(6.0).gap(7.0)
+        .children(words.iter().map(|(word, means)| {
+            row().key(*word).w_full().gap(10.0)
+                .child(text(*word).key("word").font(TextStyle::new(12.5, 600.0).mono()).color(l.violet).w(48.0))
+                .child(text(*means).key("means").font(look::SMALL).color(l.ink).grow(1.0).shrink().wrap())
+        }))
+        .child(text(more).key("more").font(look::SMALL).color(l.dim).wrap())
+}
+
+/// A script that is run, and for a card that lasts until `over`, whether it is run again then.
+fn run(l: &Look, pop: &Pop, path: &str, again: bool, over: Option<String>) -> El {
+    let c = col().gap(6.0).child(script_file(l, pop, path));
+    let Some(over) = over else { return c };
+    let then = format!("{}{}", over[..1].to_lowercase(), &over[1..]);
+    let to = pop.clone();
+    let label = format!("Run it again {then}");
+    let c = c.child(l.rule("rule")).child(
+        row().key("again-row").w_full().h(32.0).px(8.0).gap(10.0).center_y()
+            .child(text(label.clone()).key("label").font(look::STRONG).color(l.ink).grow(1.0).shrink().truncate().a11y_hidden())
+            .child(switch(l, "again", &label, again, true, move |s, _| s.set_step(&to, |step| if let Step::Script { again, .. } = step { *again = !*again }))),
+    );
+    c.children(again.then(|| words(l, &[("start", "the first time"), ("end", then.as_str())], "The word is its first argument, $1.")))
 }
 
 fn chip(l: &Look, name: String, on: bool) -> El {

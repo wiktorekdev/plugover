@@ -64,6 +64,13 @@ pub fn ask_script(s: &mut App) {
     open(s, 2, Some(vec![0]), false);
 }
 
+pub fn script(s: &mut App) {
+    if let crate::automations::Step::Script { again, .. } = &mut s.automations.list[0].steps[4] {
+        *again = true;
+    }
+    open(s, 1, Some(vec![4]), false);
+}
+
 pub fn undo(s: &mut App) {
     s.open_value(Pop { id: 1, place: None, what: What::Back });
 }

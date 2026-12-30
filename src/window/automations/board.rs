@@ -112,13 +112,13 @@ pub fn undoing(s: &Step) -> Option<String> {
         Step::Open { .. } => format!("Closes {value}"),
         Step::Close { .. } => format!("Opens {value} again"),
         Step::Volume { .. } => "Sets the volume as it was".into(),
-        Step::Script { .. } => format!("Runs {value} with end"),
+        Step::Script { again: true, .. } => format!("Runs {value} again"),
         _ => return None,
     })
 }
 
 /// When what started a card is over.
-fn over(when: &When) -> String {
+pub fn over(when: &When) -> String {
     match when {
         When::Running { .. } => "When it closes".into(),
         When::Time { to, .. } => format!("At {}", auto::clock(*to)),
@@ -150,7 +150,7 @@ fn step_value(s: &Step) -> Option<String> {
         Step::Disconnect { device: Some(Which::Any) } => Some("every device".into()),
         Step::Connect { device: d } | Step::Disconnect { device: d } | Step::Reconnect { device: d } => device(d),
         Step::Open { program } | Step::Close { program } => program.as_ref().map(|p| p.name.clone()),
-        Step::Script { path } => (!path.is_empty()).then(|| file(path).into()),
+        Step::Script { path, .. } => (!path.is_empty()).then(|| file(path).into()),
         Step::Volume { percent: 0 } => Some("mute".into()),
         Step::Volume { percent } => Some(format!("{percent}%")),
         Step::Power { to } => Some(match to { Power::Lock => "Lock the screen", Power::Sleep => "Sleep", Power::Off => "Shut down" }.into()),

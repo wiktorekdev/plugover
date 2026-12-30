@@ -220,8 +220,13 @@ pub enum Step {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         program: Option<Program>,
     },
-    /// Run with `start`, and with `end` when things are put back.
-    Script { path: String },
+    /// Run with `start`.
+    Script {
+        path: String,
+        /// Run it again with `end` when what started the automation is over, undone or not.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        again: bool,
+    },
     /// Percent; 0 turns the sound off.
     Volume { percent: u8 },
     Power { to: Power },
@@ -244,7 +249,7 @@ impl Step {
     #[cfg(feature = "window")]
     pub fn undone(&self) -> bool {
         match self {
-            Step::Connect { .. } | Step::Disconnect { .. } | Step::Open { .. } | Step::Close { .. } | Step::Script { .. } | Step::Volume { .. } => true,
+            Step::Connect { .. } | Step::Disconnect { .. } | Step::Open { .. } | Step::Close { .. } | Step::Volume { .. } => true,
             Step::If { .. } => self.parts().into_iter().flatten().any(Step::undone),
             _ => false,
         }
@@ -254,7 +259,7 @@ impl Step {
         match self {
             Step::Connect { device } | Step::Disconnect { device } | Step::Reconnect { device } => device.is_some(),
             Step::Open { program } | Step::Close { program } => program.is_some(),
-            Step::Script { path } => !path.is_empty(),
+            Step::Script { path, .. } => !path.is_empty(),
             Step::Notify { text } => !text.trim().is_empty(),
             Step::Web { url } => url.starts_with("http://") || url.starts_with("https://"),
             Step::If { when, .. } => when.ready(),

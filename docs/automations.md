@@ -50,7 +50,8 @@ do not let apps have any; set the shortcut up in the desktop's own settings with
   too: `exit 0` is yes, any other exit code is no. It is run with the word `ask` and has 10 seconds.
 - **Wait** a while. Type any time, such as `45 s` or `2 min`.
 - **Open** and **Close** a program. Closing asks it to close, so it can still save.
-- **Run a script**. It gets the word `start`, and `end` when the steps are undone.
+- **Run a script**. It gets the word `start`. Turn on **Run it again** to have it run once more with the word
+  `end` when the game closes, the device is unplugged and so on, after the wait if the card has one.
 - **Volume** of the default speakers, through PipeWire.
 - **Notify** shows a notification.
 - **Web request** opens an address, for example of a smart plug at home. It needs `curl`.
@@ -71,7 +72,6 @@ a while, so a short break changes nothing. They are then undone from the last to
 | **Open** | The program is asked to close, unless it was open before |
 | **Close** | The program is opened again, if it was open |
 | **Volume** | It is what it was |
-| **Run a script** | The script runs again with the word `end` |
 
 The rest cannot be undone, and without a step that can, the row is not there. If Plugover itself stops
 in the meantime, devices go back to the sender and the other steps stay as they are.
