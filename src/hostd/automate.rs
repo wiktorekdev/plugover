@@ -4,7 +4,7 @@
 use super::*;
 use crate::{
     alerts,
-    automations::{self as auto, Automation, Device, Doing, Power, Program, Step, When, Which},
+    automations::{self as auto, Automation, Device, Doing, Power, Program, Script, Step, When, Which},
     games::{self, Game},
     shortcuts::Shortcuts,
 };
@@ -55,6 +55,8 @@ struct Run {
     stopped: AtomicBool,
     ended: AtomicBool,
     doing: Mutex<Doing>,
+    /// What stands for the words in braces, as last known: at the end a device may be gone.
+    words: Mutex<HashMap<&'static str, String>>,
 }
 
 /// How an automation starts.
@@ -73,7 +75,7 @@ enum Undo {
     Close(Game),
     Open(Game),
     Volume(String),
-    Script(String),
+    Script(Script),
 }
 
 impl Run {
@@ -401,7 +403,7 @@ impl Daemon {
             When::Plugged { .. } => device.is_some_and(|d| !self.spots(d).is_empty()),
             When::Battery { under, .. } => battery().map(|b| !b.charging && b.percent < *under)?,
             When::Charging { .. } => battery()?.charging,
-            When::Script { path } => script(path, "ask", Duration::from_secs(10))?.context("The script took too long to answer")?.status.success(),
+            When::Script(s) => says_yes(&s.path, &auto::split(&s.args))?,
             When::Shortcut { .. } | When::Wake | When::Start => false,
         })
     }
@@ -438,7 +440,7 @@ impl Daemon {
             }
             // What went wrong before is no longer news.
             runs.retain(|k, r| k.0 != key.0 || !r.ended());
-            let run = Arc::new(Run { key: key.clone(), trial: how == How::Trial, held, off: Mutex::default(), stopped: AtomicBool::new(false), ended: AtomicBool::new(false), doing: Mutex::default(), what });
+            let run = Arc::new(Run { key: key.clone(), trial: how == How::Trial, held, off: Mutex::default(), stopped: AtomicBool::new(false), ended: AtomicBool::new(false), doing: Mutex::default(), words: Mutex::default(), what });
             runs.insert(key, run.clone());
             run
         };
@@ -454,6 +456,7 @@ impl Daemon {
 
     fn perform(self: &Arc<Self>, run: &Run) {
         let mut undo = Vec::new();
+        self.look_up(run);
         self.steps(run, &run.what.steps, &mut Vec::new(), &mut undo);
         run.doing.lock().unwrap().step = None;
         if run.held {
@@ -464,7 +467,7 @@ impl Daemon {
             let all = run.what.back.is_some() || run.trial;
             eprintln!("automation {} is over{}", run.what.id, if all { "; putting things back" } else { "" });
             for u in undo.into_iter().rev().filter(|u| all || matches!(u, Undo::Script(_))) {
-                self.put_back(&run.key, u);
+                self.put_back(run, u);
             }
         }
         self.leave(&run.key);
@@ -480,7 +483,7 @@ impl Daemon {
             run.at(place);
             let done = match step {
                 _ if !step.ready() => Err(anyhow::anyhow!("Nothing is chosen here yet")),
-                Step::If { when, then, other } => match self.is_so(&run.device().filter(|_| when.device() == Some(&Which::Same)).map_or_else(|| when.clone(), |d| when.about(d))) {
+                Step::If { when, then, other } => match if let When::Script(s) = when { says_yes(&s.path, &self.args(run, s)) } else { self.is_so(&run.device().filter(|_| when.device() == Some(&Which::Same)).map_or_else(|| when.clone(), |d| when.about(d))) } {
                     Ok(yes) => {
                         place.push(usize::from(!yes));
                         let part = if yes { Some(then) } else { other.as_ref() };
@@ -552,11 +555,9 @@ impl Daemon {
                     undo.push(Undo::Open(g));
                 }
             }
-            Step::Script { path, again } => {
-                if *again {
-                    undo.push(Undo::Script(path.clone()));
-                }
-                said(script(path, "start", SCRIPT)?)?;
+            Step::Script { script: s, then } => {
+                undo.extend(then.clone().filter(|t| !t.path.is_empty()).map(Undo::Script));
+                said(script(&s.path, &self.args(run, s), SCRIPT)?)?;
             }
             Step::Volume { percent } => {
                 undo.push(Undo::Volume(volume()?));
@@ -566,17 +567,60 @@ impl Daemon {
             Step::Power { .. } if run.trial => {}
             Step::Power { to } => power(*to)?,
             // With any device, it says which one.
-            Step::Notify { text } => match run.device().filter(|_| !run.key.1.is_empty()) {
-                Some(d) => alerts::say(&d.title, text.trim())?,
-                None => alerts::say(text.trim(), "")?,
-            },
+            Step::Notify { text } => {
+                let says = self.fill(run, text.trim(), |v| v.into());
+                match run.device().filter(|_| !run.key.1.is_empty() && !text.contains("{device}")) {
+                    Some(d) => alerts::say(&d.title, &says)?,
+                    None => alerts::say(&says, "")?,
+                }
+            }
             Step::Web { url } => {
-                crate::setup::exec(Command::new("curl").args(["-fsS", "-m", "15", "-o", "/dev/null", "--proto", "=http,https", "--"]).arg(url))?;
+                crate::setup::exec(Command::new("curl").args(["-fsS", "-m", "15", "-o", "/dev/null", "--proto", "=http,https", "--"]).arg(self.fill(run, url, in_address)))?;
             }
             Step::Wait { seconds } => _ = run.wait(Duration::from_secs(if run.trial { (*seconds).min(TRIAL_WAIT) } else { *seconds }.into())),
             Step::If { .. } => unreachable!("steps does these"),
         }
         Ok(())
+    }
+
+    /// What the words in braces stand for now.
+    fn look_up(&self, run: &Run) {
+        let mut found = Vec::new();
+        if let Some(d) = run.device() {
+            let busy: HashSet<String> = self.spots(d).into_iter().map(|(slot, _)| slot.1).collect();
+            let battery = self.status().relays.into_iter().filter(|r| r.id == d.relay).flat_map(|r| r.devices).filter(|s| busy.contains(&s.info.busid)).find_map(|s| s.info.battery);
+            found.extend([("device", d.title.clone()), ("id", d.device.clone())]);
+            found.extend(battery.map(|b| ("battery", b.percent.to_string())));
+            found.extend(self.relay(&d.relay).map(|r| ("sender", r.name)));
+        }
+        if let Some(When::Running { program: Some(p), .. }) = &run.what.when {
+            let name = if p.id == Program::ANY {
+                let games = self.automations.stores();
+                games::running(&games).into_iter().zip(games).find(|(on, _)| *on).map(|(_, g)| g.name)
+            } else {
+                Some(p.name.clone())
+            };
+            found.extend(name.map(|n| ("program", n)));
+        }
+        run.words.lock().unwrap().extend(found);
+    }
+
+    /// A text with the words in braces filled in, each as `written`.
+    fn fill(&self, run: &Run, text: &str, written: impl Fn(&str) -> String) -> String {
+        let mut text = text.to_string();
+        if text.contains('{') {
+            self.look_up(run);
+            let known = run.words.lock().unwrap();
+            for word in auto::words_for(run.what.when.as_ref()) {
+                text = text.replace(&format!("{{{word}}}"), &written(known.get(word).map_or("", String::as_str)));
+            }
+        }
+        text
+    }
+
+    /// The arguments of a script. They are split first, so a name with spaces stays one.
+    fn args(&self, run: &Run, s: &Script) -> Vec<String> {
+        auto::split(&s.args).iter().map(|a| self.fill(run, a, |v| v.into())).collect()
     }
 
     /// Has a device connected for as long as this automation runs, and waits until it is.
@@ -647,7 +691,8 @@ impl Daemon {
         attached.keys().filter(only).cloned().collect()
     }
 
-    fn put_back(self: &Arc<Self>, key: &Key, undo: Undo) {
+    fn put_back(self: &Arc<Self>, run: &Run, undo: Undo) {
+        let key = &run.key;
         let done = match undo {
             Undo::Return(d) => {
                 let rule = d.rule();
@@ -667,7 +712,7 @@ impl Daemon {
             Undo::Open(g) if games::running(std::slice::from_ref(&g)) == [true] => Ok(()),
             Undo::Open(g) => games::start(&g),
             Undo::Volume(was) => set_volume(&was),
-            Undo::Script(path) => script(&path, "end", SCRIPT).and_then(said),
+            Undo::Script(s) => script(&s.path, &self.args(run, &s), SCRIPT).and_then(said),
         };
         if let Err(e) = done {
             eprintln!("automation {}, putting things back: {e:#}", key.0);
@@ -755,8 +800,8 @@ impl Daemon {
     }
 }
 
-/// Runs a script with one word that says why. None when it still runs after `patience`; it goes on.
-fn script(path: &str, why: &str, patience: Duration) -> Result<Option<std::process::Output>> {
+/// Runs a script. None when it still runs after `patience`; it goes on.
+fn script(path: &str, args: &[String], patience: Duration) -> Result<Option<std::process::Output>> {
     use std::os::unix::fs::PermissionsExt;
     let file = Path::new(path);
     let able = fs::metadata(file).with_context(|| format!("{path} is not there"))?.permissions().mode() & 0o111 != 0;
@@ -767,13 +812,22 @@ fn script(path: &str, why: &str, patience: Duration) -> Result<Option<std::proce
     if let Some(dir) = file.parent() {
         cmd.current_dir(dir);
     }
-    let child = cmd.arg(why).env("PLUGOVER_EVENT", why).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().with_context(|| format!("starting {path}"))?;
+    let child = cmd.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().with_context(|| format!("starting {path}"))?;
     let (tx, rx) = std::sync::mpsc::channel();
     thread::spawn(move || _ = tx.send(child.wait_with_output()));
     match rx.recv_timeout(patience) {
         Ok(out) => Ok(Some(out?)),
         Err(_) => Ok(None),
     }
+}
+
+fn says_yes(path: &str, args: &[String]) -> Result<bool> {
+    Ok(script(path, args, Duration::from_secs(10))?.context("The script took too long to answer")?.status.success())
+}
+
+/// A name as it can stand in a web address.
+fn in_address(text: &str) -> String {
+    text.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { char::from(b).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
 /// A script's own last words, when it failed.
@@ -837,11 +891,14 @@ mod tests {
             Self { root, d }
         }
 
-        /// A script that writes down its name and what it was run with.
+        /// A script that writes down that it ran, and another for when it is over.
         fn script(&self, name: &str) -> Step {
-            let path = self.root.join(name);
-            fs::write(&path, format!("echo {name} $1 >> {}\n", self.root.join("log").display())).unwrap();
-            Step::Script { path: path.to_string_lossy().into(), again: true }
+            let [path, then] = ["start", "end"].map(|when| {
+                let path = self.root.join(format!("{name}-{when}"));
+                fs::write(&path, format!("echo {name} {when} >> {}\n", self.root.join("log").display())).unwrap();
+                path.to_string_lossy().into_owned()
+            });
+            Step::Script { script: Script { path, args: String::new() }, then: Some(Script { path: then, args: String::new() }) }
         }
 
         fn log(&self) -> Vec<String> {
@@ -928,14 +985,14 @@ mod tests {
         // Never put back.
         b.stream("cli", false);
         a.back = None;
-        a.steps = vec![b.script("again"), Step::Script { path: b.root.join("a").to_string_lossy().into(), again: false }];
+        a.steps = vec![b.script("again"), Step::Script { script: Script { path: b.root.join("a-start").to_string_lossy().into(), args: String::new() }, then: None }];
         b.d.set_automations(vec![a]).unwrap();
         b.d.look(&mut Seen::default());
         b.stream("cli", true);
         b.until("started", || b.log().len() == 4);
         b.stream("cli", false);
         b.until("ended", || b.ended());
-        assert_eq!(b.log()[2..], ["again start", "a start", "again end"], "only what asked for it runs again");
+        assert_eq!(b.log()[2..], ["again start", "a start", "again end"], "only the one that has another for the end");
     }
 
     #[test]
@@ -971,7 +1028,7 @@ mod tests {
         let b = Bench::new("trial");
         let bad = b.root.join("bad");
         fs::write(&bad, "echo first >&2; echo no such lamp >&2; exit 3").unwrap();
-        let steps = vec![Step::Power { to: Power::Off }, Step::Connect { device: None }, Step::Script { path: bad.to_string_lossy().into(), again: false }, Step::Wait { seconds: 3600 }, b.script("last")];
+        let steps = vec![Step::Power { to: Power::Off }, Step::Connect { device: None }, Step::Script { script: Script { path: bad.to_string_lossy().into(), args: String::new() }, then: None }, Step::Wait { seconds: 3600 }, b.script("last")];
         b.d.set_automations(vec![automation(ANY, steps)]).unwrap();
         b.d.run_automation(1, true, true).unwrap();
         b.until("the last step", || b.log() == ["last start"]);
@@ -1001,7 +1058,11 @@ mod tests {
         d.cfg.lock().unwrap().relay.push(PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), named: None, host_id: "00".repeat(8), key: "00".repeat(32) });
         sees(&[("1-1", 80), ("1-9", 80)]);
         let any = |level| Step::If { when: When::Battery { device: Some(Which::Same), under: level }, then: vec![b.script("low")], other: Some(vec![b.script("full")]) };
-        let plugged = automation(When::Plugged { device: Some(Which::Any) }, vec![any(50)]);
+        let told = b.root.join("told");
+        fs::write(&told, format!("echo \"$#:$1:$2\" >> {}\n", b.root.join("said").display())).unwrap();
+        let tell = |args: &str| Script { path: told.to_string_lossy().into(), args: args.into() };
+        let said = || fs::read_to_string(b.root.join("said")).unwrap_or_default();
+        let plugged = automation(When::Plugged { device: Some(Which::Any) }, vec![Step::Script { script: tell("{device} {battery}%"), then: Some(tell("'{sender} {id}' {battery}")) }, any(50)]);
         let mut low = automation(When::Battery { device: Some(Which::Any), under: 15 }, vec![b.script("battery")]);
         low.id = 2;
         d.set_automations(vec![plugged.clone(), low]).unwrap();
@@ -1028,6 +1089,8 @@ mod tests {
         }
         b.until("the second one is over", || b.log().contains(&"low end".into()));
         assert_eq!(b.log().len(), 4, "{:?}", b.log());
+        assert_eq!(said(), "2:Pad 1-2:20%\n2:Pad 1-1:80%\n2:rig 054c:0ce6:20\n", "a name with a space is one argument, and what is gone is still known");
+        assert_eq!(in_address("Żaba 2&x"), "%C5%BBaba%202%26x");
         assert!(d.automations.doing()[0].running, "the first is still there");
         assert!(d.is_so(&When::Battery { device: Some(Which::Any), under: 90 }).unwrap() && !d.is_so(&When::Battery { device: Some(Which::Any), under: 50 }).unwrap());
         d.set_automations(vec![Automation { on: false, ..plugged }]).unwrap();

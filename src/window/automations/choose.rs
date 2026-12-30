@@ -2,7 +2,7 @@
 
 use super::{App, Load, Pictures, Pop, What, plan};
 use crate::{
-    automations::{self as auto, Device, Power, Program, Step, When, Which},
+    automations::{self as auto, Device, Power, Program, Script, Step, When, Which},
     window::{devices::picture, icons, look::{self, Look, Tone, button, input, switch}},
 };
 use rune::{Cursor, El, FileDialogOptions, Icon, Key, KeyEvent, ScrollSpec, SurfaceFit, TextEdit, TextStyle, Tx, col, el, icon, row, text};
@@ -124,10 +124,15 @@ impl App {
             (Some(Step::Notify { text }), _) => text.clone(),
             (Some(Step::Web { url }), _) => url.clone(),
             (Some(Step::Wait { seconds }), _) => auto::long(*seconds),
+            (Some(Step::Script { script, .. }), _) | (_, Some(When::Script(script))) => script.args.clone(),
             (_, Some(When::Time { from, .. })) => auto::clock(*from),
             _ => String::new(),
         };
-        let until = if let Some(When::Time { to, .. }) = self.value_when() { auto::clock(*to) } else { String::new() };
+        let until = match (self.value_step(), self.value_when()) {
+            (Some(Step::Script { then: Some(then), .. }), _) => then.args.clone(),
+            (_, Some(When::Time { to, .. })) => auto::clock(*to),
+            _ => String::new(),
+        };
         let c = &mut self.automations.choose;
         (c.find, c.text, c.until) = (TextEdit::default(), TextEdit::new(text), TextEdit::new(until));
     }
@@ -156,7 +161,14 @@ impl App {
                     self.set_step(&pop, |s| if let Step::Wait { seconds } = s { *seconds = n });
                 }
             }
+            Some(Step::Script { .. }) => self.set_step(&pop, |s| if let Step::Script { script, then } = s {
+                script.args = typed.clone();
+                then.iter_mut().for_each(|t| t.args = until.trim().into());
+            }),
             _ => {}
+        }
+        if let Some(When::Script(_)) = self.value_when() && pop.what == What::Value {
+            self.change_when(&pop, |w| if let When::Script(s) = w { s.args = typed.clone() });
         }
         if let Some(When::Time { .. }) = self.value_when() && pop.what == What::Value {
             self.change_when(&pop, |w| if let When::Time { from, to, .. } = w {
@@ -169,8 +181,8 @@ impl App {
 
     /// Chooses a file: a script, or a program that is not in the list.
     pub(super) fn choose_file(&mut self, pop: Pop, tx: &mut Tx) {
-        self.automations.pop = None;
-        let script = |s: &App| matches!(s.card(pop.id).and_then(|a| plan::step(&a.steps, pop.place.as_ref()?)), Some(Step::Script { .. })) || matches!(s.card(pop.id).and_then(|a| plan::step(&a.steps, pop.place.as_ref()?)), Some(Step::If { when: When::Script { .. }, .. }));
+        self.close_value();
+        let script = |s: &App| matches!(s.card(pop.id).and_then(|a| plan::step(&a.steps, pop.place.as_ref()?)), Some(Step::Script { .. })) || matches!(s.card(pop.id).and_then(|a| plan::step(&a.steps, pop.place.as_ref()?)), Some(Step::If { when: When::Script(_), .. }));
         let title = if script(self) { "Choose a script" } else { "Choose a program" };
         let is_script = script(self);
         let options = FileDialogOptions { title: title.into(), ..Default::default() };
@@ -180,7 +192,8 @@ impl App {
                 s.automations.pop = Some(pop.clone());
                 if is_script {
                     s.set_step(&pop, |step| match step {
-                        Step::Script { path: to, .. } | Step::If { when: When::Script { path: to }, .. } => *to = path,
+                        Step::Script { then: Some(then), .. } if pop.what == What::Then => then.path = path,
+                        Step::Script { script, .. } | Step::If { when: When::Script(script), .. } => script.path = path,
                         _ => {}
                     });
                 } else {
@@ -188,6 +201,10 @@ impl App {
                     s.put_program(&pop, Program { id: format!("program:{path}"), name });
                 }
                 s.automations.pop = None;
+                // There may be more to set.
+                if is_script {
+                    s.open_value(Pop { what: What::Value, ..pop.clone() });
+                }
             }
             Ok(None) => {}
             Err(e) => s.problem("The file dialog did not open", e.to_string()),
@@ -247,7 +264,7 @@ fn body(s: &App, l: &Look, pop: &Pop) -> Option<(El, f32)> {
     match pop.what {
         What::Back => Some((backs(s, l, pop), 280.0)),
         What::Question => Some((questions(s, l, pop), 230.0)),
-        What::Value => match s.value_step() {
+        What::Value | What::Then => match s.value_step() {
             Some(Step::If { .. }) | None => {
                 let when = s.value_when()?;
                 let (inside, width) = state(s, l, pop, when)?;
@@ -280,8 +297,8 @@ fn value(s: &App, l: &Look, pop: &Pop, step: &Step) -> Option<(El, f32)> {
             (devices(s, l, pop, device.as_ref(), false, every), 290.0)
         }
         Step::Open { program } | Step::Close { program } => (programs(s, l, pop, program.as_ref(), false), 320.0),
-        Step::Notify { .. } => (typed(s, l, "What it says", "Time to charge the pad"), 300.0),
-        Step::Web { .. } => (typed(s, l, "Address", "http://192.168.1.20/on"), 340.0),
+        Step::Notify { .. } => (typed(s, l, pop, "What it says", "Time to charge the pad"), 320.0),
+        Step::Web { .. } => (typed(s, l, pop, "Address", "http://192.168.1.20/on"), 340.0),
         Step::Wait { seconds } => {
             let list = WAITS.iter().map(|&n| {
                 let to = pop.clone();
@@ -312,9 +329,9 @@ fn value(s: &App, l: &Look, pop: &Pop, step: &Step) -> Option<(El, f32)> {
             });
             (col().gap(2.0).children(list), 200.0)
         }
-        Step::Script { path, again } => {
+        Step::Script { script, then } => {
             let when = s.card(pop.id)?.when.as_ref().filter(|w| w.lasts()).map(super::board::over);
-            (run(l, pop, path, *again, when), 300.0)
+            (run(s, l, pop, script, then.as_ref(), when), 320.0)
         }
         Step::If { .. } => return None,
     })
@@ -359,20 +376,29 @@ fn state(s: &App, l: &Look, pop: &Pop, when: &When) -> Option<(El, f32)> {
             (col().gap(10.0).padding(4.0).child(times).child(week), 290.0)
         }
         When::Shortcut { keys } => (shortcut(l, pop, keys), 270.0),
-        When::Script { path } => {
+        When::Script(script) => {
             let other = matches!(s.value_step(), Some(Step::If { other: Some(_), .. }));
             let words = [("exit 0", "yes, the steps inside"), ("exit 1", if other { "no, the steps under else" } else { "no, the steps inside are skipped" })];
-            (col().gap(8.0).child(script_file(l, pop, path)).child(l.rule("rule")).child(self::words(l, &words, "Any number but 0 is no. It has 10 seconds to answer, and what it prints does not matter.")), 310.0)
+            (col().gap(8.0).child(script_file(s, l, pop, script)).child(l.rule("rule")).child(self::words(l, &words, "Any number but 0 is no. It has 10 seconds to answer, and what it prints does not matter.")), 310.0)
         }
         When::Wake | When::Start => return None,
     })
 }
 
-/// The file of a script.
-fn script_file(l: &Look, pop: &Pop, path: &str) -> El {
+/// The file of a script, and once it is chosen its arguments.
+fn script_file(s: &App, l: &Look, pop: &Pop, script: &Script) -> El {
     let to = pop.clone();
-    let (name, change) = if path.is_empty() { ("Choose a file…", "") } else { (super::board::file(path), "Change") };
-    option(l, "file".into(), Some(glyph(l, &icons::FILE)), name, change, false, move |s, tx| s.choose_file(to.clone(), tx))
+    let (name, change) = if script.path.is_empty() { ("Choose a file…", "") } else { (super::board::file(&script.path), "Change") };
+    let c = col().w_full().gap(6.0).child(option(l, "file".into(), Some(glyph(l, &icons::FILE)), name, change, false, move |s, tx| s.choose_file(to.clone(), tx)));
+    if script.path.is_empty() {
+        return c;
+    }
+    let (edit, access): (_, fn(&mut App) -> &mut TextEdit) = if pop.what == What::Then {
+        (&s.automations.choose.until, |s| &mut s.automations.choose.until)
+    } else {
+        (&s.automations.choose.text, |s| &mut s.automations.choose.text)
+    };
+    c.child(col().key("args").w_full().px(4.0).pb(4.0).gap(6.0).child(field(l, "args-field", "Arguments", "Arguments, if it takes any", edit, access)).children(braces(s, l, pop, true, access)))
 }
 
 /// What the words between a script and Plugover mean.
@@ -386,19 +412,21 @@ fn words(l: &Look, words: &[(&'static str, &str)], more: &str) -> El {
         .child(text(more).key("more").font(look::SMALL).color(l.dim).wrap())
 }
 
-/// A script that is run, and for a card that lasts until `over`, whether it is run again then.
-fn run(l: &Look, pop: &Pop, path: &str, again: bool, over: Option<String>) -> El {
-    let c = col().gap(6.0).child(script_file(l, pop, path));
+/// A script that is run, and for a card that lasts until `over`, another one for then.
+fn run(s: &App, l: &Look, pop: &Pop, script: &Script, then: Option<&Script>, over: Option<String>) -> El {
+    let c = col().gap(6.0).child(script_file(s, l, pop, script));
     let Some(over) = over else { return c };
-    let then = format!("{}{}", over[..1].to_lowercase(), &over[1..]);
+    let label = format!("{over}, run another");
     let to = pop.clone();
-    let label = format!("Run it again {then}");
     let c = c.child(l.rule("rule")).child(
-        row().key("again-row").w_full().h(32.0).px(8.0).gap(10.0).center_y()
+        row().key("then-row").w_full().h(32.0).px(8.0).gap(10.0).center_y()
             .child(text(label.clone()).key("label").font(look::STRONG).color(l.ink).grow(1.0).shrink().truncate().a11y_hidden())
-            .child(switch(l, "again", &label, again, true, move |s, _| s.set_step(&to, |step| if let Step::Script { again, .. } = step { *again = !*again }))),
+            .child(switch(l, "then", &label, then.is_some(), true, move |s, _| {
+                s.set_step(&to, |step| if let Step::Script { then, .. } = step { *then = if then.is_some() { None } else { Some(Script::default()) } });
+            })),
     );
-    c.children(again.then(|| words(l, &[("start", "the first time"), ("end", then.as_str())], "The word is its first argument, $1.")))
+    let end = Pop { what: What::Then, ..pop.clone() };
+    c.children(then.map(|then| script_file(s, l, &end, then).key("then-file")))
 }
 
 fn chip(l: &Look, name: String, on: bool) -> El {
@@ -415,10 +443,30 @@ fn field(l: &Look, key: &str, label: &str, hint: &str, edit: &TextEdit, access: 
     input(l, key, label, hint, edit, None, access, |s, _| s.close_value()).w_full()
 }
 
-fn typed(s: &App, l: &Look, label: &str, hint: &str) -> El {
-    row().padding(4.0).gap(8.0).center_y()
-        .child(el().key("field").grow(1.0).child(field(l, "typed", label, hint, &s.automations.choose.text, |s| &mut s.automations.choose.text)))
-        .child(button(l, "done", "Done", None, Tone::Main).on_press(|s: &mut App| s.close_value()))
+fn typed(s: &App, l: &Look, pop: &Pop, label: &str, hint: &str) -> El {
+    col().padding(4.0).gap(8.0)
+        .child(row().key("line").w_full().gap(8.0).center_y()
+            .child(el().key("field").grow(1.0).child(field(l, "typed", label, hint, &s.automations.choose.text, |s| &mut s.automations.choose.text)))
+            .child(button(l, "done", "Done", None, Tone::Main).on_press(|s: &mut App| s.close_value())))
+        .children(braces(s, l, pop, false, |s| &mut s.automations.choose.text))
+}
+
+/// What Plugover can fill in, to put into a field by pressing it.
+fn braces(s: &App, l: &Look, pop: &Pop, apart: bool, access: fn(&mut App) -> &mut TextEdit) -> Option<El> {
+    let words = auto::words_for(s.card(pop.id)?.when.as_ref());
+    (!words.is_empty()).then(|| {
+        row().key("braces").w_full().gap(4.0).children(words.iter().map(|word| {
+            row().key(*word).role("button").label(format!("Insert {word}")).focusable(true).cursor(Cursor::Pointer).h(24.0).px(7.0).center_y().radius(6.0).fill(l.raised).hover(l.press)
+                .on_press(move |s: &mut App| {
+                    let edit = access(s);
+                    let before = &edit.text[..edit.anchor.min(edit.focus)];
+                    let quoted = before.matches('"').count() % 2 == 1;
+                    let gap = if apart && !quoted && !before.is_empty() && !before.ends_with([' ', '=']) { " " } else { "" };
+                    edit.insert(&format!("{gap}{{{word}}}"));
+                })
+                .child(text(format!("{{{word}}}")).key("word").font(TextStyle::new(11.5, 500.0).mono()).color(l.violet).a11y_hidden())
+        }))
+    })
 }
 
 const ANY: Option<&str> = Some("Any device");
@@ -511,14 +559,14 @@ fn questions(s: &App, l: &Look, pop: &Pop) -> El {
         When::Running { program: None, game: true },
         When::Running { program: None, game: false },
         When::Time { from: 18 * 60, to: 23 * 60, days: [true; 7] },
-        When::Script { path: String::new() },
+        When::Script(Script::default()),
     ];
     if s.streams() {
         kinds.insert(5, When::Streaming { source: None });
     }
     col().gap(2.0).children(kinds.into_iter().map(|kind| {
         let load = Load::When(kind.clone());
-        let name = if matches!(kind, When::Script { .. }) { "A script succeeds" } else { super::board::name(&load) };
+        let name = if matches!(kind, When::Script(_)) { "A script succeeds" } else { super::board::name(&load) };
         let same = now.as_ref().is_some_and(|n| std::mem::discriminant(n) == std::mem::discriminant(&kind) && !matches!((n, &kind), (When::Running { game: a, .. }, When::Running { game: b, .. }) if a != b));
         let to = pop.clone();
         let ready = now.as_ref().is_some_and(When::ready);

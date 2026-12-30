@@ -18,7 +18,7 @@ pub fn fill(s: &mut App) {
             {"do": "connect", "device": device("044f:b371", "Thrustmaster T-LCM", "pedals")},
             {"do": "open", "program": hub},
             {"do": "wait", "seconds": 5},
-            {"do": "script", "path": "/home/me/fans.sh"}
+            {"do": "script", "path": "/home/me/fans.sh", "args": "--fast \"{program}\""}
         ]},
         {"id": 2, "on": true, "at": [324, 16], "back": 120, "when": {"is": "plugged", "device": pad()}, "steps": [
             {"do": "if", "when": {"is": "charging", "device": pad()}, "then": [{"do": "notify", "text": "Charging"}], "else": [{"do": "connect", "device": pad()}, {"do": "volume", "percent": 30}]}
@@ -59,14 +59,14 @@ pub fn drag(s: &mut App) {
 
 pub fn ask_script(s: &mut App) {
     if let crate::automations::Step::If { when, .. } = &mut s.automations.list[1].steps[0] {
-        *when = crate::automations::When::Script { path: "/home/me/tv-on.sh".into() };
+        *when = crate::automations::When::Script(crate::automations::Script { path: "/home/me/tv-on.sh".into(), args: String::new() });
     }
     open(s, 2, Some(vec![0]), false);
 }
 
 pub fn script(s: &mut App) {
-    if let crate::automations::Step::Script { again, .. } = &mut s.automations.list[0].steps[4] {
-        *again = true;
+    if let crate::automations::Step::Script { then, .. } = &mut s.automations.list[0].steps[4] {
+        *then = Some(crate::automations::Script { path: "/home/me/fans.sh".into(), args: "--quiet".into() });
     }
     open(s, 1, Some(vec![4]), false);
 }

@@ -47,17 +47,24 @@ do not let apps have any; set the shortcut up in the desktop's own settings with
 - **Connect**, **Disconnect** and **Reconnect** a device. **Reconnect** unplugs it for a second, for one
   that hangs. **Every device** disconnects all of them. The next step waits until the device is there, up to 10 seconds.
 - **If** and **If / else** ask something and do the steps inside only when it is so. A script can answer
-  too: `exit 0` is yes, any other exit code is no. It is run with the word `ask` and has 10 seconds.
+  too: `exit 0` is yes, any other exit code is no. It has 10 seconds.
 - **Wait** a while. Type any time, such as `45 s` or `2 min`.
 - **Open** and **Close** a program. Closing asks it to close, so it can still save.
-- **Run a script**. It gets the word `start`. Turn on **Run it again** to have it run once more with the word
-  `end` when the game closes, the device is unplugged and so on, after the wait if the card has one.
+- **Run a script**, and if you turn that on, another one when the game closes, the device is unplugged
+  and so on, after the wait if the card has one.
 - **Volume** of the default speakers, through PipeWire.
 - **Notify** shows a notification.
 - **Web request** opens an address, for example of a smart plug at home. It needs `curl`.
 - **Lock or sleep** locks the screen, puts the computer to sleep or shuts it down.
 
 A step that does not work is skipped, and a red sign on it says why.
+
+### Names and numbers in texts
+
+Arguments of a script, a notification and a web address can have words in braces, which Plugover fills
+in: `{device}`, `{battery}`, `{sender}` and `{id}` (such as `054c:0ce6`) in a card that a device starts,
+and `{program}` in one that a game or program starts. So `Charge {device}, {battery}% left` says which
+one. In arguments, a filled in name stays one argument even with spaces in it.
 
 ## Undoing the steps
 

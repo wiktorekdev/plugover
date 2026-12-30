@@ -29,7 +29,7 @@ pub fn name(load: &Load) -> &'static str {
             When::Plugged { .. } => "Plugged in",
             When::Battery { .. } => "Low battery",
             When::Charging { .. } => "Charging",
-            When::Script { .. } => "Script",
+            When::Script(_) => "Script",
             When::Shortcut { .. } => "Shortcut",
             When::Wake => "PC wakes up",
             When::Start => "Signing in",
@@ -63,7 +63,7 @@ pub fn sign(load: &Load) -> &'static Icon {
             When::Plugged { .. } => &icons::USB,
             When::Battery { .. } => &icons::BATTERY_LOW,
             When::Charging { .. } => &icons::BATTERY_CHARGING,
-            When::Script { .. } => &icons::TERMINAL,
+            When::Script(_) => &icons::TERMINAL,
             When::Shortcut { .. } => &icons::KEYBOARD,
             When::Wake => &icons::POWER,
             When::Start => &icons::MONITOR,
@@ -112,7 +112,7 @@ pub fn undoing(s: &Step) -> Option<String> {
         Step::Open { .. } => format!("Closes {value}"),
         Step::Close { .. } => format!("Opens {value} again"),
         Step::Volume { .. } => "Sets the volume as it was".into(),
-        Step::Script { again: true, .. } => format!("Runs {value} again"),
+        Step::Script { then: Some(then), .. } if !then.path.is_empty() => format!("Runs {}", file(&then.path)),
         _ => return None,
     })
 }
@@ -150,7 +150,7 @@ fn step_value(s: &Step) -> Option<String> {
         Step::Disconnect { device: Some(Which::Any) } => Some("every device".into()),
         Step::Connect { device: d } | Step::Disconnect { device: d } | Step::Reconnect { device: d } => device(d),
         Step::Open { program } | Step::Close { program } => program.as_ref().map(|p| p.name.clone()),
-        Step::Script { path, .. } => (!path.is_empty()).then(|| file(path).into()),
+        Step::Script { script, .. } => (!script.path.is_empty()).then(|| file(&script.path).into()),
         Step::Volume { percent: 0 } => Some("mute".into()),
         Step::Volume { percent } => Some(format!("{percent}%")),
         Step::Power { to } => Some(match to { Power::Lock => "Lock the screen", Power::Sleep => "Sleep", Power::Off => "Shut down" }.into()),
@@ -162,7 +162,7 @@ fn step_value(s: &Step) -> Option<String> {
             When::Streaming { source: None } => "something streams".into(),
             When::Streaming { source: Some(s) } => format!("{s} streams"),
             When::Time { from, to, days } => format!("{} to {}{}", auto::clock(*from), auto::clock(*to), if *days == [true; 7] { String::new() } else { format!(", {}", auto::days(days)) }),
-            When::Script { path } => format!("{} succeeds", file(path)),
+            When::Script(s) => format!("{} succeeds", file(&s.path)),
             When::Battery { device: Some(d), under } => format!("{} under {under}%", d.title()),
             when => when.to_string(),
         }),
@@ -180,7 +180,7 @@ fn start_value(w: &When) -> (Option<String>, String) {
         When::Plugged { device: d } | When::Charging { device: d } => (device(d), under),
         When::Battery { device: d, under: level } => (device(d), format!("Under {level}%")),
         When::Shortcut { keys } => ((!keys.is_empty()).then(|| auto::keys(keys)), under),
-        When::Script { path } => ((!path.is_empty()).then(|| file(path).into()), under),
+        When::Script(s) => ((!s.path.is_empty()).then(|| file(&s.path).into()), under),
         When::Wake | When::Start => (None, "Power".into()),
     }
 }

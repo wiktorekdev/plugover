@@ -12,7 +12,7 @@ pub use board::page;
 
 use super::{App, Page};
 use crate::{
-    automations::{Automation, Doing, Power, Step, When},
+    automations::{Automation, Doing, Power, Script, Step, When},
     hostd::{self, Request},
 };
 use plan::{Hit, Place};
@@ -96,6 +96,8 @@ enum What {
     Question,
     /// When things are put back.
     Back,
+    /// The script for when it is over.
+    Then,
 }
 
 #[derive(Deserialize)]
@@ -491,7 +493,7 @@ fn blocks(streams: bool) -> Vec<(&'static str, Vec<Load>)> {
         ("Computer", steps(vec![
             Step::Open { program: None },
             Step::Close { program: None },
-            Step::Script { path: String::new(), again: false },
+            Step::Script { script: Script::default(), then: None },
             Step::Volume { percent: 30 },
             Step::Notify { text: String::new() },
             Step::Web { url: String::new() },
@@ -714,10 +716,16 @@ mod tests {
         rt.frame(0.3);
         rt.click(&board::value_key(&Pop { id: 1, place: Some(vec![4]), what: What::Value }));
         rt.frame(0.3);
-        assert!(rt.find("end").is_none());
-        rt.click("again");
+        assert!(rt.find("then-file").is_none());
+        rt.click("then");
         rt.frame(0.3);
-        assert!(rt.find("end").is_some() && matches!(rt.state.card(1).unwrap().steps[4], Step::Script { again: true, .. }));
+        assert!(rt.find("then-file").is_some() && matches!(rt.state.card(1).unwrap().steps[4], Step::Script { then: Some(_), .. }));
+        // What can be filled in goes where the arguments are, apart from what is there.
+        rt.click("program");
+        rt.frame(0.1);
+        rt.update(|s, _| s.close_value());
+        let Step::Script { script, .. } = &rt.state.card(1).unwrap().steps[4] else { panic!() };
+        assert_eq!(script.args, "--fast \"{program}\" {program}");
     }
 
     #[test]

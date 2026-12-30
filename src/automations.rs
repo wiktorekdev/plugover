@@ -63,7 +63,7 @@ pub enum When {
         device: Option<Which>,
     },
     /// A script ends without an error.
-    Script { path: String },
+    Script(Script),
     /// Keys, such as `ctrl+alt+d`.
     Shortcut { keys: String },
     /// This computer wakes up from sleep.
@@ -141,7 +141,7 @@ impl std::fmt::Display for When {
             When::Plugged { device: d } => write!(f, "{} is plugged in", device(d)),
             When::Battery { device: d, under } => write!(f, "{} is under {under}%", device(d)),
             When::Charging { device: d } => write!(f, "{} is charging", device(d)),
-            When::Script { path } => write!(f, "{path} succeeds"),
+            When::Script(s) => write!(f, "{} succeeds", s.path),
             When::Shortcut { keys: k } => write!(f, "{}", keys(k)),
             When::Wake => write!(f, "this computer wakes up"),
             When::Start => write!(f, "you sign in"),
@@ -178,7 +178,7 @@ impl When {
         match self {
             When::Running { program, .. } => program.is_some(),
             When::Plugged { device } | When::Battery { device, .. } | When::Charging { device } => device.is_some(),
-            When::Script { path } => !path.is_empty(),
+            When::Script(s) => !s.path.is_empty(),
             When::Shortcut { keys } => !keys.is_empty(),
             When::Time { days, .. } => days.contains(&true),
             _ => true,
@@ -220,12 +220,14 @@ pub enum Step {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         program: Option<Program>,
     },
-    /// Run with `start`.
+    /// Run without waiting for longer than a minute.
     Script {
-        path: String,
-        /// Run it again with `end` when what started the automation is over, undone or not.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        again: bool,
+        #[serde(flatten)]
+        script: Script,
+        /// Another one, run when what started the automation is over, whether steps are undone or
+        /// not. Empty while it is wanted but not chosen.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        then: Option<Script>,
     },
     /// Percent; 0 turns the sound off.
     Volume { percent: u8 },
@@ -259,7 +261,7 @@ impl Step {
         match self {
             Step::Connect { device } | Step::Disconnect { device } | Step::Reconnect { device } => device.is_some(),
             Step::Open { program } | Step::Close { program } => program.is_some(),
-            Step::Script { path, .. } => !path.is_empty(),
+            Step::Script { script, .. } => !script.path.is_empty(),
             Step::Notify { text } => !text.trim().is_empty(),
             Step::Web { url } => url.starts_with("http://") || url.starts_with("https://"),
             Step::If { when, .. } => when.ready(),
@@ -282,6 +284,43 @@ impl Step {
             Step::If { other, .. } if part == 1 => other.as_mut(),
             _ => None,
         }
+    }
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Script {
+    pub path: String,
+    /// As they are typed in a terminal, with quotes around what has spaces and `{device}` and so on
+    /// for what [`words_for`] gives.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub args: String,
+}
+
+/// The arguments someone typed, one by one.
+#[cfg(any(target_os = "linux", test))]
+pub fn split(line: &str) -> Vec<String> {
+    let (mut all, mut word, mut quote) = (Vec::new(), None::<String>, None);
+    for c in line.chars() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            None if c == '"' || c == '\'' => {
+                quote = Some(c);
+                word.get_or_insert_default();
+            }
+            None if c.is_whitespace() => all.extend(word.take()),
+            _ => word.get_or_insert_default().push(c),
+        }
+    }
+    all.extend(word);
+    all
+}
+
+/// What can stand in braces in texts, addresses and arguments of an automation that starts so.
+pub fn words_for(when: Option<&When>) -> &'static [&'static str] {
+    match when {
+        Some(When::Plugged { .. } | When::Battery { .. } | When::Charging { .. }) => &["device", "battery", "sender", "id"],
+        Some(When::Running { .. }) => &["program"],
+        _ => &[],
     }
 }
 
@@ -458,6 +497,16 @@ mod tests {
         let mut twice = list.automation.clone();
         twice.push(twice[0].clone());
         assert!(check(&twice).is_err());
+    }
+
+    #[test]
+    fn arguments_are_split_as_in_a_terminal() {
+        assert_eq!(split("  --name \"{device} 2\" -v='a b'  '' x"), ["--name", "{device} 2", "-v=a b", "", "x"]);
+        assert!(split("  ").is_empty());
+        let step: Step = serde_json::from_str(r#"{"do":"script","path":"/a","then":{"path":"/b","args":"x"}}"#).unwrap();
+        let Step::Script { script, then: Some(then) } = &step else { panic!("{step:?}") };
+        assert_eq!((script.path.as_str(), script.args.as_str(), then.args.as_str()), ("/a", "", "x"));
+        assert_eq!(toml::from_str::<Step>(&toml::to_string(&step).unwrap()).unwrap(), step);
     }
 
     #[test]
