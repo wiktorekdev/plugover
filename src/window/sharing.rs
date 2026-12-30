@@ -183,7 +183,8 @@ pub fn page(s: &App, l: &Look, layer: &mut Vec<El>) -> El {
                 .child(text(here.name.clone()).key("title").font(look::HEAD).color(l.ink).max_w(360.0).truncate())
                 .child(text(here.addresses.join(", ")).key("at").font(look::BODY).color(l.dim).max_w(360.0).truncate().selectable(true)),
         )
-        .children((!here.computers.is_empty()).then(|| ghost(l, "invite", "Add receiver", &icons::PLUS).on_press(|s: &mut App| s.invite())));
+        // Until a receiver is paired, that is the first thing to do.
+        .child(if here.computers.is_empty() { button(l, "invite", "Add receiver", Some(&icons::PLUS), Tone::Main) } else { ghost(l, "invite", "Add receiver", &icons::PLUS) }.on_press(|s: &mut App| s.invite()));
     let mut out = col().key("sharing").w_full().gap(28.0);
     if let Some(e) = &s.sharing.error {
         out = out.child(notice(l, "error", &format!("The sender does not answer: {e}")));
@@ -206,17 +207,15 @@ pub fn page(s: &App, l: &Look, layer: &mut Vec<El>) -> El {
     let devices_part = col().key("devices").w_full().gap(10.0).child(head).child(list);
 
     let on = s.placed("new", here.new_devices);
-    let new = look::line(l, "new", &icons::USB, "Share new devices", "Ones plugged in later are shared by themselves. Drives and network adapters never are.", switch(l, "switch", "Share new devices", on, true, move |s, _| {
+    let new = look::line(l, "new", &icons::USB, "Share new devices", "Drives and network adapters stay off", switch(l, "switch", "Share new devices", on, true, move |s, _| {
         s.tell_relay(Some(("new".into(), !on)), Ask::NewDevices { shared: !on }, None);
     }));
     let mut people = col().key("computers").w_full().gap(12.0).child(el().key("head").px(PAD).child(text("Paired receivers").key("title").font(look::HEAD).color(l.ink)));
     people = people.child(match here.computers.is_empty() {
-        true => l.panel("panel").child(look::line(l, "nobody", &icons::MONITOR, "No receiver yet", "Add the one that should use these devices.", button(l, "invite", "Add receiver", None, Tone::Main).on_press(|s: &mut App| s.invite()))),
+        true => l.panel("panel").child(look::line(l, "nobody", &icons::MONITOR, "No receiver yet", "", el().key("end"))),
         false => look::rows(l, l.panel("panel"), here.computers.iter().map(|c| computer(s, l, here, c, layer))),
     });
-    out = out.child(devices_part).child(l.panel("rules").child(new));
-    // Until a computer is paired, that is the first thing to do.
-    if here.computers.is_empty() { col().key("sharing").w_full().gap(28.0).child(people).child(out.key("rest")) } else { out.child(people) }
+    out.child(devices_part).child(l.panel("rules").child(new)).child(people)
 }
 
 fn locked(s: &App, l: &Look) -> El {

@@ -246,10 +246,11 @@ pub fn line(l: &Look, key: &str, glyph: &'static Icon, title: &str, detail: &str
 
 /// [`line`] with something else in the icon's place.
 pub fn line_with(l: &Look, key: &str, lead: El, title: &str, detail: &str, control: El) -> El {
+    let words_only = detail.is_empty();
     row()
         .key(key)
         .w_full()
-        .min_h(66.0)
+        .min_h(if words_only { 54.0 } else { 66.0 })
         .px(18.0)
         .py(12.0)
         .gap(16.0)
@@ -258,7 +259,7 @@ pub fn line_with(l: &Look, key: &str, lead: El, title: &str, detail: &str, contr
         .child(
             col().key("text").grow(1.0).shrink().gap(2.0)
                 .child(words(title).font(STRONG).color(l.ink).truncate())
-                .child(words(detail).font(SMALL).color(l.dim).wrap()),
+                .children((!words_only).then(|| words(detail).key("detail").font(SMALL).color(l.dim).wrap())),
         )
         .child(control)
 }

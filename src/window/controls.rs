@@ -1,6 +1,6 @@
 //! The control test: what a wheel or pad plugged in here reads right now, and how well.
 
-use super::{App, Sheet, icons, look::{self, Look, Tone, button, dialog, notice, quiet, when}};
+use super::{App, Sheet, icons, look::{self, Look, Tone, button, dialog, ghost, notice, quiet, when}};
 use crate::{api::{Axis, InputNode}, catalog::{Kind, PadFamily}, hostd::{self, Request}};
 use rune::{Color, El, LineCap, Path, Shape, col, el, row, text};
 use rune_kit::{LineChart, Slider};
@@ -135,6 +135,8 @@ pub struct State {
     wheel: bool,
     error: Option<String>,
     labs: HashMap<usize, Lab>,
+    /// The numbers of every axis are listed too.
+    axes: bool,
 }
 
 #[derive(Deserialize)]
@@ -421,7 +423,15 @@ fn node(c: &State, l: &Look, relay: &str, busid: &str, i: usize, n: &InputNode, 
             .child(bar(l, share(a)))
             .child(text(a.value.to_string()).key("value").font(look::SMALL).color(l.ink).w(46.0))
     });
-    out = out.child(row().key("axes").w_full().flex_wrap().gap(if narrow { 6.0 } else { 16.0 }).children(axes));
+    // A pad, a wheel and pedals are drawn above; anything else has only this list.
+    let drawn = pad || wheel.is_some() || kind == Kind::Pedals;
+    if drawn && !n.axes.is_empty() {
+        let toggle = ghost(l, "all-axes", if c.axes { "Hide axis values" } else { "Show axis values" }, &icons::LIST);
+        out = out.child(row().key("more").w_full().child(toggle.expanded(c.axes).on_press(|s: &mut App| s.controls.axes ^= true)));
+    }
+    if !drawn || c.axes {
+        out = out.child(row().key("axes").w_full().flex_wrap().gap(if narrow { 6.0 } else { 16.0 }).children(axes));
+    }
     let keys = n.buttons.iter().enumerate().map(|(at, b)| {
         let label = if pad {
             let place = [NORTH, EAST, SOUTH, WEST].iter().position(|x| x == b).map(|i| face[i]);
@@ -664,7 +674,7 @@ fn scope(l: &Look, name: &str, trace: &[[f32; 2]], drift: bool, zone: f32) -> El
     let covered = st.sectors.iter().filter(|r| **r > 0.0).count();
     let outside = st.peak * 100.0 > zone;
     let (main, more) = if drift {
-        (format!("Average {}", pct(st.mean)), format!("Peak {} · {zoom:.0}× zoom", pct(st.peak)))
+        (format!("Average {}", pct(st.mean)), format!("Peak {}", pct(st.peak)))
     } else {
         (st.error.map_or(format!("{covered} / {SECTORS} sectors"), |e| format!("Error {}", pct(e))), format!("Peak radius {}", pct(st.peak)))
     };

@@ -248,7 +248,7 @@ fn computer(s: &App, l: &Look, status: &Status) -> El {
     let (on, checks) = (s.settings.autostart, s.settings.update_checks);
     let rows = [
         updates::panel(s, l, None, &status.host, Some(&status.version), status.update.as_deref()),
-        line(l, "update-checks", &icons::DOWNLOAD, "Look for updates", "Asks GitHub for the latest release twice a day.", switch(l, "switch", "Look for updates by itself", checks == Some(true), checks.is_some(), move |s, _| {
+        line(l, "update-checks", &icons::DOWNLOAD, "Look for updates", "Asks GitHub twice a day", switch(l, "switch", "Look for updates by itself", checks == Some(true), checks.is_some(), move |s, _| {
             let on = checks != Some(true);
             s.settings.update_checks = Some(on);
             s.app_action::<Setting>("update-checks", json!({ "on": on }), move |s, answer, _| match answer {
@@ -259,7 +259,7 @@ fn computer(s: &App, l: &Look, status: &Status) -> El {
                 }
             });
         })),
-        line(l, "autostart", &icons::POWER, "Start at login", "Keeps devices connecting without opening this window.", switch(l, "switch", "Start Plugover at login", on == Some(true), on.is_some(), move |s, _| {
+        line(l, "autostart", &icons::POWER, "Start at login", "Devices connect without this window", switch(l, "switch", "Start Plugover at login", on == Some(true), on.is_some(), move |s, _| {
             let on = on != Some(true);
             // The switch moves at once, like the others, and goes back if that did not work.
             s.settings.autostart = Some(on);
@@ -295,15 +295,11 @@ fn streams(s: &App, l: &Look, status: &Status) -> El {
             } else if st.changed.contains(&id) {
                 &restart
             } else if a.automatic && a.enabled {
-                "Detected from logs · Experimental"
-            } else if a.automatic {
-                "Its streams are ignored"
-            } else if !a.editable {
+                "Experimental, reads its log"
+            } else if !a.automatic && !a.editable {
                 "Configuration unavailable"
-            } else if a.enabled {
-                "Follows stream start and stop"
             } else {
-                "Its streams are ignored"
+                ""
             };
             let app = a.clone();
             let free = a.automatic || a.editable;
@@ -318,12 +314,10 @@ fn streams(s: &App, l: &Look, status: &Status) -> El {
             "punktfunk",
             if live("punktfunk") {
                 "Streaming now"
-            } else if !found.punktfunk_on {
-                "Its streams are ignored"
-            } else if seen {
-                "Detected by its plugin"
+            } else if seen || !found.punktfunk_on {
+                ""
             } else {
-                "Needs its plugin · No recent signal"
+                "Needs its plugin"
             },
             if seen || !found.punktfunk_on {
                 let app = StreamApp { id: "punktfunk".into(), title: "punktfunk".into(), editable: false, enabled: found.punktfunk_on, automatic: true, flatpak: false };
@@ -352,12 +346,12 @@ fn appearance(s: &App, l: &Look) -> El {
     let now = themes.iter().position(|t| *t == s.prefs.theme);
     let (compact, round) = (s.prefs.compact, s.prefs.round_corners);
     let mut rows = vec![
-        line(l, "theme", &icons::SUN, "Theme", "The colors of this window.", SegmentedControl::new(&["System", "Light", "Dark"], now).label("Theme").on_pick(move |s: &mut App, i, _| s.set_prefs(|p| p.theme = themes[i])).build(&l.k)),
-        line(l, "compact", &icons::LIST, "Compact device rows", "Fit more devices on screen.", switch(l, "switch", "Compact device rows", compact, true, move |s, _| s.set_prefs(|p| p.compact = !compact))),
+        line(l, "theme", &icons::SUN, "Theme", "", SegmentedControl::new(&["System", "Light", "Dark"], now).label("Theme").on_pick(move |s: &mut App, i, _| s.set_prefs(|p| p.theme = themes[i])).build(&l.k)),
+        line(l, "compact", &icons::LIST, "Compact device rows", "", switch(l, "switch", "Compact device rows", compact, true, move |s, _| s.set_prefs(|p| p.compact = !compact))),
     ];
     // Windows decides that for every window by itself.
     if cfg!(target_os = "linux") {
-        rows.push(line(l, "corners", &icons::SQUARE_ROUND_CORNER, "Round window corners", "The shape of this window.", switch(l, "switch", "Round window corners", round, true, move |s, _| s.set_prefs(|p| p.round_corners = !round))));
+        rows.push(line(l, "corners", &icons::SQUARE_ROUND_CORNER, "Round window corners", "", switch(l, "switch", "Round window corners", round, true, move |s, _| s.set_prefs(|p| p.round_corners = !round))));
     }
     section(l, "appearance", "Appearance", el().key("end"), look::rows(l, l.panel("panel"), rows))
 }
@@ -380,8 +374,8 @@ fn alerts(s: &App, l: &Look, layer: &mut Vec<El>) -> El {
     let (battery, dropouts) = (set.clone(), set.clone());
     end = end.child(switch(l, "switch", "Low battery alerts", known && set.battery, known, move |s, _| s.set_alerts(Alerts { battery: !battery.battery, ..battery.clone() })));
     let rows = [
-        line(l, "battery", &icons::BATTERY_LOW, "Low battery", "A notification when a device needs charging.", end),
-        line(l, "dropouts", &icons::CABLE, "Lost devices", if streams { "A notification when a device disconnects during a stream." } else { "A notification when a connected device goes away." }, switch(l, "switch", "Lost device alerts", known && set.dropouts, known, move |s, _| {
+        line(l, "battery", &icons::BATTERY_LOW, "Low battery", "", end),
+        line(l, "dropouts", &icons::CABLE, "Lost devices", if streams { "During a stream" } else { "" }, switch(l, "switch", "Lost device alerts", known && set.dropouts, known, move |s, _| {
             s.set_alerts(Alerts { dropouts: !dropouts.dropouts, ..dropouts.clone() });
         })),
     ];

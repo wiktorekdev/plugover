@@ -468,7 +468,7 @@ steps = [{ do = "disconnect", device = "same" }, { do = "open", program = "/opt/
             let error = format!("{:#}", read(&TEXT.replace(find, put), &known).unwrap_err());
             assert!(error.contains(want), "{error}");
         }
-        let page = include_str!("../docs/automation-files.md");
+        let page = include_str!("../docs/automation-files.md").replace("\r\n", "\n");
         let example = page.split("```toml\n").nth(1).unwrap().split("```").next().unwrap();
         assert_eq!(read(example, &known).unwrap().len(), 2, "the example in the docs");
         let error = format!("{:#}", read("[[automation]\n", &known).unwrap_err());

@@ -181,7 +181,7 @@ pub fn sheet(s: &App, l: &Look, relay: &str, layer: &mut Vec<El>) {
             body = body.child(look::copyable(l, "command", command, |s: &mut App| s.note("Command copied", None)));
         }
         let again = when(b.free(), button(l, "again", if b.free() { "Check again" } else { "Checking…" }, Some(&icons::REFRESH_CW), Tone::Plain), |s, _| s.list_bluetooth());
-        dialog("bluetooth-dialog", "Bluetooth", &format!("Manage wireless devices on {}", r.name), 560.0)
+        dialog("bluetooth-dialog", "Bluetooth", &format!("On {}", r.name), 560.0)
             .child(look::inside(body.child(row().key("foot").w_full().justify_end().child(again))))
             .build(&l.k, layer);
         return;
@@ -230,7 +230,7 @@ pub fn sheet(s: &App, l: &Look, relay: &str, layer: &mut Vec<El>) {
         Some(_) => saved.child(quiet_line("none", "Pair your first controller, keyboard or mouse above.")),
         None => saved,
     };
-    dialog("bluetooth-dialog", "Bluetooth", &format!("Manage wireless devices on {}", r.name), 640.0)
+    dialog("bluetooth-dialog", "Bluetooth", &format!("On {}", r.name), 640.0)
         .close_disabled(b.busy.as_deref().is_some_and(|b| b != "list"))
         .child(look::inside(body.child(saved)))
         .build(&l.k, layer);
@@ -267,8 +267,11 @@ fn device(s: &App, l: &Look, r: &RelayStatus, d: &Nearby, over: &mut Vec<El>) ->
         blocked.clone().unwrap_or_else(|| format!("Connected to {}", r.name))
     } else if d.paired {
         "Disconnected".into()
-    } else {
+    } else if b.found.iter().any(|o| o.address != d.address && o.name == d.name) {
+        // Two of the same name are told apart by their addresses.
         d.address.clone()
+    } else {
+        String::new()
     };
     if d.reconnect == Some(true) {
         state += " · Auto-reconnect";
@@ -279,14 +282,13 @@ fn device(s: &App, l: &Look, r: &RelayStatus, d: &Nearby, over: &mut Vec<El>) ->
     let mut out = row().key(d.address.clone()).w_full().min_h(66.0).px(18.0).py(10.0).gap(16.0).center_y().transition(look::leaving()).child(if b.busy.as_deref() == Some(&d.address) { working(l, 32.0) } else { picture(l, kind, 32.0).transition(look::through()) }).child(
         col().key("text").grow(1.0).shrink().gap(2.0)
             .child(text(name.clone()).key("name").font(look::STRONG).color(l.ink).truncate())
-            .child(text(state).key("state").font(look::SMALL).color(if d.connected { l.good } else { l.dim }).truncate()),
+            .children((!state.is_empty()).then(|| text(state).key("state").font(look::SMALL).color(if d.connected { l.good } else { l.dim }).truncate())),
     );
     if let Some(rssi) = d.rssi {
         let bars = [-128, -85, -70, -55].into_iter().enumerate().map(|(i, at)| el().key(format!("bar{i}")).size(3.0, 6.0 + i as f32 * 3.0).radius(1.0).fill(if rssi > at { l.violet } else { l.line }));
         out = out.child(
             row().key("signal").label(format!("Signal {rssi} dBm")).gap(8.0).center_y()
-                .child(row().key("bars").gap(2.0).items_end().children(bars))
-                .child(text(format!("{rssi} dBm")).key("dbm").font(look::SMALL).color(l.dim).a11y_hidden()),
+                .child(row().key("bars").gap(2.0).items_end().children(bars)),
         );
     }
     let free = b.free();
