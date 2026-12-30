@@ -50,3 +50,15 @@ jobs:
           systemctl --user is-active plugover-host
           systemctl is-active plugover-relay
           ~/.local/bin/plugover status
+      - name: One role leaves, the other stays
+        run: |
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus"
+          sudo.away ~/.local/bin/plugover fix rules
+          /usr/local/bin/plugover setup --uninstall --receiver --yes
+          test ! -e ~/.local/bin/plugover
+          systemctl is-active plugover-relay
+          sudo.away mv /usr/bin/sudo.away /usr/bin/sudo
+          /usr/local/bin/plugover setup --receiver --yes
+          sudo ~/.local/bin/plugover setup --uninstall --sender --yes
+          test ! -e /usr/local/bin/plugover
+          systemctl --user is-active plugover-host

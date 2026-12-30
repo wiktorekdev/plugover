@@ -1,8 +1,8 @@
 //! Streaming apps, this computer's Plugover, and how the window looks.
 
 use super::{App, Sheet, Theme, time::clock, icons, look::{self, Look, Tone, button, choice, dialog, line, notice, switch, when}, updates};
-use crate::{api::Status, backup::{self, Backup}, relay::local::Ask, state::{self, Alerts}};
-use rune::{El, FileDialogOptions, Tx, col, el, icon, row, text};
+use crate::{api::Status, backup::{self, Backup}, setup::Role, relay::local::Ask, state::{self, Alerts}};
+use rune::{El, FileDialogOptions, Tx, col, icon, row, text};
 use rune_kit::SegmentedControl;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -60,8 +60,8 @@ pub struct State {
     fixing: Option<String>,
     /// What was read from a file and waits for a yes.
     backup: Option<Arc<Backup>>,
-    /// The other role is being set up here.
-    adding: bool,
+    /// A role is being added or removed here.
+    changing_roles: bool,
 }
 
 #[derive(Deserialize)]
@@ -157,9 +157,8 @@ impl App {
         let options = FileDialogOptions { title: "Save the settings".into(), file_name: Some("plugover-settings.toml".into()), ..Default::default() };
         tx.save_file(options, move |s: &mut App, answer, _| match answer {
             Ok(Some(file)) => {
-                let name = file.file_name().map(|n| n.to_string_lossy().into_owned());
                 s.aside(move || Ok(std::fs::write(file, backup::write(&socket)?)?), move |s, answer, _| match answer {
-                    Ok(()) => s.note("Settings saved", name),
+                    Ok(()) => s.note("Settings saved", Some("Pairings are not in the file.".into())),
                     Err(e) => s.problem("The settings were not saved", e),
                 });
             }
@@ -196,26 +195,53 @@ impl App {
         });
     }
 
-    /// Sets up the role this computer does not have yet.
-    fn add_role(&mut self) {
-        if std::mem::replace(&mut self.settings.adding, true) {
-            return;
-        }
-        if self.roles.0 {
-            return self.add_relay(|s| s.settings.adding = false);
-        }
-        self.aside(crate::setup::add_host, |s, answer, _| {
-            s.settings.adding = false;
-            match answer {
+    /// Makes this computer a receiver, a sender or both, one change after another.
+    fn change_roles(&mut self, to: (bool, bool)) {
+        let (host, relay) = self.roles;
+        self.settings.changing_roles = self.roles != to;
+        let removed = |role: Role| move || crate::setup::remove_role(role);
+        // What is added comes first, so something of Plugover is always there.
+        if to.1 && !relay {
+            self.add_relay(move |s, worked| s.change_roles(if worked { to } else { s.roles }));
+        } else if to.0 && !host {
+            self.aside(crate::setup::add_host, move |s, answer, _| match answer {
                 Ok(then) => {
                     s.roles.0 = true;
                     s.follow();
                     s.go(super::Page::Devices);
                     s.note("This computer can use devices from others now", Some(then).filter(|t| !t.is_empty()));
+                    s.change_roles(to);
                 }
-                Err(e) => s.problem("The receiver was not set up", e),
-            }
-        });
+                Err(e) => {
+                    s.problem("The receiver was not set up", e);
+                    s.change_roles(s.roles);
+                }
+            });
+        } else if relay && !to.1 {
+            self.aside(removed(Role::Relay), move |s, answer, _| {
+                match answer {
+                    Ok(()) => s.forget_relay(),
+                    Err(e) => {
+                        s.problem("The sender was not removed", e);
+                        return s.change_roles(s.roles);
+                    }
+                }
+                s.note("This computer shares nothing now", None);
+                s.change_roles(to);
+            });
+        } else if host && !to.0 {
+            self.aside(removed(Role::Host), move |s, answer, _| {
+                match answer {
+                    Ok(()) => (s.roles.0, s.status, s.down) = (false, None, None),
+                    Err(e) => {
+                        s.problem("The receiver was not removed", e);
+                        return s.change_roles(s.roles);
+                    }
+                }
+                s.note("This computer uses no devices from others now", None);
+                s.change_roles(to);
+            });
+        }
     }
 
     fn fix(&mut self, what: &str) {
@@ -266,69 +292,95 @@ impl App {
     }
 }
 
-fn section(l: &Look, key: &str, title: &str, end: El, body: El) -> El {
-    col().key(key).w_full().gap(12.0)
-        .child(row().key("head").w_full().h(34.0).center_y().justify_between().child(text(title).key("title").font(look::HEAD).color(l.ink)).child(end))
-        .child(body)
+fn section(l: &Look, key: &str, title: &str, body: El) -> El {
+    headed(l, key, title, None, body)
+}
+
+/// A title, with a button at its end, over what it is about.
+fn headed(l: &Look, key: &str, title: &str, end: Option<El>, body: El) -> El {
+    col().key(key).w_full().gap(12.0).child(row().key("head").w_full().h(34.0).center_y().justify_between().child(text(title).key("title").font(look::HEAD).color(l.ink)).children(end)).child(body)
 }
 
 pub fn page(s: &App, l: &Look, status: &Status, layer: &mut Vec<El>) -> El {
+    columns(l, [vec![section(l, "computer", &status.host, look::rows(l, l.panel("panel"), [roles(s, l), autostart(s, l)])), updates(s, l, status), streams(s, l, status)], vec![appearance(s, l), alerts(s, l, layer), section(l, "maintenance", "Maintenance", look::rows(l, l.panel("panel"), [diagnostics(s, l), backup_line(l)]))]])
+}
+
+/// Side by side where there is room.
+fn columns(l: &Look, [left, right]: [Vec<El>; 2]) -> El {
     let narrow = l.width < 1000.0;
     let side = |key: &str| if narrow { col().w_full() } else { col().grow(1.0).flex_basis(0.0).shrink() }.key(key).gap(32.0);
-    if narrow { col() } else { row() }.key("settings").w_full().gap(32.0).items_start()
-        .child(side("left").child(computer(s, l, status)).child(streams(s, l, status)))
-        .child(side("right").child(appearance(s, l)).child(alerts(s, l, layer)))
+    if narrow { col() } else { row() }.key("settings").w_full().gap(32.0).items_start().child(side("left").children(left)).child(side("right").children(right))
 }
 
 /// Settings where only a relay runs.
 pub fn relay_page(s: &App, l: &Look) -> El {
-    let rows = match &s.sharing.here {
-        Some(here) => [updates::panel(s, l, None, &here.name, Some(&here.version), None), diagnostics(s, l)].into_iter().chain(other_role(s, l)).collect(),
-        None => vec![line(l, "locked", &icons::LOCK, "Updates and diagnostics", "Unlock this sender to use them.", button(l, "unlock", "Unlock", None, Tone::Plain).on_press(|s: &mut App| {
+    let name = s.sharing.here.as_ref().map_or("This computer", |h| &h.name);
+    let computer = section(l, "computer", name, l.panel("panel").child(roles(s, l)));
+    let rest = match &s.sharing.here {
+        Some(here) => vec![
+            section(l, "updates", "Updates", l.panel("panel").child(updates::panel(s, l, None, &here.name, Some(&here.version), None))),
+            section(l, "maintenance", "Maintenance", l.panel("panel").child(diagnostics(s, l))),
+        ],
+        None => vec![section(l, "updates", "Updates and maintenance", l.panel("panel").child(line(l, "locked", &icons::LOCK, "Unlock this sender to use them", "", button(l, "unlock", "Unlock", None, Tone::Plain).on_press(|s: &mut App| {
             s.go(super::Page::Sharing);
             s.open_relay(true);
-        }))],
+        }))))],
     };
-    let name = s.sharing.here.as_ref().map_or("This sender", |h| &h.name);
-    let narrow = l.width < 1000.0;
-    let side = |key: &str| if narrow { col().w_full() } else { col().grow(1.0).flex_basis(0.0).shrink() }.key(key);
-    if narrow { col() } else { row() }.key("settings").w_full().gap(32.0).items_start()
-        .child(side("left").child(section(l, "computer", name, el().key("end"), look::rows(l, l.panel("panel"), rows))))
-        .child(side("right").child(appearance(s, l)))
+    columns(l, [std::iter::once(computer).chain(rest).collect(), vec![appearance(s, l)]])
 }
 
 fn backup_line(l: &Look) -> El {
     let end = row().key("end").gap(8.0)
         .child(button(l, "save", "Save…", None, Tone::Plain).label("Save the settings to a file").on_press(|s: &mut App, tx: &mut Tx| s.save_backup(tx)))
         .child(button(l, "load", "Load…", None, Tone::Plain).label("Load settings from a file").on_press(|s: &mut App, tx: &mut Tx| s.choose_backup(tx)));
-    line(l, "backup", &icons::FILE, "Copy of the settings", "Without pairings", end)
+    line(l, "backup", &icons::FILE, "Backup", "", end)
 }
 
 pub fn restore(l: &Look, layer: &mut Vec<El>) {
     look::ask(l, "restore", "Replace the settings here?", "Device names, Auto, automations, notifications and appearance become those of the file. Paired senders stay.", "Replace", Tone::Main, layer, |s, _| s.restore_backup());
 }
 
-/// Turns on the role this computer lacks; none when it has both.
-fn other_role(s: &App, l: &Look) -> Option<El> {
-    let (glyph, what) = match s.roles {
-        (true, false) => (&icons::USB, "Share devices plugged in here"),
-        (false, true) => (&icons::MONITOR, "Use devices from another computer"),
-        _ => return None,
+const ROLES: [(bool, bool); 3] = [(true, false), (false, true), (true, true)];
+
+/// What this computer is for.
+fn roles(s: &App, l: &Look) -> El {
+    let now = ROLES.iter().position(|r| *r == s.roles);
+    let (says, end) = if s.settings.changing_roles {
+        ("This can take a minute", look::spinner(l))
+    } else {
+        ("", SegmentedControl::new(&["Receiver", "Sender", "Both"], now).label("Role").on_pick(|s: &mut App, i, _| if s.roles != ROLES[i] { s.open(Sheet::Roles { to: ROLES[i] }) }).build(&l.k))
     };
-    let adding = s.settings.adding;
-    let end = if adding { look::spinner(l) } else { button(l, "add", "Turn on", None, Tone::Plain).label(format!("Turn on: {what}")).on_press(|s: &mut App| s.open(Sheet::AddRole)) };
-    Some(line(l, "other-role", glyph, what, if adding { "Setting it up. This can take a minute." } else { "" }, end))
+    line(l, "roles", &icons::MONITOR, "Role", says, end)
 }
 
-/// Asks before the other role is set up, and says what that changes.
-pub fn add_role(s: &App, l: &Look, layer: &mut Vec<El>) {
-    let password = if cfg!(target_os = "linux") { " Your system asks for an administrator's password." } else { "" };
-    let (what, how) = if s.roles.0 {
-        ("Share devices plugged in here?", format!("Adds the sender, which starts with this computer, and lets your local network reach it. Other computers need a code from you.{password}"))
-    } else {
-        ("Use devices from another computer?", format!("Adds the receiver and the driver it needs.{password}"))
+/// Asks before the roles change, and says what that does.
+pub fn ask_roles(s: &App, l: &Look, to: (bool, bool), layer: &mut Vec<El>) {
+    let (host, relay) = s.roles;
+    let title = match to {
+        (true, true) => "Make this computer a receiver and a sender?",
+        (false, _) => "Make this computer a sender?",
+        _ => "Make this computer a receiver?",
     };
-    look::ask(l, "add-role", what, &how, "Turn on", Tone::Main, layer, |s, _| s.add_role());
+    let mut says = Vec::new();
+    if to.1 && !relay {
+        says.push("Adds the sender, which your local network can reach. Another computer needs a code from you to use your devices.");
+    }
+    if to.0 && !host {
+        says.push("Adds the receiver and the driver it needs.");
+    }
+    if relay && !to.1 {
+        says.push("Removes the sender. Devices that others use come back at once.");
+    }
+    if host && !to.0 {
+        says.push("Removes the receiver. Devices it uses go back, and automations stop.");
+    }
+    if (relay && !to.1) || (host && !to.0) {
+        says.push("Pairings and settings are kept.");
+    }
+    if cfg!(target_os = "linux") {
+        says.push("Your system may ask for an administrator's password.");
+    }
+    look::ask(l, "roles-dialog", title, &says.join(" "), "Change", Tone::Main, layer, move |s, _| s.change_roles(to));
 }
 
 fn diagnostics(s: &App, l: &Look) -> El {
@@ -348,37 +400,36 @@ fn diagnostics(s: &App, l: &Look) -> El {
     )
 }
 
-fn computer(s: &App, l: &Look, status: &Status) -> El {
-    let (on, checks) = (s.settings.autostart, s.settings.update_checks);
-    let rows = [
-        updates::panel(s, l, None, &status.host, Some(&status.version), status.update.as_deref()),
-        line(l, "update-checks", &icons::DOWNLOAD, "Look for updates", "", switch(l, "switch", "Look for updates by itself", checks == Some(true), checks.is_some(), move |s, _| {
-            let on = checks != Some(true);
-            s.settings.update_checks = Some(on);
-            s.app_action::<Setting>("update-checks", json!({ "on": on }), move |s, answer, _| match answer {
-                Ok(a) => s.settings.update_checks = Some(a.on),
-                Err(e) => {
-                    s.settings.update_checks = Some(!on);
-                    s.problem("The setting was not changed", e);
-                }
-            });
-        })),
-        line(l, "autostart", &icons::POWER, "Start at login", "", switch(l, "switch", "Start Plugover at login", on == Some(true), on.is_some(), move |s, _| {
-            let on = on != Some(true);
-            // The switch moves at once, like the others, and goes back if that did not work.
-            s.settings.autostart = Some(on);
-            s.app_action::<Setting>("autostart", json!({ "on": on }), move |s, answer, _| match answer {
-                Ok(a) => s.settings.autostart = Some(a.on),
-                Err(e) => {
-                    s.settings.autostart = Some(!on);
-                    s.problem("The setting was not changed", e);
-                }
-            });
-        })),
-        diagnostics(s, l),
-        backup_line(l),
-    ];
-    section(l, "computer", &status.host, el().key("end"), look::rows(l, l.panel("panel"), rows.into_iter().chain(other_role(s, l))))
+fn updates(s: &App, l: &Look, status: &Status) -> El {
+    let checks = s.settings.update_checks;
+    let look = line(l, "update-checks", &icons::DOWNLOAD, "Look for updates", "", switch(l, "switch", "Look for updates by itself", checks == Some(true), checks.is_some(), move |s, _| {
+        let on = checks != Some(true);
+        s.settings.update_checks = Some(on);
+        s.app_action::<Setting>("update-checks", json!({ "on": on }), move |s, answer, _| match answer {
+            Ok(a) => s.settings.update_checks = Some(a.on),
+            Err(e) => {
+                s.settings.update_checks = Some(!on);
+                s.problem("The setting was not changed", e);
+            }
+        });
+    }));
+    section(l, "updates", "Updates", look::rows(l, l.panel("panel"), [updates::panel(s, l, None, &status.host, Some(&status.version), status.update.as_deref()), look]))
+}
+
+fn autostart(s: &App, l: &Look) -> El {
+    let on = s.settings.autostart;
+    line(l, "autostart", &icons::POWER, "Start at login", "", switch(l, "switch", "Start Plugover at login", on == Some(true), on.is_some(), move |s, _| {
+        let on = on != Some(true);
+        // The switch moves at once, like the others, and goes back if that did not work.
+        s.settings.autostart = Some(on);
+        s.app_action::<Setting>("autostart", json!({ "on": on }), move |s, answer, _| match answer {
+            Ok(a) => s.settings.autostart = Some(a.on),
+            Err(e) => {
+                s.settings.autostart = Some(!on);
+                s.problem("The setting was not changed", e);
+            }
+        });
+    }))
 }
 
 fn streams(s: &App, l: &Look, status: &Status) -> El {
@@ -443,7 +494,7 @@ fn streams(s: &App, l: &Look, status: &Status) -> El {
     if let Some(e) = &st.error {
         body = body.child(notice(l, "error", e));
     }
-    section(l, "streams", "Stream detection", again, body)
+    headed(l, "streams", "Stream detection", Some(again), body)
 }
 
 fn appearance(s: &App, l: &Look) -> El {
@@ -458,7 +509,7 @@ fn appearance(s: &App, l: &Look) -> El {
     if cfg!(target_os = "linux") {
         rows.push(line(l, "corners", &icons::SQUARE_ROUND_CORNER, "Round window corners", "", switch(l, "switch", "Round window corners", round, true, move |s, _| s.set_prefs(|p| p.round_corners = !round))));
     }
-    section(l, "appearance", "Appearance", el().key("end"), look::rows(l, l.panel("panel"), rows))
+    section(l, "appearance", "Appearance", look::rows(l, l.panel("panel"), rows))
 }
 
 fn alerts(s: &App, l: &Look, layer: &mut Vec<El>) -> El {
@@ -484,7 +535,7 @@ fn alerts(s: &App, l: &Look, layer: &mut Vec<El>) -> El {
             s.set_alerts(Alerts { dropouts: !dropouts.dropouts, ..dropouts.clone() });
         })),
     ];
-    section(l, "alerts", "Notifications", el().key("end"), look::rows(l, l.panel("panel"), rows))
+    section(l, "alerts", "Notifications", look::rows(l, l.panel("panel"), rows))
 }
 
 #[derive(Clone, Copy, PartialEq)]

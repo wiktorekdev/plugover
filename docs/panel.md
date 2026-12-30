@@ -37,6 +37,7 @@ A sender without a desktop does the same from the [command line](cli.md).
 
 ## Settings
 
+- **Role** makes this computer a receiver, a sender or both.
 - **Diagnostics** checks the setup and says what is wrong. **Fix** puts right what Plugover can. The
   report can have addresses and device names in it, so read it before you share it.
 - **Stream detection** is only for [streaming games](auto-connect.md#which-streams-plugover-sees) from
@@ -45,7 +46,5 @@ A sender without a desktop does the same from the [command line](cli.md).
   from a `.deb` package is updated by the system.
 - **Start at login** has Plugover connect devices and run automations from the moment you sign in. Without
   it, Plugover starts when you open it.
-- **Copy of the settings** saves names, **Auto**, automations, notifications and appearance to a file, and
+- **Backup** saves names, **Auto**, automations, notifications and appearance to a file, and
   loads them on another computer. Pairings are not in it: pair there with a new code, and the rest is as it was.
-- **Share devices plugged in here**, or on a sender **Use devices from another computer**, makes this
-  computer both a sender and a receiver.

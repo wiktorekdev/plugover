@@ -24,6 +24,7 @@ const UHID_RULE: &str = "/etc/udev/rules.d/70-plugover-uhid.rules";
 const INPUT_RULE: &str = "/etc/udev/rules.d/70-plugover-input.rules";
 /// Lets the `plugover` group plug devices in, where punktfunk's rule does not do it for its group.
 const VHCI_RULE: &str = "/etc/udev/rules.d/70-plugover-vhci.rules";
+const HOST_RULES: [&str; 3] = [UHID_RULE, VHCI_RULE, INPUT_RULE];
 /// punktfunk-host's packaged rule, which gives the `punktfunk` group vhci-hcd.
 const PUNKTFUNK_RULE: &str = "/usr/lib/udev/rules.d/60-punktfunk.rules";
 const NFT_CONF: &str = "/etc/nftables.conf";
@@ -748,6 +749,31 @@ pub fn add_host() -> Result<String> {
     Ok(if needs.contains(&"plug-in") { "Log out and back in, then devices can be plugged in here." } else { "" }.into())
 }
 
+/// Takes one role away and leaves the other, for the window. Pairings and settings stay.
+#[cfg(feature = "window")]
+pub fn remove_role(role: Role) -> Result<()> {
+    if role == Role::Relay {
+        return as_root(&["setup", "--uninstall", "--sender", "--yes"]).map(drop);
+    }
+    if HOST_RULES.iter().any(|r| Path::new(r).exists()) {
+        fix_as_root(&["rules"])?;
+    }
+    exec(Command::new(program()).args(["setup", "--uninstall", "--receiver", "--yes"])).map(drop)
+}
+
+/// The receiver's udev rules, and the group one of them is for.
+fn remove_rules() -> Result<()> {
+    let group = Path::new(VHCI_RULE).exists();
+    for rule in HOST_RULES.iter().filter(|r| Path::new(r).exists()) {
+        root("rm", &["-f", rule])?;
+    }
+    if group {
+        // Members lose it at their next login; the files keep the group until the next boot.
+        let _ = root("groupdel", &["plugover"]);
+    }
+    Ok(())
+}
+
 /// What the window's Fix buttons do, each as setup does it. The words go to the person who asked.
 pub fn fix(what: &str) -> Result<&'static str> {
     match what {
@@ -777,6 +803,7 @@ pub fn fix(what: &str) -> Result<&'static str> {
             root("usermod", &["-aG", group, &user])?;
             return Ok("Log out and back in, then devices can be plugged in here.");
         }
+        "rules" => remove_rules()?,
         "punktfunk" => add_plugin()?,
         _ => bail!("nothing to fix is called {what}"),
     }
@@ -794,7 +821,13 @@ pub fn run_fix(what: &str) -> Result<String> {
 
 #[cfg(feature = "window")]
 fn fix_as_root(what: &[&str]) -> Result<String> {
-    let out = Command::new("pkexec").arg(program()).arg("fix").args(what).stdin(Stdio::null()).output().map_err(|e| match e.kind() {
+    as_root(&[&["fix"], what].concat())
+}
+
+/// Runs a command of Plugover as root, for which the desktop asks for a password.
+#[cfg(feature = "window")]
+fn as_root(args: &[&str]) -> Result<String> {
+    let out = Command::new("pkexec").arg(program()).args(args).stdin(Stdio::null()).output().map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => anyhow::anyhow!("this system has no pkexec, which asks for the password; run plugover setup in a terminal instead"),
         _ => anyhow::anyhow!(e),
     })?;
@@ -1065,7 +1098,7 @@ fn plan_uninstall(found: &Found, ctx: &Ctx) -> Result<Plan> {
         Ok(())
     });
     // The host's completion for everyone goes with the last role.
-    let rules = [UHID_RULE, VHCI_RULE, INPUT_RULE].iter().any(|r| Path::new(r).exists());
+    let rules = HOST_RULES.iter().any(|r| Path::new(r).exists());
     let completion = found.relay.is_none() && Path::new(ZSH_COMPLETION).exists();
     Ok(Plan { lines, notices: Vec::new(), steps, root: relay || (host && (rules || completion)), after })
 }
@@ -1100,16 +1133,7 @@ fn remove_relay(purge: bool) -> Result<()> {
 
 fn remove_host(purge: bool) -> Result<()> {
     super::unhook_streaming_hosts();
-    for rule in [UHID_RULE, INPUT_RULE] {
-        if Path::new(rule).exists() {
-            root("rm", &["-f", rule])?;
-        }
-    }
-    if Path::new(VHCI_RULE).exists() {
-        root("rm", &["-f", VHCI_RULE])?;
-        // Members lose it at their next login; the files keep the group until the next boot.
-        let _ = root("groupdel", &["plugover"]);
-    }
+    remove_rules()?;
     let bin = unit_bin(&host_unit());
     let _ = exec(Command::new("systemctl").args(["--user", "disable", "--now", "plugover-host"]));
     let _ = fs::remove_file(host_unit());

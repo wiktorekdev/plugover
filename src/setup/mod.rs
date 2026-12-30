@@ -321,6 +321,13 @@ pub mod guided {
         os::plan(role, &os::detect()?, &Ctx { interactive: false, args })
     }
 
+    /// Taking one role away and leaving the other.
+    #[cfg(windows)]
+    pub fn without(role: Role) -> Result<Plan> {
+        let args = Args { host: role == Role::Host, relay: role == Role::Relay, uninstall: true, yes: true, ..Default::default() };
+        os::plan(Role::Uninstall, &os::detect()?, &Ctx { interactive: false, args })
+    }
+
     /// Does what the plan says; `told` hears how many steps are done.
     pub fn carry_out(role: Role, plan: Plan, told: impl Fn(usize)) -> Result<()> {
         crate::term::WARNED.lock().unwrap().clear();
@@ -569,7 +576,7 @@ pub fn open_to_all(networks: &[String]) -> bool {
 // --- Terminal --------------------------------------------------------------------------------
 
 #[cfg(feature = "window")]
-pub use os::{add_host, run_fix};
+pub use os::{add_host, remove_role, run_fix};
 #[cfg(all(windows, feature = "window"))]
 pub use os::add_relay;
 #[cfg(all(not(windows), feature = "window"))]

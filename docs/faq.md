@@ -11,11 +11,11 @@ internet](remote.md) has the steps. Expect more delay than at home.
 **Can two receivers use the same device?** Not at once. A device is on one receiver at a time; another
 receiver can [take it over](connecting.md#taking-a-device-over).
 
-**Can one computer be both a sender and a receiver?** Yes. Turn the other one on in **Settings**; it then
-shares its own devices and uses those of others.
+**Can one computer be both a sender and a receiver?** Yes. Choose
+**Both** under **Role** in **Settings**.
 
-**How do I move to a new computer?** Save the settings with **Copy of the settings** in **Settings**, load them
-on the new one and pair it with a new code.
+**How do I move to a new computer?** Save a **Backup** in **Settings**, load it on the new one
+and pair it with a new code.
 
 **Does the maker's software work?** It should, on the receiver: it sees the real device, not a copy.
 It has not been tried with every maker's app yet. Update firmware on the computer the device is

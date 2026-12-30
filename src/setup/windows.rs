@@ -761,6 +761,12 @@ pub fn add_relay() -> Result<String> {
     add(Role::Relay)
 }
 
+/// Takes one role away and leaves the other. Pairings and settings stay.
+#[cfg(feature = "window")]
+pub fn remove_role(role: Role) -> Result<()> {
+    super::guided::carry_out(Role::Uninstall, super::guided::without(role)?, |_| ())
+}
+
 /// The window has every right already.
 #[cfg(feature = "window")]
 pub fn run_fix(what: &str) -> Result<String> {
@@ -1031,7 +1037,7 @@ fn remove(relay: bool, host: bool, everything: bool, purge: bool) -> Result<()> 
     }
     if relay {
         // Setup turned usbipd's own rule off; leave usbipd-win as it was before Plugover.
-        script += "foreach ($n in 'Plugover (block usbipd)', 'Plugover (mDNS)', 'Plugover relay') {
+        script += "foreach ($n in 'Plugover (block usbipd)', 'Plugover relay') {
              Remove-NetFirewallRule -DisplayName $n -ErrorAction SilentlyContinue
          }
          Get-NetFirewallRule -DisplayName 'usbipd' -ErrorAction SilentlyContinue | Enable-NetFirewallRule\n";

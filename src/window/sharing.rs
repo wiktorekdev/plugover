@@ -74,7 +74,7 @@ impl App {
     }
 
     /// Makes this computer a sender too, and shows the code that pairs the first receiver.
-    pub fn add_relay(&mut self, over: impl FnOnce(&mut App) + Send + 'static) {
+    pub fn add_relay(&mut self, over: impl FnOnce(&mut App, bool) + Send + 'static) {
         let link = self.sharing.link.clone();
         let work = move || {
             #[cfg(windows)]
@@ -94,7 +94,7 @@ impl App {
             Ok((here, then))
         };
         self.aside(work, move |s, answer: Result<(Here, String), String>, _| {
-            over(s);
+            let worked = answer.is_ok();
             match answer {
                 Ok((here, then)) => {
                     s.roles.1 = true;
@@ -108,7 +108,14 @@ impl App {
                 }
                 Err(e) => s.problem("The sender was not set up", e),
             }
+            over(s, worked);
         });
+    }
+
+    /// The sender was removed from this computer.
+    pub fn forget_relay(&mut self) {
+        self.roles.1 = false;
+        self.sharing = Default::default();
     }
 
     /// Starts looking at the relay here. Without `password` it only does if this process may.
@@ -139,6 +146,9 @@ impl App {
 
     fn watch_relay(&self) {
         self.later(POLL, |s, _| {
+            if !s.roles.1 {
+                return;
+            }
             s.ask_relay::<Here>(Ask::Status, |s, answer, _| {
                 match answer {
                     Ok(here) => s.take_here(here),

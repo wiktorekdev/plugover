@@ -197,11 +197,11 @@ pub const SCENES: &[Scene] = &[
         s.settings.sample();
         s.updates.entry(None).or_default().sample();
     }),
-    ("add-role", |s| {
+    ("roles", |s| {
         devices(s);
         s.page = Page::Settings;
         s.settings.sample();
-        s.open(Sheet::AddRole);
+        s.open(Sheet::Roles { to: (true, true) });
     }),
     ("report", |s| {
         devices(s);

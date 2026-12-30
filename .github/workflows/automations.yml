@@ -107,8 +107,8 @@ jobs:
           # The other role, from Settings. The receiver and its window stay as they are.
           $before = (Get-CimInstance Win32_Process -Filter "Name='plugover.exe'" | Where-Object CommandLine -match 'exe"? host$').ProcessId
           Press 256 28; Start-Sleep 4; Shot 4-settings
-          Press 447 417; Shot 5-ask
-          Press 678 408; Start-Sleep 3; Shot 6-working
+          Press 446 148; Shot 5-ask
+          Press 676 408; Start-Sleep 3; Shot 6-working
           foreach ($n in 1..90) {
             if (Get-NetTCPConnection -LocalPort 7275 -State Listen -ErrorAction SilentlyContinue) { break }
             Start-Sleep 1
@@ -120,6 +120,11 @@ jobs:
           & $plugover status
           if (-not $before -or "$before" -ne "$after") { "the receiver was stopped"; exit 1 }
           if ((Get-ScheduledTask 'Plugover relay').State -ne 'Running') { "the sender does not run"; exit 1 }
+          & $plugover setup --uninstall --sender --yes
+          Start-Sleep 3
+          $left = (Get-CimInstance Win32_Process -Filter "Name='plugover.exe'" | Where-Object CommandLine -match 'exe"? (host|relay)$').ProcessId
+          if ("$left" -ne "$before") { "left: $left"; exit 1 }
+          Get-NetFirewallRule -DisplayName 'Plugover (mDNS)' -ErrorAction Stop | Out-Null
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

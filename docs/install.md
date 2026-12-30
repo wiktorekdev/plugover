@@ -3,7 +3,7 @@
 Run the installer on both computers. It downloads and checks the release, then asks which
 role this computer has: **sender** where the devices are plugged in, **receiver** where you use them.
 You can choose both,
-or turn the other one on later in **Settings**.
+or change it later in **Settings**.
 
 **Linux** (x86_64, aarch64 and armv7, so a Raspberry Pi works too):
 

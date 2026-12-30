@@ -80,8 +80,8 @@ enum Sheet {
     Unpair { id: String },
     /// Asks before the settings of a file replace those here.
     Restore,
-    /// Asks before this computer is set up as the other role too.
-    AddRole,
+    /// Asks before this computer becomes a receiver, a sender or both.
+    Roles { to: (bool, bool) },
     Report,
     Change { relay: Option<String>, name: String, version: String },
 }
@@ -127,6 +127,8 @@ pub struct App {
     api: Option<(PathBuf, AppHandle<App>)>,
     /// Whether this computer is a host, and a relay.
     roles: (bool, bool),
+    /// The daemon is looked at again and again.
+    following: bool,
     status: Option<Status>,
     /// Why the last look at the daemon failed.
     down: Option<String>,
@@ -167,6 +169,7 @@ impl App {
             down: None,
             page: if roles == (false, true) { Page::Sharing } else { Page::Devices },
             roles,
+            following: false,
             width: SIZE.0,
             sheets: Vec::new(),
             menu: None,
@@ -210,12 +213,20 @@ impl App {
     }
 
     /// Looks at the daemon again and again, from now on.
-    fn follow(&self) {
+    fn follow(&mut self) {
         let Some((socket, handle)) = self.api.clone() else { return };
+        if std::mem::replace(&mut self.following, true) {
+            return;
+        }
         thread::spawn(move || {
             loop {
                 let answer = hostd::ask::<Status>(&socket, &Request::Status).map_err(|e| format!("{e:#}"));
-                handle.update(move |s, tx| s.take_status(answer, tx));
+                handle.update(move |s, tx| {
+                    // It can stop being a receiver, and become one again.
+                    if s.roles.0 {
+                        s.take_status(answer, tx);
+                    }
+                });
                 thread::sleep(POLL);
             }
         });
@@ -480,7 +491,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             Sheet::Careful => devices::careful(s, l, &mut layer),
             Sheet::Invite => sharing::invite(s, l, &mut layer),
             Sheet::Unpair { id } => sharing::unpair(s, l, id, &mut layer),
-            Sheet::AddRole => settings::add_role(s, l, &mut layer),
+            Sheet::Roles { to } => settings::ask_roles(s, l, *to, &mut layer),
             Sheet::Restore => settings::restore(l, &mut layer),
             Sheet::Report => settings::report(s, l, &mut layer),
             Sheet::Change { relay, name, version } => updates::confirm(l, relay, name, version, &mut layer),
