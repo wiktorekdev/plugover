@@ -1,7 +1,9 @@
 package io.github.wiktorekdev.plugover
 
 import android.content.Context
+import android.content.Intent
 import android.os.ParcelFileDescriptor
+import android.provider.Settings
 import android.util.Log
 import org.json.JSONObject
 import java.io.File
@@ -40,6 +42,7 @@ object Native {
             "look" -> MainActivity.look(r.getString("theme"))
             "notifications" -> onScreen { it.askNotifications() }
             "background" -> onScreen { it.askBackground() }
+            "storage" -> onScreen { it.startActivity(Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)) }
             "fetch" -> return fetch(r.getString("url"), if (r.isNull("file")) null else File(r.getString("file")))
             "install" -> Installer.install(app, File(r.getString("file")))
             else -> error("Android was asked for $what")

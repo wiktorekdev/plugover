@@ -199,6 +199,18 @@ pub fn mounted() -> Vec<String> {
     used
 }
 
+/// Gives back to Android what it did not get back when the app was killed while it lent something.
+#[cfg(target_os = "android")]
+pub fn recover() {
+    let names: Vec<String> = ALL.lock().unwrap().devices.iter().filter(|(d, _)| d.allowed).map(|(d, _)| d.name.clone()).collect();
+    for name in names {
+        match open(&name) {
+            Ok(device) => device.connect_drivers(),
+            Err(e) => eprintln!("{name}: {e:#}"),
+        }
+    }
+}
+
 #[cfg(target_os = "android")]
 pub fn open(name: &str) -> anyhow::Result<crate::usbfs::Device> {
     Ok(crate::usbfs::Device::new(super::java::open(name)?)?)

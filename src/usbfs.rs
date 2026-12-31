@@ -337,6 +337,11 @@ impl Device {
         self.release();
         // SAFETY: it takes nothing.
         let _ = unsafe { self.ioctl(sys::RESET, 0) };
+        self.connect_drivers();
+    }
+
+    /// Has the drivers here take the interfaces that nobody has.
+    pub fn connect_drivers(&self) {
         for i in self.interfaces() {
             let mut connect = sys::Command { interface: i.into(), code: sys::CONNECT as i32, data: std::ptr::null_mut() };
             // SAFETY: CONNECT has no data.

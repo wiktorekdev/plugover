@@ -94,6 +94,7 @@ fn state(s: &App, here: &Here, d: &Shared, shared: bool) -> String {
         about.push(format!("Stays here: {why}"));
     } else if info.lent_to.is_none() {
         about.push(match (shared, info.risk) {
+            (true, _) if !d.used_here.is_empty() => "Eject it in Android first".into(),
             (true, _) => "Free".into(),
             (false, Some(risk)) => format!("Not shared · {}", risk.label()),
             (false, None) => "Not shared".into(),
@@ -159,7 +160,9 @@ pub fn page(s: &App, l: &Look, busid: &str) -> (String, El) {
         ]));
     }
     if !d.used_here.is_empty() && info.identity.blocked.is_none() && info.lent_to.is_none() {
-        out = out.child(card(l, "mounted", &icons::CIRCLE_ALERT, l.amber, "Eject the drive first", &format!("Android itself has {} open. Eject it in Android's storage settings, then another computer can use it.", d.used_here.join(", ")), vec![]));
+        out = out.child(card(l, "mounted", &icons::CIRCLE_ALERT, l.amber, "Eject the drive first", &format!("Android itself has {} open. Eject it in Android's storage settings, then another computer can use it.", d.used_here.join(", ")), vec![
+            button(l, "storage", "Storage settings", None, Tone::Main).on_press(|s: &mut App| s.system(android::Ask::Storage)),
+        ]));
     }
     if let Some(user) = info.lent_to.clone().filter(|_| !info.reserved) {
         let (busid, drive, ask) = (busid.to_string(), info.risk == Some(Risk::Storage), format!("Take {title} back from {user}?"));

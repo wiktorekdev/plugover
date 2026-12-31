@@ -311,7 +311,9 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     };
 
     let mut root = el().key("root").w_full().h_full().fill(l.base).directional_focus()
-        .child(base);
+        .child(base)
+        // Behind the clock, which what scrolls under it would make unreadable.
+        .child(el().key("clock").absolute(0.0, 0.0).w_full().h(top).fill(l.base.alpha(0.92)).a11y_hidden());
     if s.tab != Tab::Devices {
         // Back leads to the first tab before it leaves the app.
         root = root.on_escape(|s: &mut App, tx: &mut Tx| {

@@ -163,7 +163,7 @@ fn print_relay(r: &RelayStatus, ours: &str) {
         println!("  {} {why}", paint(BAD, "✗"));
         if r.pairing_required {
             let code = cmd(if cfg!(windows) { "plugover code" } else { "sudo plugover code" });
-            println!("    {} {code} on {}, then {} here", paint(DIM, "→"), r.name, cmd("plugover pair"));
+            println!("    {} {code} on {} (on Android, Add receiver in the app), then {} here", paint(DIM, "→"), r.name, cmd("plugover pair"));
         } else if r.hung_up {
             println!("    {} {} on {}", paint(DIM, "→"), cmd("plugover update"), r.name);
         } else {

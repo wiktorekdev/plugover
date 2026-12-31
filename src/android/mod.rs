@@ -74,6 +74,8 @@ pub enum Ask<'a> {
     Offer { on: bool },
     Notifications,
     Background,
+    /// Opens Android's settings for drives, to eject one.
+    Storage,
     /// Downloads to a file, or answers with what it got.
     Fetch { url: &'a str, file: Option<&'a Path> },
     /// Shows Android's own question about installing the file.
@@ -246,6 +248,11 @@ pub fn hear(event: &str) -> Result<String> {
         }
         Event::Devices { devices, mounted } => {
             usb::replace(devices, mounted);
+            #[cfg(target_os = "android")]
+            {
+                static STARTED: std::sync::Once = std::sync::Once::new();
+                STARTED.call_once(|| drop(thread::spawn(usb::recover)));
+            }
             if let Some(r) = &*RELAY.lock().unwrap() {
                 r.bump();
             }

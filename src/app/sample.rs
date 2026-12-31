@@ -107,7 +107,7 @@ pub fn fill(s: &mut App) {
             device("Logitech G29 Driving Force", "wheel", "046d:c24f", 1, json!({"lent_to":"Desktop PC"})),
             device("DualSense Wireless Controller", "gamepad", "054c:0ce6", 2, json!({"not_for":["laptop"]})),
             device("Logitech MX Keys", "keyboard", "046d:b35b", 3, json!({"shared":false})),
-            device("SanDisk Ultra", "other", "0781:5581", 4, json!({"shared":false,"risk":"storage","used_here":["Android"],"serial":"4C530001"})),
+            device("SanDisk Ultra", "other", "0781:5581", 4, json!({"shared":false,"risk":"storage","used_here":["SanDisk USB drive"],"serial":"4C530001"})),
             device("USB Hub", "other", "2109:2817", 5, json!({"blocked":"USB hub","shared":false})),
         ],
         "computers":[{"id":"pc","name":"Desktop PC","online":true,"free_only":false},{"id":"laptop","name":"Laptop","online":false,"free_only":true}]
