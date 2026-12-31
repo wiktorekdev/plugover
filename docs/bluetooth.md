@@ -5,7 +5,8 @@ like USB devices. The receiver's own drivers handle the device, so rumble, light
 touchpads and adaptive triggers work.
 
 The sender needs a Bluetooth adapter. A Windows sender has some [limits](#on-a-windows-sender), and an
-[Android](android.md) sender cannot share Bluetooth devices.
+Android sender can only share [a USB Bluetooth
+adapter](android.md#bluetooth-devices-keyboards-and-mice) as a whole.
 
 ## Pairing a device
 

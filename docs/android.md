@@ -59,12 +59,29 @@ To save the battery, Android may stop apps in the background. The app offers to 
 Plugover. If devices still drop out after a while, look for battery settings that the maker of your
 device added; [dontkillmyapp.com](https://dontkillmyapp.com) describes them by brand.
 
+## Bluetooth devices, keyboards and mice
+
+Android keeps its own Bluetooth and most wired keyboards and mice to itself. A USB adapter plugged
+into the Android device can get around that, because Plugover shares the adapter like any other USB
+device:
+
+- **A USB Bluetooth adapter.** Connect it on the computer, then pair the controller, keyboard or
+  headset in the computer's own Bluetooth settings. The computer sees them as if the adapter were
+  plugged into it. Bluetooth reaches only as far as the adapter, so the devices have to be near the
+  Android device.
+- **The USB receiver of a wireless keyboard, mouse or controller**, such as Logitech Unifying or the
+  Xbox Wireless Adapter. Some keyboard and mouse receivers are hidden like wired ones.
+
+We have not tried this with Plugover yet. If you do, please [say how it
+went](https://github.com/wiktorekdev/plugover/issues/new?template=2-works-with.yml).
+
 ## What is different on Android
 
 - **Keyboards and mice.** Android hides most USB keyboards and mice from apps, so they are not
-  listed. Nothing in Plugover can change that.
+  listed. Nothing in Plugover can change that, but [an adapter](#bluetooth-devices-keyboards-and-mice)
+  may help.
 - **Bluetooth.** Only USB devices can be shared. Controllers paired with the Android device stay
-  there.
+  there, unless you use [an adapter](#bluetooth-devices-keyboards-and-mice).
 - **Drives.** Android opens a drive as soon as it is plugged in. Eject it in Android's storage
   settings before you connect it on the computer. Android does not say which drive it has open, so
   while it uses one, no drive can be connected.
