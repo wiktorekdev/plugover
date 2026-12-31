@@ -53,8 +53,8 @@ cd plugin && bun test && bun run typecheck && bun run build
 - Hosts and relays are often on different versions for a while. Fields added to the wire or the
   API get `#[serde(default)]`; `doctor` warns about version mismatches. 0.21 broke this once, on
   purpose: it has a new handshake and does not connect to 0.20 and older. Do not add a fallback.
-- Settings files (`host.toml`, `relay.toml`) from older versions must keep loading. What is only
-  there for updates from 0.13 says so in a comment and goes in 1.0.
+- Settings files (`host.toml`, `relay.toml`) from older versions must keep loading, and
+  setup has to accept what the updater of 0.13 passes it.
 - Everything people read says **sender** and **receiver**. The code, the wire format, the API, the
   settings files and the installed services still say `relay` (the sender) and `host` (the receiver),
   from before 0.20. Keep it that way: updates from older versions look for those services by name,
