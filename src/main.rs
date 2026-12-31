@@ -131,7 +131,7 @@ enum Cmd {
         #[arg(value_name = "on|off", value_parser = ["on", "off"])]
         state: Option<String>,
         /// Which sender, by name or id; needed only when several are paired.
-        #[arg(long = "sender", value_name = "SENDER", alias = "relay", add = ArgValueCandidates::new(cli::complete::relays))]
+        #[arg(long = "sender", value_name = "SENDER", add = ArgValueCandidates::new(cli::complete::relays))]
         relay: Option<String>,
         /// Only the one on this port (busid, see `plugover status`), when several of the same
         /// model are plugged in.
@@ -179,7 +179,7 @@ enum Cmd {
         #[arg(long)]
         take: bool,
         /// Which sender, by name or id; needed only when several are paired.
-        #[arg(long = "sender", value_name = "SENDER", alias = "relay", add = ArgValueCandidates::new(cli::complete::relays))]
+        #[arg(long = "sender", value_name = "SENDER", add = ArgValueCandidates::new(cli::complete::relays))]
         relay: Option<String>,
     },
     /// Give a connected device back to the sender.
@@ -189,7 +189,7 @@ enum Cmd {
         #[arg(add = ArgValueCandidates::new(cli::complete::devices))]
         device: Option<String>,
         /// Which sender, by name or id; needed only when several are paired.
-        #[arg(long = "sender", value_name = "SENDER", alias = "relay", add = ArgValueCandidates::new(cli::complete::relays))]
+        #[arg(long = "sender", value_name = "SENDER", add = ArgValueCandidates::new(cli::complete::relays))]
         relay: Option<String>,
     },
     /// Keep a keyboard or mouse on the desktop during gamescope streams.
@@ -204,7 +204,6 @@ enum Cmd {
         state: String,
     },
     /// Open the Plugover window, and start Plugover if it is not running.
-    #[command(alias = "ui")]
     Open,
     /// Return every device and stop Plugover until you open it or log in again.
     Quit,
@@ -272,10 +271,10 @@ enum Cmd {
     /// Show the log of the sender or the receiver daemon.
     Logs {
         /// The sender's log.
-        #[arg(long = "sender", alias = "relay", conflicts_with = "host")]
+        #[arg(long = "sender", conflicts_with = "host")]
         relay: bool,
         /// The receiver daemon's log (the default when both run here).
-        #[arg(long = "receiver", alias = "host")]
+        #[arg(long = "receiver")]
         host: bool,
         /// Keep showing new lines.
         #[arg(long, short)]
@@ -927,9 +926,9 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod completion_tests {
     #[test]
-    fn the_role_names_from_before_0_14_still_work() {
+    fn setup_takes_the_role_names_an_old_updater_passes() {
         use clap::Parser;
-        for args in [&["setup", "--relay", "--yes"][..], &["setup", "--host", "--yes"], &["logs", "--relay"], &["auto", "g29", "on", "--relay", "rig"], &["setup", "--sender"], &["setup", "--sender", "--receiver"]] {
+        for args in [&["setup", "--relay", "--yes"][..], &["setup", "--host", "--yes"], &["setup", "--sender"], &["setup", "--sender", "--receiver"]] {
             crate::Cli::try_parse_from([&["plugover"], args].concat()).unwrap_or_else(|e| panic!("{args:?}: {e}"));
         }
     }

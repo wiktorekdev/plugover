@@ -103,6 +103,10 @@ pub const SCENES: &[Scene] = &[
         (r.online, r.error, r.latency) = (false, Some("connection refused".into()), None);
         r.devices.clear();
     }),
+    ("other-version", |s| {
+        scene(s, "offline");
+        s.status.as_mut().unwrap().relays[0].hung_up = true;
+    }),
     ("first", |s| {
         devices(s);
         s.status.as_mut().unwrap().relays.clear();
@@ -134,10 +138,9 @@ pub const SCENES: &[Scene] = &[
         s.bluetooth.sample_without(RELAY, crate::bluetooth::NO_ADAPTER);
         s.open(Sheet::Bluetooth { relay: RELAY.into() });
     }),
-    // As relays before 0.20 say it.
     ("no-bluez", |s| {
         devices(s);
-        s.bluetooth.sample_without(RELAY, "BlueZ is not running (is the bluetooth service on?): org.freedesktop.systemd1.NoSuchUnit: Unit dbus-org.bluez.service not found.");
+        s.bluetooth.sample_without(RELAY, crate::bluetooth::NO_SERVICE);
         s.open(Sheet::Bluetooth { relay: RELAY.into() });
     }),
     ("relay", |s| {
@@ -324,7 +327,7 @@ pub fn status() -> Status {
     serde_json::from_value(json!({
         "host":"Desktop PC","version":crate::proto::VERSION,"session":true,"sessions":["punktfunk"],"watching":true,"bluetooth":true,"screens":true,"tests":true,
         "relays":[{
-            "id":RELAY,"name":"Sim Rig","address":"192.168.1.42:7275","online":true,"management":true,"version":crate::proto::VERSION,"bluetooth":true,
+            "id":RELAY,"name":"Sim Rig","address":"192.168.1.42:7275","online":true,"version":crate::proto::VERSION,"bluetooth":true,
             "latency":{"average":1.4,"jitter":0.3,"slowest":1.6},"devices":devices,
             "missing":[{"id":"044f:b66e","title":"Thrustmaster T300RS","port":"1-3"}]
         }]

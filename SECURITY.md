@@ -23,13 +23,18 @@ computer gets no list of devices and cannot connect any. An internet address who
 ten times is turned away for ten minutes; addresses on local networks never are.
 
 The device list and all USB traffic are encrypted with AES-128-GCM in TLS 1.3 records. There is no
-TLS handshake: both sides derive the keys from the pairing key, a fresh random value from each side
-and the kind of connection. Every connection therefore has its own keys, and none can be replayed or
-passed off as another. A record that was changed on the way ends the connection. On Linux, the
-kernel does the encryption of USB traffic when its `tls` module is loaded, and Plugover does it
-otherwise.
+TLS handshake. Instead, each side makes a new X25519 key for every connection and sends its public
+half. Both derive the encryption keys from what the two halves give, the pairing key and the kind of
+connection. Every connection therefore has its own keys, and none can be replayed or passed off as
+another. A record that was changed on the way ends the connection. On Linux, the kernel does the
+encryption of USB traffic when its `tls` module is loaded, and Plugover does it otherwise.
 
-There is no unencrypted mode and no older handshake to fall back to.
+The X25519 keys are never saved. Someone who records your connections and steals a pairing key
+later still cannot read the recordings (forward secrecy). With a stolen pairing key they can connect
+as that receiver, until you unpair it.
+
+There is no unencrypted mode and no older handshake to fall back to. Plugover 0.20 and older had no
+key exchange, so newer versions do not connect to them.
 
 ## What a paired receiver can do
 

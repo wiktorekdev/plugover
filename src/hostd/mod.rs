@@ -165,8 +165,7 @@ pub enum Request {
     },
 }
 
-/// Who sent a session request that names no source: the punktfunk plugin, the only sender
-/// before 0.7.
+/// Who sent a session request that names no source: the punktfunk plugin.
 fn punktfunk() -> String {
     "punktfunk".into()
 }
@@ -208,6 +207,7 @@ fn wanted(rules: &[AutoRule], slot: &Slot, key: &DeviceKey, d: &proto::DeviceInf
 struct RelayError {
     message: String,
     pairing_required: bool,
+    hung_up: bool,
 }
 
 /// What happened to one device while the daemon runs.
@@ -311,11 +311,7 @@ impl Daemon {
             sys,
             #[cfg(any(target_os = "linux", windows))]
             automations: automate::Automations::load(&config_path),
-            cfg: Mutex::new({
-                let mut cfg: HostConfig = state::load(&config_path)?;
-                cfg.remembered_sources();
-                cfg
-            }),
+            cfg: Mutex::new(state::load(&config_path)?),
             config_path,
             name: state::hostname(),
             live: Mutex::default(),

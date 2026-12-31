@@ -45,7 +45,7 @@ use std::{
 #[derive(clap::Args, Clone, Default)]
 pub struct Args {
     /// Install the receiver (the devices are used here); with --uninstall, remove only the receiver.
-    // The updater of 0.13 and older passes the names from before 0.20 to the new version's setup.
+    // The updater of 0.13 and older passes these older names to the new version's setup. Gone in 1.0.
     #[arg(long = "receiver", alias = "host")]
     pub host: bool,
     /// Install the sender (the devices are plugged in here); with --uninstall, remove only the sender.
@@ -571,7 +571,7 @@ impl Opened {
         fs::read_to_string(os::firewall_record()).ok().map(|text| Self::parse(&text))
     }
 
-    /// Before 0.20 all networks were on one line.
+    /// Before 0.20 all networks were on one line; reading that goes in 1.0.
     fn parse(text: &str) -> Self {
         let words = |line: &str| line.split_whitespace().map(str::to_string).collect::<Vec<_>>();
         let (first, second) = text.split_once('\n').unwrap_or((text, ""));

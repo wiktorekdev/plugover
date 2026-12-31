@@ -114,8 +114,8 @@ pub fn pair(address: &str, our_name: &str, code: &str) -> Result<PairedRelay> {
     s.write_all(proto::PAIR)?;
     proto::send(&mut s, &PairHello { name: our_name.into(), host_id: hex::encode(host_id), pake: hex::encode(msg) })?;
     let mut r = BufReader::new(s.try_clone()?);
-    let (relay_id, relay, relay_msg) = match proto::recv(&mut r)? {
-        PairReply::Pake { relay_id, relay, pake, .. } => (relay_id, relay, pake),
+    let (relay_id, relay, relay_msg) = match proto::answered(proto::recv(&mut r))? {
+        PairReply::Pake { relay_id, relay, pake } => (relay_id, relay, pake),
         PairReply::Refused { reason } => bail!("the sender refused: {reason}"),
         PairReply::Paired { .. } => bail!("unexpected pairing message"),
     };
@@ -154,10 +154,10 @@ pub fn pair(address: &str, our_name: &str, code: &str) -> Result<PairedRelay> {
 pub fn request(relay: &PairedRelay, req: &proto::RelayRequest) -> Result<proto::RelayReply> {
     let (id, key) = credentials(relay)?;
     let mut s = connect(&relay.address)?;
-    let nonce = proto::challenge(&mut s, proto::REQUEST, &id)?;
-    s.write_all(&auth::sign(&key, &nonce, proto::REQUEST_CONTEXT))?;
+    let session = proto::open(&mut s, proto::REQUEST, &id, &key)?;
+    s.write_all(&session.sign(proto::REQUEST_CONTEXT))?;
     s.set_read_timeout(Some(std::time::Duration::from_secs(60)))?;
-    let (r, mut w) = tls::wrap(s.try_clone()?, s.try_clone()?, &key, &nonce, false);
+    let (r, mut w) = tls::wrap(s.try_clone()?, s.try_clone()?, &session, false);
     proto::send(&mut w, req)?;
     let reply: proto::RelayReply = proto::recv(&mut io::BufReader::new(r))?;
     if !reply.ok {
@@ -166,31 +166,16 @@ pub fn request(relay: &PairedRelay, req: &proto::RelayRequest) -> Result<proto::
     Ok(reply)
 }
 
-/// Opens the control channel. A relay that hangs up on it runs a Plugover too old for the only
-/// handshake there is, or someone in between is in the way.
-fn open_control(relay: &PairedRelay, id: &auth::HostId) -> Result<(TcpStream, Vec<u8>)> {
-    // Hosts that can take Bluetooth devices ask for them too.
-    let magic = if cfg!(any(target_os = "linux", windows)) { proto::CONTROL_HID } else { proto::CONTROL_ENCRYPTED };
-    let mut s = connect(&relay.address)?;
-    match proto::challenge(&mut s, magic, id) {
-        Ok(nonce) => Ok((s, nonce)),
-        Err(e) if proto::hung_up(&e) => bail!(
-            "{} hung up on the handshake: it runs a Plugover older than 0.10 (run plugover update on it), turned this address away for ten minutes after failed connections from it, or something on the network is in the way",
-            relay.name
-        ),
-        Err(e) => Err(e.into()),
-    }
-}
-
 /// Streams the relay's device snapshots into `on_snapshot` until the link fails or the
 /// callback returns false, and each round trip of the link into `on_rtt`.
 pub fn watch(relay: &PairedRelay, mut on_snapshot: impl FnMut(Snapshot) -> bool, mut on_rtt: impl FnMut(Duration)) -> Result<()> {
     let (id, key) = credentials(relay)?;
-    let (mut s, nonce) = open_control(relay, &id)?;
-    s.write_all(&auth::sign(&key, &nonce, proto::CONTROL_CONTEXT))?;
+    let mut s = connect(&relay.address)?;
+    let session = proto::open(&mut s, proto::CONTROL, &id, &key)?;
+    s.write_all(&session.sign(proto::CONTROL_CONTEXT))?;
     net::tune(&s)?;
     s.set_read_timeout(Some(SILENCE))?;
-    let (r, mut w) = tls::wrap(s.try_clone()?, s.try_clone()?, &key, &nonce, false);
+    let (r, mut w) = tls::wrap(s.try_clone()?, s.try_clone()?, &session, false);
     let last_ping: Arc<Mutex<(u64, Instant)>> = Arc::new(Mutex::new((0, Instant::now())));
     let pinged = last_ping.clone();
     thread::spawn(move || {

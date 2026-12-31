@@ -6,12 +6,12 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Status {
     pub host: String,
-    /// Plugover on this host; empty from daemons before 0.5.
+    /// Plugover on this host.
     #[serde(default)]
     pub version: String,
     /// A stream is running.
     pub session: bool,
-    /// What says so: "punktfunk", "cli", or another source; empty from daemons before 0.7.
+    /// What says so: "punktfunk", "cli", or another source.
     #[serde(default)]
     pub sessions: Vec<String>,
     /// Something here reports streams, so devices in auto mode connect only during them.
@@ -35,7 +35,7 @@ pub struct Status {
     /// other programs hold.
     #[serde(default)]
     pub ports: Vec<u32>,
-    /// How the automations here are doing; none before 0.20.
+    /// How the automations here are doing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub automations: Option<Vec<crate::automations::Doing>>,
     /// Plugover is quitting, so its window closes too.
@@ -48,8 +48,6 @@ pub struct RelayStatus {
     /// This host can connect free devices but cannot interrupt another host.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub free_only: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub management: Option<bool>,
     pub id: String,
     pub name: String,
     pub address: String,
@@ -60,18 +58,22 @@ pub struct RelayStatus {
     /// Why it is offline.
     #[serde(default)]
     pub error: Option<String>,
-    /// How quickly the relay answers; none until it has answered a few times (or before 0.5.1).
+    /// How quickly the relay answers; none until it has answered a few times.
     #[serde(default)]
     pub latency: Option<Latency>,
     pub devices: Vec<DeviceStatus>,
     /// Devices chosen for auto-connect that the relay does not have right now.
     #[serde(default)]
     pub missing: Vec<Missing>,
-    // Older daemons only sent a human-readable error.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pairing_required: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bluetooth: Option<bool>,
+    /// It is offline because it does not know this computer (any more).
+    #[serde(default)]
+    pub pairing_required: bool,
+    /// It is offline because it hangs up on the handshake, as another version of Plugover does.
+    #[serde(default)]
+    pub hung_up: bool,
+    /// It has a Bluetooth adapter.
+    #[serde(default)]
+    pub bluetooth: bool,
 }
 
 /// What one input node of a game device plugged in here reads now, for the window's control test.

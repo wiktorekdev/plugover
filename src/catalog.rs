@@ -253,7 +253,7 @@ pub fn identify(dev: &UsbDevice, ids: Option<&UsbIds>) -> Identity {
     let (vendor, product) = ids.map(|i| i.lookup(dev.vid, dev.pid)).unwrap_or_default();
     let sdl = SDL.get(&(dev.vid, dev.pid));
     // SDL_GameControllerDB names controllers usb.ids does not know, better than they name themselves
-    // ("Wireless Controller"). Its own names count as the catalog's: older hosts know no other source.
+    // ("Wireless Controller"). Its own names count as the catalog's.
     let (name, source) = match (product, sdl.and_then(|s| s.name), &dev.product) {
         (Some(p), _, _) => (p.to_string(), Source::UsbIds),
         (None, Some(n), _) => (n.to_string(), Source::Catalog),

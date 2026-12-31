@@ -4,11 +4,11 @@
 //! the host itself: rumble, lights, motion sensors, touchpads and adaptive triggers included. A
 //! Windows host makes a USB device of it (see `usbhid`).
 //!
-//! On the wire, after the usual challenge and inside the usual encryption: the host sends the busid
+//! On the wire, after the usual handshake and inside the usual encryption: the host sends the busid
 //! as a JSON line, the relay answers with a `CREATE` frame, and then both sides exchange frames that
 //! map one to one onto uhid's events.
 
-use crate::{auth, host, net, proto, state::PairedRelay, tls};
+use crate::{host, net, proto, state::PairedRelay, tls};
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -195,11 +195,11 @@ impl Read for Shared {
 pub fn borrow(relay: &PairedRelay, busid: &str) -> Result<Borrowed<impl Read + Send + use<>, impl Write + Send + use<>>> {
     let (id, key) = host::credentials(relay)?;
     let mut s = host::connect(&relay.address)?;
-    let nonce = proto::challenge(&mut s, proto::HID, &id)?;
-    s.write_all(&auth::sign(&key, &nonce, busid))?;
+    let session = proto::open(&mut s, proto::HID, &id, &key)?;
+    s.write_all(&session.sign(busid))?;
     net::tune(&s)?;
     let (stream, s) = (s.try_clone()?, Arc::new(s));
-    let (r, mut w) = tls::wrap(Shared(s.clone()), stream.try_clone()?, &key, &nonce, false);
+    let (r, mut w) = tls::wrap(Shared(s.clone()), stream.try_clone()?, &session, false);
     s.set_read_timeout(Some(net::HANDSHAKE_TIMEOUT))?;
     proto::send(&mut w, &serde_json::json!({ "busid": busid }))?;
     let mut r = BufReader::new(r);

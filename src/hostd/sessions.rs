@@ -16,15 +16,14 @@ impl Daemon {
         // An expired plugin lease must not make Auto switch to permanent lending a few
         // seconds later. Wait for the next plugin report or a daemon restart.
         let turned_off = {
-            let mut cfg = self.cfg.lock().unwrap();
-            let ignored = cfg.ignored.clone();
-            cfg.remembered_sources().iter().any(|s| ignored.contains(s))
+            let cfg = self.cfg.lock().unwrap();
+            cfg.sources.iter().any(|s| cfg.ignored.contains(s))
         };
         turned_off
             || !self.sessions().is_empty()
             || self.plugin_expired.load(Ordering::SeqCst)
             || self.heard.lock().unwrap().values().any(|at| at.elapsed() < WATCH)
-            || (self.started.elapsed() < WATCH && !self.cfg.lock().unwrap().remembered_sources().is_empty())
+            || (self.started.elapsed() < WATCH && !self.cfg.lock().unwrap().sources.is_empty())
     }
 
     pub(super) fn set_session(&self, source: &str, active: bool, ttl: Option<Duration>) {
@@ -35,9 +34,9 @@ impl Daemon {
         self.heard.lock().unwrap().insert(source.to_string(), Instant::now());
         {
             let mut cfg = self.cfg.lock().unwrap();
-            if !cfg.remembered_sources().iter().any(|s| s == source) {
+            if !cfg.sources.iter().any(|s| s == source) {
                 let mut next = cfg.clone();
-                next.remembered_sources().push(source.to_string());
+                next.sources.push(source.to_string());
                 if let Err(e) = self.commit(&mut cfg, next) {
                     eprintln!("could not note {source} as a stream source: {e:#}");
                 }
@@ -92,8 +91,8 @@ impl Daemon {
         next.ignored.retain(|s| s != source);
         let port = crate::sunshine::port(&before);
         next.watch.insert(source.clone(), port);
-        if !next.remembered_sources().contains(source) {
-            next.remembered_sources().push(source.clone());
+        if !next.sources.contains(source) {
+            next.sources.push(source.clone());
         }
         let changed = crate::sunshine::hook(host, exe, true)?;
         if let Err(e) = self.commit(&mut current, next) {
@@ -145,7 +144,7 @@ impl Daemon {
                 if streaming != held {
                     eprintln!("{} {}", app.title(), if streaming { "started a stream" } else { "stopped streaming" });
                     self.set_session(source, streaming, None);
-                } else if self.cfg.lock().unwrap().remembered_sources().iter().any(|s| s == source) {
+                } else if self.cfg.lock().unwrap().sources.iter().any(|s| s == source) {
                     // An app that streamed here before keeps this host watching while it can be asked.
                     // Only having it installed does not: Steam is on nearly every gaming PC.
                     self.heard.lock().unwrap().insert(source.to_string(), Instant::now());

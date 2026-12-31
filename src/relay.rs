@@ -87,7 +87,7 @@ pub struct Relay {
     changes: Mutex<Option<u64>>,
     changed: Condvar,
     pairing: Mutex<()>,
-    /// Connections that have not passed the challenge yet, by the address they come from.
+    /// Connections that have not proven they are paired yet, by the address they come from.
     unproven: Unproven,
     strikes: Strikes,
     /// How many control connections each paired host has.
@@ -115,7 +115,7 @@ const BLUEZ_BATTERIES: Duration = Duration::from_secs(60);
 
 type Unproven = Mutex<HashMap<IpAddr, usize>>;
 
-/// How many connections may wait for their challenge at once.
+/// How many connections may be unproven at once.
 const UNPROVEN: usize = 32;
 /// The same from one address. A paired host needs a few at a time; one machine must not take
 /// them all.
@@ -151,18 +151,24 @@ fn strike(strikes: &Strikes, ip: IpAddr) {
     }
 }
 
-/// A host the relay does not know (never paired, or unpaired since). It is told so, and is no
-/// reason to turn its address away.
+/// A host that cannot connect as it is. That is no reason to turn its address away.
 #[derive(Debug)]
-struct UnknownHost(String);
+enum Stranger {
+    /// Never paired, or unpaired since. It is told so.
+    Unknown(String),
+    OtherVersion,
+}
 
-impl std::fmt::Display for UnknownHost {
+impl std::fmt::Display for Stranger {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        write!(f, "unknown receiver {}; pair it first", self.0)
+        match self {
+            Self::Unknown(id) => write!(f, "unknown receiver {id}; pair it first"),
+            Self::OtherVersion => write!(f, "this receiver runs a Plugover that does not fit {}, the one here; update both", proto::VERSION),
+        }
     }
 }
 
-impl std::error::Error for UnknownHost {}
+impl std::error::Error for Stranger {}
 
 /// Counts a connection from `ip` in `unproven`, unless there are too many already.
 fn admit(unproven: &Unproven, ip: IpAddr) -> bool {
@@ -184,7 +190,7 @@ fn release(unproven: &Unproven, ip: IpAddr) {
     }
 }
 
-/// One connection counted in `Relay::unproven` until it passes the challenge or ends.
+/// One connection counted in `Relay::unproven` until it proves it is paired or ends.
 struct Pending<'a> {
     unproven: &'a Unproven,
     ip: IpAddr,
@@ -307,7 +313,7 @@ impl Relay {
             let Ok(peer) = stream.peer_addr() else { continue };
             // IPv4 hosts reach the dual-stack socket as ::ffff:a.b.c.d.
             let peer = SocketAddr::new(peer.ip().to_canonical(), peer.port());
-            // Anyone on the network can connect; until they pass the challenge, each connection
+            // Anyone on the network can connect; until they prove they are paired, each connection
             // holds a thread for seconds.
             if banned(&self.strikes, peer.ip()) || !admit(&self.unproven, peer.ip()) {
                 continue;
@@ -316,7 +322,7 @@ impl Relay {
             let spawned = thread::Builder::new().spawn(move || {
                 let p = Pending { unproven: &me.unproven, ip: peer.ip(), done: AtomicBool::new(false) };
                 if let Err(e) = me.handle(stream, &p) {
-                    if !p.done.load(Ordering::SeqCst) && e.downcast_ref::<UnknownHost>().is_none() {
+                    if !p.done.load(Ordering::SeqCst) && e.downcast_ref::<Stranger>().is_none() {
                         strike(&me.strikes, peer.ip());
                     }
                     eprintln!("{peer}: {e:#}");
@@ -341,22 +347,29 @@ impl Relay {
         if &magic == proto::PAIR {
             return self.pair(s);
         }
-        // Every other channel says `proto::BOUND` first, then which channel it is.
-        ensure!(&magic == proto::BOUND, "a receiver with a Plugover older than 0.10 tried to connect; update it");
+        // Every other channel says `proto::HELLO` first, then which channel it is.
+        if &magic != proto::HELLO {
+            ensure!(proto::other_version(&magic), "not a Plugover receiver");
+            // Pairing is JSON lines in every version, so whoever asks for it can be told.
+            if magic.starts_with(b"PLP") {
+                proto::read_line(&mut BufReader::new(&s))?;
+                proto::send(&mut s, &PairReply::Refused { reason: Stranger::OtherVersion.to_string() })?;
+            }
+            return Err(Stranger::OtherVersion.into());
+        }
         s.read_exact(&mut magic)?;
         match &magic {
-            proto::DATA_ENCRYPTED => self.lend(s, &magic, p),
-            proto::CONTROL_ENCRYPTED => self.control(s, false, &magic, p),
-            proto::CONTROL_HID => self.control(s, true, &magic, p),
+            proto::DATA => self.lend(s, &magic, p),
+            proto::CONTROL => self.control(s, &magic, p),
             proto::HID => self.lend_hid(s, &magic, p),
             proto::REQUEST => self.request(s, &magic, p),
             _ => bail!("not a Plugover receiver"),
         }
     }
 
-    /// Reads the host id and the host's nonce and sends the relay's nonce. Returns the host and
-    /// what its keys and tags derive from.
-    fn challenge(&self, s: &mut TcpStream, magic: &[u8; 4]) -> Result<(PairedHost, Vec<u8>)> {
+    /// Relay side of the handshake (`proto::open` is the host's). The host has proven nothing until
+    /// it signs with the session.
+    fn open_session(&self, s: &mut TcpStream, magic: &[u8; 4]) -> Result<(PairedHost, auth::Session)> {
         let mut id = [0u8; 8];
         s.read_exact(&mut id)?;
         let mut theirs = [0u8; 32];
@@ -364,28 +377,28 @@ impl Relay {
         let id = hex::encode(id);
         let Some(host) = self.state()?.hosts.into_iter().find(|h| h.id == id) else {
             let _ = s.write_all(proto::UNPAIRED);
-            return Err(UnknownHost(id).into());
+            return Err(Stranger::Unknown(id).into());
         };
-        let nonce: [u8; 32] = auth::random();
-        s.write_all(&nonce)?;
-        Ok((host, proto::bound(&nonce, &theirs, magic)))
+        let ours = auth::Half::new();
+        s.write_all(&ours.public)?;
+        let session = ours.meet(theirs, &state::decode_key(&host.key)?, magic, true).with_context(|| format!("{} sent a malformed key", host.name))?;
+        Ok((host, session))
     }
 
     fn lend(&self, mut s: TcpStream, magic: &[u8; 4], p: &Pending) -> Result<()> {
-        let (host, nonce) = self.challenge(&mut s, magic)?;
+        let (host, session) = self.open_session(&mut s, magic)?;
         let mut tag = [0u8; auth::TAG_LEN];
         s.read_exact(&mut tag)?;
         let busid = usbip::read_import_request(&mut s)?;
         ensure!(proto::valid_busid(&busid), "{} asked for {busid:?}, which is not a busid", host.name);
-        let key = state::decode_key(&host.key)?;
-        let proven = auth::verify(&key, &nonce, &busid, &tag);
+        let proven = session.verify(&busid, &tag);
         let dev = if proven {
             p.proven();
             self.reserve(&busid, &host, &s)
         } else {
-            Err(anyhow!("{} failed the challenge", host.name))
+            Err(anyhow!("{} failed to prove it is paired", host.name))
         };
-        let crypt = Some((&key, &nonce[..]));
+        let crypt = Some(&session);
         let dev = match dev {
             Ok(d) => d,
             Err(e) => {
@@ -402,7 +415,7 @@ impl Relay {
             let (mut relayed, mut kernel) = (None, false);
             let handed = sysfs::export_bind(&self.sys, &busid).and_then(|()| {
                 net::tune(&s)?;
-                kernel = net::encrypt(&s, &key, &nonce, true)?;
+                kernel = net::encrypt(&s, &session, true)?;
                 if !kernel {
                     relayed = Some(net::hand_over(|fd| sysfs::export_socket(&self.sys, &busid, fd))?);
                     return Ok(());
@@ -429,7 +442,7 @@ impl Relay {
             match relayed {
                 None => usbip::write_import_reply(&mut s, reply.as_ref())?,
                 Some(ours) => {
-                    let (r, mut w) = tls::wrap(s.try_clone()?, s.try_clone()?, &key, &nonce, true);
+                    let (r, mut w) = tls::wrap(s.try_clone()?, s.try_clone()?, &session, true);
                     usbip::write_import_reply(&mut w, reply.as_ref())?;
                     // tend() takes the device back once either side hangs up.
                     thread::spawn(move || ours.pump(s, r, w));
@@ -445,7 +458,7 @@ impl Relay {
                 // Before the copies: on Windows each keeps the read timeout it was made with, and
                 // would drop a device nobody touches.
                 net::tune(&s)?;
-                let crypt = tls::wrap(s.try_clone()?, s.try_clone()?, &key, &nonce, true);
+                let crypt = tls::wrap(s.try_clone()?, s.try_clone()?, &session, true);
                 crate::usbipd::lend(s, &dev, crypt)
             })();
             self.lent.lock().unwrap().remove(&busid);
@@ -588,16 +601,15 @@ impl Relay {
 
     /// Lends a Bluetooth device as HID, until the host lets go or the device disconnects.
     fn lend_hid(&self, mut s: TcpStream, magic: &[u8; 4], p: &Pending) -> Result<()> {
-        let (host, nonce) = self.challenge(&mut s, magic)?;
+        let (host, session) = self.open_session(&mut s, magic)?;
         let mut tag = [0u8; auth::TAG_LEN];
         s.read_exact(&mut tag)?;
-        let key = state::decode_key(&host.key)?;
-        let (r, mut w) = tls::wrap(s.try_clone()?, s.try_clone()?, &key, &nonce, true);
+        let (r, mut w) = tls::wrap(s.try_clone()?, s.try_clone()?, &session, true);
         let mut r = BufReader::new(r);
         let asked: serde_json::Value = proto::recv(&mut r)?;
         let busid = asked["busid"].as_str().unwrap_or_default().to_string();
         ensure!(crate::hid::is_bluetooth(&busid) && proto::valid_busid(&busid), "{} asked for {busid:?}, which is not a Bluetooth busid", host.name);
-        ensure!(auth::verify(&key, &nonce, &busid, &tag), "{} failed the challenge", host.name);
+        ensure!(session.verify(&busid, &tag), "{} failed to prove it is paired", host.name);
         p.proven();
         let dev = (|| {
             let dev = crate::hid::list(&self.sys).into_iter().find(|d| d.busid == busid).with_context(|| format!("no Bluetooth device {busid} is connected"))?;
@@ -637,13 +649,12 @@ impl Relay {
 
     /// One request from a paired host, on its own encrypted connection.
     fn request(&self, mut s: TcpStream, magic: &[u8; 4], p: &Pending) -> Result<()> {
-        let (host, nonce) = self.challenge(&mut s, magic)?;
+        let (host, session) = self.open_session(&mut s, magic)?;
         let mut tag = [0u8; auth::TAG_LEN];
         s.read_exact(&mut tag)?;
-        let key = state::decode_key(&host.key)?;
-        ensure!(auth::verify(&key, &nonce, proto::REQUEST_CONTEXT, &tag), "{} failed the challenge", host.name);
+        ensure!(session.verify(proto::REQUEST_CONTEXT, &tag), "{} failed to prove it is paired", host.name);
         p.proven();
-        let (r, mut w) = tls::wrap(s.try_clone()?, s.try_clone()?, &key, &nonce, true);
+        let (r, mut w) = tls::wrap(s.try_clone()?, s.try_clone()?, &session, true);
         let req: proto::RelayRequest = proto::recv(&mut BufReader::new(r))?;
         let mut details = None;
         let result = match req {
@@ -739,18 +750,16 @@ impl Relay {
         bail!("{busid} did not come back from the receiver that had it")
     }
 
-    /// `bluetooth`: the host can take Bluetooth devices, so its snapshots list them.
-    fn control(&self, mut s: TcpStream, bluetooth: bool, magic: &[u8; 4], p: &Pending) -> Result<()> {
-        let (host, nonce) = self.challenge(&mut s, magic)?;
+    fn control(&self, mut s: TcpStream, magic: &[u8; 4], p: &Pending) -> Result<()> {
+        let (host, session) = self.open_session(&mut s, magic)?;
         let mut tag = [0u8; auth::TAG_LEN];
         s.read_exact(&mut tag)?;
-        let key = state::decode_key(&host.key)?;
-        ensure!(auth::verify(&key, &nonce, proto::CONTROL_CONTEXT, &tag), "{} failed the challenge", host.name);
+        ensure!(session.verify(proto::CONTROL_CONTEXT, &tag), "{} failed to prove it is paired", host.name);
         p.proven();
         net::tune(&s)?;
         s.set_write_timeout(Some(HEARTBEAT))?;
         let _online = local::Online::new(self, &host.id);
-        let (r, w) = tls::wrap(s.try_clone()?, s.try_clone()?, &key, &nonce, true);
+        let (r, w) = tls::wrap(s.try_clone()?, s.try_clone()?, &session, true);
         // Pings come in on the same connection; answering them shares the writer.
         let w = Arc::new(Mutex::new(w));
         let (mut r, pong) = (BufReader::new(r), w.clone());
@@ -767,7 +776,7 @@ impl Relay {
             loop {
                 let st = self.state()?;
                 ensure!(st.hosts.iter().any(|h| h.id == host.id), "{} was unpaired", host.name);
-                let snap = self.snapshot(&st, &host, bluetooth)?;
+                let snap = self.snapshot(&st, &host)?;
                 if last.as_ref() != Some(&snap) || sent_at.elapsed() >= HEARTBEAT {
                     proto::send(&mut *w.lock().unwrap(), &snap)?;
                     (last, sent_at) = (Some(snap), Instant::now());
@@ -780,8 +789,8 @@ impl Relay {
         result
     }
 
-    fn snapshot(&self, st: &RelayState, host: &PairedHost, bluetooth: bool) -> Result<Snapshot> {
-        let mut devices = self.here(bluetooth)?;
+    fn snapshot(&self, st: &RelayState, host: &PairedHost) -> Result<Snapshot> {
+        let mut devices = self.here(true)?;
         for d in &mut devices {
             if d.identity.blocked.is_none() {
                 d.identity.blocked = st.withheld(&host.id, &d.id, d.risk).map(str::to_string);
@@ -789,12 +798,11 @@ impl Relay {
         }
         Ok(Snapshot {
             free_only: st.hosts.iter().any(|h| h.id == host.id && h.free_only),
-            management: Some(true),
             relay_id: self.id.clone(), relay: self.name.clone(), devices, version: proto::VERSION.into(),
             #[cfg(any(target_os = "linux", windows))]
-            bluetooth: Some(crate::bluetooth::adapter(&self.sys)),
+            bluetooth: crate::bluetooth::adapter(&self.sys),
             #[cfg(not(any(target_os = "linux", windows)))]
-            bluetooth: Some(false),
+            bluetooth: false,
         })
     }
 
@@ -952,7 +960,7 @@ impl Relay {
             hex::decode(&hello.host_id).ok().and_then(|b| b.try_into().ok()).context("pairing request has a malformed id")?;
         let host_msg = hex::decode(&hello.pake).context("pairing request has a malformed key")?;
         let (pake, msg) = auth::pake_start(&window.code, false);
-        proto::send(&mut w, &PairReply::Pake { relay_id: self.id.clone(), relay: self.name.clone(), pake: hex::encode(msg), version: proto::VERSION.into() })?;
+        proto::send(&mut w, &PairReply::Pake { relay_id: self.id.clone(), relay: self.name.clone(), pake: hex::encode(msg) })?;
         let confirm: PairConfirm = proto::recv(&mut r)?;
         let key = auth::pake_finish(pake, &host_msg).context("pairing request has a malformed key")?;
         // The host proves the code first; a wrong guess learns nothing and costs an attempt.
@@ -1065,9 +1073,9 @@ impl Relay {
 
 /// Tells the host its import failed, and `why` unless that is empty; through `crypt` when it
 /// encrypts and the kernel does not already.
-fn refuse(s: &TcpStream, crypt: Option<(&auth::Key, &[u8])>, why: &str) -> std::io::Result<()> {
+fn refuse(s: &TcpStream, crypt: Option<&auth::Session>, why: &str) -> std::io::Result<()> {
     match crypt {
-        Some((key, nonce)) => usbip::write_refusal(&mut tls::wrap(std::io::empty(), s, key, nonce, true).1, why),
+        Some(session) => usbip::write_refusal(&mut tls::wrap(std::io::empty(), s, session, true).1, why),
         None => usbip::write_refusal(&mut &*s, why),
     }
 }
@@ -1269,7 +1277,8 @@ mod tests {
         // A relay too old for the handshake hangs up on it.
         let real = std::mem::replace(&mut paired.address, old_relay());
         let err = host::watch(&paired, |_| false, |_| {}).unwrap_err();
-        assert!(format!("{err:#}").contains("older than 0.10"), "{err:#}");
+        assert!(format!("{err:#}").contains("older Plugover"), "{err:#}");
+        assert!(format!("{:#}", host::pair(&paired.address, "desktop", "482913").unwrap_err()).contains("older Plugover"));
         paired.address = real;
         assert_eq!((snap.devices[0].id.as_str(), snap.devices[0].identity.title.as_str()), ("046d:c24f", "Logitech G29 Driving Force"));
 
@@ -1289,9 +1298,9 @@ mod tests {
             let Err(err) = crate::vhci::attach(&root.join("sys"), &paired, "1-2", None) else { panic!("attached without usbip-host") };
             assert!(format!("{err:#}").contains("refused"), "the refusal arrives encrypted: {err:#}");
             assert!(relay.lent.lock().unwrap().is_empty(), "a failed lend leaves nothing claimed");
-            // The older handshake, whose keys do not cover the channel, gets no nonce: someone in
-            // the middle could otherwise pass one channel off as another.
-            for magic in [proto::DATA_ENCRYPTED, proto::CONTROL_ENCRYPTED, b"PLG1", b"PLC1"] {
+            // Neither a channel without the handshake nor the handshake from before 0.21, which had
+            // no key exchange, gets an answer: nobody in the middle can ask for a weaker one.
+            for magic in [proto::DATA, proto::CONTROL, b"PLV3"] {
                 let mut s = TcpStream::connect(&paired.address).unwrap();
                 s.write_all(magic).unwrap();
                 s.write_all(&[1u8; 8]).unwrap();
@@ -1299,6 +1308,11 @@ mod tests {
                 // Hung up on, with or without reading the rest.
                 assert!(!matches!(s.read(&mut [0u8; 32]), Ok(n) if n > 0), "{} is refused", String::from_utf8_lossy(magic));
             }
+            // One that pairs as before 0.21 is told why not.
+            let mut s = TcpStream::connect(&paired.address).unwrap();
+            s.write_all(b"PLP2{\"name\":\"old\"}\n").unwrap();
+            let reply: PairReply = proto::recv(&mut BufReader::new(s)).unwrap();
+            assert!(matches!(&reply, PairReply::Refused { reason } if reason.contains("update both")), "{reply:?}");
         }
 
         // The share list applies to a running relay right away.
@@ -1359,7 +1373,7 @@ mod tests {
         let (desktop, laptop) = (host(1, "desktop"), host(2, "laptop"));
         state::save(&rules, &RelayState { id: "r1".into(), hosts: vec![desktop.clone(), laptop.clone()], ..Default::default() }).unwrap();
         let relay = Relay::open(root.join("sys"), rules.clone()).unwrap();
-        let blocked = |h: &PairedHost| relay.snapshot(&relay.state().unwrap(), h, false).unwrap().devices.into_iter().map(|d| d.identity.blocked).collect::<Vec<_>>();
+        let blocked = |h: &PairedHost| relay.snapshot(&relay.state().unwrap(), h).unwrap().devices.into_iter().map(|d| d.identity.blocked).collect::<Vec<_>>();
         assert_eq!(blocked(&desktop), [Some("storage device".into()), None]);
         let (s, _other) = net::loopback().unwrap();
         let refused = |h: &PairedHost| format!("{:#}", relay.reserve("1-2", h, &s).err().expect("refused"));
@@ -1442,7 +1456,7 @@ mod tests {
         }
         share(&rules, Some("laptop"), None).unwrap();
         let limited = set_takeover(&rules, "laptop", false).unwrap();
-        let snap = relay.snapshot(&limited, &laptop, false).unwrap();
+        let snap = relay.snapshot(&limited, &laptop).unwrap();
         assert!(snap.free_only && snap.devices[0].identity.blocked.is_none());
         assert!(format!("{:#}", take(&laptop, Some("desktop")).unwrap_err()).contains("only connect free devices"));
         assert!(!relay.lent.lock().unwrap()["1-2"].taken);
@@ -1526,10 +1540,10 @@ mod tests {
         }
         assert!(relay.unproven.lock().unwrap().is_empty(), "their threads end with them");
         let mut s = TcpStream::connect(address).unwrap();
-        s.write_all(&[&proto::BOUND[..], proto::CONTROL_ENCRYPTED, &[1u8; 8], &[2u8; 32]].concat()).unwrap();
-        let mut nonce = [0u8; 32];
-        s.read_exact(&mut nonce).unwrap();
-        assert_eq!(&nonce, proto::UNPAIRED, "and others get answers again");
+        s.write_all(&[&proto::HELLO[..], proto::CONTROL, &[1u8; 8], &[2u8; 32]].concat()).unwrap();
+        let mut answer = [0u8; 32];
+        s.read_exact(&mut answer).unwrap();
+        assert_eq!(&answer, proto::UNPAIRED, "and others get answers again");
         fs::remove_dir_all(root).unwrap();
 
         // One machine fills its share, others still get in, up to the limit for all.

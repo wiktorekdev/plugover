@@ -33,6 +33,7 @@ aes-gcm = { version = "0.11.1", default-features = false, features = ["aes"] }
 ed25519-dalek = { version = "2", default-features = false }
 # The dynamic completion it offers is marked unstable and may change in any release.
 clap_complete = { version = "=4.6.12", features = ["unstable-dynamic"] }
+x25519-dalek = { version = "3.0.0", default-features = false, features = ["getrandom", "zeroize"] }
 
 [features]
 # The Plugover window, for Windows and for Linux with glibc. Static Linux builds carry it as a

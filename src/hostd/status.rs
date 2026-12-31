@@ -114,7 +114,7 @@ impl Daemon {
                         });
                         let named = names.clone().find(|n| n.serial.is_none())
                             .or_else(|| names.next().filter(|_| names.next().is_none()));
-                        // Rules from before 0.5 have no title; the catalog may still know the device.
+                        // A rule made while the device was away has no title; the catalog may know it.
                         let title = named.map(|n| n.name.clone())
                             .or_else(|| cfg.model_label(&a.device).and_then(|l| l.name.clone()))
                             .or_else(|| a.title.clone())
@@ -133,14 +133,14 @@ impl Daemon {
                     .collect();
                 api::RelayStatus {
                     free_only: snap.is_some_and(|s| s.free_only),
-                    management: snap.and_then(|s| s.management),
                     id: r.id.clone(),
                     name: r.name.clone(),
                     address: r.address.clone(),
                     online: snap.is_some(),
-                    version: snap.map(|s| s.version.clone()).filter(|v| !v.is_empty()),
-                    bluetooth: snap.and_then(|s| s.bluetooth),
-                    pairing_required: Some(snap.is_none() && errors.get(&r.id).is_some_and(|e| e.pairing_required)),
+                    version: snap.map(|s| s.version.clone()),
+                    bluetooth: snap.is_some_and(|s| s.bluetooth),
+                    pairing_required: snap.is_none() && errors.get(&r.id).is_some_and(|e| e.pairing_required),
+                    hung_up: snap.is_none() && errors.get(&r.id).is_some_and(|e| e.hung_up),
                     error: if snap.is_some() { None } else { errors.get(&r.id).map(|e| e.message.clone()) },
                     latency: snap.and(rtt.get(&r.id)).and_then(|s| api::Latency::of(&s.iter().copied().collect::<Vec<_>>())),
                     devices: devices.iter().zip(&keys).map(status).collect(),

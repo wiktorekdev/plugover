@@ -21,7 +21,7 @@ pub fn menu(s: &App, l: &Look, r: &RelayStatus, layer: &mut Vec<El>) -> El {
         .on_close(|s: &mut App| s.menu = None)
         .item(MenuItem::new("Manage sender").icon(&icons::SERVER).on_select(move |s: &mut App| {
             s.open(Sheet::Relay { id: manage.clone() });
-            if s.relay(&manage).is_some_and(|r| r.online && r.management == Some(true)) {
+            if s.relay(&manage).is_some_and(|r| r.online) {
                 s.look_up(Some(manage.clone()));
             }
         }))
@@ -69,12 +69,11 @@ pub fn sheet(s: &App, l: &Look, id: &str, layer: &mut Vec<El>) {
     if !kept.is_empty() {
         facts = facts.child(fact(l, "Stays there", kept.join(", ")));
     }
-    let end = if r.management == Some(true) || state.is_some_and(|u| u.running()) {
+    let end = if r.online || state.is_some_and(|u| u.running()) {
         l.panel("updates").child(updates::panel(s, l, key, &r.name, r.version.as_deref(), None))
     } else {
-        let how = if r.online { "Update Plugover on the sender itself once; later updates work from here." } else { "Reconnect to manage updates." };
-        let version = r.version.as_ref().map(|v| format!("Plugover {v} · ")).unwrap_or_default();
-        text(format!("{version}{how}")).key("how").font(look::SMALL).color(l.dim).wrap()
+        let how = if r.hung_up { "Update Plugover on the sender itself once; later updates work from here." } else { "Reconnect to manage updates." };
+        text(how).key("how").font(look::SMALL).color(l.dim).wrap()
     };
     dialog("relay-dialog", &r.name, &r.address, 560.0).child(look::inside(col().key("body").w_full().gap(20.0).child(facts).child(end))).build(&l.k, layer);
     layer.extend(over);

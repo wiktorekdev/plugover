@@ -141,7 +141,7 @@ jobs:
           # Only test builds look for this file; their host then ends at once.
           New-Item "$env:ProgramData\Plugover\broken" | Out-Null
           Copy-Item plugover.exe new-plugover.exe
-          ./new-plugover.exe setup --host --yes
+          ./new-plugover.exe setup --receiver --yes
           "exit $LASTEXITCODE"
           if (-not $LASTEXITCODE) { 'The broken version stayed'; exit 1 }
           Remove-Item "$env:ProgramData\Plugover\broken"
@@ -156,7 +156,7 @@ jobs:
         timeout-minutes: 8
         run: |
           $start = Get-Date
-          ./plugover.exe setup --host --yes
+          ./plugover.exe setup --receiver --yes
           "exit $LASTEXITCODE after $([int]((Get-Date) - $start).TotalSeconds) s"
           if ($LASTEXITCODE) { exit 1 }
           & "$env:ProgramFiles\USBip\usbip.exe" --version

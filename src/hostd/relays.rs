@@ -51,16 +51,14 @@ impl Daemon {
                 if me.relay(&id).is_none() {
                     continue;
                 }
-                let pairing_required = result.as_ref().err()
-                    .and_then(|e| e.downcast_ref::<std::io::Error>())
-                    .and_then(|e| e.get_ref())
-                    .is_some_and(|e| e.is::<proto::Unpaired>());
+                let cause = result.as_ref().err().and_then(|e| e.downcast_ref::<std::io::Error>()).and_then(|e| e.get_ref());
+                let (pairing_required, hung_up) = (cause.is_some_and(|e| e.is::<proto::Unpaired>()), cause.is_some_and(|e| e.is::<proto::HungUp>()));
                 let why = result.err().map_or("the sender stopped answering".to_string(), |e| format!("{e:#}"));
                 if was_online {
                     eprintln!("{} went offline: {why}", relay.name);
                     was_online = false;
                 }
-                me.errors.lock().unwrap().insert(id.clone(), RelayError { message: why, pairing_required });
+                me.errors.lock().unwrap().insert(id.clone(), RelayError { message: why, pairing_required, hung_up });
                 // A relay that restarts (an update, say) is back at its address within a second or
                 // two; looking it up over mDNS takes 3 s and is for one that moved. One that stays
                 // away (switched off) is still tried every few seconds, but looked up less often.

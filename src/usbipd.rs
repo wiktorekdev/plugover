@@ -1,4 +1,4 @@
-//! The relay on Windows. usbipd-win serves the devices; Plugover runs its challenge, then
+//! The relay on Windows. usbipd-win serves the devices; Plugover runs its handshake, then
 //! connects to usbipd on loopback and only copies bytes, like the Windows host does with
 //! usbip-win2. usbipd has no authentication of its own, so the installer blocks its port from
 //! the network.
@@ -202,7 +202,7 @@ mod imp {
         Ok(devices)
     }
 
-    /// Serves one import that already passed Plugover's challenge, until either side hangs up,
+    /// Serves one import that already passed Plugover's handshake, until either side hangs up,
     /// encrypting towards the host through `crypt`.
     pub fn lend(host: TcpStream, dev: &Device, crypt: (tls::Reader<TcpStream>, tls::Writer<TcpStream>)) -> Result<()> {
         let busid = dev.dev.busid.as_str();

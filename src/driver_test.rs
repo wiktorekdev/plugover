@@ -313,12 +313,12 @@ fn controls_work(found: &[(Fake, vhci::Attachment)]) {
 fn lend_bluetooth(mut s: TcpStream, key: &auth::Key) -> anyhow::Result<()> {
     let mut hello = [0; 48];
     s.read_exact(&mut hello)?;
-    assert_eq!(hello[..8], [&proto::BOUND[..], proto::HID].concat());
-    let ours = [7; 32];
-    s.write_all(&ours)?;
+    assert_eq!(hello[..8], [&proto::HELLO[..], proto::HID].concat());
+    let ours = auth::Half::new();
+    s.write_all(&ours.public)?;
     s.read_exact(&mut [0; auth::TAG_LEN])?;
-    let nonce = proto::bound(&ours, hello[16..].try_into()?, proto::HID);
-    let (r, mut w) = tls::wrap(s.try_clone()?, s, key, &nonce, true);
+    let session = ours.meet(hello[16..].try_into()?, key, proto::HID, true).unwrap();
+    let (r, mut w) = tls::wrap(s.try_clone()?, s, &session, true);
     let mut r = std::io::BufReader::new(r);
     let asked: serde_json::Value = proto::recv(&mut r)?;
     let sony = asked["busid"] == "bt-000000000001";

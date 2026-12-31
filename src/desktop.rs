@@ -46,7 +46,7 @@ pub fn run(
                     .context("Sender no longer paired")?;
                 return crate::host::request(&paired, &proto::RelayRequest::Manage { action })?
                     .details
-                    .context("Update the sender to enable management");
+                    .context("The sender did not say how it is");
             }
             let info = maintenance::run(action, false)?;
             if let Some(v) = info["latest"].as_str() {

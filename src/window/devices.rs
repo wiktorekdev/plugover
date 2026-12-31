@@ -202,10 +202,10 @@ pub fn page(s: &App, l: &Look, status: &Status, layer: &mut Vec<El>) -> El {
 }
 
 fn relay(s: &App, l: &Look, status: &Status, r: &RelayStatus, layer: &mut Vec<El>) -> El {
-    let unpaired = r.pairing_required.unwrap_or(false);
+    let unpaired = r.pairing_required;
     let id = r.id.clone();
     let mut actions = row().key("actions").gap(4.0).center_y();
-    if r.online && status.bluetooth && r.bluetooth != Some(false) {
+    if r.online && status.bluetooth && r.bluetooth {
         let id = id.clone();
         actions = actions.child(ghost(l, "bluetooth", "Bluetooth", &icons::BLUETOOTH).on_press(move |s: &mut App| s.open_bluetooth(&id)));
     }
@@ -229,6 +229,11 @@ fn relay(s: &App, l: &Look, status: &Status, r: &RelayStatus, layer: &mut Vec<El
     if !r.online {
         let (title, detail) = if unpaired {
             (format!("{} no longer knows this computer.", r.name), "Use Add sender with a new code to restore access.".to_string())
+        } else if r.hung_up {
+            (
+                format!("{} closed the connection.", r.name),
+                "It most likely runs an older Plugover, which this one cannot talk to. Update it on that computer, in Settings or with plugover update. It then connects here by itself, still paired.".to_string(),
+            )
         } else {
             (
                 format!("{} is not responding at {}.", r.name, r.address),

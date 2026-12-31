@@ -63,7 +63,7 @@ jobs:
         timeout-minutes: 8
         run: |
           cargo build --features window
-          ./target/debug/plugover.exe setup --host --yes
+          ./target/debug/plugover.exe setup --receiver --yes
           if ($LASTEXITCODE) { exit 1 }
           $plugover = "$env:ProgramFiles\Plugover\plugover.exe"
           $dir = "$env:USERPROFILE\automation"

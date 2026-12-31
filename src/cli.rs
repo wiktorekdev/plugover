@@ -161,9 +161,11 @@ fn print_relay(r: &RelayStatus, ours: &str) {
     if !r.online {
         let why = r.error.as_deref().unwrap_or("no answer yet");
         println!("  {} {why}", paint(BAD, "✗"));
-        if r.pairing_required.unwrap_or_else(|| why.contains("pair again")) {
+        if r.pairing_required {
             let code = cmd(if cfg!(windows) { "plugover code" } else { "sudo plugover code" });
             println!("    {} {code} on {}, then {} here", paint(DIM, "→"), r.name, cmd("plugover pair"));
+        } else if r.hung_up {
+            println!("    {} {} on {}", paint(DIM, "→"), cmd("plugover update"), r.name);
         } else {
             println!("    {} run {} on {} to see why", paint(DIM, "→"), cmd("plugover doctor"), r.name);
         }

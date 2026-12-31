@@ -36,7 +36,7 @@ cd plugin && bun test && bun run typecheck && bun run build
   a separate process and a client of the daemon's API. After changing a screen, look at it:
   `cargo run --features window,rune/devtools -- window --snap out.png --scene devices` (scenes are
   in `sample.rs`). Without `rune/devtools` this opens a real window instead.
-- `src/proto.rs` the wire format. Every channel except pairing starts with `proto::BOUND`;
+- `src/proto.rs` the wire format. Every channel except pairing starts with `proto::HELLO`;
   there is no other handshake and no unencrypted channel. A protocol change also updates
   `SECURITY.md`, which states what Plugover guarantees.
 - `src/setup/` installs and removes both roles. Whatever setup writes, uninstall removes, and
@@ -51,8 +51,10 @@ cd plugin && bun test && bun run typecheck && bun run build
   that `scripts/build.sh` packs inside the static one.
 - Rune is young and changes fast, so it is pinned to one revision in `Cargo.toml`.
 - Hosts and relays are often on different versions for a while. Fields added to the wire or the
-  API get `#[serde(default)]`; `doctor` warns about version mismatches.
-- Settings files (`host.toml`, `relay.toml`) from older versions must keep loading.
+  API get `#[serde(default)]`; `doctor` warns about version mismatches. 0.21 broke this once, on
+  purpose: it has a new handshake and does not connect to 0.20 and older. Do not add a fallback.
+- Settings files (`host.toml`, `relay.toml`) from older versions must keep loading. What is only
+  there for updates from 0.13 says so in a comment and goes in 1.0.
 - Everything people read says **sender** and **receiver**. The code, the wire format, the API, the
   settings files and the installed services still say `relay` (the sender) and `host` (the receiver),
   from before 0.20. Keep it that way: updates from older versions look for those services by name,

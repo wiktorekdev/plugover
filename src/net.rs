@@ -86,7 +86,7 @@ pub fn tune(s: &TcpStream) -> io::Result<()> {
 /// a tampered record drops the connection. False if this kernel cannot (no tls module); the
 /// connection is then untouched and `tls::wrap` has to do it.
 #[cfg(target_os = "linux")]
-pub fn encrypt(s: &TcpStream, key: &crate::auth::Key, nonce: &[u8], relay: bool) -> io::Result<bool> {
+pub fn encrypt(s: &TcpStream, session: &crate::auth::Session, relay: bool) -> io::Result<bool> {
     use std::os::fd::AsRawFd;
     const SOL_TLS: libc::c_int = 282;
     const TLS_TX: libc::c_int = 1;
@@ -120,7 +120,7 @@ pub fn encrypt(s: &TcpStream, key: &crate::auth::Key, nonce: &[u8], relay: bool)
     if set(libc::IPPROTO_TCP, TCP_ULP, b"tls".as_ptr().cast(), 3).is_err() {
         return Ok(false);
     }
-    let (tx, rx) = crate::tls::keys(key, nonce, relay);
+    let (tx, rx) = crate::tls::keys(session, relay);
     for (name, k) in [(TLS_TX, tx), (TLS_RX, rx)] {
         let i = info(k);
         set(SOL_TLS, name, (&raw const i).cast(), size_of::<Info>())
@@ -132,7 +132,8 @@ pub fn encrypt(s: &TcpStream, key: &crate::auth::Key, nonce: &[u8], relay: bool)
 /// Whether this kernel encrypts connections itself, for `doctor`.
 #[cfg(target_os = "linux")]
 pub fn kernel_encrypts() -> bool {
-    loopback().is_ok_and(|(a, _)| encrypt(&a, &[0; 32], &[0; 32], false).unwrap_or(false))
+    let session = || crate::auth::Half::new().meet(crate::auth::Half::new().public, &[0; 32], crate::proto::DATA, false);
+    loopback().ok().zip(session()).is_some_and(|((a, _), session)| encrypt(&a, &session, false).unwrap_or(false))
 }
 
 /// Two ends of a loopback connection, for a driver that needs a TCP connection of its own while
@@ -271,18 +272,18 @@ fn the_relay_listens_on_ipv4_and_ipv6() {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
-    use crate::tls;
+    use crate::{auth::Session, tls};
 
     /// Needs the kernel's tls module loaded; says so and passes when it is not.
     #[test]
     fn kernel_and_plugover_encrypt_alike() {
-        let (key, nonce) = ([7u8; 32], [9u8; 32]);
+        let session = Session::of([7; 32]);
         let (host, relay) = loopback().unwrap();
-        if !encrypt(&relay, &key, &nonce, true).unwrap() {
+        if !encrypt(&relay, &session, true).unwrap() {
             return eprintln!("skipped: no tls module");
         }
         // The host encrypts here, the relay in the kernel, and back.
-        let (mut r, mut w) = tls::wrap(host.try_clone().unwrap(), host.try_clone().unwrap(), &key, &nonce, false);
+        let (mut r, mut w) = tls::wrap(host.try_clone().unwrap(), host.try_clone().unwrap(), &session, false);
         w.write_all(b"submit urb").unwrap();
         let mut got = [0u8; 10];
         (&relay).read_exact(&mut got).unwrap();
@@ -294,8 +295,8 @@ mod tests {
 
         // The kernel refuses a record sent with another key.
         let (host, relay) = loopback().unwrap();
-        assert!(encrypt(&relay, &key, &nonce, true).unwrap());
-        tls::wrap(io::empty(), &host, &[8u8; 32], &nonce, false).1.write_all(b"submit urb").unwrap();
+        assert!(encrypt(&relay, &session, true).unwrap());
+        tls::wrap(io::empty(), &host, &Session::of([8; 32]), false).1.write_all(b"submit urb").unwrap();
         assert!((&relay).read_exact(&mut [0u8; 10]).is_err());
         assert!(kernel_encrypts());
     }
@@ -306,7 +307,7 @@ mod tests {
 #[cfg(all(test, target_os = "linux"))]
 mod bench {
     use super::*;
-    use crate::tls;
+    use crate::{auth::Session, tls};
     use std::{os::unix::net::UnixStream, time::Instant};
 
     const ROUNDS: usize = 20_000;
@@ -338,16 +339,16 @@ mod bench {
     /// The application end of a connection that Plugover encrypts on both sides, as on a host
     /// and a relay without kernel TLS.
     fn through_plugover(kernel_relay: bool) -> Option<(Box<dyn Stream>, Box<dyn Stream>)> {
-        let (key, nonce) = ([7u8; 32], [9u8; 32]);
+        let session = Session::of([7; 32]);
         let (host_net, relay_net) = loopback().unwrap();
         let (host_app, host_ours) = UnixStream::pair().unwrap();
-        let (hr, hw) = tls::wrap(host_net.try_clone().unwrap(), host_net.try_clone().unwrap(), &key, &nonce, false);
+        let (hr, hw) = tls::wrap(host_net.try_clone().unwrap(), host_net.try_clone().unwrap(), &session, false);
         std::thread::spawn(move || pump(host_ours, host_net, hr, hw));
         if kernel_relay {
-            return encrypt(&relay_net, &key, &nonce, true).unwrap().then_some((Box::new(host_app), Box::new(relay_net)));
+            return encrypt(&relay_net, &session, true).unwrap().then_some((Box::new(host_app), Box::new(relay_net)));
         }
         let (relay_app, relay_ours) = UnixStream::pair().unwrap();
-        let (rr, rw) = tls::wrap(relay_net.try_clone().unwrap(), relay_net.try_clone().unwrap(), &key, &nonce, true);
+        let (rr, rw) = tls::wrap(relay_net.try_clone().unwrap(), relay_net.try_clone().unwrap(), &session, true);
         std::thread::spawn(move || pump(relay_ours, relay_net, rr, rw));
         Some((Box::new(host_app), Box::new(relay_app)))
     }
@@ -358,7 +359,7 @@ mod bench {
         let (a, b) = loopback().unwrap();
         report("plain", Box::new(a), Box::new(b));
         let (a, b) = loopback().unwrap();
-        if encrypt(&a, &[7; 32], &[9; 32], false).unwrap() && encrypt(&b, &[7; 32], &[9; 32], true).unwrap() {
+        if encrypt(&a, &Session::of([7; 32]), false).unwrap() && encrypt(&b, &Session::of([7; 32]), true).unwrap() {
             report("kernel on both sides", Box::new(a), Box::new(b));
         }
         if let Some((a, b)) = through_plugover(true) {

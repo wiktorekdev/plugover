@@ -1,6 +1,6 @@
 //! Plugging a relay's device into this machine. Linux hands the authenticated socket straight to
 //! the kernel's vhci_hcd. On Windows the usbip-win2 driver insists on opening the connection
-//! itself, so it connects to a loopback proxy that does Plugover's challenge with the relay and
+//! itself, so it connects to a loopback proxy that does Plugover's handshake with the relay and
 //! then only copies bytes. Bluetooth devices come as HID: Linux recreates them through uhid, and on
 //! Windows the proxy answers the driver as a USB device made of them.
 
@@ -30,7 +30,7 @@ pub struct Attachment {
 #[cfg(target_os = "linux")]
 mod imp {
     use super::*;
-    use crate::{auth, host, net, proto, sysfs, tls, usbip};
+    use crate::{host, net, proto, sysfs, tls, usbip};
     use anyhow::ensure;
     use std::{io::Write, os::fd::AsRawFd, thread};
 
@@ -38,12 +38,12 @@ mod imp {
         let (id, key) = host::credentials(relay)?;
         let mut s = host::connect(&relay.address)?;
         ensure!(proto::valid_busid(busid), "{busid:?} is not a busid");
-        let nonce = proto::challenge(&mut s, proto::DATA_ENCRYPTED, &id)?;
-        let mut msg = auth::sign(&key, &nonce, busid).to_vec();
+        let session = proto::open(&mut s, proto::DATA, &id, &key)?;
+        let mut msg = session.sign(busid).to_vec();
         msg.extend(usbip::import_request(busid));
         s.write_all(&msg)?;
         // The relay's reply is the first encrypted record; one that arrives before this waits.
-        if net::encrypt(&s, &key, &nonce, false)? {
+        if net::encrypt(&s, &session, false)? {
             let dev = usbip::read_import_reply(&mut s)?;
             same_device(&dev, busid, vid)?;
             net::tune(&s)?;
@@ -53,7 +53,7 @@ mod imp {
         }
         // This kernel cannot encrypt, so it gets one end of a local socket and Plugover encrypts
         // between the other end and the relay.
-        let (mut r, w) = tls::wrap(s.try_clone()?, s.try_clone()?, &key, &nonce, false);
+        let (mut r, w) = tls::wrap(s.try_clone()?, s.try_clone()?, &session, false);
         let dev = usbip::read_import_reply(&mut r)?;
         same_device(&dev, busid, vid)?;
         net::tune(&s)?;
@@ -76,7 +76,7 @@ mod imp {
 #[cfg(windows)]
 mod imp {
     use super::*;
-    use crate::{auth, hid, host, net, proto, tls, usbhid, usbip};
+    use crate::{hid, host, net, proto, tls, usbhid, usbip};
     use anyhow::{Context, bail, ensure};
     use std::{
         env, io,
@@ -117,7 +117,7 @@ mod imp {
         Ok(text)
     }
 
-    /// Serves the driver's connection: Plugover's challenge upstream, then a byte pipe that
+    /// Serves the driver's connection: Plugover's handshake upstream, then a byte pipe that
     /// encrypts towards the relay.
     fn proxy(mut driver: TcpStream, relay: &PairedRelay, busid: &str, vid: Option<u16>, pid: Option<u16>) -> Result<()> {
         driver.set_read_timeout(Some(net::HANDSHAKE_TIMEOUT))?;
@@ -126,8 +126,8 @@ mod imp {
         let (id, key) = host::credentials(relay)?;
         let mut up = host::connect(&relay.address)?;
         ensure!(proto::valid_busid(busid), "{busid:?} is not a busid");
-        let nonce = proto::challenge(&mut up, proto::DATA_ENCRYPTED, &id)?;
-        let mut msg = auth::sign(&key, &nonce, busid).to_vec();
+        let session = proto::open(&mut up, proto::DATA, &id, &key)?;
+        let mut msg = session.sign(busid).to_vec();
         msg.extend(usbip::import_request(busid));
         io::Write::write_all(&mut up, &msg)?;
         net::tune(&up)?;
@@ -143,7 +143,7 @@ mod imp {
             usbip::write_import_reply(&mut driver, dev.as_ref().ok())?;
             dev.map(drop)
         };
-        let (mut r, w) = tls::wrap(up.try_clone()?, up.try_clone()?, &key, &nonce, false);
+        let (mut r, w) = tls::wrap(up.try_clone()?, up.try_clone()?, &session, false);
         answer(&mut r)?;
         net::pump(driver, up, r, w)?;
         Ok(())

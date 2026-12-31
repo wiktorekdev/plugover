@@ -23,10 +23,12 @@ If that does not work either, the sender's firewall may not know the receiver's 
 The receiver connects from an internet address, which a normal code does not allow. See [Over the
 internet](remote.md).
 
-## "Hung up on the handshake"
+## "Closed the connection"
 
-The sender closed the connection. Most often it runs a much older Plugover: update it with `plugover
-update`. It also does this for ten minutes to an internet address after several failed connections.
+Most often the sender runs an older Plugover. Versions up to 0.20 and newer ones cannot connect to
+each other, so update both computers: in **Settings**, or with `plugover update`. They stay paired.
+
+The sender also does this for ten minutes to an internet address after several failed connections.
 
 ## A device keeps dropping out
 

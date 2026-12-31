@@ -68,12 +68,12 @@ fn a_stream_runs_while_any_source_holds_a_lease() {
     // Devices that follow streams go back, though nothing reports streams any more.
     {
         let mut cfg = d.cfg.lock().unwrap();
-        cfg.remembered_sources().clear();
+        cfg.sources.clear();
         cfg.auto.push(rule("046d:c24f", state::Mode::Auto));
         d.heard.lock().unwrap().clear();
     }
     d.live.lock().unwrap().insert("r".into(), Snapshot {
-        free_only: false, management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(),
+        free_only: false, bluetooth: false, relay_id: "r".into(), relay: "rig".into(),
         devices: vec![device("1-1", "046d:c24f")], version: proto::VERSION.into(),
     });
     let stays = || d.stays(&("r".into(), "1-1".into()), d.watching());
@@ -146,8 +146,8 @@ fn device_names_follow_a_serial_or_stay_with_the_port() {
     daemon.handle(Request::Label { device: model.into(), name: Some("Wheel model".into()), kind: Some(catalog::Kind::Other) }).unwrap();
 
     let serial_pad = |busid: &str| proto::DeviceInfo { serial: Some("ABCD".into()), ..device(busid, model) };
-    let snapshot = |relay: &str, devices: Vec<_>| Snapshot { free_only: false, management: None,
-        bluetooth: None, relay_id: relay.into(), relay: relay.into(), devices, version: proto::VERSION.into(),
+    let snapshot = |relay: &str, devices: Vec<_>| Snapshot { free_only: false,
+        bluetooth: false, relay_id: relay.into(), relay: relay.into(), devices, version: proto::VERSION.into(),
     };
     let show = |relay, devices| daemon.live.lock().unwrap().insert(relay, devices);
     show("r".into(), snapshot("r", vec![serial_pad("1-1"), device("1-2", model)]));
@@ -217,7 +217,7 @@ fn narrowing_auto_connect_releases_only_connections_that_lose_their_rule() {
     let devices = (1..=3).map(|p| device(&format!("1-{p}"), id)).collect();
     d.live.lock().unwrap().insert(
         "r".into(),
-        Snapshot { free_only: false, management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(), devices, version: proto::VERSION.into() },
+        Snapshot { free_only: false, bluetooth: false, relay_id: "r".into(), relay: "rig".into(), devices, version: proto::VERSION.into() },
     );
     {
         let mut cfg = d.cfg.lock().unwrap();
@@ -316,7 +316,7 @@ fn sources_that_report_streams_are_remembered() {
     assert!(d.status().watching);
     // After a restart it has a while to speak up before auto devices connect outside streams.
     let again = Daemon::open(root.join("sys"), root.join("host.toml")).unwrap();
-    assert_eq!(again.cfg.lock().unwrap().sources.as_deref(), Some(&["punktfunk".to_string()][..]));
+    assert_eq!(again.cfg.lock().unwrap().sources, ["punktfunk"]);
     assert!(again.watching());
 
     let mut again = again;
@@ -341,7 +341,7 @@ fn a_slow_relay_does_not_hold_up_another() {
         let relay = PairedRelay { id: id.into(), name: id.into(), address, named: None, host_id: "00".repeat(8), key: "00".repeat(32) };
         d.cfg.lock().unwrap().relay.push(relay);
         d.cfg.lock().unwrap().auto.push(AutoRule { relay: id.into(), ..rule("046d:c24f", state::Mode::Always) });
-        let snap = Snapshot { free_only: false, management: None, bluetooth: None, relay_id: id.into(), relay: id.into(), devices: vec![device("1-1", "046d:c24f")], version: proto::VERSION.into() };
+        let snap = Snapshot { free_only: false, bluetooth: false, relay_id: id.into(), relay: id.into(), devices: vec![device("1-1", "046d:c24f")], version: proto::VERSION.into() };
         d.live.lock().unwrap().insert(id.into(), snap);
     }
     let started = Instant::now();
@@ -361,7 +361,7 @@ fn a_rule_for_one_serial_number_follows_that_device_to_any_port() {
     d.cfg.lock().unwrap().relay.push(relay);
     let pad = |busid: &str, serial: &str| proto::DeviceInfo { serial: Some(serial.into()), ..device(busid, "054c:0ce6") };
     let show = |devices| {
-        let snap = Snapshot { free_only: false, management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(), devices, version: proto::VERSION.into() };
+        let snap = Snapshot { free_only: false, bluetooth: false, relay_id: "r".into(), relay: "rig".into(), devices, version: proto::VERSION.into() };
         d.live.lock().unwrap().insert("r".into(), snap);
     };
     show(vec![pad("1-1", "AAA"), pad("1-2", "BBB")]);
@@ -442,7 +442,7 @@ fn a_stream_ending_keeps_only_what_stays_connected() {
     let devices = vec![device("1-1", "046d:c24f"), device("1-2", "046d:c266"), device("1-3", "0eb7:0e04")];
     d.live.lock().unwrap().insert(
         "r".into(),
-        Snapshot { free_only: false, management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(), devices, version: proto::VERSION.into() },
+        Snapshot { free_only: false, bluetooth: false, relay_id: "r".into(), relay: "rig".into(), devices, version: proto::VERSION.into() },
     );
     d.cfg.lock().unwrap().auto = vec![rule("046d:c24f", state::Mode::Always), rule("046d:c266", state::Mode::Auto)];
     for (port, busid) in [(1, "1-1"), (2, "1-2"), (3, "1-3")] {
@@ -484,7 +484,7 @@ fn keyboards_go_into_a_streams_own_screen_only_during_it() {
     d.cfg.lock().unwrap().relay.push(relay);
     let mut kbd = device("1-2", "046d:c31c");
     kbd.identity.kind = catalog::Kind::Keyboard;
-    d.live.lock().unwrap().insert("r".into(), Snapshot { free_only: false, management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(), devices: vec![kbd], version: proto::VERSION.into() });
+    d.live.lock().unwrap().insert("r".into(), Snapshot { free_only: false, bluetooth: false, relay_id: "r".into(), relay: "rig".into(), devices: vec![kbd], version: proto::VERSION.into() });
     d.attached.lock().unwrap().insert(("r".into(), "1-2".into()), vhci::Attachment { port: 3, devid: 0x0003_0002, hid: None });
     let status = || d.status().relays[0].devices[0].clone();
 
@@ -696,8 +696,8 @@ fn enabling_auto_during_a_stream_retries_the_selected_device_before_replying() {
         id: "r".into(), name: "rig".into(), address: "127.0.0.1:0".into(), named: None, host_id: "00".repeat(8), key: "00".repeat(32),
     });
     daemon.live.lock().unwrap().insert("r".into(), Snapshot {
-        relay_id: "r".into(), relay: "rig".into(), version: proto::VERSION.into(), free_only: false, management: None,
-        bluetooth: None, devices: vec![device("1-1", model), device("1-2", model)],
+        relay_id: "r".into(), relay: "rig".into(), version: proto::VERSION.into(), free_only: false,
+        bluetooth: false, devices: vec![device("1-1", model), device("1-2", model)],
     });
     daemon.set_session("punktfunk", true, None);
     let slot = ("r".to_owned(), "1-1".to_owned());
@@ -751,8 +751,8 @@ fn auto_during_a_stream_attaches_before_the_next_poll() {
         id:"r".into(), name:"Rig".into(), address, named:None, host_id:pc.id, key:pc.key,
     });
     host.live.lock().unwrap().insert("r".into(),Snapshot {
-        relay_id:"r".into(), relay:"Rig".into(), version:proto::VERSION.into(), free_only:false, management:None,
-        bluetooth:None, devices:vec![device("1-2","046d:c24f")],
+        relay_id:"r".into(), relay:"Rig".into(), version:proto::VERSION.into(), free_only:false,
+        bluetooth: false, devices:vec![device("1-2","046d:c24f")],
     });
     host.set_session("punktfunk",true,None);
     let auto = |on| host.handle(Request::Auto {
@@ -809,7 +809,7 @@ fn returning_a_restricted_device_follows_it_across_ports() {
         w.serial = serial.clone();
         w.identity.blocked = blocked;
         d.live.lock().unwrap().insert("r".into(), Snapshot {
-            free_only: false, management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(),
+            free_only: false, bluetooth: false, relay_id: "r".into(), relay: "rig".into(),
             devices: vec![w], version: proto::VERSION.into(),
         });
     };
@@ -852,7 +852,7 @@ fn a_returned_device_is_free_before_its_relay_says_so() {
         let mut pad = device("1-1", "045e:0719");
         pad.lent_to = who.map(Into::into);
         d.live.lock().unwrap().insert("r".into(), Snapshot {
-            free_only: false, management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(),
+            free_only: false, bluetooth: false, relay_id: "r".into(), relay: "rig".into(),
             devices: vec![pad], version: proto::VERSION.into(),
         });
     };
@@ -894,7 +894,7 @@ fn a_wheel_that_switched_modes_keeps_the_rule_it_was_chosen_by() {
     d.cfg.lock().unwrap().auto = vec![rule(before, state::Mode::Session)];
     let show = |id| {
         d.live.lock().unwrap().insert("r".into(), Snapshot {
-            free_only: false, management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(),
+            free_only: false, bluetooth: false, relay_id: "r".into(), relay: "rig".into(),
             devices: vec![device("1-1", id)], version: proto::VERSION.into(),
         });
     };

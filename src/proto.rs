@@ -6,35 +6,30 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::io::{self, BufRead, Read, Write};
 
 pub const DEFAULT_PORT: u16 = 7275;
-/// Lend one device: challenge, then a USB/IP import; everything after the import request is
-/// encrypted (`tls`).
-pub const DATA_ENCRYPTED: &[u8; 4] = b"PLG2";
-/// Device list and its changes, as JSON lines, encrypted after the challenge.
-pub const CONTROL_ENCRYPTED: &[u8; 4] = b"PLC2";
+/// Comes first on every channel but pairing, then the channel's magic, the host id and the host's
+/// half of the key exchange (`auth::Half`). The relay answers with its own half.
+pub const HELLO: &[u8; 4] = b"PLV4";
 /// Pair a new host with the code the relay printed.
-pub const PAIR: &[u8; 4] = b"PLP2";
+pub const PAIR: &[u8; 4] = b"PLP3";
+/// Lend one device: after the handshake a USB/IP import; everything after the import request is
+/// encrypted (`tls`).
+pub const DATA: &[u8; 4] = b"PLG2";
+/// Device list and its changes, as JSON lines, encrypted.
+pub const CONTROL: &[u8; 4] = b"PLC3";
 pub const CONTROL_CONTEXT: &str = "control";
-/// One request from a host, answered, then the connection ends. Encrypted after the challenge.
+/// One request from a host, answered, then the connection ends. Encrypted.
 pub const REQUEST: &[u8; 4] = b"PLR1";
 pub const REQUEST_CONTEXT: &str = "request";
-/// The control channel, encrypted, with the relay's Bluetooth devices in its snapshots.
-pub const CONTROL_HID: &[u8; 4] = b"PLC3";
-/// Lend one Bluetooth device as HID (see `hid`). Encrypted after the challenge.
+/// Lend one Bluetooth device as HID (see `hid`). Encrypted.
 pub const HID: &[u8; 4] = b"PLH1";
-/// Sent instead of a nonce to a host the relay does not know (never paired, or unpaired since).
-/// Older hosts just fail the challenge with it.
+/// Sent instead of its half to a host the relay does not know (never paired, or unpaired since).
 pub const UNPAIRED: &[u8; 32] = b"plugover: this host is unpaired.";
 pub const VERSION: &str = env!("PLUGOVER_VERSION");
 
-/// Comes before the magic of every channel but pairing, and after the host id the host sends a
-/// nonce of its own. Keys and tags then derive from both nonces and the channel's magic (`bound`),
-/// so nobody in the middle can replay a relay's nonce to the host or pass one channel off as
-/// another. Since 0.10, and the only handshake since 0.11; older relays hang up on it.
-pub const BOUND: &[u8; 4] = b"PLV3";
-
-/// What a connection's keys and tags derive from.
-pub fn bound(relay: &[u8; 32], host: &[u8; 32], magic: &[u8; 4]) -> Vec<u8> {
-    [&relay[..], host, magic].concat()
+/// Whether a connection's first bytes are those of a Plugover, which then speaks another version
+/// of all this.
+pub fn other_version(magic: &[u8; 4]) -> bool {
+    magic.starts_with(b"PL")
 }
 
 #[derive(Debug)]
@@ -48,26 +43,40 @@ impl std::fmt::Display for Unpaired {
 
 impl std::error::Error for Unpaired {}
 
-/// Host side of the challenge: announce who we are, get the relay's nonce. Returns what keys and
-/// tags derive from: both nonces and the magic.
-pub fn challenge(s: &mut (impl Read + Write), magic: &[u8; 4], host: &auth::HostId) -> io::Result<Vec<u8>> {
-    let ours: [u8; 32] = auth::random();
-    s.write_all(&[&BOUND[..], magic, host, &ours].concat())?;
-    let mut nonce = [0u8; 32];
-    s.read_exact(&mut nonce)?;
-    if &nonce == UNPAIRED {
-        return Err(io::Error::new(io::ErrorKind::PermissionDenied, Unpaired));
+/// The relay hung up on the handshake.
+#[derive(Debug)]
+pub struct HungUp;
+
+impl std::fmt::Display for HungUp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(
+            "the sender closed the connection: most likely it runs an older Plugover, so update it there (plugover update). It also turns an internet address away for ten minutes after failed connections",
+        )
     }
-    Ok(bound(&nonce, &ours, magic))
 }
 
-/// Whether the relay hung up on a channel or handshake it does not know.
-pub fn hung_up(e: &io::Error) -> bool {
-    matches!(e.kind(), io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted)
+impl std::error::Error for HungUp {}
+
+/// Says so when the relay hung up instead of answering.
+pub fn answered<T>(r: io::Result<T>) -> io::Result<T> {
+    use io::ErrorKind::{ConnectionAborted, ConnectionReset, UnexpectedEof};
+    r.map_err(|e| if matches!(e.kind(), UnexpectedEof | ConnectionReset | ConnectionAborted) { io::Error::new(e.kind(), HungUp) } else { e })
+}
+
+/// Host side of the handshake: announces who we are and exchanges halves with the relay.
+pub fn open(s: &mut (impl Read + Write), magic: &[u8; 4], host: &auth::HostId, pairing: &auth::Key) -> io::Result<auth::Session> {
+    let ours = auth::Half::new();
+    s.write_all(&[&HELLO[..], magic, host, &ours.public].concat())?;
+    let mut theirs = [0u8; 32];
+    answered(s.read_exact(&mut theirs))?;
+    if &theirs == UNPAIRED {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, Unpaired));
+    }
+    ours.meet(theirs, pairing, magic, false).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "the sender sent a malformed key"))
 }
 
 /// A busid as Linux (`1-2`, `3-1.4.2`) and usbipd-win (`2-11`) write them, or a Bluetooth one
-/// (`bt-8c41f2974f28`). The host signs it in the challenge, so nothing else may pass for one.
+/// (`bt-8c41f2974f28`). The host signs it in the handshake, so nothing else may pass for one.
 pub fn valid_busid(busid: &str) -> bool {
     if let Some(address) = busid.strip_prefix("bt-") {
         return address.len() == 12 && address.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
@@ -177,9 +186,6 @@ pub enum PairReply {
         relay_id: String,
         relay: String,
         pake: String,
-        /// Plugover on the relay.
-        #[serde(default)]
-        version: String,
     },
     Paired { tag: String },
     Refused { reason: String },
@@ -200,13 +206,13 @@ pub struct DeviceInfo {
     /// The host has reserved the device during a takeover and has yet to connect it.
     #[serde(default)]
     pub reserved: bool,
-    /// Its USB serial number, when it has a real one; older relays send none.
+    /// Its USB serial number, when it has a real one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub serial: Option<String>,
-    /// Its own battery, when it has one and says how full it is; older relays send none.
+    /// Its own battery, when it has one and says how full it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub battery: Option<Battery>,
-    /// Why losing the connection to it matters more; older relays never share such devices.
+    /// Why losing the connection to it matters more.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub risk: Option<Risk>,
 }
@@ -223,15 +229,12 @@ pub struct Snapshot {
     /// This host can connect free devices but cannot interrupt another host.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub free_only: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub management: Option<bool>,
     pub relay_id: String,
     pub relay: String,
     pub devices: Vec<DeviceInfo>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bluetooth: Option<bool>,
+    /// The relay has a Bluetooth adapter.
+    pub bluetooth: bool,
     /// Plugover version on the relay.
-    #[serde(default)]
     pub version: String,
 }
 
@@ -246,38 +249,6 @@ mod tests {
         }
         for bad in ["", "1", "1-", "-2", "1-2.", "1-2:1.0", "control", "plugover relay to host", "bt-8C41F2974F28", "bt-8c41", "1-2 ", "usb1"] {
             assert!(!valid_busid(bad), "{bad:?}");
-        }
-    }
-
-    #[test]
-    fn a_replayed_relay_nonce_gives_other_keys() {
-        // A fake relay that always sends the same nonce.
-        let challenge = || {
-            let mut wire = std::io::Cursor::new(Vec::new());
-            let mut s = Rw { w: &mut wire, r: &[7u8; 32][..] };
-            challenge(&mut s, DATA_ENCRYPTED, &[1; 8]).unwrap()
-        };
-        let (a, b) = (challenge(), challenge());
-        assert_ne!(a, b, "the host's own nonce changes them");
-        assert_eq!((a.len(), &a[..32], &a[64..]), (68, &[7u8; 32][..], &DATA_ENCRYPTED[..]), "and the channel is in them");
-        assert_ne!(crate::tls::keys(&[3; 32], &a, false).0.key, crate::tls::keys(&[3; 32], &b, false).0.key);
-    }
-
-    struct Rw<'a, W, R> {
-        w: &'a mut W,
-        r: R,
-    }
-    impl<W: Write, R> Write for Rw<'_, W, R> {
-        fn write(&mut self, b: &[u8]) -> io::Result<usize> {
-            self.w.write(b)
-        }
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-    impl<W, R: Read> Read for Rw<'_, W, R> {
-        fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
-            self.r.read(b)
         }
     }
 
@@ -300,7 +271,7 @@ mod tests {
 
     #[test]
     fn pongs_and_snapshots_tell_apart() {
-        let snap = Snapshot { free_only: false, management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(), devices: vec![], version: "0.5.1".into() };
+        let snap = Snapshot { free_only: false, bluetooth: false, relay_id: "r".into(), relay: "rig".into(), devices: vec![], version: "0.5.1".into() };
         let mut buf = Vec::new();
         send(&mut buf, &Pong { pong: 7 }).unwrap();
         send(&mut buf, &snap).unwrap();

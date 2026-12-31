@@ -163,9 +163,8 @@ pub struct HostConfig {
     pub desktop: Vec<String>,
     /// Sources that have reported streams here (punktfunk, a host app's hook). After a restart they
     /// count as watching for a while, so devices in auto mode do not connect before they speak up.
-    /// None in a config from before 0.7; see `remembered_sources`.
     #[serde(default)]
-    pub sources: Option<Vec<String>>,
+    pub sources: Vec<String>,
     /// Sources that report streams through a hook in their host app (Sunshine's prep commands),
     /// and the port that app listens on while it runs: while it answers, the source is watching.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -224,13 +223,6 @@ impl Portable {
 }
 
 impl HostConfig {
-    /// The sources, filled in for a config from before 0.7: rules made then were for punktfunk
-    /// streams, the only kind there was.
-    pub fn remembered_sources(&mut self) -> &mut Vec<String> {
-        let old_rules = !self.auto.is_empty();
-        self.sources.get_or_insert_with(|| if old_rules { vec!["punktfunk".into()] } else { Vec::new() })
-    }
-
     pub fn model_label(&self, id: &str) -> Option<&Label> {
         self.label.iter().find(|label| label.device == id)
     }
@@ -481,7 +473,7 @@ mod tests {
             label: Vec::new(),
             device_name: Vec::new(),
             desktop: vec!["046d:c31c".into()],
-            sources: Some(vec!["punktfunk".into()]),
+            sources: vec!["punktfunk".into()],
             watch: [("sunshine".to_string(), 47989)].into(),
             ignored: vec!["steam".into()],
             no_update_checks: true,
@@ -497,12 +489,9 @@ mod tests {
         save(&path, &cfg).unwrap();
         let back: HostConfig = load(&path).unwrap();
         assert_eq!((back.auto, back.label, back.desktop, back.sources, back.watch), (cfg.auto, cfg.label, cfg.desktop, cfg.sources, cfg.watch));
-        let old: HostConfig = toml::from_str("[[auto]]\nrelay = \"ab\"\ndevice = \"046d:c24f\"\n").unwrap();
-        let mut old = old;
-        assert_eq!(old.auto[0].mode, Mode::Auto, "rules from before 0.7 are in auto mode");
-        assert!(old.device_name.is_empty());
-        assert_eq!(old.remembered_sources(), &["punktfunk"], "and were for punktfunk streams");
-        assert!(HostConfig::default().remembered_sources().is_empty());
+        let short: HostConfig = toml::from_str("[[auto]]\nrelay = \"ab\"\ndevice = \"046d:c24f\"\n").unwrap();
+        assert_eq!(short.auto[0].mode, Mode::Auto, "a rule that names no mode is in auto mode");
+        assert!(short.device_name.is_empty() && short.sources.is_empty());
         assert_eq!(decode_key(&back.relay[0].key).unwrap(), [0u8; 32]);
         #[cfg(unix)]
         assert_eq!(std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&path).unwrap().permissions()) & 0o777, 0o600);
