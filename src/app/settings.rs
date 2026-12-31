@@ -136,9 +136,9 @@ pub fn tab(s: &App, l: &Look) -> El {
 
     out.child(group("help", "Help", vec![
         link(l, "guide", Some(glyph(l, &icons::CIRCLE_QUESTION_MARK)), "Guide", GUIDE.trim_start_matches("https://"), |s, tx| {
-            // Many televisions have no browser.
-            if tx.open_url(GUIDE).is_err() {
-                s.note(format!("Open {} on another device", GUIDE.trim_start_matches("https://")));
+            // Most televisions have no browser, and what opens instead says nothing useful.
+            if s.tv || tx.open_url(GUIDE).is_err() {
+                s.note(format!("Open {} on a phone or computer", GUIDE.trim_start_matches("https://")));
             }
         }),
         link(l, "log", Some(glyph(l, &icons::FILE)), "Log", "For a report of a problem", |s, _| {

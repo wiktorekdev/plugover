@@ -26,9 +26,14 @@ github.com/wiktorekdev/plugover/releases/latest/download/plugover-android.apk
 1. Open Plugover on the Android device and choose **Add receiver**. It shows a code.
 2. On the computer, open Plugover, choose **Add sender** and type the code. If the Android device is
    not on the list, type the address below the code.
+
+   ![The pairing code in the Android app](img/android-code.png)
+
 3. Plug in a device. Android asks whether to open Plugover for it. Check **Always** and choose
    **OK**, and it does not ask about that device again.
 4. On the computer, choose **Connect** beside the device.
+
+![The devices plugged into an Android TV box](img/android-devices.png)
 
 The app works by touch, with a remote and with a gamepad.
 
