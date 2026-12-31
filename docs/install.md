@@ -31,6 +31,11 @@ You can also install from PowerShell, where SmartScreen does not ask:
 irm https://github.com/wiktorekdev/plugover/releases/latest/download/installer.ps1 | iex
 ```
 
+## Android
+
+An Android phone, tablet or TV box can be a sender. [Android](android.md) says how to install the
+app and what is different there.
+
 ## What setup does
 
 Setup shows its plan first and changes nothing until you agree. [Files and services](files.md) lists

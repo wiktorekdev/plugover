@@ -28,9 +28,8 @@ A sender can lend its devices to several receivers, and a receiver can use sever
 
 ## What it works with
 
-The sender and the receiver can each run Linux or Windows. Phones, tablets and TV boxes cannot be
-senders; an [Android sender](https://github.com/wiktorekdev/plugover/issues/13) is being looked
-into.
+The sender and the receiver can each run Linux or Windows. An [Android](android.md) phone, tablet or
+TV box can be a sender too.
 
 Plugover can forward any USB device except hubs. Drives and network adapters have to be [turned on
 first](sharing.md#drives-and-network-adapters). So far it has been used mostly with wheels and
@@ -52,6 +51,5 @@ punktfunk. Parsec and Steam Remote Play are experimental.
 
 VirtualHere is [free for one device](https://www.virtualhere.com/usb_server_software); a [server
 licence](https://www.virtualhere.com/purchase) adds more devices and
-[SSL](https://www.virtualhere.com/ssl_setup). It also has servers for
-[Android](https://www.virtualhere.com/android) and
+[SSL](https://www.virtualhere.com/ssl_setup). It also has a server for
 [macOS](https://www.virtualhere.com/osx_server_software), which Plugover does not.

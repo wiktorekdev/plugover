@@ -44,7 +44,8 @@ Pair only computers you trust. A paired receiver can:
 - pair, connect, disconnect and forget the sender's Bluetooth input devices, and set whether the
   sender reconnects them
 - read the sender's computer name, system, uptime, Plugover version and number of paired receivers
-- have the sender install the latest Plugover release
+- have the sender install the latest Plugover release, except on Android, where only someone at the
+  device can
 
 The sender does not ask before any of these, except that Windows asks there before it pairs a
 Bluetooth device. For an update, the sender itself chooses where to download from and checks the

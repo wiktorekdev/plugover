@@ -3,12 +3,13 @@
 Plugover has no accounts, ads, analytics or telemetry, and its developer receives no data from it.
 USB traffic goes directly from the sender to the receiver, encrypted.
 
-*Last changed: 30 December 2026.*
+*Last changed: 31 December 2026.*
 
 ## What leaves your computers
 
 **Updates.** The receiver asks GitHub for the number of the latest release a minute after it starts
-and then every 12 hours. `plugover update --notify off` turns this off. A receiver or sender also
+and then every 12 hours. `plugover update --notify off` turns this off. The Android app asks when you
+open it, unless you turn off **Look for updates** in its settings. A receiver or sender also
 contacts GitHub when you check for updates or install one, and setup on Windows downloads the USB
 drivers from there. These requests contain nothing about you, your devices or your settings. GitHub
 sees your IP address, as any website does; see [GitHub's privacy
@@ -47,7 +48,8 @@ These stay on your computers, in the places listed in [Files and services](files
 - window settings, and the battery history of wireless devices
 - logs, with computer and device names, network addresses and errors
 
-`plugover setup --uninstall --purge` deletes the pairings and settings. On Linux, the logs stay in
+`plugover setup --uninstall --purge` deletes the pairings and settings, and on Android uninstalling
+the app does. On Linux, the logs stay in
 the system journal until it removes them.
 
 ## What Plugover reads

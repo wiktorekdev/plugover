@@ -10,7 +10,8 @@
 [![License](https://img.shields.io/github/license/wiktorekdev/plugover?color=3f3f46&labelColor=27272a)](LICENSE)
 
 Plugover lets you use USB devices plugged into another computer. It's a free, open-source
-alternative to VirtualHere for Windows and Linux.
+alternative to VirtualHere for Windows and Linux, with an Android app for sharing devices from a
+phone, tablet or TV box.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/devices-dark.png">
@@ -43,6 +44,12 @@ curl -fsSL https://github.com/wiktorekdev/plugover/releases/latest/download/inst
 
 Download the `.exe` from the [latest release](https://github.com/wiktorekdev/plugover/releases/latest)
 and open it. If SmartScreen stops it, choose **More info**, then **Run anyway**.
+
+**Android** · sender only
+
+Install `plugover-android.apk` from the [latest
+release](https://github.com/wiktorekdev/plugover/releases/latest). The app is new and has been tested
+only on emulators: [what to know](https://wiktorekdev.github.io/plugover/android.html).
 
 [How releases are made](https://wiktorekdev.github.io/plugover/code-signing.html) ·
 [Privacy policy](https://wiktorekdev.github.io/plugover/privacy.html)

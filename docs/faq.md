@@ -49,8 +49,7 @@ do not stream.
 ## Does it work with Moonlight?
 
 Yes. The receiver is then the computer that runs Sunshine, Apollo or punktfunk, and the sender is
-usually the one you play on. That one has to run Linux or Windows; a phone, TV box or Shield cannot
-be a sender.
+usually the one you play on. That one can run Linux, Windows or [Android](android.md).
 
 ## How do I move to a new computer?
 

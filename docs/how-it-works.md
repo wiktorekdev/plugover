@@ -5,6 +5,9 @@ traffic of a device to the network, and the receiver plugs in a virtual USB devi
 On Windows, the same protocol runs through [usbipd-win](https://github.com/dorssel/usbipd-win) on
 the sender and [usbip-win2](https://github.com/vadimgrn/usbip-win2) on the receiver.
 
+Android has nothing like it built in, so there the app itself reads and writes the device through
+Android's USB access and speaks USB/IP.
+
 USB/IP itself has no pairing and no encryption, and someone has to connect every device by hand.
 Plugover adds the rest in three parts:
 

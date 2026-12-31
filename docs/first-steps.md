@@ -17,6 +17,8 @@ it, choose **More info**, then **Run anyway**.
 
 Setup asks what the computer is. Choose **Sender** on one and **Receiver** on the other.
 
+The sender can also be a phone, tablet or TV box with [Android](android.md).
+
 ## 2. Get a code on the sender
 
 Setup shows a pairing code when it is done. For a new one, open Plugover on the sender and choose

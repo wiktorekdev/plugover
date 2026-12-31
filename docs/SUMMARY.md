@@ -7,6 +7,7 @@
 - [First steps](first-steps.md)
 - [Install](install.md)
 - [Pairing](pairing.md)
+- [Android](android.md)
 
 # Using Plugover
 

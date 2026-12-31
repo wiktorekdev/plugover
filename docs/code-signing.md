@@ -20,6 +20,9 @@ CLI](https://cli.github.com):
 gh attestation verify <file> --repo wiktorekdev/plugover
 ```
 
+The Android app is also signed with a key of its own, because Android updates an app only with one
+signed by the same key.
+
 The Windows files are not signed with a Windows certificate, which is why SmartScreen may warn about
 them.
 

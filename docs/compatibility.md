@@ -14,11 +14,13 @@ work. This page says what has been tried on real hardware.
 **Tested only with simulated devices**
 
 - Windows as sender
+- [Android](android.md) as sender, in emulators with Android 16
 - Bluetooth on Windows, both as sender and as receiver
 - Battery levels and the controls test on Windows
 
 **Not tried yet**
 
+- Android phones, tablets and TV boxes, such as the Nvidia Shield
 - Raspberry Pi and Steam Deck
 - Direct drive wheels
 - Drives and network adapters
@@ -31,7 +33,8 @@ worked.
 
 ## Linux and Windows
 
-USB devices, pairing, sharing, auto-connect and automations work on both systems. These differ:
+[Android](android.md#what-is-different-on-android) has a page of its own. On Linux and Windows, USB
+devices, pairing, sharing, auto-connect and automations work the same. These differ:
 
 | | Linux | Windows |
 |---|---|---|

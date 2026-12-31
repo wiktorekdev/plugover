@@ -68,6 +68,20 @@ the desktop. To change that, sign in as an administrator and run setup again.
 An update of the usbip-win2 driver may have to wait until Windows restarts. Until then its installer
 and a file called `driver-update` are in `C:\ProgramData\Plugover\`.
 
+## Android
+
+The app keeps everything in its own storage, which Android deletes with the app. **Start over** in
+its settings deletes the pairings and settings without uninstalling it.
+
+| What | File |
+|---|---|
+| Settings of the app | `app.toml` |
+| Pairings and sharing choices | `relay.toml` |
+| Open pairing code | `pairing.toml` |
+| A downloaded update, until it is installed | `update/` |
+
+None of it goes into Android's backups.
+
 ## Network ports
 
 | Port | Used for |
