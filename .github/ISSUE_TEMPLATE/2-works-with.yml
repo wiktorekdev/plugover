@@ -21,7 +21,7 @@ body:
     id: sender
     attributes:
       label: Sender
-      options: [Linux PC, Steam Deck or SteamOS, Raspberry Pi or other ARM board, Windows]
+      options: [Linux PC, Steam Deck or SteamOS, Raspberry Pi or other ARM board, Windows, Android]
     validations:
       required: true
   - type: dropdown

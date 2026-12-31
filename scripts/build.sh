@@ -10,6 +10,8 @@
 #   installer.sh, installer.ps1              download the binary of this release and run setup
 #   plugover_<version>_{amd64,arm64,armhf}.deb   Debian packages
 #   winget/                                  manifests for a microsoft/winget-pkgs pull request
+#   plugover-android.apk                     the Android app, which scripts/android.sh builds and the
+#                                            release workflow adds
 #   aur/                                     PKGBUILD for the plugover-bin AUR package
 #   SHA256SUMS, SHA256SUMS.sig                checksums, signed with the release key
 # The punktfunk plugin is built first and goes inside every binary.
@@ -125,7 +127,7 @@ done
 
 (cd dist && sha256sum -- plugover* installer.* >SHA256SUMS)
 # `plugover update` installs only releases signed with this key (its public half is
-# packaging/release-key.pem, and in src/setup/mod.rs). Keep a backup: without it, no update can be
+# packaging/release-key.pem, and in src/release.rs). Keep a backup: without it, no update can be
 # signed and every install would have to be updated by hand.
 key=${PLUGOVER_SIGNING_KEY:-$HOME/.config/plugover-release/key.pem}
 if [ -r "$key" ]; then
