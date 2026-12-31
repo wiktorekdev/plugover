@@ -982,6 +982,7 @@ fn add_plugin(punktfunk: &Path) -> Result<()> {
     // punktfunk takes a spec without a '/' for one of its own package names.
     let spec = path.to_string_lossy().replace('\\', "/");
     exec(Command::new(punktfunk).args(["plugins", "add", &spec, "--allow-public-registry"]))?;
+    super::drop_old_plugins(&path);
     exec(Command::new(punktfunk).args(["plugins", "enable"])).map(drop)
 }
 

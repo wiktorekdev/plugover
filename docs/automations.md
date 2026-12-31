@@ -62,6 +62,8 @@ If a step fails, the automation goes on with the next one, and a red mark on the
 wrong.
 
 - **Connect** waits up to 10 seconds for the device before the next step.
+- **Run a script** waits until the script ends, for up to a minute. One that takes longer goes on
+  beside the next steps.
 - **Wait until** gives up after 5 minutes unless you choose another limit, and the steps after it
   are then skipped.
 - **If** and **Wait until** can check several things at once. Click the condition, choose **Ask one

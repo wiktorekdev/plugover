@@ -431,17 +431,16 @@ fn device(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus,
         let (relay, id, key, mode) = (r.id.clone(), d.auto_model.clone().unwrap_or_else(|| info.id.clone()), key.clone(), None);
         let on = !d.auto;
         let (port, serial) = scope(d, twin, on);
-        let doing = if on && d.state == DeviceState::Free && (status.session || !status.watching) { "Connecting…" } else if !on && here { "Returning…" } else { SAVING };
+        let doing = if on && d.state == DeviceState::Free && (status.session || !status.watching) { "Connecting…" } else { SAVING };
         let why = match info.risk.filter(|_| on) {
             Some(Risk::Storage) => Some("It goes back to the sender when the stream ends, which is like pulling the drive out. Files still being written then can be damaged."),
             Some(Risk::Network) => Some("The sender loses this adapter's connection while this computer uses it."),
-            None if !on && here && drive => Some(PULLED),
             None => None,
         };
-        let ask = if on { format!("Connect {title} by itself?") } else { format!("Return {title}?") };
+        let ask = format!("Connect {title} by itself?");
         switch(l, "auto", &format!("Connect {} by itself", if model_rule { format!("every {title}") } else { name.clone() }), s.turned(&key, "auto", d.auto), !withheld, move |s, _| {
             let (relay, id, key, port, serial) = (relay.clone(), id.clone(), key.clone(), port.clone(), serial.clone());
-            s.careful(why, ask.clone(), if on { "Turn on" } else { "Return" }, move |s| {
+            s.careful(why, ask.clone(), "Turn on", move |s| {
                 s.turn(&key, "auto", on, doing, Request::Auto { relay: Some(relay.clone()), device: id.clone(), on, port: port.clone(), serial: serial.clone(), mode }, None);
             });
         })

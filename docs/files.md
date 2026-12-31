@@ -13,7 +13,7 @@ add `--purge`, and the USB drivers setup installed on Windows.
 | Program | `/usr/local/bin/plugover`; on SteamOS, where updates wipe `/usr`, `/var/lib/plugover/plugover` |
 | Service | `/etc/systemd/system/plugover-relay.service` |
 | Update service, runs only during an update | `/etc/systemd/system/plugover-relay-update.service` |
-| Pairings, sharing and Bluetooth choices | `/var/lib/plugover/relay.toml`, readable only by root |
+| Pairings, sharing and Bluetooth choices | `/var/lib/plugover/relay.toml`, readable only by root, and an empty `relay.lock` |
 | Open pairing code | `/var/lib/plugover/pairing.toml` |
 | Update request and progress | `/var/lib/plugover/relay-update.toml` and `relay-update.lock` |
 | Socket for the Plugover app | `/var/lib/plugover/relay.sock`, only for root |
@@ -42,7 +42,8 @@ add `--purge`, and the USB drivers setup installed on Windows.
 | Sunshine and its forks | A prep command in the app's configuration file, with a copy of the original beside it |
 
 The `.deb` package puts the program in `/usr/bin` and the menu entry, icon and tab completion in
-`/usr/share`. Logs go to the system journal.
+`/usr/share`. Logs go to the system journal, and the log of the last setup to `plugover-setup.log` in
+the temporary folder.
 
 ## Windows
 

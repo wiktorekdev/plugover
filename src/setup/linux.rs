@@ -172,8 +172,7 @@ pub fn firewall_record() -> PathBuf {
 
 /// punktfunk is here without our plugin, so its streams go unseen: it came after Plugover's setup.
 pub fn punktfunk_lacks_plugin() -> bool {
-    let added = fs::read_dir(plugin_vendor()).into_iter().flatten().flatten().any(|e| e.file_name().to_string_lossy().starts_with("punktfunk-plugin-plugover-"));
-    !added && probe("punktfunk-host", &["--version"]).is_some()
+    super::plugin_files(&plugin_vendor()).next().is_none() && probe("punktfunk-host", &["--version"]).is_some()
 }
 
 fn is_root() -> bool {
@@ -458,7 +457,7 @@ fn plan_relay(found: &Found, ctx: &Ctx) -> Result<Plan> {
         lines.push(line(Mark::Todo, "Add Plugover to the app menu", "its window chooses what this sender shares"));
         steps.push(("Adding Plugover to the app menu".into(), Box::new(|| add_launcher(true))));
     }
-    if let Some(lan) = lan.clone() {
+    if let Some(lan) = lan {
         let all = [&lan[..], &remote].concat().join(", ");
         steps.push((format!("Opening the firewall for {all}"), Box::new(move || open_firewall(firewall, &lan, &remote))));
     }
@@ -1066,6 +1065,7 @@ fn add_plugin() -> Result<()> {
     fs::create_dir_all(plugin_vendor())?;
     fs::write(&path, PLUGIN)?;
     exec(Command::new("punktfunk-host").args(["plugins", "add"]).arg(&path).arg("--allow-public-registry"))?;
+    super::drop_old_plugins(&path);
     exec(Command::new("punktfunk-host").args(["plugins", "enable"])).map(drop)
 }
 
@@ -1161,10 +1161,8 @@ fn remove_host(purge: bool) -> Result<()> {
     if probe("punktfunk-host", &["--version"]).is_some() {
         let _ = exec(Command::new("punktfunk-host").args(["plugins", "remove", "punktfunk-plugin-plugover"]));
     }
-    for e in fs::read_dir(plugin_vendor()).into_iter().flatten().flatten() {
-        if e.file_name().to_string_lossy().starts_with("punktfunk-plugin-plugover-") {
-            let _ = fs::remove_file(e.path());
-        }
+    for file in super::plugin_files(&plugin_vendor()) {
+        let _ = fs::remove_file(file);
     }
     if purge {
         let _ = fs::remove_dir_all(crate::config_dir());

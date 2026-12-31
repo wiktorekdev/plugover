@@ -855,6 +855,19 @@ pub fn plugin_file() -> String {
     format!("punktfunk-plugin-plugover-{VERSION}.tgz")
 }
 
+/// The files of our plugin in punktfunk's folder, one for each version that was installed there.
+pub fn plugin_files(vendor: &Path) -> impl Iterator<Item = PathBuf> {
+    let ours = |p: &PathBuf| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("punktfunk-plugin-plugover-"));
+    fs::read_dir(vendor).into_iter().flatten().flatten().map(|e| e.path()).filter(ours)
+}
+
+/// Removes the plugin's files from earlier versions, once punktfunk has the one at `now`.
+fn drop_old_plugins(now: &Path) {
+    for old in now.parent().into_iter().flat_map(plugin_files).filter(|p| p != now) {
+        let _ = fs::remove_file(old);
+    }
+}
+
 /// Whether `path` is the binary running now, which cannot (Windows) or need not be copied over.
 pub fn is_me(path: &Path) -> bool {
     let me = std::env::current_exe().and_then(fs::canonicalize).ok();
@@ -942,6 +955,21 @@ pub fn unhook_streaming_hosts() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_update_leaves_one_plugin_file_and_what_is_not_ours() {
+        let dir = std::env::temp_dir().join(format!("plugover-plugins-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let now = dir.join(plugin_file());
+        for name in ["punktfunk-plugin-plugover-0.1.1.tgz", "punktfunk-plugin-other-1.0.0.tgz"] {
+            fs::write(dir.join(name), "").unwrap();
+        }
+        fs::write(&now, "").unwrap();
+        drop_old_plugins(&now);
+        assert_eq!(plugin_files(&dir).collect::<Vec<_>>(), [now]);
+        assert!(dir.join("punktfunk-plugin-other-1.0.0.tgz").exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn a_build_between_releases_counts_as_the_one_it_follows() {

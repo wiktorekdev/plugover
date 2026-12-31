@@ -336,7 +336,6 @@ fn device(s: &App, l: &Look, r: &RelayStatus, d: &Nearby, over: &mut Vec<El>) ->
                     s.bluetooth_do(&address, Request::BtDisconnect { relay: Some(relay.clone()), address: address.clone() }, Some(format!("{name} disconnected")));
                 }));
             }
-            let (relay, address, name) = (relay.clone(), address.clone(), name.clone());
             menu = menu.item(MenuItem::new("Forget device").icon(&icons::TRASH_2).danger(true).on_select(move |s: &mut App| {
                 s.open(Sheet::ForgetBluetooth { relay: relay.clone(), address: address.clone(), name: name.clone() });
             }));

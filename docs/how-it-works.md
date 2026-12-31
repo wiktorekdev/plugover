@@ -30,7 +30,7 @@ ids and description, so its driver treats it like one paired with the receiver.
 On Windows, recreating a Bluetooth device would take a driver signed by Microsoft. The receiver
 makes a USB device of it instead, and translates the reports of PlayStation and Xbox controllers to
 what they use on a cable. For Xbox controllers that is Microsoft's [GIP
-protocol](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gipusb/).
+protocol](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gipusb/e7c90904-5e21-426e-b9ad-d82adeee0dbc).
 
 ## Keyboards and mice in gamescope
 

@@ -43,7 +43,7 @@ Pair only computers you trust. A paired receiver can:
 - use every device the sender shares, and take over one that another receiver is using
 - pair, connect, disconnect and forget the sender's Bluetooth input devices, and set whether the
   sender reconnects them
-- read the sender's computer name, system, uptime and Plugover version
+- read the sender's computer name, system, uptime, Plugover version and number of paired receivers
 - have the sender install the latest Plugover release
 
 The sender does not ask before any of these, except that Windows asks there before it pairs a

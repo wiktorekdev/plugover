@@ -7,6 +7,7 @@ work. This page says what has been tried on real hardware.
 
 - Linux as sender and receiver, Windows as receiver
 - Logitech G29
+- Thrustmaster T248, reported by a user
 - DualShock 4, over USB and Bluetooth
 - Streams from punktfunk, and from Sunshine on Linux
 
