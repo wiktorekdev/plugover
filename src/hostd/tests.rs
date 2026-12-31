@@ -253,7 +253,8 @@ fn narrowing_auto_connect_releases_only_connections_that_lose_their_rule() {
     assert!(matches!(rows[1].state, api::DeviceState::Elsewhere), "a reservation is not a local attachment");
 
     auto("1-1", false, None).unwrap();
-    assert_eq!(fs::read_to_string(vhci.join("detach")).unwrap(), "1");
+    assert!(d.attached.lock().unwrap().contains_key(&slot("1-1")), "it stays connected without its rule");
+    assert!(d.manual.lock().unwrap().contains(&slot("1-1")), "as if connected by hand");
     let cfg: HostConfig = state::load(&root.join("host.toml")).unwrap();
     assert_eq!(cfg.auto.len(), 1);
     assert_eq!(cfg.auto[0].port.as_deref(), Some("1-2"));
@@ -263,8 +264,8 @@ fn narrowing_auto_connect_releases_only_connections_that_lose_their_rule() {
     d.plugged(&slot("1-2"), id, None, None, true);
     d.live.lock().unwrap().remove("r");
     auto("1-2", false, None).unwrap();
-    assert_eq!(fs::read_to_string(vhci.join("detach")).unwrap(), "2");
-    assert!(!d.attached.lock().unwrap().contains_key(&slot("1-2")));
+    assert!(d.attached.lock().unwrap().contains_key(&slot("1-2")));
+    assert!(d.manual.lock().unwrap().remove(&slot("1-2")));
 
     // A wheel may switch product ids before the control channel recovers.
     auto("1-2", true, Some(state::Mode::Always)).unwrap();
@@ -277,7 +278,8 @@ fn narrowing_auto_connect_releases_only_connections_that_lose_their_rule() {
     d.set_session("cli", false, None);
     assert!(d.attached.lock().unwrap().contains_key(&wheel), "Always survives a missing snapshot");
     auto("1-2", false, None).unwrap();
-    assert!(!d.attached.lock().unwrap().contains_key(&wheel), "removing the original rule returns the wheel");
+    assert!(d.attached.lock().unwrap().contains_key(&wheel) && d.manual.lock().unwrap().contains(&wheel), "removing the original rule leaves the wheel connected by hand");
+    assert!(!d.tracks.lock().unwrap()[&wheel].always);
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -762,9 +764,12 @@ fn auto_during_a_stream_attaches_before_the_next_poll() {
     server.join().unwrap().unwrap();
     assert!(fs::read_to_string(vhci.join("attach")).unwrap().starts_with("1 "));
     fs::write(vhci.join("status"), "hub port sta\nhs 1 6\n").unwrap();
+    fs::write(vhci.join("detach"), "").unwrap();
     auto(false);
-    assert!(matches!(row().state, api::DeviceState::Free));
-    assert_eq!(fs::read_to_string(vhci.join("detach")).unwrap(),"1");
+    assert!(matches!(row().state, api::DeviceState::Here) && !row().auto);
+    assert_eq!(fs::read_to_string(vhci.join("detach")).unwrap(), "", "it stays for the rest of the stream");
+    host.set_session("punktfunk", false, None);
+    assert_eq!(fs::read_to_string(vhci.join("detach")).unwrap(), "1", "and goes back after it, like one connected by hand");
     fs::remove_dir_all(dir).unwrap();
 }
 

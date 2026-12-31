@@ -1,7 +1,7 @@
 //! The control test: what a wheel or pad plugged in here reads right now, and how well.
 
 use super::{App, Sheet, icons, look::{self, Look, Tone, button, dialog, ghost, notice, quiet, when}};
-use crate::{api::{Axis, InputNode}, catalog::{Kind, PadFamily}, hostd::{self, Request}};
+use crate::{api::{Axis, DeviceStatus, InputNode}, catalog::{self, Kind, PadFamily}, hostd::{self, Request}};
 use rune::{Color, El, LineCap, Path, Shape, col, el, row, text};
 use rune_kit::{LineChart, Slider};
 use serde::Deserialize;
@@ -341,7 +341,7 @@ pub fn sheet(s: &App, l: &Look, relay: &str, busid: &str, layer: &mut Vec<El>) {
             if nodes.len() > 1 {
                 body = body.child(text(n.name.clone()).key(format!("node-name{i}")).font(look::HEAD).color(l.ink));
             }
-            body = body.child(node(c, l, relay, busid, i, n, d.info.identity.kind, d.pad));
+            body = body.child(node(c, l, relay, busid, i, n, d));
         }
     } else {
         body = body.child(row().key("wait").w_full().h(120.0).center().child(look::spinner(l)));
@@ -350,11 +350,11 @@ pub fn sheet(s: &App, l: &Look, relay: &str, busid: &str, layer: &mut Vec<El>) {
 }
 
 /// What is printed on a pad's buttons: the face ones up, right, down, left, and the rest from the
-/// left bumper on, in Linux's order.
-fn printed(family: Option<PadFamily>) -> ([&'static str; 4], [&'static str; 9]) {
+/// left bumper on, in Linux's order. Sony calls Share Create since the PS5.
+fn printed(family: Option<PadFamily>, ps5: bool) -> ([&'static str; 4], [&'static str; 9]) {
     match family {
         Some(PadFamily::Xbox) => (["Y", "B", "A", "X"], ["LB", "RB", "LT", "RT", "View", "Menu", "Xbox", "LS", "RS"]),
-        Some(PadFamily::Playstation) => (["△", "○", "✕", "□"], ["L1", "R1", "L2", "R2", "Share", "Options", "PS", "L3", "R3"]),
+        Some(PadFamily::Playstation) => (["△", "○", "✕", "□"], ["L1", "R1", "L2", "R2", if ps5 { "Create" } else { "Share" }, "Options", "PS", "L3", "R3"]),
         Some(PadFamily::Nintendo) => (["X", "A", "B", "Y"], ["L", "R", "ZL", "ZR", "−", "+", "Home", "LS", "RS"]),
         None => (["N", "E", "S", "W"], ["LB", "RB", "LT", "RT", "Select", "Start", "Home", "L3", "R3"]),
     }
@@ -368,12 +368,13 @@ fn axis_name(code: u16) -> String {
     }
 }
 
-fn node(c: &State, l: &Look, relay: &str, busid: &str, i: usize, n: &InputNode, kind: Kind, family: Option<PadFamily>) -> El {
+fn node(c: &State, l: &Look, relay: &str, busid: &str, i: usize, n: &InputNode, d: &DeviceStatus) -> El {
+    let (kind, family) = (d.info.identity.kind, d.pad);
     let none = Lab::default();
     let lab = c.labs.get(&i).unwrap_or(&none);
     let pad = is_pad(n, kind == Kind::Wheel);
     let wheel = (kind == Kind::Wheel).then(|| axis(n, 8).or_else(|| axis(n, 0))).flatten();
-    let (face, rest) = printed(family);
+    let (face, rest) = printed(family, catalog::is_ps5_pad(&d.info.id));
     // The sheet is 1040 wide where it fits.
     let narrow = l.width < 1090.0;
     let zoom = if narrow { 0.635 } else { 1.0 };

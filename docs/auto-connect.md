@@ -8,6 +8,9 @@ plugover auto g29 on
 plugover auto g29 off
 ```
 
+Turning it off does not disconnect the device. It stays until you return it, as if you had connected
+it yourself.
+
 To connect a device only while a certain program runs, or to do more than connect it, use an
 [automation](automations.md).
 

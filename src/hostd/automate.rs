@@ -1136,6 +1136,10 @@ mod tests {
         assert!(b.log().is_empty(), "the next step waits for the device");
         plug(&slot);
         b.until("the next step", || b.log().len() == 1);
+        // Turning Auto off leaves it to the automation, which gives it back when it ends.
+        d.cfg.lock().unwrap().auto = vec![AutoRule { relay: "r".into(), device: "046d:c24f".into(), title: None, port: None, serial: None, mode: state::Mode::Always }];
+        d.handle(Request::Auto { relay: Some("r".into()), device: "046d:c24f".into(), on: false, port: None, serial: None, mode: None }).unwrap();
+        assert!(!d.manual.lock().unwrap().contains(&slot));
         b.stream("cli", false);
         b.until("ended", || b.ended());
         assert!(!d.attached.lock().unwrap().contains_key(&slot) && d.automations.rules().is_empty());

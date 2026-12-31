@@ -155,11 +155,15 @@ impl Daemon {
                     key.active_rule(slot, &current.auto, track).is_some()
                         && key.active_rule(slot, &cfg.auto, track).is_none()
                 };
+                let rules = self.rules(&cfg);
                 let (released, cancelled): (Vec<Slot>, Vec<Slot>) = {
                     let (attached, tracks) = (self.attached.lock().unwrap(), self.tracks.lock().unwrap());
                     let released = attached.keys().filter(|slot| {
                         let track = tracks.get(*slot);
-                        slot.0 == relay && DeviceKey::attached(slot, devices, track).is_some_and(|key| lost_rule(slot, &key, track))
+                        slot.0 == relay && DeviceKey::attached(slot, devices, track).is_some_and(|key| {
+                            // An automation may still want it, and gives it back itself.
+                            lost_rule(slot, &key, track) && key.active_rule(slot, &rules, track).is_none()
+                        })
                     }).cloned().collect();
                     // A driver may still be switching modes while the user removes the rule.
                     let cancelled = tracks.iter().filter(|(slot, t)| {
@@ -184,10 +188,18 @@ impl Daemon {
                         self.failed.lock().unwrap().remove(&slot);
                     }
                 }
-                // A narrower rule gives back automatic connections outside its scope.
-                if !released.is_empty() {
+                if on {
+                    // A narrower rule gives back automatic connections outside its scope.
                     let manual = self.manual.lock().unwrap().clone();
-                    self.unplug(|slot| released.contains(slot) && (!on || !manual.contains(slot)));
+                    self.unplug(|slot| released.contains(slot) && !manual.contains(slot));
+                } else {
+                    // Without its rule a device stays connected, as if someone had connected it.
+                    let mut tracks = self.tracks.lock().unwrap();
+                    for slot in &released {
+                        if let Some(t) = tracks.get_mut(slot) { t.always = false; }
+                    }
+                    drop(tracks);
+                    self.manual.lock().unwrap().extend(released);
                 }
                 self.reconcile_locked(pass);
                 json!({ "ok": true })

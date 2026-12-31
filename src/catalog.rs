@@ -164,10 +164,20 @@ static SDL: LazyLock<Sdl> = LazyLock::new(|| {
         .collect()
 });
 
+fn sdl(id: &str) -> Option<&'static SdlDevice> {
+    let (v, p) = id.split_once(':')?;
+    SDL.get(&(u16::from_str_radix(v, 16).ok()?, u16::from_str_radix(p, 16).ok()?))
+}
+
 /// Whose button labels the pad with this vendor:product id has, when SDL knows it.
 pub fn pad_family(id: &str) -> Option<PadFamily> {
-    let (v, p) = id.split_once(':')?;
-    SDL.get(&(u16::from_str_radix(v, 16).ok()?, u16::from_str_radix(p, 16).ok()?))?.family
+    sdl(id)?.family
+}
+
+/// Whether SDL names this as a pad for the PS5, such as the DualSense.
+#[cfg(any(feature = "window", test))]
+pub fn is_ps5_pad(id: &str) -> bool {
+    sdl(id).and_then(|d| d.name).is_some_and(|n| n.contains("PS5"))
 }
 
 /// The usb.ids database that usbutils/hwdata install.
@@ -470,6 +480,8 @@ mod tests {
         assert_eq!(pad_family("045e:0719"), Some(PadFamily::Xbox));
         assert_eq!(pad_family("054c:09cc"), Some(PadFamily::Playstation));
         assert_eq!(pad_family("046d:c24f"), None, "a wheel");
+        assert!(is_ps5_pad("054c:0ce6") && is_ps5_pad("054c:0df2"), "DualSense and its Edge");
+        assert!(!is_ps5_pad("054c:09cc") && !is_ps5_pad("045e:0719"));
         // A controller only SDL_GameControllerDB names.
         let hori = identify(&device(0x0f0d, 0x009c, 0, vec![iface(3, Some(GAMEPAD))]), None);
         assert_eq!((hori.name.as_str(), hori.source), ("Hori TAC Pro", Source::Catalog));
