@@ -55,18 +55,18 @@ class MainActivity : RuneActivity() {
         edges()
     }
 
-    /** The clock and Android's buttons are drawn right over the page, so they have to stand out from it. */
+    /** The clock and Android's buttons are drawn right over the app. It is dark at the top in both themes. */
     @Suppress("DEPRECATION")
     private fun edges() {
         val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
         val light = chosen == "light" || chosen == "system" && !night
         if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
         if (Build.VERSION.SDK_INT >= 30) {
-            val dark = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-            window.insetsController?.setSystemBarsAppearance(if (light) dark else 0, dark)
+            val dark = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            window.insetsController?.setSystemBarsAppearance(if (light) dark else 0, dark or WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS)
         } else {
-            val dark = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-            val others = window.decorView.systemUiVisibility and dark.inv()
+            val dark = View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            val others = window.decorView.systemUiVisibility and (dark or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR).inv()
             window.decorView.systemUiVisibility = if (light) others or dark else others
         }
     }

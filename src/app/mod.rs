@@ -2,7 +2,9 @@
 //! with a gamepad. They show the relay in this process (`crate::android`) and ask it for everything.
 
 mod devices;
+mod home;
 mod parts;
+mod pictures;
 mod receivers;
 #[cfg(any(test, debug_assertions))]
 mod sample;
@@ -15,8 +17,8 @@ use crate::{
     relay::local::{Ask, Here},
     state,
 };
-use parts::{Tone, button, quiet};
-use rune::{App as RuneApp, AppHandle, AppSpec, Cx, El, Icon, ScrollSpec, Tx, col, el, icon, row, text};
+use parts::{Room, Tone, button};
+use rune::{App as RuneApp, AppHandle, AppSpec, Cx, Edge, El, Transition, Tx, col, el, icon, row, text};
 use std::{
     collections::{HashMap, HashSet},
     thread,
@@ -25,31 +27,16 @@ use std::{
 
 const POLL: Duration = Duration::from_millis(700);
 
-#[derive(Clone, Copy, PartialEq, Default, Debug)]
-enum Tab {
-    #[default]
-    Devices,
-    Receivers,
-    Settings,
-}
-
-impl Tab {
-    fn name(self) -> &'static str {
-        match self {
-            Tab::Devices => "Devices",
-            Tab::Receivers => "Receivers",
-            Tab::Settings => "Settings",
-        }
-    }
-}
-
-/// What is open over the tabs; Back closes the last one.
+/// What is open over the first screen; Back closes the last one.
 #[derive(Clone, PartialEq, Debug)]
 enum Page {
     Device { busid: String },
     Receiver { id: String },
     /// The code that pairs a receiver.
     Code,
+    /// The code did its work, for this computer.
+    Paired { name: String },
+    Settings,
     Name,
     Log,
 }
@@ -103,7 +90,6 @@ pub struct App {
     tv: bool,
     /// Android lets apps use USB devices here.
     usb: bool,
-    tab: Tab,
     pages: Vec<Page>,
     question: Option<Question>,
     /// Switches pressed and not answered yet, and where they were put.
@@ -125,7 +111,6 @@ impl App {
             now,
             own_name: android::own_name(),
             tv: android::television(),
-            tab: Tab::default(),
             pages: Vec::new(),
             question: None,
             turned: HashMap::new(),
@@ -155,7 +140,7 @@ impl App {
     fn follow(handle: AppHandle<App>) {
         if android::television() {
             // With a remote it has to be seen from the start.
-            handle.update(|_, tx| tx.focus_when_shown(Tab::Devices.name(), true));
+            handle.update(|s, tx| tx.focus_when_shown(home::start(s), true));
         }
         thread::spawn(move || {
             let mut shown = None;
@@ -193,12 +178,14 @@ impl App {
             self.system(android::Ask::Notifications);
         }
         for name in paired {
-            self.pages.retain(|p| *p != Page::Code);
-            self.note(format!("Paired with {name}"));
+            match self.pages.iter_mut().find(|p| **p == Page::Code) {
+                Some(p) => *p = Page::Paired { name },
+                None => self.note(format!("Paired with {name}")),
+            }
         }
         if self.pages.len() < open {
             // What opened it is mostly gone too, and the nearest thing left could be anything.
-            tx.focus_when_shown(self.tab.name(), self.tv);
+            tx.focus_when_shown(home::start(self), self.tv);
         }
         if self.now.installing != before.installing {
             settings::installing(self);
@@ -268,9 +255,12 @@ impl App {
     }
 
     fn back(&mut self, tx: &mut Tx) {
-        if self.pages.pop() == Some(Page::Name) {
+        match self.pages.pop() {
             // Typing hides the ring, and with a remote it has to be seen again.
-            tx.focus_when_shown("rename", self.tv);
+            Some(Page::Name) => tx.focus_when_shown("rename", self.tv),
+            // The button that led here made room for the new receiver.
+            Some(Page::Paired { .. }) => tx.focus_when_shown("add", self.tv),
+            _ => {}
         }
     }
 
@@ -279,161 +269,88 @@ impl App {
     }
 }
 
-/// Pages are no wider than this, so their lines stay readable.
-const COLUMN: f32 = 640.0;
-
 fn view(s: &App, cx: &mut Cx<App>) -> El {
     let dark = match s.now.settings.theme {
         Theme::System => cx.system_dark() || s.tv,
         Theme::Light => false,
         Theme::Dark => true,
     };
-    let l = &Look::new(dark, cx.window_size().0);
-    cx.focus_ring(3.0, 2.0, l.violet);
+    let width = cx.window_size().0;
+    let l = Look::new(dark, width);
+    cx.focus_ring(3.0, 2.0, if s.pages.is_empty() && dark { rune::Color::srgb(0xcdb8ff) } else { l.violet });
     cx.press_on_return();
     let [top, right, bottom, left] = cx.safe_area();
     // Televisions may cut off the edges of the picture.
-    let (side, end) = if s.tv { (48.0, 27.0) } else { (0.0, 0.0) };
-    let edges = [top.max(end), right.max(side), bottom.max(end).max(cx.keyboard_inset()), left.max(side)];
-
-    let (name, body) = match s.tab {
-        Tab::Devices => ("devices", devices::tab(s, l)),
-        Tab::Receivers => ("receivers", receivers::tab(s, l)),
-        Tab::Settings => ("settings", settings::tab(s, l)),
-    };
-    // Room for two columns: a tablet, a television, or a phone on its side.
-    let wide = l.width >= 640.0;
-    let page = scrolling(name, [edges[0], if wide { edges[1] } else { 0.0 }, if wide { edges[2] } else { 0.0 }, 0.0], body);
-    let base = if wide {
-        row().key("base").w_full().h_full().child(rail(s, l, edges)).child(page.grow(1.0).shrink().h_full())
-    } else {
-        col().key("base").w_full().h_full().child(page.w_full().grow(1.0).min_h(0.0)).child(bar(s, l, edges))
+    let (side, end) = if s.tv { (24.0, 27.0) } else { (0.0, 0.0) };
+    let r = &Room {
+        l,
+        bar: Look { dim: rune::Color::srgb(0xc3b9da), ..Look::new(true, width) },
+        edges: [top.max(end), right.max(side), bottom.max(end).max(cx.keyboard_inset()), left.max(side)],
+        wide: width >= 640.0,
+        tv: s.tv,
+        lit: s.sharing() && s.now.trouble.is_none(),
+        busy: s.now.here.iter().flat_map(|h| &h.devices).any(|d| d.info.lent_to.is_some() && !d.info.reserved),
     };
 
-    let mut root = el().key("root").w_full().h_full().fill(l.base).directional_focus()
-        .child(base)
-        // Behind the clock, which what scrolls under it would make unreadable.
-        .child(el().key("clock").absolute(0.0, 0.0).w_full().h(top).fill(l.base.alpha(0.92)).a11y_hidden());
-    if s.tab != Tab::Devices {
-        // Back leads to the first tab before it leaves the app.
-        root = root.on_escape(|s: &mut App, tx: &mut Tx| {
-            s.tab = Tab::Devices;
-            tx.focus(s.tab.name(), s.tv);
-        });
-    }
+    let mut root = el().key("root").w_full().h_full().fill(r.l.base).directional_focus().child(home::view(s, r).key("home"));
     for (i, p) in s.pages.iter().enumerate() {
-        root = root.child(open(s, l, i, p, edges));
+        let (title, page) = match p {
+            Page::Device { busid } => ("Device", devices::page(s, r, busid)),
+            Page::Receiver { id } => ("Receiver", receivers::page(s, r, id)),
+            Page::Code => ("Add receiver", receivers::code(s, r)),
+            Page::Paired { name } => ("Paired", receivers::paired(r, name)),
+            Page::Settings => ("Settings", settings::page(s, r)),
+            Page::Name => ("Name", settings::name(s, r)),
+            Page::Log => ("Log", settings::log(s, r)),
+        };
+        // The focus stays in it, and goes back to what opened it.
+        root = root.child(
+            page.key(format!("page{i}-{title}")).role("dialog").label(title).absolute(0.0, 0.0).directional_focus().transition(parts::arriving()).modal_tx(false, |s: &mut App, tx: &mut Tx| s.back(tx)),
+        );
     }
     if let Some(q) = &s.question {
-        root = root.child(question(l, q, edges));
+        root = root.child(question(r, q));
     }
     for n in &s.notes {
-        root = root.child(note(l, n, edges, if wide || !s.pages.is_empty() { 0.0 } else { BAR }));
+        root = root.child(note(r, n));
     }
     root
 }
 
-/// A page that scrolls under the edges of the screen, with room at them. What a remote goes to stops
-/// clear of the edges, and shows a little of what follows.
-fn scrolling(key: &str, [top, right, bottom, left]: [f32; 4], body: El) -> El {
-    col().key(key.to_string()).items_center().scroll(ScrollSpec::default()).scroll_margin(top.max(bottom) + 40.0).transition(parts::arriving()).child(
-        col().key("inner").w_full().max_w(COLUMN + left + right + 32.0).pt(top + 16.0).pb(bottom + 28.0).pl(left + 16.0).pr(right + 16.0).gap(22.0).child(body),
-    )
-}
-
-const TABS: [(Tab, &Icon); 3] = [(Tab::Devices, &icons::USB), (Tab::Receivers, &icons::MONITOR), (Tab::Settings, &icons::SLIDERS)];
-
-fn tab(s: &App, l: &Look, (tab, glyph): (Tab, &'static Icon)) -> El {
-    let name = tab.name();
-    let on = s.tab == tab;
-    let ink = if on { l.ink } else { l.dim };
-    let mark = el().key("mark").size(60.0, 32.0).center().radius(16.0).fill(if on { l.violet.alpha(0.2) } else { rune::Color::TRANSPARENT }).motion(parts::SNAP)
-        .child(icon(glyph, 22.0).key("icon").color(if on { l.violet } else { l.dim }));
-    let mark = if tab == Tab::Settings && s.settings.newer.is_some() { mark.child(el().key("dot").size(8.0, 8.0).radius(4.0).fill(l.violet).absolute(39.0, 4.0)) } else { mark };
-    let e = col().key(name).role("tab").label(name).checked(on).focusable(true).press(l.press).radius(18.0).items_center().justify_center().gap(4.0)
-        .on_press(move |s: &mut App| s.tab = tab)
-        .child(mark)
-        .child(text(name).key("name").font(parts::TAB).color(ink).a11y_hidden());
-    if on { e.autofocus() } else { e }
-}
-
-/// How high [`bar`] is.
-const BAR: f32 = 73.0;
-
-/// The tabs along the bottom, on a phone.
-fn bar(s: &App, l: &Look, [_, right, bottom, left]: [f32; 4]) -> El {
-    col().key("bar").role("tablist").label("Pages").w_full().fill(l.base).child(el().key("edge").w_full().h(1.0).fill(l.line).a11y_hidden()).child(
-        row().key("tabs").w_full().pl(left + 8.0).pr(right + 8.0).pt(6.0).pb(bottom + 6.0).gap(4.0).children(TABS.map(|t| tab(s, l, t).grow(1.0).flex_basis(0.0).h(60.0))),
-    )
-}
-
-/// The tabs along the side, where there is room.
-fn rail(s: &App, l: &Look, [top, _, bottom, left]: [f32; 4]) -> El {
-    col().key("rail").role("tablist").label("Pages").h_full().pl(left + 12.0).pr(12.0).pt(top + 18.0).pb(bottom + 12.0).gap(8.0).items_center()
-        .child(icon(&icons::MARK, 40.0).key("mark").a11y_hidden())
-        .child(el().key("space").h(8.0))
-        .children(TABS.map(|t| tab(s, l, t).size(88.0, 64.0)))
-}
-
-/// What a tab is about.
-fn header(l: &Look, title: &str, about: &str, end: Option<El>) -> El {
-    row().key("header").w_full().min_h(56.0).px(6.0).gap(12.0).center_y()
-        .child(
-            col().key("words").grow(1.0).shrink().gap(2.0)
-                .child(text(title).key("title").role("heading").font(parts::TITLE).color(l.ink).wrap())
-                .children((!about.is_empty()).then(|| text(about).key("about").font(parts::SMALL).color(l.dim).wrap())),
-        )
-        .children(end)
-}
-
-/// A page over the tabs. The focus stays in it, and goes back to what opened it.
-fn open(s: &App, l: &Look, i: usize, p: &Page, edges: [f32; 4]) -> El {
-    let (title, body) = match p {
-        Page::Device { busid } => devices::page(s, l, busid),
-        Page::Receiver { id } => receivers::page(s, l, id),
-        Page::Code => receivers::code(s, l),
-        Page::Name => settings::name(s, l),
-        Page::Log => settings::log(s, l),
-    };
-    let [top, right, bottom, left] = edges;
-    let head = row().key("head").w_full().max_w(COLUMN + left + right + 32.0).pt(top + 8.0).pb(4.0).pl(left + 8.0).pr(right + 16.0).gap(12.0).center_y()
-        .child(quiet(l, "back", "Back", &icons::ARROW_LEFT).on_press(|s: &mut App, tx: &mut Tx| s.back(tx)))
-        .child(text(title.clone()).key("title").role("heading").font(parts::HEAD).color(l.ink).grow(1.0).shrink().truncate());
-    col().key(format!("page{i}")).role("dialog").label(title).absolute(0.0, 0.0).w_full().h_full().fill(l.base).items_center().directional_focus().transition(parts::arriving())
-        .modal_tx(false, |s: &mut App, tx: &mut Tx| s.back(tx))
-        .child(head)
-        .child(scrolling("page", [0.0, right, bottom, left], body).w_full().grow(1.0).min_h(0.0))
-}
-
-fn question(l: &Look, q: &Question, [top, right, bottom, left]: [f32; 4]) -> El {
-    let actions = row().key("actions").w_full().pt(8.0).gap(10.0).justify_end().flex_wrap()
-        .child(button(l, "no", "Cancel", None, Tone::Plain).autofocus().on_press(|s: &mut App| s.question = None))
-        .child(button(l, "yes", q.yes, None, if q.danger { Tone::Danger } else { Tone::Main }).on_press(|s: &mut App| {
-            if let Some(q) = s.question.take() {
-                (q.then)(s);
-            }
-        }));
-    let card = col().key("card").w_full().max_w(440.0).padding(24.0).gap(10.0).radius(26.0).fill(if l.dark { rune::Color::srgb(0x24212b) } else { rune::Color::WHITE })
-        .child(text(q.title.clone()).key("title").font(parts::HEAD).color(l.ink).wrap())
+/// On a phone it comes up from below, where the thumb is.
+fn question(r: &Room, q: &Question) -> El {
+    let (l, [top, right, bottom, left]) = (&r.l, r.edges);
+    let no = button(l, "no", "Cancel", None, Tone::Plain).autofocus().on_press(|s: &mut App| s.question = None);
+    let yes = button(l, "yes", q.yes, None, if q.danger { Tone::Danger } else { Tone::Main }).on_press(|s: &mut App| {
+        if let Some(q) = s.question.take() {
+            (q.then)(s);
+        }
+    });
+    let actions = if r.wide { row().justify_end().child(no).child(yes) } else { row().child(no.grow(1.0).flex_basis(0.0)).child(yes.grow(1.0).flex_basis(0.0)) };
+    let card = col().key("card").w_full().gap(8.0).fill(if l.dark { rune::Color::srgb(0x232128) } else { rune::Color::WHITE })
+        .child(text(q.title.clone()).key("title").font(parts::TITLE).color(l.ink).wrap())
         .child(text(q.detail.clone()).key("detail").font(parts::BODY).color(l.dim).wrap())
-        .child(actions);
-    col().key("question").role("alertdialog").label(q.title.clone()).absolute(0.0, 0.0).w_full().h_full().center().fill(rune::Color::BLACK.alpha(0.55)).directional_focus().transition(parts::arriving())
-        .pt(top + 20.0).pr(right + 20.0).pb(bottom + 20.0).pl(left + 20.0)
-        .modal(true, |s: &mut App| s.question = None)
-        .child(card)
+        .child(actions.key("actions").w_full().pt(16.0).gap(10.0));
+    let under = col().key("question").role("alertdialog").label(q.title.clone()).absolute(0.0, 0.0).w_full().h_full().items_center().fill(rune::Color::BLACK.alpha(0.6)).directional_focus()
+        .modal(true, |s: &mut App| s.question = None);
+    if r.wide {
+        under.justify_center().pt(top + 20.0).pr(right + 20.0).pb(bottom + 20.0).pl(left + 20.0).child(card.max_w(460.0).padding(26.0).radius(20.0).transition(Transition::scale(0.95)))
+    } else {
+        under.justify_end().pt(top + 40.0).child(card.pt(26.0).px(22.0).pb(bottom + 22.0).corners([20.0, 20.0, 0.0, 0.0]).transition(Transition::move_edge(Edge::Bottom)))
+    }
 }
 
-/// Says how something went, above the tabs, for a moment.
-fn note(l: &Look, n: &Note, [_, right, bottom, left]: [f32; 4], above: f32) -> El {
-    let id = n.id;
-    let body = row().key("note").role(if n.bad { "alert" } else { "status" }).max_w(COLUMN).min_h(52.0).px(18.0).py(12.0).gap(12.0).center_y().radius(16.0)
-        .fill(if l.dark { rune::Color::srgb(0x302c39) } else { rune::Color::srgb(0x2a2733) })
+/// Says how something went, for a moment.
+fn note(r: &Room, n: &Note) -> El {
+    let (id, [_, right, bottom, left]) = (n.id, r.edges);
+    let body = row().key("note").role(if n.bad { "alert" } else { "status" }).max_w(560.0).min_h(52.0).px(18.0).py(12.0).gap(12.0).center_y().radius(14.0)
+        .fill(if r.l.dark { rune::Color::srgb(0x34313b) } else { rune::Color::srgb(0x2a2733) })
         .on_press(move |s: &mut App| s.notes.retain(|n| n.id != id))
         .focusable(false)
         .child(icon(if n.bad { &icons::CIRCLE_ALERT } else { &icons::CHECK }, 21.0).key("icon").color(rune::Color::srgb(if n.bad { 0xff9c9c } else { 0x5fdca0 })))
         .child(text(n.what.clone()).key("what").font(parts::BODY).color(rune::Color::srgb(0xf2f0f6)).shrink().wrap());
-    col().key(format!("note{id}")).absolute(0.0, 0.0).w_full().h_full().justify_end().items_center().transition(parts::arriving())
-        .pl(left + 16.0).pr(right + 16.0).pb(bottom + above + 16.0).child(body)
+    col().key(format!("note{id}")).absolute(0.0, 0.0).w_full().h_full().justify_end().items_center().transition(Transition::offset(0.0, 24.0).combined(Transition::opacity()))
+        .pl(left + 16.0).pr(right + 16.0).pb(bottom + 16.0).child(body)
 }
 
 fn spec() -> AppSpec<App> {

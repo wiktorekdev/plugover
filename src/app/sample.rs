@@ -1,6 +1,6 @@
 //! Screens with made-up devices, for pictures and tests.
 
-use super::{App, Page, Tab, settings};
+use super::{App, Page, settings};
 use crate::{android::Allowed, relay::local::Pairing};
 use serde_json::{Value, json};
 
@@ -40,44 +40,53 @@ pub const SCENES: &[Scene] = &[
         fill(s);
         s.open(Page::Device { busid: "0-1.1.1.4.1".into() });
     }),
-    ("receivers", |s| {
-        fill(s);
-        s.tab = Tab::Receivers;
-    }),
     ("alone", |s| {
         fill(s);
-        s.tab = Tab::Receivers;
-        s.now.here.as_mut().unwrap().computers.clear();
+        let here = s.now.here.as_mut().unwrap();
+        here.computers.clear();
+        here.devices.iter_mut().for_each(|d| d.info.lent_to = None);
+    }),
+    ("many", |s| {
+        fill(s);
+        let here = s.now.here.as_mut().unwrap();
+        for (nth, title, kind) in [(6, "HyperX Cloud II", "audio"), (7, "Thrustmaster TH8A", "shifter"), (8, "VKB Gladiator NXT", "joystick"), (9, "Logitech C920", "camera"), (10, "Fanatec CSL Pedals", "pedals"), (11, "Arduino Uno", "other")] {
+            let mut d = here.devices[1].clone();
+            d.info.busid = format!("0-1.1.1.{nth}.1");
+            d.info.identity.title = title.into();
+            d.info.identity.kind = serde_json::from_value(json!(kind)).unwrap();
+            here.devices.push(d);
+        }
     }),
     ("receiver", |s| {
         fill(s);
-        s.tab = Tab::Receivers;
         s.open(Page::Receiver { id: "pc".into() });
     }),
     ("code", |s| {
         fill(s);
-        s.tab = Tab::Receivers;
         s.now.here.as_mut().unwrap().pairing = Some(Pairing { code: "482915".into(), expires: crate::state::now() + 872, anywhere: false });
         s.open(Page::Code);
     }),
+    ("paired", |s| {
+        fill(s);
+        s.open(Page::Paired { name: "Desktop PC".into() });
+    }),
     ("expired", |s| {
         fill(s);
-        s.tab = Tab::Receivers;
         s.open(Page::Code);
     }),
     ("settings", |s| {
         fill(s);
-        s.tab = Tab::Settings;
         s.settings.newer = Some("9.9.9".into());
+        s.open(Page::Settings);
     }),
     ("name", |s| {
         fill(s);
-        s.tab = Tab::Settings;
+        s.open(Page::Settings);
         settings::rename(s);
     }),
     ("log", |s| {
         fill(s);
-        s.tab = Tab::Settings;
+        s.open(Page::Settings);
         s.settings.log = Some((0..40).map(|i| format!("09:{i:02}:11 Desktop PC (b7a3f21c90d4e586) connected from 192.168.1.20:51{i:03}, listening on every_long_word_there_is_in_this_line_without_spaces\n")).collect());
         s.open(Page::Log);
     }),
@@ -118,7 +127,7 @@ pub fn fill(s: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::{Theme, view};
+    use crate::app::{Theme, home, view};
     use rune::{Env, Key, KeyEvent, Runtime};
     use std::collections::{BTreeSet, HashMap, VecDeque};
 
@@ -215,7 +224,7 @@ mod tests {
                         at = next;
                     }
                 }
-                let seen: BTreeSet<String> = leads.into_keys().collect();
+                let seen: BTreeSet<String> = leads.keys().cloned().collect();
                 let missed: Vec<_> = all.difference(&seen).collect();
                 assert!(missed.is_empty(), "{name} at {size:?}: no way from {start} to {missed:?}");
             }
@@ -224,7 +233,7 @@ mod tests {
 
     #[test]
     fn back_closes_one_thing_at_a_time_and_the_focus_returns() {
-        let mut rt = show(app("receivers"), TV);
+        let mut rt = show(app("devices"), TV);
         rt.click("pc");
         settle(&mut rt);
         assert_eq!(rt.state.pages, [Page::Receiver { id: "pc".into() }]);
@@ -235,11 +244,8 @@ mod tests {
         press(&mut rt, Key::Escape);
         assert!(rt.state.question.is_none() && !rt.state.pages.is_empty());
         press(&mut rt, Key::Escape);
-        assert!(rt.state.pages.is_empty() && rt.state.tab == Tab::Receivers);
-        assert!(focused(&rt).unwrap().ends_with("panel/pc"), "{:?}", focused(&rt));
-        press(&mut rt, Key::Escape);
-        assert!(rt.state.tab == Tab::Devices);
-        assert!(focused(&rt).unwrap().ends_with("rail/Devices"), "{:?}", focused(&rt));
+        assert!(rt.state.pages.is_empty());
+        assert!(focused(&rt).unwrap().ends_with("tiles/pc"), "{:?}", focused(&rt));
     }
 
     #[test]
@@ -247,31 +253,50 @@ mod tests {
         let mut s = app("devices");
         s.tv = true;
         let mut rt = show(s, TV);
-        rt.update(|_, tx| tx.focus_when_shown(Tab::default().name(), true));
+        rt.update(|s, tx| tx.focus_when_shown(home::start(s), true));
         settle(&mut rt);
         let at = rt.elements().into_iter().find(|e| e.focused).unwrap();
-        assert!(at.focus_visible && at.path.ends_with("rail/Devices"), "{}", at.path);
+        assert!(at.focus_visible && at.path.ends_with("list/at-0-1.1.1.1.1"), "{}", at.path);
     }
 
     #[test]
-    fn the_focus_stays_near_when_what_had_it_is_gone() {
+    fn pairing_ends_with_a_word_and_leads_back() {
         let mut s = app("first");
         s.tv = true;
         let mut rt = show(s, TV);
-        press(&mut rt, Key::Down);
-        press(&mut rt, Key::Right);
-        press(&mut rt, Key::Down);
+        rt.update(|s, tx| tx.focus_when_shown(home::start(s), true));
+        settle(&mut rt);
         assert!(focused(&rt).unwrap().ends_with("/add"), "{:?}", focused(&rt));
         press(&mut rt, Key::Enter);
         assert_eq!(rt.state.pages, [Page::Code]);
         press(&mut rt, Key::Escape);
         assert!(focused(&rt).unwrap().ends_with("/add"), "{:?}", focused(&rt));
         press(&mut rt, Key::Enter);
-        let paired = app("devices").now;
+        let mut paired = app("devices").now;
+        paired.here.as_mut().unwrap().computers.pop();
         rt.update(|s, tx| s.take(paired, tx));
         settle(&mut rt);
+        assert_eq!(rt.state.pages, [Page::Paired { name: "Desktop PC".into() }]);
+        assert!(focused(&rt).unwrap().ends_with("/done"), "{:?}", focused(&rt));
+        press(&mut rt, Key::Enter);
         assert!(rt.state.pages.is_empty());
-        assert!(focused(&rt).unwrap().ends_with("rail/Devices"), "{:?}", focused(&rt));
+        assert!(focused(&rt).unwrap().ends_with("/add"), "{:?}", focused(&rt));
+    }
+
+    #[test]
+    fn the_focus_goes_to_the_start_when_what_had_it_is_gone() {
+        let mut s = app("devices");
+        s.tv = true;
+        let mut rt = show(s, TV);
+        rt.click("at-0-1.1.1.1.1");
+        settle(&mut rt);
+        assert_eq!(rt.state.pages, [Page::Device { busid: "0-1.1.1.1.1".into() }]);
+        let mut now = rt.state.now.clone();
+        now.here.as_mut().unwrap().devices.remove(0);
+        rt.update(|s, tx| s.take(now, tx));
+        settle(&mut rt);
+        assert!(rt.state.pages.is_empty());
+        assert!(focused(&rt).unwrap().ends_with("list/at-0-1.1.1.2.1"), "{:?}", focused(&rt));
     }
 
     #[test]
@@ -295,8 +320,9 @@ mod tests {
         for (nth, asks) in [(3, false), (4, true)] {
             let mut s = app("devices");
             s.now.here.as_mut().unwrap().devices.retain(|d| d.info.busid == format!("0-1.1.1.{nth}.1"));
+            s.open(Page::Device { busid: format!("0-1.1.1.{nth}.1") });
             let mut rt = show(s, PHONE);
-            rt.click("switch");
+            rt.click("share");
             settle(&mut rt);
             assert_eq!(rt.state.question.is_some(), asks);
             assert_eq!(rt.state.turned.is_empty(), asks);
@@ -310,8 +336,8 @@ mod tests {
         s.now.here.as_mut().unwrap().computers.pop();
         let mut tx = rune::Tx::default();
         s.take(now.clone(), &mut tx);
-        assert!(s.pages.is_empty(), "the code did its work");
-        assert_eq!(s.notes[0].what, "Paired with Laptop");
+        assert_eq!(s.pages, [Page::Paired { name: "Laptop".into() }], "the code did its work");
+        s.pages.clear();
         s.open(Page::Device { busid: "0-1.1.1.1.1".into() });
         s.open(Page::Log);
         now.here.as_mut().unwrap().devices.remove(0);
