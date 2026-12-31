@@ -167,7 +167,7 @@ fn print_relay(r: &RelayStatus, ours: &str) {
         } else if r.hung_up {
             println!("    {} {} on {}", paint(DIM, "→"), cmd("plugover update"), r.name);
         } else {
-            println!("    {} run {} on {} to see why", paint(DIM, "→"), cmd("plugover doctor"), r.name);
+            println!("    {} run {} on {} to see why, or open Plugover there if it runs Android", paint(DIM, "→"), cmd("plugover doctor"), r.name);
         }
     } else if let Some(theirs) = r.version.as_deref().filter(|t| !ours.is_empty() && *t != ours) {
         if crate::setup::newer(theirs, ours) {

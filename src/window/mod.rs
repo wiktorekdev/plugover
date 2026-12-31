@@ -9,7 +9,6 @@ mod bluetooth;
 mod controls;
 mod curve;
 mod devices;
-mod icons;
 #[cfg(any(windows, test, debug_assertions))]
 pub mod installer;
 mod look;
@@ -26,6 +25,7 @@ mod updates;
 use crate::{
     api::{RelayStatus, Status},
     hostd::{self, Request},
+    icons,
 };
 use look::{Look, quiet};
 use rune::{App as RuneApp, AppHandle, AppSpec, Cx, El, ScrollSpec, Tx, col, el, icon, row, text};
@@ -606,6 +606,10 @@ pub fn run(socket: PathBuf, roles: (bool, bool), _args: Args) {
     #[cfg(debug_assertions)]
     if !_args._tool.is_empty() && std::env::var_os("PLUGOVER_INSTALLER").is_some() {
         return installer::show_samples();
+    }
+    #[cfg(debug_assertions)]
+    if !_args._tool.is_empty() && std::env::var_os("PLUGOVER_ANDROID").is_some() {
+        return crate::app::show_samples();
     }
     #[cfg(debug_assertions)]
     if !_args._tool.is_empty() {

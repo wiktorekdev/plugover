@@ -447,7 +447,9 @@ pub fn update<T: Serialize + DeserializeOwned + Default, R>(path: &Path, change:
 pub fn hostname() -> String {
     #[cfg(windows)]
     let name = std::env::var("COMPUTERNAME").ok();
-    #[cfg(not(windows))]
+    #[cfg(target_os = "android")]
+    let name = Some(crate::android::name());
+    #[cfg(not(any(windows, target_os = "android")))]
     let name = fs::read_to_string("/proc/sys/kernel/hostname").ok().map(|s| s.trim().to_string());
     name.filter(|n| !n.is_empty()).unwrap_or_else(|| "unknown".into())
 }

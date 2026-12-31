@@ -30,7 +30,7 @@ struct Entry {
     persisted_guid: Option<String>,
 }
 
-/// A device plugged into the relay. Linux fills in only `dev`.
+/// A device plugged into the relay. Linux fills in only `dev`, Android also `instance_id`.
 #[derive(Clone)]
 pub struct Device {
     pub dev: UsbDevice,
@@ -39,7 +39,7 @@ pub struct Device {
     /// Shared in usbipd; we only unbind what we bound.
     #[cfg_attr(not(windows), allow(dead_code))]
     pub bound: bool,
-    /// What Windows calls it.
+    /// What Windows, or Android, calls it.
     #[cfg_attr(not(windows), allow(dead_code))]
     pub instance_id: String,
 }

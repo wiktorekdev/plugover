@@ -5,6 +5,7 @@
 use super::*;
 use crate::term::{GOOD, WARN, cmd};
 use anstream::println;
+use std::io::Read;
 
 const ARM: bool = cfg!(target_arch = "aarch64");
 /// What the drivers' release files call this processor.

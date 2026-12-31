@@ -4,11 +4,16 @@ version = "0.20.0"
 edition = "2024"
 description = "Use USB devices plugged into another computer, over the network"
 license = "GPL-3.0-or-later"
+default-run = "plugover"
+
+# The Android app (android/) is a package of its own, and only built when asked for.
+[workspace]
+members = ["android"]
+default-members = ["."]
 
 [dependencies]
 # Both already come with clap; listed to color our own output the same way.
 anstream = "1.0.0"
-trayicon = "0.4.1"
 anstyle = "1.0.14"
 anyhow = "1.0.104"
 # The window's UI framework. It is young and changes fast: move the revision (here and in
@@ -16,7 +21,6 @@ anyhow = "1.0.104"
 rune = { git = "https://github.com/anomalyco/rune", rev = "04405c01d2ec43ac73db9aee046906f3a5bdf013", optional = true, default-features = false, features = ["accessibility", "cpu-boot", "dbus", "gles", "jpeg", "svg", "png", "wayland-csd-frame", "wayland-csd-title", "x11"] }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "04405c01d2ec43ac73db9aee046906f3a5bdf013", optional = true, default-features = false, features = ["chart"] }
 clap = { version = "4.6.7", features = ["derive"] }
-crossterm = { version = "0.29.0", default-features = false, features = ["events", "windows"] }
 getrandom = "0.4.3"
 hex = "0.4.3"
 libc = "0.2.191"
@@ -31,9 +35,13 @@ spake2 = "0.4.0"
 toml = "1.1.8"
 aes-gcm = { version = "0.11.1", default-features = false, features = ["aes"] }
 ed25519-dalek = { version = "2", default-features = false }
+x25519-dalek = { version = "3.0.0", default-features = false, features = ["getrandom", "zeroize"] }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+trayicon = "0.4.1"
+crossterm = { version = "0.29.0", default-features = false, features = ["events", "windows"] }
 # The dynamic completion it offers is marked unstable and may change in any release.
 clap_complete = { version = "=4.6.12", features = ["unstable-dynamic"] }
-x25519-dalek = { version = "3.0.0", default-features = false, features = ["getrandom", "zeroize"] }
 
 [features]
 # The Plugover window, for Windows and for Linux with glibc. Static Linux builds carry it as a
@@ -49,6 +57,13 @@ miniz_oxide = "0.9.1"
 zbus = { version = "6.3", default-features = false, features = ["default-rt", "proxy", "service"] }
 # Passing keyboards and mice into a stream's own screen (gamescope) through libei.
 reis = { version = "0.7.1", default-features = false }
+
+[target.'cfg(target_os = "android")'.dependencies]
+# Asking Android for devices, permissions and the service (src/android/java.rs).
+jni = { version = "0.22.5", default-features = false }
+# The app's screens, which are there without the window feature.
+rune = { git = "https://github.com/anomalyco/rune", rev = "04405c01d2ec43ac73db9aee046906f3a5bdf013", default-features = false, features = ["accessibility", "gles", "svg"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "04405c01d2ec43ac73db9aee046906f3a5bdf013", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 # DirectInput COM interfaces and Windows Runtime device enumeration and pairing.

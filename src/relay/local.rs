@@ -1,9 +1,10 @@
 //! The relay's own window: what it may see and change here. Only root (administrators on Windows)
 //! reaches this; a window running as someone else goes through `plugover relay-bridge`, which the
-//! desktop asks a password for.
+//! desktop asks a password for. On Android the screens are in the same process and ask directly.
 
 use super::*;
-use crate::{hostd, maintenance::Action};
+#[cfg(not(target_os = "android"))]
+use crate::hostd;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -82,6 +83,7 @@ pub struct Pairing {
     pub anywhere: bool,
 }
 
+#[cfg(not(target_os = "android"))]
 /// Where the relay whose settings are at `state_path` listens: a socket on Linux, the token file on
 /// Windows.
 pub fn endpoint(state_path: &Path) -> PathBuf {
@@ -90,6 +92,7 @@ pub fn endpoint(state_path: &Path) -> PathBuf {
 
 impl Relay {
     /// Lets the window here in, on a thread of its own.
+    #[cfg(not(target_os = "android"))]
     pub(super) fn listen_here(self: &Arc<Self>) -> Result<()> {
         let at = endpoint(&self.state_path);
         #[cfg(unix)]
@@ -121,6 +124,7 @@ impl Relay {
         Ok(())
     }
 
+    #[cfg(not(target_os = "android"))]
     fn answer_here(&self, r: impl Read, mut w: impl Write, token: Option<&str>) {
         let mut r = BufReader::new(r);
         while let Ok(Some(line)) = proto::read_line(&mut r) {
@@ -134,7 +138,7 @@ impl Relay {
         }
     }
 
-    fn do_here(&self, ask: Ask) -> Result<Value> {
+    pub(crate) fn do_here(&self, ask: Ask) -> Result<Value> {
         let path = &self.state_path;
         match ask {
             Ask::Status => return Ok(serde_json::to_value(self.look_here()?)?),
@@ -158,6 +162,9 @@ impl Relay {
                 self.bump();
             }
             Ask::Manage { action } => return self.manage(action, |_| Ok(())),
+            #[cfg(target_os = "android")]
+            Ask::Diagnose => return Ok(json!({ "healthy": true, "report": crate::android::log() })),
+            #[cfg(not(target_os = "android"))]
             Ask::Diagnose => {
                 let out = std::process::Command::new(std::env::current_exe()?).arg("doctor").arg("--state").arg(path).env("NO_COLOR", "1").env("PLUGOVER_FIXES", "1").output()?;
                 let said = [out.stdout, out.stderr].concat();
@@ -175,7 +182,7 @@ impl Relay {
         Ok(self.state()?.risky.iter().any(|d| d == device).then_some(Risk::Storage))
     }
 
-    fn look_here(&self) -> Result<Here> {
+    pub(crate) fn look_here(&self) -> Result<Here> {
         let st = self.state()?;
         let plugged = self.devices()?;
         let devices = self
@@ -202,6 +209,10 @@ impl Relay {
             devices,
             computers: st.hosts.iter().map(|h| Computer { id: h.id.clone(), name: h.name.clone(), online: online.get(&h.id).is_some_and(|n| *n > 0), free_only: h.free_only }).collect(),
             pairing: state::load::<PairingWindow>(&PairingWindow::path(&self.state_path)).ok().filter(PairingWindow::is_open).map(|w| Pairing { code: w.code, expires: w.expires, anywhere: w.anywhere }),
+            // Android has no firewall of its own.
+            #[cfg(target_os = "android")]
+            tailscale_shut: false,
+            #[cfg(not(target_os = "android"))]
             tailscale_shut: crate::setup::tailscale_shut(),
         })
     }
@@ -226,11 +237,11 @@ impl Drop for Online<'_> {
 }
 
 /// Said when only an administrator may reach the relay and nobody was asked to be one.
-#[cfg(any(feature = "window", test))]
+#[cfg(all(any(feature = "window", test), not(target_os = "android")))]
 pub const LOCKED: &str = "this needs an administrator";
 
 /// An open way to the relay on this computer.
-#[cfg(any(feature = "window", test))]
+#[cfg(all(any(feature = "window", test), not(target_os = "android")))]
 pub struct Link {
     r: BufReader<Box<dyn Read + Send>>,
     w: Box<dyn Write + Send>,
@@ -238,7 +249,7 @@ pub struct Link {
     bridge: Option<std::process::Child>,
 }
 
-#[cfg(any(feature = "window", test))]
+#[cfg(all(any(feature = "window", test), not(target_os = "android")))]
 impl Link {
     /// Connects to the relay. Without the rights for that, `bridge` is run as root, for which the
     /// desktop asks for a password.
@@ -303,7 +314,7 @@ impl Link {
 }
 
 /// `plugover setup --sender` with its words kept from this process's output, where answers go.
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "android")))]
 fn set_up(state_path: &Path) -> Result<()> {
     let done = std::process::Command::new(std::env::current_exe()?).args(["setup", "--sender", "--yes"]).stdin(std::process::Stdio::null()).output()?;
     if !done.status.success() {
@@ -316,7 +327,7 @@ fn set_up(state_path: &Path) -> Result<()> {
 
 /// Joins this process's input and output to the relay's socket, for a window without its rights.
 /// `setup`: there is no relay yet, so it is set up first.
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "android")))]
 pub fn bridge(state_path: &Path, setup: bool) -> Result<()> {
     use std::os::unix::net::UnixStream;
     let (mut asked, mut out) = (std::io::stdin().lock(), std::io::stdout().lock());

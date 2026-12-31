@@ -1,0 +1,321 @@
+//! Screens with made-up devices, for pictures and tests.
+
+use super::{App, Page, Tab, settings};
+use crate::{android::Allowed, relay::local::Pairing};
+use serde_json::{Value, json};
+
+type Scene = (&'static str, fn(&mut App));
+
+pub const SCENES: &[Scene] = &[
+    ("devices", |s| fill(s)),
+    ("first", |s| {
+        fill(s);
+        let here = s.now.here.as_mut().unwrap();
+        here.computers.clear();
+        here.devices.clear();
+    }),
+    ("off", |s| {
+        fill(s);
+        s.now.settings.sharing = false;
+        s.now.serving = false;
+        let here = s.now.here.as_mut().unwrap();
+        here.computers.iter_mut().for_each(|c| c.online = false);
+        here.devices.iter_mut().for_each(|d| d.info.lent_to = None);
+    }),
+    ("allow", |s| {
+        fill(s);
+        s.now.waiting.insert("0-1.1.1.1.1".into());
+        s.now.allowed = Some(Allowed { notifications: false, background: false, can_ask_background: true });
+    }),
+    ("trouble", |s| {
+        fill(s);
+        s.now.serving = false;
+        s.now.trouble = Some("Port 7275 is in use by another app.".into());
+    }),
+    ("device", |s| {
+        fill(s);
+        s.open(Page::Device { busid: "0-1.1.1.1.1".into() });
+    }),
+    ("drive", |s| {
+        fill(s);
+        s.open(Page::Device { busid: "0-1.1.1.4.1".into() });
+    }),
+    ("receivers", |s| {
+        fill(s);
+        s.tab = Tab::Receivers;
+    }),
+    ("alone", |s| {
+        fill(s);
+        s.tab = Tab::Receivers;
+        s.now.here.as_mut().unwrap().computers.clear();
+    }),
+    ("receiver", |s| {
+        fill(s);
+        s.tab = Tab::Receivers;
+        s.open(Page::Receiver { id: "pc".into() });
+    }),
+    ("code", |s| {
+        fill(s);
+        s.tab = Tab::Receivers;
+        s.now.here.as_mut().unwrap().pairing = Some(Pairing { code: "482915".into(), expires: crate::state::now() + 872, anywhere: false });
+        s.open(Page::Code);
+    }),
+    ("expired", |s| {
+        fill(s);
+        s.tab = Tab::Receivers;
+        s.open(Page::Code);
+    }),
+    ("settings", |s| {
+        fill(s);
+        s.tab = Tab::Settings;
+        s.settings.newer = Some("9.9.9".into());
+    }),
+    ("name", |s| {
+        fill(s);
+        s.tab = Tab::Settings;
+        settings::rename(s);
+    }),
+    ("log", |s| {
+        fill(s);
+        s.tab = Tab::Settings;
+        s.settings.log = Some((0..40).map(|i| format!("09:{i:02}:11 Desktop PC (b7a3f21c90d4e586) connected from 192.168.1.20:51{i:03}, listening on every_long_word_there_is_in_this_line_without_spaces\n")).collect());
+        s.open(Page::Log);
+    }),
+    ("question", |s| {
+        fill(s);
+        s.share(false);
+    }),
+    ("note", |s| {
+        fill(s);
+        s.note("Paired with Desktop PC");
+    }),
+];
+
+pub fn fill(s: &mut App) {
+    let device = |title: &str, kind: &str, id: &str, nth: u8, extra: Value| {
+        let mut d = json!({
+            "title":title,"name":title,"maker":title.split(' ').next(),"kind":kind,"source":"catalog","blocked":null,
+            "id":id,"busid":format!("0-1.1.1.{nth}.1"),"lent_to":null,"shared":true
+        });
+        d.as_object_mut().unwrap().extend(extra.as_object().cloned().unwrap_or_default());
+        d
+    };
+    s.own_name = "SHIELD".into();
+    s.now.here = Some(serde_json::from_value(json!({
+        "id":"shield","name":"Living Room Shield","version":crate::proto::VERSION,"addresses":["192.168.1.42"],"new_devices":true,"pairing":null,
+        "devices":[
+            device("Logitech G29 Driving Force", "wheel", "046d:c24f", 1, json!({"lent_to":"Desktop PC"})),
+            device("DualSense Wireless Controller", "gamepad", "054c:0ce6", 2, json!({"not_for":["laptop"]})),
+            device("Logitech MX Keys", "keyboard", "046d:b35b", 3, json!({"shared":false})),
+            device("SanDisk Ultra", "other", "0781:5581", 4, json!({"shared":false,"risk":"storage","used_here":["Android"],"serial":"4C530001"})),
+            device("USB Hub", "other", "2109:2817", 5, json!({"blocked":"USB hub","shared":false})),
+        ],
+        "computers":[{"id":"pc","name":"Desktop PC","online":true,"free_only":false},{"id":"laptop","name":"Laptop","online":false,"free_only":true}]
+    })).expect("the sample is valid"));
+    s.now.allowed = Some(Allowed { notifications: true, background: true, can_ask_background: true });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::{Theme, view};
+    use rune::{Env, Key, KeyEvent, Runtime};
+    use std::collections::{BTreeSet, HashMap, VecDeque};
+
+    const TV: (f32, f32) = (960.0, 540.0);
+    const PHONE: (f32, f32) = (412.0, 892.0);
+
+    fn app(scene: &str) -> App {
+        let mut s = App::new(None);
+        SCENES.iter().find(|(name, _)| *name == scene).expect("a known scene").1(&mut s);
+        s
+    }
+
+    fn settle(rt: &mut Runtime<App>) {
+        for _ in 0..4 {
+            rt.frame(0.5);
+        }
+    }
+
+    fn show(s: App, size: (f32, f32)) -> Runtime<App> {
+        let mut rt = Runtime::new(s, view, size, Env { system_dark: true, scale: 1.0 });
+        settle(&mut rt);
+        rt
+    }
+
+    fn press(rt: &mut Runtime<App>, key: Key) {
+        rt.key(KeyEvent { key, mods: Default::default() });
+        settle(rt);
+    }
+
+    fn focused(rt: &Runtime<App>) -> Option<String> {
+        rt.elements().into_iter().find(|e| e.focused).map(|e| e.path)
+    }
+
+    #[test]
+    fn every_screen_draws_from_a_small_phone_to_a_television() {
+        for (name, scene) in SCENES {
+            for (size, tv, theme) in [((320.0, 568.0), false, Theme::Light), (PHONE, false, Theme::Dark), ((892.0, 412.0), false, Theme::Dark), (TV, true, Theme::System)] {
+                let mut s = App::new(None);
+                scene(&mut s);
+                (s.tv, s.now.settings.theme) = (tv, theme);
+                let rt = show(s, size);
+                for e in rt.elements().iter().filter(|e| e.focusable && !e.inert) {
+                    let [x, _, w, h] = e.rect;
+                    assert!(x >= -0.5 && x + w <= size.0 + 0.5, "{name} at {size:?}: {} is cut off", e.path);
+                    assert!(w >= 44.0 && h >= 44.0 || e.role != "button", "{name} at {size:?}: {} is too small to hit", e.path);
+                }
+            }
+        }
+    }
+
+    const KEYS: [Key; 4] = [Key::Down, Key::Up, Key::Right, Key::Left];
+
+    /// The way to the nearest key that was not pressed yet, with that key at its end.
+    fn untried(leads: &HashMap<String, [Option<String>; 4]>, from: &str) -> Option<Vec<usize>> {
+        let mut seen = BTreeSet::from([from]);
+        let mut todo = VecDeque::from([(from, Vec::new())]);
+        while let Some((at, way)) = todo.pop_front() {
+            for (i, next) in leads[at].iter().enumerate() {
+                let mut way = way.clone();
+                way.push(i);
+                match next {
+                    None => return Some(way),
+                    Some(next) if seen.insert(next) => todo.push_back((next, way)),
+                    Some(_) => {}
+                }
+            }
+        }
+        None
+    }
+
+    /// Goes everywhere the arrows lead, and sees whether that is everything.
+    #[test]
+    fn a_remote_reaches_everything() {
+        for (name, _) in SCENES {
+            for size in [TV, PHONE] {
+                let mut s = app(name);
+                s.tv = size == TV;
+                let mut rt = show(s, size);
+                // The first press only shows where the focus is.
+                press(&mut rt, Key::Down);
+                let all: BTreeSet<String> = rt.elements().into_iter().filter(|e| e.focusable && !e.inert && !e.disabled).map(|e| e.path).collect();
+                let start = focused(&rt).unwrap_or_else(|| panic!("{name} at {size:?}: nothing is focused"));
+                // Where each key leads, learned by walking to the nearest key not yet tried.
+                let mut leads: HashMap<String, [Option<String>; 4]> = HashMap::from([(start.clone(), Default::default())]);
+                let mut at = start.clone();
+                while let Some(way) = untried(&leads, &at) {
+                    for i in way {
+                        rt.key(KeyEvent { key: KEYS[i].clone(), mods: Default::default() });
+                        rt.frame(0.4);
+                        rt.frame(0.4);
+                        let next = focused(&rt).unwrap_or_else(|| panic!("{name} at {size:?}: {:?} from {at} loses the focus", KEYS[i]));
+                        leads.get_mut(&at).unwrap()[i] = Some(next.clone());
+                        leads.entry(next.clone()).or_default();
+                        at = next;
+                    }
+                }
+                let seen: BTreeSet<String> = leads.into_keys().collect();
+                let missed: Vec<_> = all.difference(&seen).collect();
+                assert!(missed.is_empty(), "{name} at {size:?}: no way from {start} to {missed:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn back_closes_one_thing_at_a_time_and_the_focus_returns() {
+        let mut rt = show(app("receivers"), TV);
+        rt.click("pc");
+        settle(&mut rt);
+        assert_eq!(rt.state.pages, [Page::Receiver { id: "pc".into() }]);
+        rt.click("unpair");
+        settle(&mut rt);
+        assert!(rt.state.question.is_some());
+        assert!(focused(&rt).is_some_and(|f| f.contains("no")), "the safe answer is first");
+        press(&mut rt, Key::Escape);
+        assert!(rt.state.question.is_none() && !rt.state.pages.is_empty());
+        press(&mut rt, Key::Escape);
+        assert!(rt.state.pages.is_empty() && rt.state.tab == Tab::Receivers);
+        assert!(focused(&rt).unwrap().ends_with("panel/pc"), "{:?}", focused(&rt));
+        press(&mut rt, Key::Escape);
+        assert!(rt.state.tab == Tab::Devices);
+        assert!(focused(&rt).unwrap().ends_with("rail/Devices"), "{:?}", focused(&rt));
+    }
+
+    #[test]
+    fn a_television_shows_the_focus_from_the_start() {
+        let mut s = app("devices");
+        s.tv = true;
+        let mut rt = show(s, TV);
+        rt.update(|_, tx| tx.focus_when_shown(Tab::default().name(), true));
+        settle(&mut rt);
+        let at = rt.elements().into_iter().find(|e| e.focused).unwrap();
+        assert!(at.focus_visible && at.path.ends_with("rail/Devices"), "{}", at.path);
+    }
+
+    #[test]
+    fn the_focus_stays_near_when_what_had_it_is_gone() {
+        let mut s = app("first");
+        s.tv = true;
+        let mut rt = show(s, TV);
+        press(&mut rt, Key::Down);
+        press(&mut rt, Key::Right);
+        press(&mut rt, Key::Down);
+        assert!(focused(&rt).unwrap().ends_with("/add"), "{:?}", focused(&rt));
+        press(&mut rt, Key::Enter);
+        assert_eq!(rt.state.pages, [Page::Code]);
+        press(&mut rt, Key::Escape);
+        assert!(focused(&rt).unwrap().ends_with("/add"), "{:?}", focused(&rt));
+        press(&mut rt, Key::Enter);
+        let paired = app("devices").now;
+        rt.update(|s, tx| s.take(paired, tx));
+        settle(&mut rt);
+        assert!(rt.state.pages.is_empty());
+        assert!(focused(&rt).unwrap().ends_with("rail/Devices"), "{:?}", focused(&rt));
+    }
+
+    #[test]
+    fn the_focus_is_seen_again_after_typing() {
+        let mut s = app("settings");
+        s.tv = true;
+        let mut rt = show(s, TV);
+        rt.update(|_, tx| tx.focus_when_shown("rename", true));
+        settle(&mut rt);
+        press(&mut rt, Key::Enter);
+        rt.ime(rune::Ime::Commit("!".into()));
+        settle(&mut rt);
+        assert_eq!(rt.state.settings.typed(), "Living Room Shield!");
+        press(&mut rt, Key::Escape);
+        let at = rt.elements().into_iter().find(|e| e.focused).unwrap();
+        assert!(at.focus_visible && at.path.ends_with("/rename"), "{}", at.path);
+    }
+
+    #[test]
+    fn a_drive_is_shared_only_after_a_warning() {
+        for (nth, asks) in [(3, false), (4, true)] {
+            let mut s = app("devices");
+            s.now.here.as_mut().unwrap().devices.retain(|d| d.info.busid == format!("0-1.1.1.{nth}.1"));
+            let mut rt = show(s, PHONE);
+            rt.click("switch");
+            settle(&mut rt);
+            assert_eq!(rt.state.question.is_some(), asks);
+            assert_eq!(rt.state.turned.is_empty(), asks);
+        }
+    }
+
+    #[test]
+    fn a_page_closes_with_what_it_was_about() {
+        let mut s = app("code");
+        let mut now = s.now.clone();
+        s.now.here.as_mut().unwrap().computers.pop();
+        let mut tx = rune::Tx::default();
+        s.take(now.clone(), &mut tx);
+        assert!(s.pages.is_empty(), "the code did its work");
+        assert_eq!(s.notes[0].what, "Paired with Laptop");
+        s.open(Page::Device { busid: "0-1.1.1.1.1".into() });
+        s.open(Page::Log);
+        now.here.as_mut().unwrap().devices.remove(0);
+        s.take(now, &mut tx);
+        assert_eq!(s.pages, [Page::Log]);
+    }
+}

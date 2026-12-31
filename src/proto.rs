@@ -123,6 +123,16 @@ pub struct Pong {
     pub pong: u64,
 }
 
+/// What a host may ask of the installation on the relay.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum Action {
+    Info,
+    ReconnectInterval { seconds: u64 },
+    Check,
+    Install { version: String },
+}
+
 /// What a host may ask a relay on the request channel.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -133,7 +143,7 @@ pub enum RelayRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         expected_owner: Option<String>,
     },
-    Manage { action: crate::maintenance::Action },
+    Manage { action: Action },
     BtReconnect { address: String, on: bool },
     /// Look for Bluetooth input devices for `seconds`; the reply lists them.
     BtScan { seconds: u64 },

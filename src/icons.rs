@@ -124,6 +124,11 @@ pub static SERVER: Icon = Icon {
     view: 24.0,
     body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></g>"##,
 };
+pub static SLIDERS: Icon = Icon {
+    name: "sliders-horizontal",
+    view: 24.0,
+    body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/></g>"##,
+};
 pub static STETHOSCOPE: Icon = Icon {
     name: "stethoscope",
     view: 24.0,
@@ -278,8 +283,8 @@ static PEDALS_LIGHT: Icon = Icon::svg(
     r##"<svg viewBox="0 0 48 48" fill="none" stroke="#191c2b" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M6 36h36l2 5H4zM11 35l1-12m12 12 1-12m11 12 2-12" fill="#191c2b" stroke-width="3" /><g transform="translate(6 12) skewX(-5)"><rect x="1" width="10" height="17" rx="2.5" fill="#191c2b" stroke="none"/><path d="M4 5h4M4 9h4M4 13h4" stroke="#ffffff" stroke-width="1.5"/></g><g transform="translate(19 12) skewX(-5)"><rect x="1" width="10" height="17" rx="2.5" fill="#191c2b" stroke="none"/><path d="M4 5h4M4 9h4M4 13h4" stroke="#ffffff" stroke-width="1.5"/></g><g transform="translate(32 5) skewX(-5)"><rect x="1" width="10" height="24" rx="2.5" fill="#633bce" stroke="none"/><path d="M4 5h4M4 9h4M4 13h4" stroke="#ffffff" stroke-width="1.5"/></g></svg>"##,
 );
 /// The mark without its tile, for the header.
-pub static MARK_WHITE: Icon = Icon::svg("mark-white", include_str!("../../data/mark-white.svg"));
-pub static MARK: Icon = Icon::svg("mark", include_str!("../../data/plugover.svg"));
+pub static MARK_WHITE: Icon = Icon::svg("mark-white", include_str!("../data/mark-white.svg"));
+pub static MARK: Icon = Icon::svg("mark", include_str!("../data/plugover.svg"));
 
 /// The picture of a kind of device.
 pub fn device(kind: Kind, dark: bool) -> &'static Icon {

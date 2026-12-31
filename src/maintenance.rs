@@ -1,9 +1,9 @@
 //! A paired host can ask for a release, never supply a download URL or an executable.
 #[cfg(target_os = "linux")]
 use crate::state;
+pub use crate::{proto::Action, release::version};
 use crate::{proto::VERSION, setup};
 use anyhow::{Context, Result, ensure};
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 #[cfg(target_os = "linux")]
 use std::path::Path;
@@ -15,21 +15,7 @@ use std::{
     thread,
 };
 
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(tag = "action", rename_all = "snake_case")]
-pub enum Action {
-    Info,
-    ReconnectInterval { seconds: u64 },
-    Check,
-    Install { version: String },
-}
 static JOB: Mutex<(&str, Option<String>)> = Mutex::new(("idle", None));
-pub fn version(value: &str) -> bool {
-    value.split('.').count() == 3
-        && value.split('.').all(|p| {
-            !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) && p.parse::<u32>().is_ok()
-        })
-}
 pub fn run(action: Action, relay: bool) -> Result<Value> {
     let bin = setup::service_binary(relay);
     let mut result = json!({"ok":true,"current":VERSION,"platform":std::env::consts::OS,"arch":std::env::consts::ARCH,"packaged":setup::packaged_install(),"installable":bin.is_some()});
@@ -89,7 +75,7 @@ pub fn run(action: Action, relay: bool) -> Result<Value> {
 const PLAN: &str = "/var/lib/plugover/relay-update.toml";
 
 #[cfg(target_os = "linux")]
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct RelayJob {
     from: String,
     target: String,

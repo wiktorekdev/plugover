@@ -210,6 +210,7 @@ pub fn panel(s: &App, l: &Look, relay: Option<String>, name: &str, current: Opti
     } else if let Some(v) = latest {
         let how = match info {
             Some(i) if i.packaged => ". Update with your package manager.",
+            Some(i) if i.platform == "android" => ". Update it in Plugover on that device.",
             Some(i) if !i.installable => ". Run setup on that computer to enable updates.",
             _ => "",
         };

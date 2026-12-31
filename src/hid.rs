@@ -35,8 +35,13 @@ mod windows;
 pub use windows::{lend, list};
 #[cfg(all(test, windows))]
 pub use windows::check_descriptor;
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "android")))]
 pub use list_sysfs as list;
+/// Android keeps Bluetooth devices from apps, and logs every look for them.
+#[cfg(target_os = "android")]
+pub fn list(_: &Path) -> Vec<Paired> {
+    Vec::new()
+}
 
 const BUS_BLUETOOTH: u16 = 0x05;
 /// Frame kinds. Report types inside them use uhid's numbers: 0 feature, 1 output, 2 input.

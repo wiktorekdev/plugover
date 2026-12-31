@@ -180,6 +180,10 @@ pub fn port_label(busid: &str) -> String {
     let Some((bus, ports)) = busid.split_once('-').filter(|(b, p)| b.parse::<u32>().is_ok() && p.split('.').all(|p| p.parse::<u32>().is_ok())) else {
         return if busid.starts_with("bt-") { "Bluetooth".into() } else { format!("Port {busid}") };
     };
+    // An Android sender does not know its ports and counts devices of one model instead.
+    if bus == "0" {
+        return format!("Number {} of this model", ports.rsplit('.').next().unwrap_or(ports));
+    }
     let mut ports = ports.split('.');
     let root = ports.next().unwrap_or_default();
     ports.fold(format!("Bus {bus} · Port {root}"), |l, p| format!("{l} → Hub port {p}"))
@@ -238,7 +242,7 @@ fn relay(s: &App, l: &Look, status: &Status, r: &RelayStatus, layer: &mut Vec<El
             (
                 format!("{} is not responding at {}.", r.name, r.address),
                 format!(
-                    "Check that it is on, that Plugover runs on it and that its firewall allows TCP 7275 from this computer. Running plugover doctor on either computer says what is wrong.{}",
+                    "Check that it is on, that Plugover runs on it and that its firewall allows TCP 7275 from this computer. On an Android device, open Plugover and turn sharing on. Running plugover doctor on either computer says what is wrong.{}",
                     r.error.as_ref().map(|e| format!(" The error was: {e}.")).unwrap_or_default()
                 ),
             )
@@ -740,6 +744,7 @@ mod tests {
         assert_eq!(port_label("1-2"), "Bus 1 · Port 2");
         assert_eq!(port_label("3-1.4"), "Bus 3 · Port 1 → Hub port 4");
         assert_eq!(port_label("bt-021020304050"), "Bluetooth");
+        assert_eq!(port_label("0-4.94.201.79.2"), "Number 2 of this model");
         assert_eq!(port_label("odd"), "Port odd");
     }
 

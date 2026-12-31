@@ -2,7 +2,14 @@
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
 mod alerts;
+/// The Android app's screens are drawn here too, for tests and pictures.
+#[cfg(all(feature = "window", any(test, debug_assertions)))]
+#[allow(dead_code)]
+mod android;
 mod api;
+#[cfg(all(feature = "window", any(test, debug_assertions)))]
+#[allow(dead_code)]
+mod app;
 mod auth;
 mod automations;
 mod backup;
@@ -26,10 +33,15 @@ mod host;
 mod hostd;
 #[cfg(target_os = "linux")]
 mod inputs;
+#[cfg(feature = "window")]
+mod icons;
+#[cfg(feature = "window")]
+mod look;
 mod maintenance;
 mod net;
 mod proto;
 mod relay;
+mod release;
 #[cfg(target_os = "linux")]
 mod route;
 mod setup;
@@ -40,6 +52,10 @@ mod term;
 mod tls;
 mod usbhid;
 mod usbip;
+/// Used on Android; its tests run here.
+#[cfg(all(test, target_os = "linux"))]
+#[allow(dead_code)]
+mod usbfs;
 mod usbipd;
 mod vhci;
 #[cfg(feature = "window")]
