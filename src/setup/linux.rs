@@ -934,7 +934,7 @@ fn plan_host(found: &Found) -> Result<Plan> {
         steps.push((format!("Adding you to the {group} group"), Box::new(move || root("usermod", &["-aG", group, &user]).map(drop))));
     }
     // With sudo at hand anyway, for everyone: that includes zsh.
-    let root = !loaded || join_group || !uhid || !input;
+    let root = !loaded || join_group || own_rule || !uhid || !input;
     steps.push((format!("Installing plugover {VERSION}"), Box::new(|| install_self(&host_bin(), false))));
     steps.push(("Adding tab completion".into(), Box::new(move || add_completion(root))));
     steps.push(("Starting the receiver service".into(), Box::new(start_host)));
