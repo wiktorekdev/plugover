@@ -72,7 +72,7 @@ struct Now {
 impl Now {
     fn look() -> Self {
         let here = android::relay().and_then(|r| r.look_here()).map_err(|e| eprintln!("{e:#}")).ok();
-        let waiting = here.iter().flat_map(|h| &h.devices).map(|d| d.info.busid.clone()).filter(|b| android::usb::waiting(b).is_some()).collect();
+        let waiting = here.iter().flat_map(|h| &h.devices).map(|d| d.info.busid.clone()).filter(|b| android::waiting(b)).collect();
         let (serving, trouble) = android::serving();
         let clock = here.as_ref().and_then(|h| h.pairing.as_ref()).map(|_| state::now());
         Self { here, waiting, serving, trouble, allowed: android::permissions(), settings: android::settings(), installing: android::updates::installer_said(), clock }

@@ -18,6 +18,10 @@ object Native {
     @JvmStatic
     external fun hear(event: String): String
 
+    /** A key of a keyboard, by the kernel's number for it. True when a receiver gets it, so Android must not. */
+    @JvmStatic
+    external fun key(keyboard: Int, code: Int, down: Boolean): Boolean
+
     fun tell(event: String, vararg what: Pair<String, Any?>): String =
         hear(JSONObject().put("event", event).apply { what.forEach { (k, v) -> put(k, v ?: JSONObject.NULL) } }.toString())
 
@@ -42,6 +46,7 @@ object Native {
             "look" -> MainActivity.look(r.getString("theme"))
             "notifications" -> onScreen { it.askNotifications() }
             "background" -> onScreen { it.askBackground() }
+            "keys" -> onScreen { it.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
             "storage" -> onScreen { it.startActivity(Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)) }
             "fetch" -> return fetch(r.getString("url"), if (r.isNull("file")) null else File(r.getString("file")))
             "install" -> Installer.install(app, File(r.getString("file")))

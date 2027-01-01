@@ -2,15 +2,20 @@
 //! may use it.
 
 use super::{App, devices, parts::{self, Room, Tone, button, notice, screen, tabs, toggle}, receivers};
-use crate::{android, icons, relay::local::Ask};
+use crate::{android, icons, relay::local::{Ask, Here}};
 use rune::{El, col, text};
 
 /// Where a remote starts, and goes back to when what it was on is gone.
 pub fn start(s: &App) -> String {
     match &s.now.here {
-        Some(here) if s.usb => devices::shown(here).first().map_or("add".into(), |d| devices::row_key(d)),
+        Some(here) if !barren(s, here) => devices::shown(here).first().map_or("add".into(), |d| devices::row_key(d)),
         _ => "settings".into(),
     }
+}
+
+/// It cannot use USB devices, and no keyboard is connected to it either.
+fn barren(s: &App, here: &Here) -> bool {
+    !s.usb && devices::shown(here).is_empty()
 }
 
 pub fn view(s: &App, r: &Room) -> El {
@@ -20,8 +25,8 @@ pub fn view(s: &App, r: &Room) -> El {
     if let Some(why) = &s.now.trouble {
         out = out.child(notice(l, "trouble", &icons::CIRCLE_ALERT, l.danger, "Sharing stopped", why, vec![button(l, "again", "Try again", None, Tone::Main).on_press(|s: &mut App| s.share(true))]));
     }
-    if !s.usb {
-        return screen(r, tabs(s, r, false), out.child(notice(l, "no-usb", &icons::UNPLUG, l.amber, "This device cannot share USB devices", "Android says that it does not take USB accessories.", vec![])));
+    if barren(s, here) {
+        return screen(r, tabs(s, r, false), out.child(notice(l, "no-usb", &icons::UNPLUG, l.amber, "This device cannot share USB devices", "Android says that it does not take USB accessories. You can connect a Bluetooth keyboard to it and share that.", vec![])));
     }
     if s.sharing() && !here.computers.is_empty() && s.now.allowed.is_some_and(|a| !a.background && a.can_ask_background) && !s.now.settings.sleeps {
         out = out.child(notice(l, "background", &icons::BATTERY_LOW, l.amber, "Android may stop sharing to save the battery", "Devices drop out then.", vec![

@@ -9,6 +9,11 @@ fn seen(d: &Shared) -> bool {
     d.info.identity.blocked.as_deref() != Some("USB hub")
 }
 
+/// One that Android uses itself (`android::keys`).
+fn keyboard(d: &Shared) -> bool {
+    crate::hid::is_bluetooth(&d.info.busid)
+}
+
 fn key(d: &Shared) -> String {
     format!("{}/{}", d.info.busid, d.info.id)
 }
@@ -32,7 +37,7 @@ fn state(s: &App, l: &Look, here: &Here, d: &Shared) -> (String, Color) {
         return (format!("Stays here: {why}"), l.dim);
     }
     if s.sharing() && s.now.waiting.contains(&info.busid) {
-        return ("Android asks you first".into(), l.amber);
+        return (if keyboard(d) { "Turn it on in Android's settings first" } else { "Android asks you first" }.into(), l.amber);
     }
     let off = here.computers.iter().filter(|c| d.not_for.contains(&c.id)).count();
     match &info.lent_to {
@@ -81,7 +86,9 @@ fn details(s: &App, l: &Look, here: &Here, d: &Shared, shared: bool, waiting: bo
     let words = |what: &str| text(what).key("text").font(parts::SMALL).color(l.dim).wrap();
     let mut out = Vec::new();
     if waiting {
-        out.push(under("how", words(if s.now.settings.offer {
+        out.push(under("how", words(if keyboard(d) {
+            "Allow opens Android's accessibility settings. Turn on Plugover there. It gets the keys of a keyboard only while another computer uses that keyboard."
+        } else if s.now.settings.offer {
             "Check Always in Android's question, and it does not ask about this device again."
         } else {
             "Android asks each time it is plugged in, unless you turn on Ask when something is plugged in, in Settings."
@@ -150,10 +157,7 @@ impl App {
 
     fn permit(&mut self, busid: &str) {
         let busid = busid.to_string();
-        self.change(None, move || match android::usb::waiting(&busid) {
-            Some(device) => android::ask(android::Ask::Permit { device: &device }).map(drop),
-            None => Ok(()),
-        });
+        self.change(None, move || android::permit(&busid));
     }
 
     fn share_device(&mut self, d: &Shared, on: bool) {

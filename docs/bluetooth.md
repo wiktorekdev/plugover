@@ -6,7 +6,7 @@ touchpads and adaptive triggers work.
 
 The sender needs a Bluetooth adapter. A Windows sender has some [limits](#on-a-windows-sender), and an
 Android sender can only share [a USB Bluetooth
-adapter](android.md#bluetooth-devices-keyboards-and-mice) as a whole.
+adapter](android.md#bluetooth-devices-and-mice) as a whole, and [keyboards](android.md#keyboards).
 
 ## Pairing a device
 

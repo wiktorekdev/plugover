@@ -8,6 +8,7 @@ use jni::{
     jni_sig, jni_str,
     objects::{JClass, JString},
     refs::Global,
+    sys::{jboolean, jint},
 };
 use std::{
     os::fd::{FromRawFd, OwnedFd},
@@ -31,6 +32,12 @@ pub extern "system" fn Java_io_github_wiktorekdev_plugover_Native_hear<'a>(mut e
         env.new_string(answer)
     })
     .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// Whether a receiver gets the key, so that Android does not.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_wiktorekdev_plugover_Native_key<'a>(_: EnvUnowned<'a>, _: JClass<'a>, keyboard: jint, code: jint, down: jboolean) -> jboolean {
+    super::keys::pressed(keyboard, code, down)
 }
 
 fn native() -> Result<&'static Global<JClass<'static>>> {

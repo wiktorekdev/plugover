@@ -37,11 +37,13 @@ pub use windows::{lend, list};
 pub use windows::check_descriptor;
 #[cfg(not(any(windows, target_os = "android")))]
 pub use list_sysfs as list;
-/// Android keeps Bluetooth devices from apps, and logs every look for them.
+/// Android keeps Bluetooth devices from apps, all but keyboards.
 #[cfg(target_os = "android")]
 pub fn list(_: &Path) -> Vec<Paired> {
-    Vec::new()
+    crate::android::keys::list()
 }
+#[cfg(target_os = "android")]
+pub use crate::android::keys::lend;
 
 const BUS_BLUETOOTH: u16 = 0x05;
 /// Frame kinds. Report types inside them use uhid's numbers: 0 feature, 1 output, 2 input.

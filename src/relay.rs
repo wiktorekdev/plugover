@@ -730,11 +730,11 @@ impl Relay {
         eprintln!("lent {busid} ({}) to {}", dev.info.name, host.name);
         // Bluetooth lends raise no USB uevent, so hosts hear about them from here.
         self.bump();
-        #[cfg(any(windows, target_os = "linux"))]
+        #[cfg(any(windows, target_os = "linux", target_os = "android"))]
         let result = crate::hid::lend(&dev, r, w, s.try_clone()?);
         // The thread that waits for the device's next report holds the connection too.
         let _ = s.shutdown(std::net::Shutdown::Both);
-        #[cfg(not(any(windows, target_os = "linux")))]
+        #[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
         let result: Result<()> = {
             let _ = (r, w);
             Err(anyhow!("this sender cannot lend Bluetooth devices"))
@@ -899,7 +899,7 @@ impl Relay {
                 d.identity.blocked = st.withheld(&host.id, &d.id, d.risk).map(str::to_string);
             }
             #[cfg(target_os = "android")]
-            if d.identity.blocked.is_none() && crate::android::usb::waiting(&d.busid).is_some() {
+            if d.identity.blocked.is_none() && crate::android::waiting(&d.busid) {
                 d.identity.blocked = Some(format!("Allow it in Plugover on {}", self.name));
             }
         }
@@ -1405,7 +1405,7 @@ mod tests {
         // must not outlive the attempt.
         #[cfg(target_os = "linux")]
         {
-            let Err(err) = crate::vhci::attach(&root.join("sys"), &paired, "1-2", None) else { panic!("attached without usbip-host") };
+            let Err(err) = crate::vhci::attach(&root.join("sys"), &paired, "1-2", None, None) else { panic!("attached without usbip-host") };
             assert!(format!("{err:#}").contains("refused"), "the refusal arrives encrypted: {err:#}");
             assert!(relay.lent.lock().unwrap().is_empty(), "a failed lend leaves nothing claimed");
             // Neither a channel without the handshake nor the handshake from before 0.21, which had

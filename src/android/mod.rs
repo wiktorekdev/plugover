@@ -4,6 +4,7 @@
 
 #[cfg(target_os = "android")]
 mod java;
+pub mod keys;
 pub mod updates;
 pub mod usb;
 
@@ -30,8 +31,9 @@ use std::{
 pub enum Event {
     /// The process began. `name` is what this device is called in Android's settings.
     Start { dir: PathBuf, name: String, tv: bool, usb: bool },
-    /// What is plugged in, and which removable drives Android itself has open.
-    Devices { devices: Vec<usb::Plugged>, mounted: Vec<usb::Volume> },
+    /// What is plugged in, which removable drives Android itself has open, the keyboards it uses, and
+    /// whether the app may see their keys.
+    Devices { devices: Vec<usb::Plugged>, mounted: Vec<usb::Volume>, keyboards: Vec<keys::Keyboard>, keys: bool },
     /// Something started the app that is not its user: the device was turned on (`boot`), the app was
     /// updated, or a USB device was plugged in. The answer says whether to share.
     Begin { boot: bool },
@@ -74,6 +76,8 @@ pub enum Ask<'a> {
     Offer { on: bool },
     Notifications,
     Background,
+    /// Opens Android's settings for accessibility services, to let the app see the keys.
+    Keys,
     /// Opens Android's settings for drives, to eject one.
     Storage,
     /// Downloads to a file, or answers with what it got.
@@ -246,8 +250,9 @@ pub fn hear(event: &str) -> Result<String> {
             let _ = PLACE.set(Place { dir, name, tv, usb });
             updates::tidy();
         }
-        Event::Devices { devices, mounted } => {
+        Event::Devices { devices, mounted, keyboards, keys } => {
             usb::replace(devices, mounted);
+            keys::replace(keyboards, keys);
             #[cfg(target_os = "android")]
             {
                 static STARTED: std::sync::Once = std::sync::Once::new();
@@ -368,7 +373,20 @@ fn watch(relay: &Relay) {
 
 /// Shared, and Android lets the app use it.
 fn ready(d: &Shared) -> bool {
-    d.shared && usb::waiting(&d.info.busid).is_none()
+    d.shared && !waiting(&d.info.busid)
+}
+
+/// The user has yet to let the app use what is at `busid`.
+pub fn waiting(busid: &str) -> bool {
+    usb::waiting(busid).is_some() || keys::waiting(busid)
+}
+
+/// Has Android ask its user to.
+pub fn permit(busid: &str) -> Result<()> {
+    if keys::waiting(busid) {
+        return ask(Ask::Keys).map(drop);
+    }
+    usb::waiting(busid).map_or(Ok(()), |device| ask(Ask::Permit { device: &device }).map(drop))
 }
 
 /// The notification: who uses what, or else what is there to use.
@@ -418,7 +436,7 @@ mod tests {
     fn events_are_understood_as_kotlin_writes_them() {
         for e in [
             json!({"event":"start","dir":"/data/user/0/x/files","name":"Shield","tv":true,"usb":true}),
-            json!({"event":"devices","mounted":[{"id":"AAAA-0001","label":"SanDisk"}],"devices":[{"name":"/dev/bus/usb/001/002","allowed":false,"vid":1133,"pid":49743,
+            json!({"event":"devices","keys":true,"keyboards":[{"id":4,"name":"K380","vid":1133,"pid":45890,"descriptor":"a5"}],"mounted":[{"id":"AAAA-0001","label":"SanDisk"}],"devices":[{"name":"/dev/bus/usb/001/002","allowed":false,"vid":1133,"pid":49743,
                 "class":0,"subclass":0,"protocol":0,"version":"99.0","configurations":1,"manufacturer":null,"product":"G29","serial":null,"input":null,
                 "interfaces":[[3,0,0]]}]}),
             json!({"event":"begin","boot":false}),

@@ -71,8 +71,14 @@ class Usb(private val app: Plugover) {
         val devices = JSONArray()
         for (d in manager.deviceList.values) devices.put(describe(d))
         val mounted = storage.storageVolumes.filter { it.isRemovable && it.state in listOf(Environment.MEDIA_MOUNTED, Environment.MEDIA_MOUNTED_READ_ONLY) }
-        Native.tell("devices", "devices" to devices, "mounted" to JSONArray(mounted.map { JSONObject().put("id", it.uuid ?: "").put("label", it.getDescription(app)) }))
+        Native.tell("devices", "devices" to devices, "keyboards" to keyboards(), "keys" to (KeyService.current != null), "mounted" to JSONArray(mounted.map { JSONObject().put("id", it.uuid ?: "").put("label", it.getDescription(app)) }))
     }
+
+    /** Keyboards Android uses itself. One that is in the list of USB devices too is better lent as that. */
+    private fun keyboards() = JSONArray(inputs.inputDeviceIds.toList().mapNotNull(inputs::getInputDevice).filter { k ->
+        !k.isVirtual && (Build.VERSION.SDK_INT < 29 || k.isExternal) && k.keyboardType == InputDevice.KEYBOARD_TYPE_ALPHABETIC &&
+            manager.deviceList.values.none { it.vendorId == k.vendorId && it.productId == k.productId }
+    }.map { JSONObject().put("id", it.id).put("name", it.name).put("vid", it.vendorId).put("pid", it.productId).put("descriptor", it.descriptor) })
 
     private fun describe(d: UsbDevice): JSONObject {
         val allowed = manager.hasPermission(d)
