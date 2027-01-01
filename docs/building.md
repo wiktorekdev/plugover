@@ -53,8 +53,7 @@ scripts/build.sh
 
 This builds every release file into `dist/`. It needs Rust, cargo-zigbuild, bun and dpkg-deb. The
 Linux programs are static, so they run on any distribution. The window needs the desktop's own
-graphics drivers, which a static program cannot load, so it is built separately for glibc and packed
-inside.
+libraries, which a static program cannot load, so it is built separately for glibc and packed inside.
 
 `scripts/sdl-devices.py` updates the list of controllers and wheels taken from SDL and
 SDL_GameControllerDB.
