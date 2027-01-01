@@ -69,6 +69,19 @@ pub struct Shared {
     pub not_for: Vec<String>,
 }
 
+#[cfg(feature = "window")]
+impl Shared {
+    /// Which of the paired receivers may not use it, in words.
+    pub fn kept_from(&self, here: &Here) -> Option<String> {
+        let off: Vec<&Computer> = here.computers.iter().filter(|c| self.not_for.contains(&c.id)).collect();
+        match off.as_slice() {
+            [] => None,
+            [one] => Some(format!("Not for {}", one.name)),
+            more => Some(format!("Not for {} of {} receivers", more.len(), here.computers.len())),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Computer {
     pub id: String,

@@ -39,13 +39,13 @@ fn state(s: &App, l: &Look, here: &Here, d: &Shared) -> (String, Color) {
     if s.sharing() && s.now.waiting.contains(&info.busid) {
         return (if keyboard(d) { "Turn it on in Android's settings first" } else { "Android asks you first" }.into(), l.amber);
     }
-    let off = here.computers.iter().filter(|c| d.not_for.contains(&c.id)).count();
+    let kept = d.kept_from(here).filter(|_| shared);
     match &info.lent_to {
         Some(by) if info.reserved => (format!("Waiting for {by}"), l.dim),
         Some(by) if shared => (format!("In use by {by}"), l.violet),
         Some(by) => (format!("In use by {by} until it is returned"), l.violet),
         None if shared && !d.used_here.is_empty() => ("Eject it in Android first".into(), l.amber),
-        None if shared && off > 0 => (format!("Off for {off} of {}", here.computers.len()), l.dim),
+        None if kept.is_some() => (kept.unwrap_or_default(), l.dim),
         None => (info.risk.map(|r| r.label()).map(|kind| kind[..1].to_uppercase() + &kind[1..]).unwrap_or_default(), l.dim),
     }
 }

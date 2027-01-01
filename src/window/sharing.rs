@@ -4,7 +4,7 @@ use super::{
     App, Sheet,
     devices::{PAD, battery, picture_of, port_label, unnamed_maker},
     icons,
-    look::{self, Look, Tone, button, dialog, fact, ghost, notice, quiet, switch, when},
+    look::{self, Look, Tone, button, dialog, notice, quiet, switch, when},
 };
 use crate::{
     catalog::Risk,
@@ -249,19 +249,16 @@ fn relay_program() -> std::path::PathBuf {
 }
 
 /// Width of the column of switches, and of what is right of it.
-const SHARED: f32 = 64.0;
+const SHARED: f32 = 48.0;
 const MORE: f32 = 30.0;
+/// Room left and right in a row.
+const SIDE: f32 = 16.0;
 
 pub fn page(s: &App, l: &Look) -> El {
     let Some(here) = &s.sharing.here else { return locked(s, l) };
-    let head = row().key("head").w_full().h(36.0).pl(PAD).pr(4.0).center_y().justify_between()
-        .child(
-            row().key("name").gap(10.0).center_y()
-                .child(text(here.name.clone()).key("title").font(look::HEAD).color(l.ink).max_w(360.0).truncate())
-                .child(text(here.addresses.join(", ")).key("at").font(look::BODY).color(l.dim).max_w(360.0).truncate().selectable(true)),
-        )
-        // Until a receiver is paired, that is the first thing to do.
-        .child(if here.computers.is_empty() { button(l, "invite", "Add receiver", Some(&icons::PLUS), Tone::Main) } else { ghost(l, "invite", "Add receiver", &icons::PLUS) }.on_press(|s: &mut App| s.invite()));
+    // Side by side where there is room: what is plugged in, and who may have it.
+    let narrow = l.width < 960.0;
+    let side = |key: &str, share: f32| if narrow { col().w_full() } else { col().grow(share).flex_basis(0.0).shrink().min_w(0.0) }.key(key).gap(12.0);
     let mut out = col().key("sharing").w_full().gap(18.0);
     if let Some(e) = &s.sharing.error {
         out = out.child(notice(l, "error", &format!("The sender does not answer: {e}")));
@@ -269,39 +266,40 @@ pub fn page(s: &App, l: &Look) -> El {
 
     let mut devices: Vec<&Shared> = here.devices.iter().filter(|d| d.info.identity.blocked.as_deref() != Some("USB hub")).collect();
     devices.sort_by(|a, b| (a.info.identity.kind, &a.info.identity.title, &a.info.busid).cmp(&(b.info.identity.kind, &b.info.identity.title, &b.info.busid)));
-    let mut list = col().key("list").w_full().gap(2.0).child(
-        row().key("titles").w_full().h(30.0).px(PAD).gap(PAD).center_y()
-            .child(text("Plugged in here").key("title").font(look::BODY).color(l.dim).grow(1.0))
-            .child(row().key("shared").w(SHARED).justify_center().child(text("Shared").key("text").font(look::BODY).color(l.dim)))
-            .child(el().key("rest").w(MORE)),
-    );
-    if devices.is_empty() {
-        list = list.child(el().key("none").px(PAD).py(12.0).child(text("Plug in a device to share it.").key("text").font(look::BODY).color(l.dim)));
-    }
-    for d in devices {
-        list = list.child(device(s, l, here, d));
-    }
-    let on = s.placed("new", here.new_devices);
-    // Not one of the devices above, though its switch stands under theirs.
-    let new = l.panel("rules").child(
-        plain(s, "new", icon(&icons::USB, 20.0).key("icon").color(l.dim), l, "Share new devices", "Not drives or network adapters")
-            .child(row().key("shared").w(SHARED).justify_center().child(switch(l, "switch", "Share new devices", on, true, move |s, _| {
-                s.tell_relay(Some(("new".into(), !on)), Ask::NewDevices { shared: !on }, None);
-            })))
-            .child(el().key("rest").w(MORE)),
-    );
-    let mut people = col().key("computers").w_full().gap(2.0).child(row().key("head").h(30.0).px(PAD).center_y().child(text("Paired receivers").key("title").font(look::BODY).color(l.dim)));
-    people = match here.computers.is_empty() {
-        true => people.child(plain(s, "nobody", icon(pictures::computer(l.dark), 30.0).key("icon").opacity(0.5).a11y_hidden(), l, "No receiver yet", "")),
-        false => people.children(here.computers.iter().map(|c| computer(s, l, here, c))),
+    let head = row().key("head").w_full().h(34.0).gap(10.0).center_y()
+        .child(text(here.name.clone()).key("title").font(look::HEAD).color(l.ink).shrink().truncate())
+        .child(text(here.addresses.join(", ")).key("at").font(look::BODY).color(l.dim).grow(1.0).shrink().truncate().selectable(true))
+        .children((!devices.is_empty()).then(|| row().key("shared").w(SHARED).justify_center().child(text("Shared").key("text").font(look::SMALL).color(l.dim))))
+        .child(el().key("rest").w(MORE));
+    let list = match devices.is_empty() {
+        true => l.panel("list").child(plain(s, "none", icon(pictures::plug(l.dark), 30.0).key("icon").opacity(0.5).a11y_hidden(), l, "Nothing is plugged in", "Devices show up here by themselves")),
+        false => look::rows(l, l.panel("list"), devices.into_iter().map(|d| device(s, l, here, d))),
     };
-    out.child(col().key("devices").w_full().gap(10.0).child(head).child(list)).child(new).child(people)
+
+    // Until a receiver is paired, that is the first thing to do.
+    let invite = if here.computers.is_empty() { button(l, "invite", "Add receiver", Some(&icons::PLUS), Tone::Main) } else { button(l, "invite", "Add receiver", Some(&icons::PLUS), Tone::Plain) };
+    let people = match here.computers.is_empty() {
+        true => l.panel("computers").child(plain(s, "nobody", icon(pictures::computer(l.dark), 30.0).key("icon").opacity(0.5).a11y_hidden(), l, "No receiver yet", "Add the computer to use devices on")),
+        false => look::rows(l, l.panel("computers"), here.computers.iter().map(|c| computer(s, l, here, c))),
+    };
+    let on = s.placed("new", here.new_devices);
+    let new = l.panel("rules").child(
+        plain(s, "new", icon(&icons::USB, 20.0).key("icon").color(l.dim), l, "Share new devices", "Not drives or network adapters").child(switch(l, "switch", "Share new devices", on, true, move |s, _| {
+            s.tell_relay(Some(("new".into(), !on)), Ask::NewDevices { shared: !on }, None);
+        })),
+    );
+    let left = side("devices", 1.45).child(head).child(list);
+    let right = side("people", 1.0)
+        .child(row().key("head").w_full().h(34.0).center_y().justify_between().child(text("Receivers").key("title").font(look::HEAD).color(l.ink)).child(invite.on_press(|s: &mut App| s.invite())))
+        .child(people)
+        .child(new);
+    out.child(if narrow { col() } else { row() }.key("halves").w_full().gap(24.0).items_start().child(left).child(right))
 }
 
 /// A row that is not a device, laid out like one: an icon in the picture's place and the words.
 fn plain(s: &App, key: &str, lead: El, l: &Look, title: &str, detail: &str) -> El {
     let compact = s.prefs.compact;
-    row().key(key).w_full().min_h(if compact { 44.0 } else { 56.0 }).px(PAD).py(if compact { 5.0 } else { 9.0 }).gap(PAD).center_y().radius(10.0)
+    row().key(key).w_full().min_h(if compact { 44.0 } else { 56.0 }).px(SIDE).py(if compact { 5.0 } else { 9.0 }).gap(PAD).center_y().radius(12.0)
         .child(row().key("lead").w(if compact { 28.0 } else { 34.0 }).justify_center().child(lead))
         .child(
             col().key("names").grow(1.0).shrink().gap(2.0)
@@ -345,10 +343,7 @@ fn device(s: &App, l: &Look, here: &Here, d: &Shared) -> El {
     if !d.used_here.is_empty() && info.identity.blocked.is_none() {
         about.push(format!("Unmount it here first ({})", d.used_here.join(", ")));
     }
-    let off = here.computers.iter().filter(|c| d.not_for.contains(&c.id)).count();
-    if shared && off > 0 {
-        about.push(format!("Off for {off} of {}", here.computers.len()));
-    }
+    about.extend(d.kept_from(here).filter(|_| shared));
     if twin && !info.busid.starts_with("bt-") {
         about.push(port_label(&info.busid));
     }
@@ -386,58 +381,47 @@ fn device(s: &App, l: &Look, here: &Here, d: &Shared) -> El {
         }
     };
     let compact = s.prefs.compact;
-    let main = row().key("main").w_full().min_h(if compact { 44.0 } else { 56.0 }).px(PAD).py(if compact { 5.0 } else { 9.0 }).gap(PAD).center_y().radius(10.0)
+    let main = row().key("main").w_full().min_h(if compact { 44.0 } else { 56.0 }).px(SIDE).py(if compact { 5.0 } else { 9.0 }).gap(PAD).center_y().radius(12.0)
         .hover(l.hover).cursor(Cursor::Pointer).focusable(false).on_press(turn.clone())
         .child(picture_of(l, info, if compact { 28.0 } else { 34.0 }).opacity(if shared { 1.0 } else { 0.55 }))
         .child(names)
         .child(end)
         .child(row().key("shared").w(SHARED).justify_center().child(toggle))
         .child(quiet(l, "more", &format!("Details of {title}"), &icons::CHEVRON_DOWN).size(MORE, MORE).expanded(open).rotate(if open { std::f32::consts::PI } else { 0.0 }).on_press(turn));
-    let mut out = col().key(key).w_full().radius(10.0).clip_y().transition(look::leaving()).child(main);
+    let mut out = col().key(key).w_full().clip_y().transition(look::leaving()).child(main);
     if open {
-        out = out.fill(l.surface).child(details(s, l, here, d, shared));
+        out = out.child(details(s, l, here, d, shared));
     }
     out
 }
 
+/// Who may use a device, each pressed on or off, and what else there is to know about it in a line.
 fn details(s: &App, l: &Look, here: &Here, d: &Shared, shared: bool) -> El {
     let info = &d.info;
-    let mut who = col().key("who").w_full().gap(4.0);
-    if here.computers.is_empty() {
-        who = who.child(text("Paired receivers show here, each with a switch of its own.").key("nobody").font(look::SMALL).color(l.dim).wrap());
-    } else {
-        who = who.child(text("Who may use it").key("title").font(look::SMALL).color(l.dim));
-    }
-    for c in &here.computers {
+    let who = here.computers.iter().map(|c| {
         let key = format!("{}/{}", info.id, c.id);
-        let on = s.placed(&key, !d.not_for.contains(&c.id));
+        let on = shared && s.placed(&key, !d.not_for.contains(&c.id));
         let (device, host, me) = (info.id.clone(), c.id.clone(), key.clone());
-        who = who.child(
-            row().key(key).w_full().h(36.0).gap(PAD).center_y()
-                .child(text(c.name.clone()).key("name").font(look::BODY).color(l.ink).grow(1.0).shrink().truncate())
-                // In the same column as the switch of the device.
-                .child(row().key("shared").w(SHARED).justify_center().child(switch(l, "switch", &format!("Let {} use {}", c.name, info.identity.title), on && shared, shared, move |s, _| {
-                    s.tell_relay(Some((me.clone(), !on)), Ask::Share { device: device.clone(), on: !on, host: Some(host.clone()) }, None);
-                })))
-                .child(el().key("rest").w(MORE)),
-        );
-    }
-    let mut facts = col().key("facts").w_full().gap(9.0);
-    if let Some(maker) = unnamed_maker(info) {
-        facts = facts.child(fact(l, "Maker", maker));
-    }
-    facts = facts.child(fact(l, "USB ID", info.id.clone()));
+        let chip = button(l, &key, &c.name, Some(if on { &icons::CHECK } else { &icons::PLUS }), if on { Tone::Tint } else { Tone::Plain })
+            .role("switch").label(format!("Let {} use {}", c.name, info.identity.title)).checked(on);
+        when(shared, chip, move |s, _| {
+            s.tell_relay(Some((me.clone(), !on)), Ask::Share { device: device.clone(), on: !on, host: Some(host.clone()) }, None);
+        })
+    });
+    let mut facts = Vec::new();
+    facts.extend(unnamed_maker(info).map(str::to_string));
+    facts.push(format!("USB ID {}", info.id));
     if !info.busid.starts_with("bt-") {
-        facts = facts.child(fact(l, "Location", port_label(&info.busid)));
+        facts.push(port_label(&info.busid).replace(" · ", ", "));
     }
-    if let Some(serial) = &info.serial {
-        facts = facts.child(fact(l, "Serial number", serial.clone()));
-    }
+    facts.extend(info.serial.as_ref().map(|serial| format!("Serial {serial}")));
     let twins = here.devices.iter().filter(|o| o.info.id == info.id).count();
     if twins > 1 {
-        facts = facts.child(fact(l, "Switches cover", format!("all {twins} of this model")));
+        facts.push(format!("The switches cover all {twins} of this model"));
     }
-    col().key("details").w_full().gap(14.0).pl(PAD + 34.0 + PAD).pr(PAD).pt(4.0).pb(20.0).child(who).child(facts)
+    col().key("details").w_full().gap(12.0).pl(SIDE + 34.0 + PAD).pr(SIDE).pt(2.0).pb(16.0)
+        .children((!here.computers.is_empty()).then(|| row().key("who").w_full().flex_wrap().gap(8.0).children(who)))
+        .child(text(facts.join(" · ")).key("facts").font(look::SMALL).color(l.dim).wrap_anywhere().selectable(true))
 }
 
 /// A paired computer. What it may do unfolds under it, as the details of a device do.
@@ -446,18 +430,20 @@ fn computer(s: &App, l: &Look, here: &Here, c: &Computer) -> El {
     let mut about = vec![match (c.online, uses.as_slice()) {
         (false, _) => "Offline".to_string(),
         (true, []) => "Online".into(),
-        (true, uses) => format!("Uses {}", uses.join(", ")),
+        (true, [one]) => format!("Uses {one}"),
+        (true, uses) => format!("Uses {} devices", uses.len()),
     }];
     let (takes, manages) = (format!("takeover/{}", c.id), format!("manage/{}", c.id));
     let (may_take, may_manage) = (s.placed(&takes, !c.free_only), s.placed(&manages, !c.no_manage));
-    if !may_take {
-        about.push("Only takes free devices".into());
-    }
-    if !may_manage {
-        about.push("May not manage this sender".into());
-    }
     let key = format!("computer/{}", c.id);
     let (me, open) = (key.clone(), s.sharing.open.contains(&key));
+    // Open, its switches say the rest.
+    if !may_take && !open {
+        about.push("Only takes free devices".into());
+    }
+    if !may_manage && !open {
+        about.push("May not manage this sender".into());
+    }
     let turn = move |s: &mut App| {
         if !s.sharing.open.remove(&me) {
             s.sharing.open.insert(me.clone());
@@ -468,9 +454,8 @@ fn computer(s: &App, l: &Look, here: &Here, c: &Computer) -> El {
         .children(c.online.then(|| el().key("dot").size(8.0, 8.0).radius(4.0).fill(l.good).absolute(25.0, -2.0).a11y_hidden()));
     let more = quiet(l, "more", &format!("What {} may do", c.name), &icons::CHEVRON_DOWN).size(MORE, MORE).expanded(open).rotate(if open { std::f32::consts::PI } else { 0.0 }).on_press(turn.clone());
     let main = plain(s, "main", lead, l, &c.name, &about.join(" · ")).child(more).hover(l.hover).cursor(Cursor::Pointer).focusable(false).on_press(turn);
-    let mut out = col().key(key).w_full().radius(10.0).clip_y().transition(look::leaving()).child(main);
+    let mut out = col().key(key).w_full().clip_y().transition(look::leaving()).child(main);
     if open {
-        out = out.fill(l.surface);
         let right = |key: &str, name: &str, why: &str, on: bool, f: Box<dyn Fn(&mut App)>| {
             row().key(key).w_full().gap(16.0).center_y()
                 .child(col().key("text").grow(1.0).shrink().gap(2.0)
@@ -480,8 +465,8 @@ fn computer(s: &App, l: &Look, here: &Here, c: &Computer) -> El {
         };
         let (host, other, unpair) = (c.id.clone(), c.id.clone(), c.id.clone());
         out = out.child(
-            // The words begin under the computer's name, and the switches are under those of the devices.
-            col().key("rights").w_full().gap(14.0).pl(PAD + if s.prefs.compact { 28.0 } else { 34.0 } + PAD).pr(PAD + MORE + PAD + 15.0).pt(2.0).pb(18.0)
+            // The words begin under the computer's name.
+            col().key("rights").w_full().gap(14.0).pl(SIDE + if s.prefs.compact { 28.0 } else { 34.0 } + PAD).pr(SIDE).pt(2.0).pb(18.0)
                 .child(right("takeover", "Take over devices", "Also those another computer is using", may_take, Box::new(move |s| {
                     s.tell_relay(Some((takes.clone(), !may_take)), Ask::Takeover { host: host.clone(), allow: !may_take }, None);
                 })))

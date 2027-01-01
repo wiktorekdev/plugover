@@ -70,7 +70,7 @@ pub fn widest<'a>(texts: impl IntoIterator<Item = &'a str>) -> usize {
 }
 
 pub fn ok(what: &str, detail: impl Display) {
-    println!("  {} {what}{}", paint(GOOD.bold(), "✓"), told(DIM, detail));
+    println!("  {} {what}{}", paint(GOOD.bold(), "✓"), after(DIM, detail));
 }
 
 /// " detail", painted, or nothing for an empty detail.
@@ -79,34 +79,24 @@ pub fn after(style: Style, detail: impl Display) -> String {
     if d.is_empty() { d } else { format!(" {}", paint(style, d)) }
 }
 
-/// [`after`], parted by a tab for the window, which shows the two on lines of their own.
-fn told(style: Style, detail: impl Display) -> String {
-    let said = after(style, detail);
-    if for_window() { said.replacen(' ', "\t", 1) } else { said }
-}
-
-fn for_window() -> bool {
-    std::env::var_os("PLUGOVER_FIXES").is_some()
-}
-
 pub fn warn(what: &str, detail: impl Display, hint: Option<&str>) {
     WARNINGS.fetch_add(1, Ordering::Relaxed);
     let detail = detail.to_string();
     let said: Vec<&str> = [what, &detail, hint.unwrap_or_default()].into_iter().filter(|t| !t.is_empty()).collect();
     WARNED.lock().unwrap().push(anstream::adapter::strip_str(&said.join(". ")).to_string());
-    println!("  {} {what}{}", paint(WARN.bold(), "!"), told(WARN, detail));
+    println!("  {} {what}{}", paint(WARN.bold(), "!"), after(WARN, detail));
     hint_line(hint);
 }
 
 pub fn fail(what: &str, detail: impl Display, hint: Option<&str>) {
-    println!("  {} {what}{}", paint(BAD.bold(), "✗"), told(BAD, detail));
+    println!("  {} {what}{}", paint(BAD.bold(), "✗"), after(BAD, detail));
     hint_line(hint);
 }
 
 /// Tells the window that it can put right what the line before says (`setup::fix`). Nobody else
 /// sees it.
 pub fn fixable(what: &str) {
-    if for_window() {
+    if std::env::var_os("PLUGOVER_FIXES").is_some() {
         println!("    ⇒ {what}");
     }
 }
