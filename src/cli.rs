@@ -133,7 +133,7 @@ pub fn print_status(st: &Status) {
     }
     let mut shareable = st.relays.iter().flat_map(|r| &r.devices).filter(|d| d.info.identity.blocked.is_none()).peekable();
     if shareable.peek().is_some() && !shareable.any(|d| d.auto) {
-        println!("\n{} pick what connects when you stream: {}", paint(DIM, "Tip:"), cmd("plugover auto <name> on"));
+        println!("\n{} have a device connect by itself: {}", paint(DIM, "Tip:"), cmd("plugover auto <name> on"));
     }
 }
 
@@ -380,11 +380,67 @@ pub fn print_relay_status(st: Option<&state::RelayState>) {
         }
     }
     if st.is_some_and(|s| s.share.is_some()) {
-        println!("\n{} {}", paint(DIM, "Share everything again with"), cmd("plugover share --all"));
+        println!("\n{} {}", paint(DIM, "Share everything again with"), cmd("plugover share all"));
     }
 }
 
 /// The share list, and those of single hosts; with `only`, just that host's.
+/// The address and the code after `plugover pair`, either of which may be left out. The code may be
+/// in two halves, as the sender shows it.
+pub fn pairing(words: &[String]) -> Result<(Option<String>, Option<String>)> {
+    let code = |w: &[String]| Some(w.concat()).filter(|c| c.len() == 6 && c.bytes().all(|b| b.is_ascii_digit()));
+    for halves in [1, 2] {
+        if let Some((rest, last)) = words.len().checked_sub(halves).map(|at| words.split_at(at))
+            && let Some(code) = code(last)
+            && rest.len() < 2
+        {
+            return Ok((rest.first().cloned(), Some(code)));
+        }
+    }
+    match words {
+        [] => Ok((None, None)),
+        [address] => Ok((Some(address.clone()), None)),
+        _ => bail!("say the address of the sender and then its six digits, such as {}", cmd("plugover pair 192.168.1.20 123456")),
+    }
+}
+
+/// `plugover allow` and `deny`. Answers with what is so now.
+pub fn set_right(state: &std::path::Path, computer: &str, what: &str, on: bool) -> Result<String> {
+    let may = if on { "may" } else { "may not" };
+    let name = |st: &state::RelayState| st.hosts.iter().find(|h| h.is(computer)).map_or(computer.to_string(), |h| h.name.clone());
+    Ok(match what {
+        "takeover" => format!("{} {may} take over devices in use.", name(&relay::set_takeover(state, computer, on)?)),
+        "manage" => format!("{} {may} manage Bluetooth and updates on this sender.", name(&relay::set_managing(state, computer, on)?)),
+        device => {
+            let id = if crate::is_id(device) { device.to_lowercase() } else { local_id(device)? };
+            let st = relay::share(state, Some(computer), Some(relay::Change { device: &id, on, risk: None, narrow: false }))?;
+            let title = local_views(&[]).unwrap_or_default().into_iter().find(|v| v.id == id).map_or(id.clone(), |v| v.identity.title);
+            let unshared = on && !st.shares(&id, local_risk(&id));
+            let hint = if unshared { format!(" This sender does not share it yet: {}", cmd(&format!("plugover share {id} on"))) } else { String::new() };
+            format!("{} {may} use {title}.{hint}", name(&st))
+        }
+    })
+}
+
+/// What one paired computer may do here.
+pub fn print_rights(st: &state::RelayState, computer: &str) -> Result<()> {
+    let h = st.hosts.iter().find(|h| h.is(computer)).with_context(|| format!("no paired receiver called {computer} (see `plugover status`)"))?;
+    let line = |on: bool, what: &str, word: &str| {
+        let turn = format!("plugover {} {} {word}", if on { "deny" } else { "allow" }, if h.name.contains(' ') { format!("\"{}\"", h.name) } else { h.name.clone() });
+        println!("  {} {what:<36} {}", if on { paint(GOOD, "✓") } else { paint(BAD, "✗") }, paint(DIM, turn));
+    };
+    println!("{}", paint(BOLD, &h.name));
+    line(!h.free_only, "take over devices in use", "takeover");
+    line(!h.no_manage, "manage Bluetooth and updates here", "manage");
+    let (word, ids) = match &h.share {
+        None if h.unshared.is_empty() => ("use every device shared here", &h.unshared),
+        None => ("use every device shared here, but not", &h.unshared),
+        Some(l) => ("use only", l),
+    };
+    println!("  {} {word}{}", paint(GOOD, "✓"), if ids.is_empty() { String::new() } else { format!(" {}", ids.join(", ")) });
+    Ok(())
+}
+
 pub fn print_share(st: &state::RelayState, only: Option<&str>) {
     let me = state::hostname();
     let plugged = local_views(&[]).unwrap_or_default();
@@ -404,7 +460,7 @@ pub fn print_share(st: &state::RelayState, only: Option<&str>) {
                     println!("Turned off:");
                     list(&st.unshared);
                 }
-                println!("{} {}", paint(DIM, "To share only some, run"), cmd("plugover share <id> on"));
+                println!("{} {}", paint(DIM, "To share only some, run"), cmd("plugover share only <device>"));
             }
             Some(ids) => {
                 if ids.is_empty() {
@@ -413,7 +469,7 @@ pub fn print_share(st: &state::RelayState, only: Option<&str>) {
                     println!("{} shares only:", paint(BOLD, &me));
                 }
                 list(ids);
-                println!("{} {}", paint(DIM, "Share everything again with"), cmd("plugover share --all"));
+                println!("{} {}", paint(DIM, "Share everything again with"), cmd("plugover share all"));
             }
         }
     }
@@ -427,8 +483,8 @@ pub fn print_share(st: &state::RelayState, only: Option<&str>) {
             println!("{} {rule}.", paint(BOLD, &h.name));
         }
         if h.no_manage || only.is_some() {
-            let rule = if h.no_manage { "may not manage" } else { "may manage" };
-            println!("{} {rule} {me}: its Bluetooth devices and updates.", paint(BOLD, &h.name));
+            let rule = if h.no_manage { "may not" } else { "may" };
+            println!("{} {rule} manage Bluetooth and updates here.", paint(BOLD, &h.name));
         }
         match &h.share {
             None if h.unshared.is_empty() => println!("All models shared by {me} are allowed."),
@@ -443,7 +499,7 @@ pub fn print_share(st: &state::RelayState, only: Option<&str>) {
                     println!("{} may use only:", paint(BOLD, &h.name));
                 }
                 list(ids);
-                println!("{} {}", paint(DIM, "Allow every shared model with"), cmd(&format!("plugover share --all --with \"{}\"", h.name)));
+                println!("{} {}", paint(DIM, "Allow more with"), cmd(&format!("plugover allow \"{}\" <device>", h.name)));
             }
         }
     }
@@ -628,6 +684,19 @@ pub(crate) fn games(chosen: &[String], programs: bool, watch: bool) {
 
 #[cfg(test)]
 mod find_tests {
+    #[test]
+    fn pairing_takes_an_address_a_code_or_both() {
+        let said = |line: &str| super::pairing(&line.split_whitespace().map(str::to_string).collect::<Vec<_>>()).ok();
+        let (rig, code) = (|| Some("rig".to_string()), || Some("447371".to_string()));
+        assert_eq!(said(""), Some((None, None)));
+        assert_eq!(said("rig"), Some((rig(), None)));
+        assert_eq!(said("447371"), Some((None, code())));
+        assert_eq!(said("447 371"), Some((None, code())));
+        assert_eq!(said("rig 447371"), Some((rig(), code())));
+        assert_eq!(said("rig 447 371"), Some((rig(), code())));
+        assert_eq!(said("rig 4473"), None);
+    }
+
     use super::*;
 
     fn status() -> Status {
@@ -712,6 +781,21 @@ pub mod complete {
     /// Hosts paired with this relay, where its state may be read.
     pub fn hosts() -> Vec<CompletionCandidate> {
         crate::state::load::<crate::state::RelayState>(&crate::relay_state()).map(|s| s.hosts).unwrap_or_default().iter().map(|h| word(&h.name)).collect()
+    }
+
+    pub fn share() -> Vec<CompletionCandidate> {
+        let words = [("only", "share the devices after it and nothing else"), ("all", "share everything but drives and network adapters")];
+        local().into_iter().chain(words.into_iter().map(|(w, what)| CompletionCandidate::new(w).help(Some(what.into())))).collect()
+    }
+
+    pub fn share_how() -> Vec<CompletionCandidate> {
+        ["on", "off"].into_iter().map(CompletionCandidate::new).collect()
+    }
+
+    /// What `allow` and `deny` take.
+    pub fn rights() -> Vec<CompletionCandidate> {
+        let words = [("takeover", "take devices others are using"), ("manage", "Bluetooth and updates on this sender")];
+        words.into_iter().map(|(w, what)| CompletionCandidate::new(w).help(Some(what.into()))).chain(local()).collect()
     }
 
     /// Devices plugged in here, by vendor:product, for `share`.

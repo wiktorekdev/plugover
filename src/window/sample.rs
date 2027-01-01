@@ -154,11 +154,12 @@ pub const SCENES: &[Scene] = &[
         s.updates.entry(Some(RELAY.into())).or_default().sample();
         s.open(Sheet::Relay { id: RELAY.into() });
     }),
-    ("computer-menu", |s| {
+    ("computer-rights", |s| {
         relay_here(s);
         let laptop = &mut s.sharing.here.as_mut().unwrap().computers[1];
         laptop.no_manage = true;
-        s.menu = Some(format!("computer-menu-{}", laptop.id));
+        let key = format!("computer/{}", laptop.id);
+        s.sharing.open.insert(key);
     }),
     ("drive", |s| {
         devices(s);

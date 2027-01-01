@@ -285,7 +285,7 @@ impl Daemon {
                     if self.live.lock().unwrap().get(&relay.id).is_some_and(|s| s.free_only) {
                         anyhow::bail!("{owner} has {}. Wait for it to be returned.", slot.1);
                     }
-                    anyhow::bail!("{owner} has {}; take it over with plugover attach --take {}, or in Plugover", slot.1, slot.1);
+                    anyhow::bail!("{owner} has {}; take it over with plugover connect --take {}, or in Plugover", slot.1, slot.1);
                 }
                 let (id, serial, kind, risk) = dev.map(|d| (d.id, d.serial, Some(d.identity.kind), d.risk)).unwrap_or_default();
                 let a = vhci::attach(&self.sys, &relay, &slot.1, vhci::vendor(&id), risk)

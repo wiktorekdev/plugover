@@ -168,13 +168,13 @@ jobs:
           Get-Content -Tail 3 "$PSHOME\profile.ps1", "$env:SystemRoot\System32\WindowsPowerShell\v1.0\profile.ps1" -ErrorAction Continue
           foreach ($shell in 'pwsh', 'powershell') {
             & $shell -NoLogo -NonInteractive -Command 'Get-ExecutionPolicy; $null = TabExpansion2 "plugover sta" 12; $Error'
-            foreach ($typed in 'plugover sta', 'plugover ', 'plugover share --', 'plugover $(New-Item ran) sta') {
+            foreach ($typed in 'plugover sta', 'plugover ', 'plugover update --', 'plugover $(New-Item ran) sta') {
               $found = & $shell -NoLogo -NonInteractive -Command "(TabExpansion2 '$typed' $($typed.Length)).CompletionMatches.CompletionText"
               "$shell, ${typed}: $found"
               if ($typed -eq 'plugover sta' -and $found -notcontains 'status') { exit 1 }
               if ($typed -eq 'plugover ' -and $found -notcontains 'doctor') { exit 1 }
               # Windows PowerShell asks nobody about words that start with a dash.
-              if ($shell -eq 'pwsh' -and $typed -eq 'plugover share --' -and $found -notcontains '--with') { exit 1 }
+              if ($shell -eq 'pwsh' -and $typed -eq 'plugover update --' -and $found -notcontains '--check') { exit 1 }
             }
           }
           if (Test-Path ran) { 'A Tab ran what was typed'; exit 1 }

@@ -60,7 +60,7 @@ pub enum Source {
     UsbIds,
     Device,
     Unknown,
-    /// Set with `plugover label`.
+    /// Set with `plugover rename`.
     User,
 }
 
@@ -280,7 +280,7 @@ pub fn catalog_title(id: &str) -> Option<String> {
 }
 
 impl Identity {
-    /// Applies what the user set with `plugover label`; their name is shown as is.
+    /// Applies what the user set with `plugover rename`; their name is shown as is.
     pub fn relabel(&mut self, name: Option<&str>, kind: Option<Kind>) {
         if let Some(name) = name {
             (self.title, self.name) = (name.to_string(), name.to_string());

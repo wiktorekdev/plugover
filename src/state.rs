@@ -79,7 +79,7 @@ fn listed(share: &Option<Vec<String>>, unshared: &[String], device: &str) -> boo
 }
 
 /// Turns one model on or off in a share list. `narrow`: turning one on where there is no list yet
-/// starts one with only that model, as `plugover share` does.
+/// starts one with only that model, as `plugover share --with` does.
 pub fn set_shared(share: &mut Option<Vec<String>>, unshared: &mut Vec<String>, device: &str, on: bool, narrow: bool) {
     let was_off = unshared.iter().any(|d| d == device);
     unshared.retain(|d| d != device);
@@ -116,6 +116,11 @@ pub struct PairedHost {
 }
 
 impl PairedHost {
+    /// Whether someone means this one by `who`, its name in any case or its id.
+    pub fn is(&self, who: &str) -> bool {
+        self.id == who || self.name.to_lowercase() == who.to_lowercase()
+    }
+
     pub fn may_use(&self, device: &str) -> bool {
         listed(&self.share, &self.unshared, device)
     }
@@ -155,7 +160,7 @@ pub struct HostConfig {
     /// Devices passed through whenever a stream runs.
     #[serde(default)]
     pub auto: Vec<AutoRule>,
-    /// Names and kinds set with `plugover label`, for devices Plugover gets wrong.
+    /// Names and kinds set with `plugover rename`, for devices Plugover gets wrong.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub label: Vec<Label>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

@@ -11,7 +11,6 @@ use crate::{
     relay::{self, local::{Ask, Computer, Here, LOCKED, Link, Shared}},
 };
 use rune::{Cursor, El, Tx, col, el, icon, row, text};
-use rune_kit::{Menu, MenuItem};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::{collections::{HashMap, HashSet}, sync::{Arc, Mutex}, time::Duration};
@@ -252,7 +251,7 @@ fn relay_program() -> std::path::PathBuf {
 const SHARED: f32 = 64.0;
 const MORE: f32 = 30.0;
 
-pub fn page(s: &App, l: &Look, layer: &mut Vec<El>) -> El {
+pub fn page(s: &App, l: &Look) -> El {
     let Some(here) = &s.sharing.here else { return locked(s, l) };
     let head = row().key("head").w_full().h(36.0).pl(PAD).pr(4.0).center_y().justify_between()
         .child(
@@ -290,7 +289,7 @@ pub fn page(s: &App, l: &Look, layer: &mut Vec<El>) -> El {
     let mut people = col().key("computers").w_full().gap(12.0).child(el().key("head").px(PAD).child(text("Paired receivers").key("title").font(look::HEAD).color(l.ink)));
     people = people.child(match here.computers.is_empty() {
         true => l.panel("panel").child(look::line(l, "nobody", &icons::MONITOR, "No receiver yet", "", el().key("end"))),
-        false => look::rows(l, l.panel("panel"), here.computers.iter().map(|c| computer(s, l, here, c, layer))),
+        false => look::rows(l, l.panel("panel"), here.computers.iter().map(|c| computer(s, l, here, c))),
     });
     out.child(devices_part).child(l.panel("rules").child(new)).child(people)
 }
@@ -424,42 +423,56 @@ fn details(s: &App, l: &Look, here: &Here, d: &Shared, shared: bool) -> El {
     if narrow { col().gap(18.0) } else { row().gap(44.0) }.key("details").w_full().items_start().pl(PAD + 34.0 + PAD).pr(20.0).pt(8.0).pb(22.0).child(who).child(facts)
 }
 
-fn computer(s: &App, l: &Look, here: &Here, c: &Computer, layer: &mut Vec<El>) -> El {
+/// A paired computer. What it may do unfolds under it, as the details of a device do.
+fn computer(s: &App, l: &Look, here: &Here, c: &Computer) -> El {
     let uses: Vec<&str> = here.devices.iter().filter(|d| d.info.lent_to.as_deref() == Some(&c.name)).map(|d| d.info.identity.title.as_str()).collect();
     let mut about = vec![if c.online { "Online".to_string() } else { "Offline".into() }];
     if !uses.is_empty() {
         about.push(format!("Uses {}", uses.join(", ")));
     }
-    if c.free_only {
+    let (takes, manages) = (format!("takeover/{}", c.id), format!("manage/{}", c.id));
+    let (may_take, may_manage) = (s.placed(&takes, !c.free_only), s.placed(&manages, !c.no_manage));
+    if !may_take {
         about.push("Only takes free devices".into());
     }
-    if c.no_manage {
+    if !may_manage {
         about.push("May not manage this sender".into());
     }
-    let id = format!("computer-menu-{}", c.id);
-    let (toggle, host, unpair, free_only) = (id.clone(), c.id.clone(), c.id.clone(), c.free_only);
-    let (managing, no_manage) = (c.id.clone(), c.no_manage);
-    let menu = Menu::new(id.clone())
-        .label(format!("Options for {}", c.name))
-        .trigger(quiet(l, "options", &format!("Options for {}", c.name), &icons::ELLIPSIS))
-        .open(s.menu.as_ref() == Some(&id))
-        .on_toggle(move |s: &mut App| s.menu = if s.menu.as_ref() == Some(&toggle) { None } else { Some(toggle.clone()) })
-        .on_close(|s: &mut App| s.menu = None)
-        .item(MenuItem::new("May take over devices in use").checked(!free_only).on_select(move |s: &mut App| {
-            s.menu = None;
-            s.tell_relay(None, Ask::Takeover { host: host.clone(), allow: free_only }, None);
-        }))
-        .item(MenuItem::new("May manage Bluetooth and updates here").checked(!no_manage).on_select(move |s: &mut App| {
-            s.menu = None;
-            s.tell_relay(None, Ask::Managing { host: managing.clone(), allow: no_manage }, None);
-        }))
-        .separator()
-        .item(MenuItem::new(format!("Unpair {}", c.name)).icon(&icons::TRASH_2).danger(true).on_select(move |s: &mut App| s.open(Sheet::Unpair { id: unpair.clone() })))
-        .build(&l.k, layer);
+    let key = format!("computer/{}", c.id);
+    let (me, open) = (key.clone(), s.sharing.open.contains(&key));
+    let turn = move |s: &mut App| {
+        if !s.sharing.open.remove(&me) {
+            s.sharing.open.insert(me.clone());
+        }
+    };
     let lead = el().key("lead").size(20.0, 20.0)
         .child(icon(&icons::MONITOR, 20.0).key("icon").color(l.dim))
         .child(el().key("dot").size(8.0, 8.0).radius(4.0).fill(if c.online { l.good } else { l.dim }).absolute(14.0, -2.0).a11y_hidden());
-    look::line_with(l, &c.id, lead, &c.name, &about.join(" · "), menu)
+    let more = quiet(l, "more", &format!("What {} may do", c.name), &icons::CHEVRON_DOWN).size(MORE, MORE).expanded(open).rotate(if open { std::f32::consts::PI } else { 0.0 }).on_press(turn.clone());
+    let main = look::line_with(l, "main", lead, &c.name, &about.join(" · "), more).hover(l.hover).cursor(Cursor::Pointer).focusable(false).on_press(turn);
+    let mut out = col().key(key).w_full().clip_y().transition(look::leaving()).child(main);
+    if open {
+        let right = |key: &str, name: &str, why: &str, on: bool, f: Box<dyn Fn(&mut App)>| {
+            row().key(key).w_full().gap(16.0).center_y()
+                .child(col().key("text").grow(1.0).shrink().gap(2.0)
+                    .child(text(name).key("name").font(look::BODY).color(l.ink))
+                    .child(text(why).key("why").font(look::SMALL).color(l.dim).wrap()))
+                .child(switch(l, "switch", &format!("{name}: {}", c.name), on, true, move |s, _| f(s)))
+        };
+        let (host, other, unpair) = (c.id.clone(), c.id.clone(), c.id.clone());
+        out = out.child(
+            // The words begin under the computer's name.
+            col().key("rights").w_full().gap(14.0).pl(54.0).pr(18.0).pt(2.0).pb(18.0)
+                .child(right("takeover", "Take over devices", "Also those another computer is using", may_take, Box::new(move |s| {
+                    s.tell_relay(Some((takes.clone(), !may_take)), Ask::Takeover { host: host.clone(), allow: !may_take }, None);
+                })))
+                .child(right("manage", "Manage this sender", "Pair and forget its Bluetooth devices, and update Plugover here", may_manage, Box::new(move |s| {
+                    s.tell_relay(Some((manages.clone(), !may_manage)), Ask::Managing { host: other.clone(), allow: !may_manage }, None);
+                })))
+                .child(row().key("foot").w_full().pt(2.0).child(button(l, "unpair", "Unpair", None, Tone::Danger).on_press(move |s: &mut App| s.open(Sheet::Unpair { id: unpair.clone() })))),
+        );
+    }
+    out
 }
 
 pub fn unpair(s: &App, l: &Look, id: &str, layer: &mut Vec<El>) {

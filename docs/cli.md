@@ -4,7 +4,7 @@ Everything except putting automations together also works in a terminal, so a se
 does not need a desktop. `plugover --help` lists the commands for the roles this computer has, and
 `plugover <command> --help` explains one.
 
-On a Linux sender, `code`, `share` and `unpair` need `sudo`, and `status` shows more with it. On
+On a Linux sender, `code`, `share`, `allow`, `deny` and `unpair` need `sudo`, and `status` shows more with it. On
 Windows, use an administrator terminal.
 
 ## On the receiver
@@ -14,9 +14,9 @@ Windows, use an administrator terminal.
 | `status` | Shows the paired senders, their devices and battery levels |
 | `pair`, `unpair` | [Pairs](pairing.md) with a sender or removes one |
 | `discover` | Finds senders on the network |
-| `attach`, `detach` | [Connects](connecting.md) a device or gives it back |
+| `connect`, `return` | [Connects](connecting.md) a device or gives it back |
 | `auto` | Turns [Auto-connect](auto-connect.md) on or off for a device |
-| `label` | Changes the [name or kind](names.md) of a device |
+| `rename` | Changes the [name or kind](names.md) of a device |
 | `automations`, `run` | Lists, switches, [exports and imports](automation-files.md) automations, or starts one |
 | `games` | Lists the installed games and which of them run |
 | `desktop` | Keeps a keyboard or mouse [on the desktop](keyboards.md) during streams |
@@ -33,7 +33,7 @@ Windows, use an administrator terminal.
 | `code` | Shows a [pairing code](pairing.md) |
 | `unpair` | Removes a paired receiver |
 | `share` | Chooses [which devices it lends](sharing.md) |
-| `devices` | Lists the USB devices plugged in |
+| `allow`, `deny` | Chooses what one paired computer [may use and do](sharing.md#devices-in-use) |
 | `bluetooth` | Finds, pairs and forgets [Bluetooth devices](bluetooth.md) |
 | `open` | Opens the Plugover app |
 
@@ -49,8 +49,14 @@ Windows, use an administrator terminal.
 ## Naming a device
 
 Commands that take a device accept its port (`1-11`), its vendor:product id (`046d:c24f`) or its
-name, whole or in part. `status` shows all three. `attach`, `detach` and `auto` ask which device you
-mean if you leave it out.
+name, whole or in part. `status` shows all three. `connect`, `return` and `auto` ask which device
+you mean if you leave it out.
+
+## Names from before 0.21.1
+
+`attach`, `detach` and `label` are now `connect`, `return` and `rename`. The old names and their
+options still work. One thing changed: `share g29 on` shares that device and leaves the others as
+they are. To share nothing else, as it did before, use `share only g29`.
 
 ## Tab completion
 

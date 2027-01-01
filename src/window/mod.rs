@@ -471,7 +471,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     cx.press_on_return();
     let mut layer = Vec::new();
     let body = match (&s.status, s.page) {
-        (_, Page::Sharing) => sharing::page(s, l, &mut layer),
+        (_, Page::Sharing) => sharing::page(s, l),
         (_, Page::Settings) if s.roles == (false, true) => settings::relay_page(s, l),
         (None, _) => waiting(s, l),
         (Some(status), Page::Devices) if status.relays.is_empty() => pairing::first(s, l),

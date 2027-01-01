@@ -36,8 +36,8 @@ sudo plugover pair
 sudo plugover auto g29 on
 ```
 
-From then on the device connects whenever both ends are there. `sudo plugover attach` and `sudo
-plugover detach` do it by hand, and the other [commands](cli.md) work with `sudo` too. This receiver
+From then on the device connects whenever both ends are there. `sudo plugover connect` and `sudo
+plugover return` do it by hand, and the other [commands](cli.md) work with `sudo` too. This receiver
 has no window.
 
 ## What works

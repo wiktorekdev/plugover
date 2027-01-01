@@ -20,14 +20,15 @@ In a terminal:
 sudo plugover status                             # what is plugged in and what is shared
 sudo plugover share g29 off                      # stop sharing a device
 sudo plugover share g29 on                       # share it
-sudo plugover share --all                        # share everything again, except drives and network adapters
-sudo plugover share dualsense on --with laptop   # the same for one receiver
-sudo plugover share --with laptop                # what that receiver may use
+sudo plugover share only g29 dualsense           # share these and nothing else
+sudo plugover share all                          # share everything again, except drives and network adapters
+sudo plugover deny laptop g29                    # one receiver may not use it
+sudo plugover allow laptop g29                   # and may again
+sudo plugover allow laptop                       # what that receiver may do
 ```
 
-If you turn on a device that was not turned off before, it starts a list: from then on only the
-devices on it are shared, until you run `share --all`. A device that is not plugged in can be named
-by its vendor:product id. On Windows, leave out `sudo` and use an administrator terminal.
+After `share only`, devices you plug in later are not shared until you turn them on or run `share
+all`. A device that is not plugged in can be named by its vendor:product id. On Windows, leave out `sudo` and use an administrator terminal.
 
 ## Drives and network adapters
 
@@ -49,24 +50,25 @@ connect it elsewhere.
 ## Devices in use
 
 A receiver may [take over](connecting.md#taking-over-a-device) a device that another one is using.
-To forbid that to one computer, open its **...** menu under **Paired receivers** and turn off **May
-take over devices in use**, or run:
+To forbid that to one computer, open it under **Paired receivers** and turn off **Take over
+devices**, or run:
 
 ```sh
-sudo plugover share --with laptop --takeover off
+sudo plugover deny laptop takeover
 ```
 
 ## Managing the sender
 
 A receiver may also pair, disconnect and forget the sender's [Bluetooth devices](bluetooth.md) and
 have the sender install an update. To forbid that to one computer, such as a friend's, turn off
-**May manage Bluetooth and updates here** in the same menu, or run:
+**Manage this sender** in the same place, or run:
 
 ```sh
-sudo plugover share --with laptop --manage off
+sudo plugover deny laptop manage
 ```
 
-It can still use the devices you share with it, also the Bluetooth ones.
+It can still use the devices you share with it, also the Bluetooth ones. `plugover allow` takes the
+same words and turns it on again.
 
 ## Taking devices back
 

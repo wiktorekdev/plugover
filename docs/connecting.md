@@ -5,8 +5,8 @@ In the [Plugover app](panel.md), choose **Connect** beside a device to use it on
 
 ```sh
 plugover status              # senders, their devices and their ports
-plugover attach g29          # connect a device
-plugover detach g29          # give it back
+plugover connect g29         # connect a device
+plugover return g29          # give it back
 ```
 
 You can name a device by its port on the sender (`1-11`), its vendor:product id (`046d:c24f`) or its
@@ -25,7 +25,7 @@ When another receiver has the device, Plugover shows which one and offers **Take
 **Connect**. In a terminal, that is:
 
 ```sh
-plugover attach g29 --take
+plugover connect g29 --take
 ```
 
 The other receiver loses the device at once. When you return it, it goes back there if that receiver

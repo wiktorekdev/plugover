@@ -1241,7 +1241,7 @@ pub struct Change<'a> {
     pub on: bool,
     /// It is storage or a network adapter, which the share list does not cover.
     pub risk: Option<Risk>,
-    /// Turning a model on where all are shared leaves only that one, as `plugover share` does.
+    /// Turning a model on where all are shared leaves only that one, as `plugover share --with` does.
     pub narrow: bool,
 }
 
@@ -1273,9 +1273,19 @@ pub fn share(state_path: &Path, with: Option<&str>, change: Option<Change>) -> R
     state::load(state_path)
 }
 
+/// Shares these models and nothing else.
+pub fn share_only(path: &Path, chosen: &[(Option<Risk>, String)]) -> Result<RelayState> {
+    state::update(path, |st: &mut RelayState| {
+        let those = |risky: bool| chosen.iter().filter(|(risk, _)| risk.is_some() == risky).map(|(_, id)| state::device_id(id)).collect::<Result<Vec<_>>>();
+        (st.share, st.risky, st.unshared) = (Some(those(false)?), those(true)?, Vec::new());
+        Ok(())
+    })?;
+    state::load(path)
+}
+
 /// The paired host called `who`, or with that id.
 fn one_host<'a>(hosts: &'a mut [PairedHost], who: &str) -> Result<&'a mut PairedHost> {
-    let mut found = hosts.iter_mut().filter(|h| h.id == who || h.name == who);
+    let mut found = hosts.iter_mut().filter(|h| h.is(who));
     let host = found.next().with_context(|| format!("no paired receiver called {who} (see `plugover status`)"))?;
     ensure!(found.next().is_none(), "several computers match; use the receiver id from plugover status");
     Ok(host)
@@ -1472,7 +1482,7 @@ mod tests {
 
         // One that may not manage the relay still sees how it is, and changes nothing there.
         let rules = root.join("relay.toml");
-        let limited = set_managing(&rules, "desktop", false).unwrap();
+        let limited = set_managing(&rules, "Desktop", false).unwrap();
         assert!(relay.snapshot(&limited, &limited.hosts[0]).unwrap().no_manage);
         let refused = |req: proto::RelayRequest| format!("{:#}", host::request(&paired, &req).unwrap_err()).contains("may not manage");
         for action in [Action::ReconnectInterval { seconds: 30 }, Action::Check, Action::Install { version: "99.0.0".into() }] {
@@ -1492,6 +1502,9 @@ mod tests {
         host::request(&paired, &request).unwrap();
         set_managing(&rules, "desktop", true).unwrap();
         host::request(&paired, &interval(30)).unwrap();
+
+        let only = share_only(&rules, &[(None, "046D:c24f".into()), (Some(Risk::Storage), "0781:5581".into())]).unwrap();
+        assert_eq!((only.share, only.risky, only.unshared), (Some(vec!["046d:c24f".into()]), vec!["0781:5581".to_string()], vec![]));
 
         // So does unpairing: the host is told, not just dropped.
         assert_eq!(unpair(&root.join("relay.toml"), "desktop").unwrap().name, "desktop");

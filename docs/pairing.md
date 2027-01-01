@@ -19,6 +19,7 @@ its address or name under **Connect by address**, or give it to the command:
 ```sh
 plugover pair 192.168.1.20
 plugover pair rig.tail1234.ts.net
+plugover pair 192.168.1.20 447371    # with the code, which it asks for otherwise
 ```
 
 A name is better than an address if the sender has one, because the receiver then still finds it
@@ -30,7 +31,7 @@ connects from the internet, see [Over the internet](remote.md#with-an-open-port)
 ## Removing a pairing
 
 On the receiver, open the **...** menu beside the sender and choose **Forget**. On the sender, open
-the receiver's **...** menu and choose **Unpair**; the receiver loses the sender's devices at once.
+the receiver under **Paired receivers** and choose **Unpair**; the receiver loses the sender's devices at once.
 
 In a terminal, `plugover unpair <name>` does this on either side, with `sudo` on a Linux sender.
 `plugover status` shows the names.
