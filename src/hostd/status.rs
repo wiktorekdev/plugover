@@ -8,6 +8,16 @@ impl Daemon {
         Some(self.automations.doing())
     }
 
+    #[cfg(any(target_os = "linux", windows))]
+    fn automations_changed(&self) -> u64 {
+        self.automations.changed()
+    }
+
+    #[cfg(not(any(target_os = "linux", windows)))]
+    fn automations_changed(&self) -> u64 {
+        0
+    }
+
     #[cfg(not(any(target_os = "linux", windows)))]
     fn doing(&self) -> Option<Vec<crate::automations::Doing>> {
         None
@@ -155,6 +165,6 @@ impl Daemon {
                 }
             })
             .collect();
-        api::Status { host: self.name.clone(), version: proto::VERSION.into(), session: self.session.load(Ordering::SeqCst), sessions, watching, bluetooth: cfg!(any(target_os = "linux", windows)), screens: cfg!(target_os = "linux"), tests: cfg!(any(target_os = "linux", windows)), update: self.update.lock().unwrap().clone(), relays, ports, quitting: self.quitting.load(Ordering::SeqCst), automations: self.doing() }
+        api::Status { host: self.name.clone(), version: proto::VERSION.into(), session: self.session.load(Ordering::SeqCst), sessions, watching, bluetooth: cfg!(any(target_os = "linux", windows)), screens: cfg!(target_os = "linux"), tests: cfg!(any(target_os = "linux", windows)), update: self.update.lock().unwrap().clone(), relays, ports, quitting: self.quitting.load(Ordering::SeqCst), automations: self.doing(), automations_changed: self.automations_changed() }
     }
 }

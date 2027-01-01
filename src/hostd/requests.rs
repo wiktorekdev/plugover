@@ -368,7 +368,8 @@ impl Daemon {
                 if let Some(list) = set {
                     self.set_automations(list)?;
                 }
-                json!({ "ok": true, "automations": self.automations() })
+                let (list, changed) = self.automations();
+                json!({ "ok": true, "automations": list, "changed": changed })
             }
             #[cfg(any(target_os = "linux", windows))]
             Request::Automation { id, on, trial } => {

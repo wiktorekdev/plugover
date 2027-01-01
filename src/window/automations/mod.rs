@@ -34,8 +34,12 @@ const GRIP: [f32; 2] = [24.0, 18.0];
 pub struct State {
     list: Vec<Automation>,
     loaded: bool,
+    /// The number of the change this list has (`Status::automations_changed`).
+    has: u64,
     /// Counts changes, so only the last one is saved.
     edits: u64,
+    /// The last of those that was saved.
+    saved: u64,
     /// The lists before each change, to go back to.
     past: Vec<Vec<Automation>>,
     press: Option<Press>,
@@ -106,6 +110,15 @@ enum What {
 #[derive(Deserialize)]
 struct Saved {
     automations: Vec<Automation>,
+    #[serde(default)]
+    changed: u64,
+}
+
+impl State {
+    /// Nothing is being changed, and everything that was is saved.
+    fn settled(&self) -> bool {
+        self.edits == self.saved && self.moving.is_none() && self.pop.is_none()
+    }
 }
 
 impl App {
@@ -116,16 +129,42 @@ impl App {
 
     pub fn load_automations(&mut self) {
         self.load_lists();
-        if self.automations.loaded {
-            return;
+        if !self.automations.loaded {
+            self.read_automations();
         }
+    }
+
+    fn read_automations(&mut self) {
         self.ask::<Saved>(Request::Automations { set: None }, |s, answer, tx| {
             tx.instant();
             match answer {
-                Ok(saved) => (s.automations.list, s.automations.loaded) = (saved.automations, true),
+                Ok(saved) => s.take_automations(saved),
                 Err(e) => s.problem("The automations were not read", e),
             }
         });
+    }
+
+    fn take_automations(&mut self, saved: Saved) {
+        let a = &mut self.automations;
+        if a.loaded && !a.settled() {
+            return;
+        }
+        (a.has, a.loaded) = (saved.changed, true);
+        if a.list != saved.automations {
+            a.list = saved.automations;
+            // Going back would undo what someone else did.
+            a.past.clear();
+            a.menu = None;
+        }
+    }
+
+    /// Reads them again after someone changed them elsewhere, such as with `plugover automations
+    /// import`. What is saved here would otherwise undo that.
+    pub fn automations_follow(&mut self) {
+        let a = &self.automations;
+        if a.loaded && a.settled() && self.status.as_ref().is_some_and(|s| s.automations_changed != a.has) {
+            self.read_automations();
+        }
     }
 
     fn card_doing(&self, id: u32) -> Option<&Doing> {
@@ -164,15 +203,25 @@ impl App {
 
     /// Saves the automations now, and then asks for `more`.
     fn save_automations(&mut self, more: Option<Request>) {
-        let Some((socket, _)) = self.api.clone() else { return };
+        // What was never read would be lost under this.
+        let Some((socket, _)) = self.api.clone().filter(|_| self.automations.loaded) else { return };
         self.automations.edits += 1;
+        let edits = self.automations.edits;
         let set = Request::Automations { set: Some(self.automations.list.clone()) };
         let work = move || {
-            hostd::call(&socket, &set)?;
-            more.map(|more| hostd::call(&socket, &more)).transpose().map(drop)
+            let saved = hostd::ask::<Saved>(&socket, &set)?;
+            let more = more.map_or(Ok(()), |more| hostd::call(&socket, &more).map(drop));
+            Ok((saved.changed, more.map_err(|e| format!("{e:#}"))))
         };
-        self.aside(work, |s, answer, _| {
-            if let Err(e) = answer {
+        self.aside(work, move |s, answer, _| {
+            let failed = match answer {
+                Ok((changed, more)) => {
+                    (s.automations.has, s.automations.saved) = (changed, edits);
+                    more.err()
+                }
+                Err(e) => Some(e),
+            };
+            if let Some(e) = failed {
                 s.problem("That did not work", e);
             }
             s.refresh(|_| {});
@@ -803,6 +852,23 @@ mod tests {
         rt.frame(0.3);
         assert_eq!(asked(&rt).all().count(), 1);
         assert_eq!(asked(&rt).when, before.when);
+    }
+
+    #[test]
+    fn what_was_changed_elsewhere_is_shown_unless_something_is_being_changed_here() {
+        let mut rt = window(sample::fill);
+        let others = |n: u32| Saved { automations: vec![Automation { id: n, on: true, at: [0.0; 2], when: None, back: None, steps: vec![Step::Wait { seconds: n }] }], changed: u64::from(n) };
+        rt.update(|s, _| s.take_automations(others(7)));
+        assert_eq!((words(&rt, 7), rt.state.automations.has), (vec!["Wait"], 7));
+        rt.update(|s, _| s.change(|list| list[0].on = false));
+        rt.update(|s, _| s.take_automations(others(8)));
+        assert!(rt.state.card(8).is_none() && !rt.state.card(7).unwrap().on, "this is not saved yet");
+        rt.update(|s, _| {
+            s.automations.saved = s.automations.edits;
+            s.take_automations(others(8));
+        });
+        assert!(rt.state.card(7).is_none() && rt.state.card(8).is_some());
+        assert!(rt.state.automations.past.is_empty());
     }
 
     #[test]

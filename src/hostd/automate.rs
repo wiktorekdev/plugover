@@ -31,6 +31,8 @@ type Key = (u32, String);
 pub(super) struct Automations {
     path: PathBuf,
     list: Mutex<Vec<Automation>>,
+    /// Another number with each change, also after a restart.
+    changed: std::sync::atomic::AtomicU64,
     runs: Mutex<HashMap<Key, Arc<Run>>>,
     /// Devices that automations keep connected, by automation.
     asked: Mutex<HashMap<Key, Vec<AutoRule>>>,
@@ -156,7 +158,11 @@ impl Automations {
             eprintln!("the automations were not read, a copy is in {}: {e:#}", kept.display());
             Default::default()
         });
-        Self { path, list: Mutex::new(list.automation), runs: Mutex::default(), asked: Mutex::default(), unready: Mutex::default(), met: Mutex::default(), known: Mutex::default(), stores: Mutex::default() }
+        Self { path, list: Mutex::new(list.automation), changed: (state::now() * 1000).into(), runs: Mutex::default(), asked: Mutex::default(), unready: Mutex::default(), met: Mutex::default(), known: Mutex::default(), stores: Mutex::default() }
+    }
+
+    pub(super) fn changed(&self) -> u64 {
+        self.changed.load(Ordering::SeqCst)
     }
 
     /// The devices automations want connected now.
@@ -764,6 +770,7 @@ impl Daemon {
             drop(unready);
             state::save(&a.path, &auto::File { automation: list.clone() })?;
             *current = list.clone();
+            a.changed.fetch_add(1, Ordering::SeqCst);
         }
         // One that is on its way goes on as it was; what no longer starts it ends it.
         a.runs.lock().unwrap().retain(|key, run| {
@@ -794,8 +801,10 @@ impl Daemon {
         Ok(())
     }
 
-    pub(super) fn automations(&self) -> Vec<Automation> {
-        self.automations.list.lock().unwrap().clone()
+    /// The automations, and the number of their last change.
+    pub(super) fn automations(&self) -> (Vec<Automation>, u64) {
+        let list = self.automations.list.lock().unwrap();
+        (list.clone(), self.automations.changed())
     }
 }
 
@@ -921,9 +930,11 @@ mod tests {
         b.stream("steam", true);
         b.until("started again", || b.log().contains(&"other start".into()));
         // Turned off while it runs, it is over at once.
-        let mut off = b.d.automations();
+        let mut off = b.d.automations().0;
         off[0].on = false;
+        let before = b.d.status().automations_changed;
         b.d.set_automations(off).unwrap();
+        assert_ne!(b.d.status().automations_changed, before, "an open window reads them again");
         b.until("ended", || b.ended());
         assert_eq!(b.log().last().unwrap(), "a end");
     }
@@ -1001,7 +1012,7 @@ mod tests {
         b.until("ended", || b.ended());
         assert_eq!(b.log(), ["last start", "last end"]);
         // Its problems go once it was changed.
-        let mut changed = b.d.automations();
+        let mut changed = b.d.automations().0;
         changed[0].steps.pop();
         b.d.set_automations(changed).unwrap();
         assert!(b.d.automations.doing()[0].problems.is_empty());

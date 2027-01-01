@@ -336,6 +336,7 @@ impl App {
                 }
                 self.status = Some(status);
                 self.senders_follow();
+                self.automations_follow();
                 self.bluetooth_moved();
                 if self.status.as_ref().is_some_and(|s| s.relays.is_empty()) {
                     self.look_for_first();

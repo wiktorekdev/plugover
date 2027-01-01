@@ -39,6 +39,9 @@ pub struct Status {
     /// How the automations here are doing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub automations: Option<Vec<crate::automations::Doing>>,
+    /// Another number each time someone changes them, so a window that shows them reads them again.
+    #[serde(default)]
+    pub automations_changed: u64,
     /// Plugover is quitting, so its window closes too.
     #[serde(default)]
     pub quitting: bool,
