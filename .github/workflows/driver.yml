@@ -28,6 +28,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Build Plugover and the test
         shell: pwsh
+        env:
+          # Without it the drive test spends its minutes encrypting half a gigabyte.
+          CARGO_PROFILE_TEST_OPT_LEVEL: 2
         run: |
           cargo build
           $test = cargo test --no-run --message-format json | ConvertFrom-Json | Where-Object { $_.executable -and $_.profile.test } | Select-Object -Last 1 -ExpandProperty executable
