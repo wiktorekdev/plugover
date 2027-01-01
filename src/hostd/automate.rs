@@ -150,7 +150,10 @@ impl Automations {
     pub(super) fn load(config: &Path) -> Self {
         let path = config.with_file_name("automations.toml");
         let list = state::load::<auto::File>(&path).unwrap_or_else(|e| {
-            eprintln!("the automations were not read: {e:#}");
+            // The next change writes the file anew, and someone may still want what is in it.
+            let kept = path.with_extension("unread.toml");
+            let _ = fs::copy(&path, &kept);
+            eprintln!("the automations were not read, a copy is in {}: {e:#}", kept.display());
             Default::default()
         });
         Self { path, list: Mutex::new(list.automation), runs: Mutex::default(), asked: Mutex::default(), unready: Mutex::default(), met: Mutex::default(), known: Mutex::default(), stores: Mutex::default() }
@@ -293,7 +296,10 @@ impl Daemon {
                 When::Battery { .. } | When::Charging { .. } => match seen.batteries.get(&key).filter(|(at, _)| at.elapsed() < BATTERIES) {
                     Some((_, now)) => *now,
                     None => {
-                        let now = self.is_so(when).unwrap_or(false);
+                        // A device that changes hands says nothing for a moment, which is no news.
+                        let before = seen.batteries.get(&key).is_some_and(|(_, now)| *now);
+                        let there = || when.device().is_some_and(|d| matches!(d, Which::One(d) if !self.spots(d).is_empty()));
+                        let now = self.is_so(when).unwrap_or_else(|_| before && there());
                         seen.batteries.insert(key.clone(), (Instant::now(), now));
                         now
                     }
@@ -532,11 +538,9 @@ impl Daemon {
                     Some(Which::Any) => self.attached.lock().unwrap().keys().cloned().collect(),
                     device => self.here(&chosen(device)?),
                 };
-                for (relay, busid) in &here {
-                    self.handle(Request::Detach { relay: Some(relay.clone()), busid: busid.clone() })?;
-                }
-                if !here.is_empty() {
-                    undo.push(Undo::Connect(here));
+                for slot in here {
+                    self.handle(Request::Detach { relay: Some(slot.0.clone()), busid: slot.1.clone() })?;
+                    undo.push(Undo::Connect(vec![slot]));
                 }
             }
             Step::Reconnect { device } => {
@@ -1109,6 +1113,44 @@ mod tests {
         assert_eq!(d.automations.runs.lock().unwrap().keys().filter(|k| k.1 == "r/1-1").count(), 0);
         look(&[("1-1", 80), ("1-2", 20)]);
         b.until("it is back", || b.log() == ["gone start", "gone end"]);
+    }
+
+    #[test]
+    fn a_low_battery_starts_it_once_although_the_device_changes_hands() {
+        let b = Bench::new("battery");
+        let d = &b.d;
+        d.cfg.lock().unwrap().relay.push(PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), named: None, wake: vec![], host_id: "00".repeat(8), key: "00".repeat(32) });
+        let mut seen = Seen::default();
+        let mut look = |battery: Value| {
+            let pad = json!({"title":"Pad","name":"Pad","maker":"","kind":"gamepad","source":"catalog","blocked":null,"lent_to":null,"id":"054c:0ce6","busid":"1-1","battery":battery});
+            let snap = json!({"relay_id":"r","relay":"rig","devices":[pad],"bluetooth":false,"version":proto::VERSION});
+            d.live.lock().unwrap().insert("r".into(), serde_json::from_value(snap).unwrap());
+            for (at, _) in seen.batteries.values_mut() {
+                *at = Instant::now() - BATTERIES;
+            }
+            d.look(&mut seen);
+            b.until("ended", || b.ended());
+        };
+        let level = |percent: u8| json!({"percent":percent,"charging":false});
+        look(level(80));
+        d.set_automations(vec![automation(When::Battery { device: Some(Which::Any), under: 15 }, vec![b.script("low")])]).unwrap();
+        for battery in [level(80), level(10), json!(null), level(10)] {
+            look(battery);
+        }
+        assert_eq!(b.log(), ["low start"]);
+        look(level(90));
+        look(level(10));
+        assert_eq!(b.log(), ["low start", "low start"]);
+    }
+
+    #[test]
+    fn automations_that_cannot_be_read_are_not_lost() {
+        let b = Bench::new("unread");
+        let path = b.root.join("automations.toml");
+        fs::write(&path, "[[automation]]\nid = 1\n[[automation.steps]]\ndo = \"from another version\"\n").unwrap();
+        let a = Automations::load(&b.root.join("host.toml"));
+        assert!(a.list.lock().unwrap().is_empty());
+        assert!(fs::read_to_string(b.root.join("automations.unread.toml")).unwrap().contains("from another version"));
     }
 
     #[test]
