@@ -179,11 +179,6 @@ pub fn list() -> Vec<Device> {
     ALL.lock().unwrap().list()
 }
 
-/// Whether the user lets the app use the device Android calls `name`.
-pub fn allowed(name: &str) -> bool {
-    ALL.lock().unwrap().devices.iter().any(|(d, _)| d.name == name && d.allowed)
-}
-
 /// Android's name for what is at `busid`, when the user has yet to allow it.
 pub fn waiting(busid: &str) -> Option<String> {
     ALL.lock().unwrap().devices.iter().find(|(d, nth)| !d.allowed && self::busid(d.model(), *nth) == busid).map(|(d, _)| d.name.clone())

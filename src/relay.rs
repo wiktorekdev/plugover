@@ -894,6 +894,10 @@ impl Relay {
             if d.identity.blocked.is_none() {
                 d.identity.blocked = st.withheld(&host.id, &d.id, d.risk).map(str::to_string);
             }
+            #[cfg(target_os = "android")]
+            if d.identity.blocked.is_none() && crate::android::usb::waiting(&d.busid).is_some() {
+                d.identity.blocked = Some(format!("Allow it in Plugover on {}", self.name));
+            }
         }
         Ok(Snapshot {
             free_only: st.hosts.iter().any(|h| h.id == host.id && h.free_only),
@@ -921,7 +925,7 @@ impl Relay {
         let mut devices: Vec<DeviceInfo> = self
             .devices()?
             .iter()
-            .map(|device @ Device { dev: d, attached, #[cfg(any(windows, target_os = "android"))] instance_id, .. }| {
+            .map(|device @ Device { dev: d, attached, #[cfg(windows)] instance_id, .. }| {
                 let key = (d.busid.clone(), d.vid, d.pid);
                 let fresh = (catalog::identify(d, self.ids.as_ref()), catalog::risk(d));
                 let (mut identity, risk) = if d.driver.as_deref() == Some("usbip-host") {
@@ -937,10 +941,6 @@ impl Relay {
                         Err(e) => identity.blocked = Some(format!("Check the drive on {} ({e})", self.name)),
                         _ => {}
                     }
-                }
-                #[cfg(target_os = "android")]
-                if identity.blocked.is_none() && !crate::android::usb::allowed(instance_id) {
-                    identity.blocked = Some(format!("Allow it in Plugover on {}", self.name));
                 }
                 DeviceInfo {
                     busid: d.busid.clone(),

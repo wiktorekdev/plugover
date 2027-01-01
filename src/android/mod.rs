@@ -8,7 +8,7 @@ pub mod updates;
 pub mod usb;
 
 use crate::{
-    relay::{Relay, local::Here},
+    relay::{Relay, local::{Here, Shared}},
     state::{self, RelayState},
 };
 use anyhow::{Context, Result};
@@ -356,7 +356,7 @@ fn watch(relay: &Relay) {
                 tell(Ask::Say { title: &now.0, text: &now.1 });
                 said = Some(now);
             }
-            let hold = here.devices.iter().any(|d| d.shared || d.info.lent_to.is_some());
+            let hold = here.devices.iter().any(|d| ready(d) || d.info.lent_to.is_some());
             if held != Some(hold) {
                 tell(Ask::Hold { on: hold });
                 held = Some(hold);
@@ -364,6 +364,11 @@ fn watch(relay: &Relay) {
         }
         thread::sleep(Duration::from_secs(1));
     }
+}
+
+/// Shared, and Android lets the app use it.
+fn ready(d: &Shared) -> bool {
+    d.shared && usb::waiting(&d.info.busid).is_none()
 }
 
 /// The notification: who uses what, or else what is there to use.
@@ -376,8 +381,13 @@ fn summary(here: &Here) -> (String, String) {
     if here.computers.is_empty() {
         return (title, "Add a receiver to use a device there".into());
     }
-    let names: Vec<&str> = here.devices.iter().filter(|d| d.shared).map(|d| d.info.identity.title.as_str()).collect();
-    (title, if names.is_empty() { "No device is plugged in".into() } else { names.join(", ") })
+    let names: Vec<&str> = here.devices.iter().filter(|d| ready(d)).map(|d| d.info.identity.title.as_str()).collect();
+    let text = match here.devices.iter().find(|d| d.shared) {
+        _ if !names.is_empty() => names.join(", "),
+        Some(d) => format!("Open Plugover to allow {}", d.info.identity.title),
+        None => "No device is plugged in".into(),
+    };
+    (title, text)
 }
 
 /// The app's log, which `eprintln!` ends up in; for someone who reports a problem.
