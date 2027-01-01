@@ -2,10 +2,12 @@
 
 use super::{Game, Signs, file_name, heroic, once, steam, words};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
     process::Command,
+    sync::{LazyLock, Mutex},
+    time::{Duration, Instant},
 };
 
 /// The command that opens an address of a store.
@@ -106,49 +108,95 @@ fn unix(arg: &str) -> PathBuf {
     }
 }
 
-/// This user's processes, read from `proc`.
-fn processes(proc: &Path, env: bool, group: bool) -> Vec<Process> {
+/// The numbers of all processes in `proc`.
+fn pids(proc: &Path) -> impl Iterator<Item = i32> {
+    fs::read_dir(proc).into_iter().flatten().flatten().filter_map(|d| d.file_name().to_str()?.parse().ok())
+}
+
+/// One of this user's processes, read from `proc`.
+fn process(proc: &Path, pid: i32, env: bool, group: bool) -> Option<Process> {
     use std::os::unix::fs::MetadataExt;
+    let dir = proc.join(pid.to_string());
     // SAFETY: takes nothing and cannot fail.
-    let me = unsafe { libc::getuid() };
+    if fs::metadata(&dir).ok()?.uid() != unsafe { libc::getuid() } {
+        return None;
+    }
     let list = |path: PathBuf| -> Vec<String> {
         let raw = fs::read(path).unwrap_or_default();
         raw.split(|&b| b == 0).filter(|a| !a.is_empty()).map(|a| String::from_utf8_lossy(a).into_owned()).collect()
     };
-    let mut found = Vec::new();
-    for dir in fs::read_dir(proc).into_iter().flatten().flatten() {
-        if !dir.file_name().to_string_lossy().bytes().all(|b| b.is_ascii_digit()) || dir.metadata().map(|m| m.uid()).ok() != Some(me) {
-            continue;
-        }
-        let dir = dir.path();
-        // A file replaced by an update while it runs.
-        let image = fs::read_link(dir.join("exe")).ok().map(|p| PathBuf::from(p.to_string_lossy().trim_end_matches(" (deleted)")));
-        let args = list(dir.join("cmdline"));
-        if image.is_none() && args.is_empty() {
-            continue;
-        }
-        let mut p = Process::new(image, args, if env { list(dir.join("environ")) } else { Vec::new() });
-        p.pid = dir.file_name().and_then(|n| n.to_str()?.parse().ok()).unwrap_or(0);
-        if group {
-            p.group = fs::read_to_string(dir.join("cgroup")).ok().and_then(|g| Some(g.trim_end().rsplit_once('/')?.1.to_string())).unwrap_or_default();
-        }
-        found.push(p);
+    // A file replaced by an update while it runs.
+    let image = fs::read_link(dir.join("exe")).ok().map(|p| PathBuf::from(p.to_string_lossy().trim_end_matches(" (deleted)")));
+    let args = list(dir.join("cmdline"));
+    if image.is_none() && args.is_empty() {
+        return None;
     }
-    found
+    let mut p = Process::new(image, args, if env { list(dir.join("environ")) } else { Vec::new() });
+    p.pid = pid;
+    if group {
+        p.group = fs::read_to_string(dir.join("cgroup")).ok().and_then(|g| Some(g.trim_end().rsplit_once('/')?.1.to_string())).unwrap_or_default();
+    }
+    Some(p)
+}
+
+/// This user's processes, read from `proc`.
+fn processes(proc: &Path, env: bool, group: bool) -> Vec<Process> {
+    pids(proc).filter_map(|pid| process(proc, pid, env, group)).collect()
+}
+
+/// What to read of each process: its environment, and its control group.
+fn needed(games: &[Game]) -> (bool, bool) {
+    (games.iter().any(|g| g.signs.env.is_some()), games.iter().any(|g| g.signs.entry.is_some()))
+}
+
+/// The processes as they were last read. Automations look every other second, and reading every
+/// process anew each time was most of what an idle receiver did.
+#[derive(Default)]
+struct Looks {
+    needed: (bool, bool),
+    /// `None` for those of someone else.
+    of: HashMap<i32, Look>,
+}
+
+struct Look {
+    first: Instant,
+    last: Instant,
+    process: Option<Process>,
+}
+
+impl Looks {
+    /// A new process is often a script that turns into the game, so it is read each time at first.
+    const YOUNG: Duration = Duration::from_secs(30);
+    /// How long what was read of one that stayed is good for.
+    const GOOD: Duration = Duration::from_secs(30);
+
+    fn running(&mut self, proc: &Path, games: &[Game]) -> Vec<bool> {
+        let needed = needed(games);
+        if needed != self.needed {
+            *self = Self { needed, ..Self::default() };
+        }
+        let now = Instant::now();
+        let mut before = std::mem::take(&mut self.of);
+        self.of = pids(proc).map(|pid| {
+            let look = match before.remove(&pid) {
+                Some(l) if l.last - l.first >= Self::YOUNG && now - l.last < Self::GOOD => l,
+                l => Look { first: l.map_or(now, |l| l.first), last: now, process: process(proc, pid, needed.0, needed.1) },
+            };
+            (pid, look)
+        }).collect();
+        games.iter().map(|g| self.of.values().filter_map(|l| l.process.as_ref()).any(|p| p.is(&g.signs))).collect()
+    }
 }
 
 /// Which of `games` run now, in their order.
 pub fn running(games: &[Game]) -> Vec<bool> {
-    running_in(Path::new("/proc"), games)
-}
-
-fn running_in(proc: &Path, games: &[Game]) -> Vec<bool> {
-    let processes = of_interest(proc, games);
-    games.iter().map(|g| processes.iter().any(|p| p.is(&g.signs))).collect()
+    static LOOKS: LazyLock<Mutex<Looks>> = LazyLock::new(Mutex::default);
+    LOOKS.lock().unwrap().running(Path::new("/proc"), games)
 }
 
 fn of_interest(proc: &Path, games: &[Game]) -> Vec<Process> {
-    processes(proc, games.iter().any(|g| g.signs.env.is_some()), games.iter().any(|g| g.signs.entry.is_some()))
+    let (env, group) = needed(games);
+    processes(proc, env, group)
 }
 
 /// Starts a game or a program, apart from this process, so it goes on when Plugover restarts.
@@ -461,7 +509,24 @@ mod tests {
         }
         write(proc.join("sys/cmdline"), "not a process");
         let games = [Game::new("x", "a", "A", folder("/games/a")), Game::new("x", "b", "B", folder("/games/b")), Game::program("/apps/Launcher.AppImage")];
-        assert_eq!(running_in(&proc, &games), [true, false, true]);
+        let mut looks = Looks::default();
+        assert_eq!(looks.running(&proc, &games), [true, false, true]);
+
+        // A script turns into the game, and another game ends.
+        fs::remove_file(proc.join("11/exe")).unwrap();
+        std::os::unix::fs::symlink("/games/b/b", proc.join("11/exe")).unwrap();
+        fs::remove_dir_all(proc.join("10")).unwrap();
+        write(proc.join("11/environ"), "");
+        assert_eq!(looks.running(&proc, &games), [false, true, false]);
+        // One that stayed is read again only after a while, and new ones at once.
+        for l in looks.of.values_mut() {
+            l.first -= Looks::YOUNG;
+        }
+        fs::remove_file(proc.join("11/exe")).unwrap();
+        write(proc.join("12/cmdline"), "/games/a/a\0");
+        assert_eq!(looks.running(&proc, &games), [true, true, false]);
+        looks.of.get_mut(&11).unwrap().last -= Looks::GOOD;
+        assert_eq!(looks.running(&proc, &games), [true, false, false]);
         fs::remove_dir_all(proc).unwrap();
     }
 
