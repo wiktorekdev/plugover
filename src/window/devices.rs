@@ -2,7 +2,7 @@
 
 use super::{
     App, Sheet, icons,
-    look::{self, Look, Tone, button, choice, fact, ghost, quiet, switch, when},
+    look::{self, Look, Tone, button, choice, fact, ghost, switch, when},
     network,
 };
 use crate::{
@@ -297,7 +297,7 @@ fn speed(s: &App, l: &Look, now: &str) -> El {
         .on_press(move |s: &mut App| s.set_prefs(|p| p.graphs = !open))
         .child(online(l))
         .child(text(now).key("text").font(look::BODY).color(l.dim).a11y_hidden())
-        .child(chevron(l, open, 13.0))
+        .child(look::arrow(l, open, 13.0).key("chevron"))
 }
 
 /// Where the devices under it are. The first one also names the switches.
@@ -375,10 +375,6 @@ pub fn picture_of(l: &Look, info: &DeviceInfo, size: f32) -> El {
 
 fn drawn(l: &Look, kind: Kind, drive: bool, size: f32) -> El {
     icon(pictures::device(kind, drive, l.dark), size).key("picture").color(l.dim).a11y_hidden()
-}
-
-fn chevron(l: &Look, open: bool, size: f32) -> El {
-    icon(&icons::CHEVRON_DOWN, size).key("chevron").color(l.dim).rotate(if open { std::f32::consts::PI } else { 0.0 })
 }
 
 pub fn battery(l: &Look, percent: u8, charging: bool) -> El {
@@ -565,7 +561,7 @@ fn device(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus,
         s.devices.names.remove(&toggle);
     };
     // The chevron turns with the row, which opens anywhere it holds nothing else to press.
-    let more = quiet(l, "more", &format!("Details of {name}"), &icons::CHEVRON_DOWN).size(MORE, MORE).expanded(open).rotate(if open { std::f32::consts::PI } else { 0.0 }).on_press(turn.clone());
+    let more = look::unfold(l, &format!("Details of {name}"), open).on_press(turn.clone());
     let mut level = row().key("battery-cell").min_w(BATTERY).justify_end();
     if let Some(b) = info.battery {
         let shown = battery(l, b.percent, b.charging);

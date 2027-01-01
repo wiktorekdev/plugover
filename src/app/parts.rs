@@ -212,7 +212,7 @@ impl Entry<'_> {
                     .child(text(self.title).key("title").font(NAME).color(l.ink).wrap())
                     .children((!self.about.is_empty()).then(|| text(self.about).key("about").font(SMALL).color(self.ink).wrap())),
             )
-            .child(icon(&icons::CHEVRON_DOWN, 18.0).key("more").color(l.dim.alpha(0.75)).rotate(turn).motion(SNAP).a11y_hidden());
+            .child(icon(&icons::CHEVRON_DOWN, 18.0).key("more").color(l.dim.alpha(0.75)).icon_rotation(turn).motion(SNAP).a11y_hidden());
         let out = col().key(format!("entry-{}", self.key)).w_full().transition(Transition::opacity())
             .child(row().key("main").w_full().pr(4.0).gap(2.0).center_y().child(main).children(self.end));
         out.children(self.open.map(|all| col().key("more").w_full().pb(10.0).children(all).transition(Transition::opacity())))

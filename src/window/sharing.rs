@@ -4,7 +4,7 @@ use super::{
     App, Sheet,
     devices::{PAD, battery, picture_of, port_label, unnamed_maker},
     icons,
-    look::{self, Look, Tone, button, dialog, fact, ghost, notice, quiet, switch, when},
+    look::{self, Look, Tone, button, dialog, fact, ghost, notice, switch, when},
 };
 use crate::{
     catalog::Risk,
@@ -385,7 +385,7 @@ fn device(s: &App, l: &Look, here: &Here, d: &Shared) -> El {
         .child(names)
         .child(end)
         .child(row().key("shared").w(SHARED).justify_center().child(toggle))
-        .child(quiet(l, "more", &format!("Details of {title}"), &icons::CHEVRON_DOWN).size(MORE, MORE).expanded(open).rotate(if open { std::f32::consts::PI } else { 0.0 }).on_press(turn));
+        .child(look::unfold(l, &format!("Details of {title}"), open).on_press(turn));
     let mut out = col().key(key).w_full().clip_y().transition(look::leaving()).child(main);
     if open {
         out = out.child(details(s, l, here, d, shared));
@@ -447,7 +447,7 @@ fn computer(s: &App, l: &Look, here: &Here, c: &Computer) -> El {
     let lead = el().key("lead").size(30.0, 30.0)
         .child(icon(pictures::computer(l.dark), 30.0).key("icon").opacity(if c.online { 1.0 } else { 0.5 }).a11y_hidden())
         .children(c.online.then(|| el().key("dot").size(8.0, 8.0).radius(4.0).fill(l.good).absolute(25.0, -2.0).a11y_hidden()));
-    let more = quiet(l, "more", &format!("What {} may do", c.name), &icons::CHEVRON_DOWN).size(MORE, MORE).expanded(open).rotate(if open { std::f32::consts::PI } else { 0.0 }).on_press(turn.clone());
+    let more = look::unfold(l, &format!("What {} may do", c.name), open).on_press(turn.clone());
     let main = plain(s, "main", lead, l, &c.name, &about).child(more).hover(l.hover).cursor(Cursor::Pointer).focusable(false).on_press(turn);
     let mut out = col().key(key).w_full().clip_y().transition(look::leaving()).child(main);
     if open {

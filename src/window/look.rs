@@ -99,6 +99,10 @@ pub fn ghost(l: &Look, key: &str, label: &str, lead: &'static Icon) -> El {
 
 /// A button that only shows an icon.
 pub fn quiet(l: &Look, key: &str, label: &str, glyph: &'static Icon) -> El {
+    quiet_with(l, key, label, icon(glyph, 17.0).key("icon").color(l.dim))
+}
+
+fn quiet_with(l: &Look, key: &str, label: &str, glyph: El) -> El {
     el().key(key)
         .role("button")
         .label(label)
@@ -110,7 +114,16 @@ pub fn quiet(l: &Look, key: &str, label: &str, glyph: &'static Icon) -> El {
         .radius(8.0)
         .hover(l.hover)
         .press(l.press)
-        .child(icon(glyph, 17.0).key("icon").color(l.dim))
+        .child(glyph)
+}
+
+/// The arrow that shows and hides more under a row. It turns over with it.
+pub fn unfold(l: &Look, label: &str, open: bool) -> El {
+    quiet_with(l, "more", label, arrow(l, open, 17.0).key("icon")).size(30.0, 30.0).expanded(open)
+}
+
+pub fn arrow(l: &Look, open: bool, size: f32) -> El {
+    icon(&icons::CHEVRON_DOWN, size).color(l.dim).icon_rotation(if open { std::f32::consts::PI } else { 0.0 })
 }
 
 /// A button that cannot be pressed now. Its handler goes with it.
