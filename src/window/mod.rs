@@ -882,6 +882,22 @@ mod tests {
     }
 
     #[test]
+    fn a_battery_says_how_long_it_lasts_under_the_pointer() {
+        let mut s = App::new(None, (true, false));
+        sample::scene(&mut s, "devices");
+        let mut rt = rune::Runtime::new(s, view, (1180.0, 800.0), rune::Env { system_dark: true, scale: 1.0 });
+        let middle = |rt: &mut rune::Runtime<App>| {
+            (0..60).for_each(|i| { rt.frame(f64::from(i) / 60.0); });
+            rt.find("lasting").unwrap()
+        };
+        let before = middle(&mut rt);
+        rt.pointer_move(before.0, before.1);
+        assert!(middle(&mut rt).0 < before.0 - 40.0, "its words slide out to the left");
+        rt.pointer_move(300.0, 700.0);
+        assert!((middle(&mut rt).0 - before.0).abs() < 1.0);
+    }
+
+    #[test]
     fn corners_are_round_until_turned_off() {
         let prefs: Prefs = serde_json::from_str(r#"{"theme":"dark","compact":true}"#).unwrap();
         assert!(prefs.round_corners, "also with settings saved before there was a choice");

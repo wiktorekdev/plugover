@@ -23,15 +23,17 @@ impl App {
 pub fn menu(s: &App, l: &Look, r: &RelayStatus, layer: &mut Vec<El>) -> El {
     let id = format!("relay-menu-{}", r.id);
     let (toggle, manage, rename, forget, name) = (id.clone(), r.id.clone(), r.id.clone(), r.id.clone(), r.name.clone());
-    Menu::new(id.clone())
+    let mut menu = Menu::new(id.clone())
         .label(format!("Options for {}", r.name))
         .trigger(quiet(l, "options", &format!("Options for {}", r.name), &icons::ELLIPSIS))
         .open(s.menu.as_ref() == Some(&id))
         .on_toggle(move |s: &mut App| s.menu = if s.menu.as_ref() == Some(&toggle) { None } else { Some(toggle.clone()) })
-        .on_close(|s: &mut App| s.menu = None)
-        .item(MenuItem::new("Manage sender").icon(&icons::SERVER).on_select(move |s: &mut App| {
-            s.manage_sender(&manage);
-        }))
+        .on_close(|s: &mut App| s.menu = None);
+    // One that does not answer has nothing to manage, and its row says why.
+    if r.reachable() {
+        menu = menu.item(MenuItem::new("Manage sender").icon(&icons::SERVER).on_select(move |s: &mut App| s.manage_sender(&manage)));
+    }
+    menu
         .item(MenuItem::new("Rename").icon(&icons::PENCIL).on_select_tx(move |s: &mut App, tx: &mut Tx| {
             s.relay.name = TextEdit::new(name.clone());
             s.open(Sheet::Rename { id: rename.clone() });
@@ -80,7 +82,7 @@ pub fn sheet(s: &App, l: &Look, id: &str, layer: &mut Vec<El>) {
     } else {
         let how = match state {
             _ if r.pairing_required => "Pair it again with Add sender to manage it.",
-            _ if !r.hung_up => "Check that it is on, that Plugover runs on it and that its firewall allows TCP 7275 from this computer. On an Android device, open Plugover and turn sharing on. Running plugover doctor on either computer says what is wrong.",
+            _ if !r.hung_up => r.trouble.map_or("It does not answer.", |t| t.says().1),
             Some(u) if u.waits() => "Asking which Plugover runs there…",
             _ => "It does not say which Plugover runs there. Update it on that computer, in Settings or with plugover update.",
         };

@@ -220,6 +220,8 @@ struct RelayError {
     message: String,
     pairing_required: bool,
     hung_up: bool,
+    trouble: Option<api::Trouble>,
+    gone_since: Option<u64>,
 }
 
 /// What happened to one device while the daemon runs.

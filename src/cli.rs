@@ -128,13 +128,16 @@ fn print_relay(r: &RelayStatus, ours: &str) {
         println!("  {} this computer can use devices when they are free", paint(DIM, "→"));
     }
     if !r.online {
-        let why = r.error.as_deref().unwrap_or("no answer yet");
-        println!("  {} {why}", paint(BAD, "✗"));
+        // In words, where the network's own do not say what to do.
+        let said = r.trouble.map(|t| t.says());
+        println!("  {} {}", paint(BAD, "✗"), said.map_or_else(|| r.error.as_deref().unwrap_or("no answer yet"), |(what, _)| what));
         if r.pairing_required {
             let code = cmd(if cfg!(windows) { "plugover code" } else { "sudo plugover code" });
             println!("    {} {code} on {} (on Android, Add receiver in the app), then {} here", paint(DIM, "→"), r.name, cmd("plugover pair"));
         } else if r.hung_up {
             println!("    {} {} on {}, or click Update in the window here", paint(DIM, "→"), cmd("plugover update"), r.name);
+        } else if let Some((_, how)) = said {
+            println!("    {} {how}", paint(DIM, "→"));
         } else {
             println!("    {} run {} on {} to see why, or open Plugover there if it runs Android", paint(DIM, "→"), cmd("plugover doctor"), r.name);
         }

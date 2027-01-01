@@ -2,6 +2,7 @@
 //! `vhci`, because it differs per OS.
 
 use crate::{
+    api::Trouble,
     auth, net,
     tls,
     proto::{self, FromRelay, PairConfirm, PairHello, PairReply, Ping, Snapshot},
@@ -79,11 +80,23 @@ pub fn check(address: &str) -> Result<()> {
     Ok(())
 }
 
+/// Nobody knows the name in an address.
+#[derive(Debug)]
+struct Unresolved(String);
+
+impl std::fmt::Display for Unresolved {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "cannot resolve {}", self.0)
+    }
+}
+
 /// Every address a name stands for. A name can have IPv4 and IPv6 ones, and not all of them
 /// need to work from here.
 pub fn resolve(address: &str) -> Result<Vec<SocketAddr>> {
-    let all: Vec<SocketAddr> = split(address).to_socket_addrs().with_context(|| format!("cannot resolve {address}"))?.collect();
-    anyhow::ensure!(!all.is_empty(), "cannot resolve {address}");
+    let all: Vec<SocketAddr> = split(address).to_socket_addrs().with_context(|| Unresolved(address.into()))?.collect();
+    if all.is_empty() {
+        return Err(io::Error::from(io::ErrorKind::NotFound)).with_context(|| Unresolved(address.into()));
+    }
     Ok(all)
 }
 
@@ -102,6 +115,25 @@ pub fn connect(address: &str) -> Result<TcpStream> {
         }
     }
     Err(last).with_context(|| format!("connecting to {address}"))
+}
+
+/// What a failed connection to `address` says about where the relay is.
+pub fn trouble(e: &anyhow::Error, address: &str) -> Option<Trouble> {
+    use io::ErrorKind::*;
+    let vpn = |other| {
+        let at = resolve(address).unwrap_or_default();
+        if at.iter().any(|a| tailscale(a.ip())) { Trouble::Vpn } else { other }
+    };
+    if e.is::<Unresolved>() {
+        return Some(if split(address).0.ends_with(".ts.net") { Trouble::Vpn } else { Trouble::NoSuchName });
+    }
+    Some(match e.downcast_ref::<io::Error>()?.kind() {
+        ConnectionRefused => Trouble::NotRunning,
+        HostUnreachable => vpn(Trouble::NotThere),
+        TimedOut | WouldBlock => vpn(Trouble::Silent),
+        NetworkUnreachable | NetworkDown => vpn(Trouble::NoNetwork),
+        _ => return None,
+    })
 }
 
 pub fn credentials(relay: &PairedRelay) -> Result<(auth::HostId, auth::Key)> {
@@ -266,4 +298,19 @@ fn addresses_split_as_typed() {
         assert_eq!(split(typed), (host, port), "{typed}");
     }
     assert_eq!(resolve("[::1]:7300").unwrap(), ["[::1]:7300".parse().unwrap()]);
+}
+
+#[test]
+fn a_failed_connection_says_where_to_look() {
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
+    assert_eq!(trouble(&connect(&closed).unwrap_err(), &closed), Some(Trouble::NotRunning));
+    for (name, what) in [("rig.invalid", Trouble::NoSuchName), ("rig.tail1234.ts.net", Trouble::Vpn)] {
+        let unknown = anyhow::Error::from(io::Error::other("no such name")).context(Unresolved(name.into()));
+        assert_eq!(trouble(&unknown, name), Some(what));
+    }
+    let failed = |kind: io::ErrorKind| anyhow::Error::from(io::Error::from(kind)).context("connecting");
+    assert_eq!(trouble(&failed(io::ErrorKind::HostUnreachable), "192.168.1.20"), Some(Trouble::NotThere));
+    assert_eq!(trouble(&failed(io::ErrorKind::TimedOut), "192.168.1.20"), Some(Trouble::Silent));
+    assert_eq!(trouble(&failed(io::ErrorKind::TimedOut), "100.101.110.1"), Some(Trouble::Vpn));
+    assert_eq!(trouble(&failed(io::ErrorKind::InvalidData), "192.168.1.20"), None);
 }

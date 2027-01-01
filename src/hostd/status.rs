@@ -147,6 +147,8 @@ impl Daemon {
                     hung_up: snap.is_none() && errors.get(&r.id).is_some_and(|e| e.hung_up),
                     wake: if snap.is_some() { None } else { self.wake_state(r) },
                     error: if snap.is_some() { None } else { errors.get(&r.id).map(|e| e.message.clone()) },
+                    trouble: errors.get(&r.id).filter(|_| snap.is_none()).and_then(|e| e.trouble),
+                    gone_since: errors.get(&r.id).filter(|_| snap.is_none()).and_then(|e| e.gone_since),
                     latency: snap.and(rtt.get(&r.id)).and_then(|s| api::Latency::of(&s.iter().copied().collect::<Vec<_>>())),
                     devices: devices.iter().zip(&keys).map(status).collect(),
                     missing,

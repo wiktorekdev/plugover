@@ -61,6 +61,11 @@ pub struct RelayStatus {
     /// Why it is offline.
     #[serde(default)]
     pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trouble: Option<Trouble>,
+    /// When it was last there, if it was since this computer started Plugover.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gone_since: Option<u64>,
     /// How quickly the relay answers; none until it has answered a few times.
     #[serde(default)]
     pub latency: Option<Latency>,
@@ -80,6 +85,46 @@ pub struct RelayStatus {
     /// It has a Bluetooth adapter.
     #[serde(default)]
     pub bluetooth: bool,
+}
+
+/// What an offline sender's network answers, which tells where to look.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Trouble {
+    /// The computer answers, but nothing listens there.
+    NotRunning,
+    /// No computer is at the address.
+    NotThere,
+    /// Nothing comes back: it is off, or a firewall swallows it.
+    Silent,
+    /// Nothing comes back from a VPN's address.
+    Vpn,
+    /// This computer has no network.
+    NoNetwork,
+    /// Nobody has that name.
+    NoSuchName,
+}
+
+impl Trouble {
+    /// What it is and what to do about it.
+    pub fn says(self) -> (&'static str, &'static str) {
+        match self {
+            Self::NotRunning => ("Plugover is not running there", "The computer is on. Open Plugover on it."),
+            Self::NotThere => ("Turned off or on another network", "It connects by itself once it is back."),
+            Self::Silent => ("Does not answer", "It may be off. If it is on, its firewall may block Plugover (TCP port 7275)."),
+            Self::Vpn => ("Cannot be reached through the VPN", "Check that it is on and that the VPN is connected on both computers."),
+            Self::NoNetwork => ("This computer is not connected to a network", "It connects by itself once the network is back."),
+            Self::NoSuchName => ("Its name was not found on the network", "It may be off. If its name changed, pair it again."),
+        }
+    }
+}
+
+impl RelayStatus {
+    /// Whether it answers anything at all, if only that it runs an older Plugover.
+    #[cfg(feature = "window")]
+    pub fn reachable(&self) -> bool {
+        self.online || self.hung_up
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

@@ -6,7 +6,7 @@ use super::{
     network,
 };
 use crate::{
-    api::{DeviceNaming, DeviceState, DeviceStatus, Missing, RelayStatus, Status, Wake},
+    api::{DeviceNaming, DeviceState, DeviceStatus, Missing, RelayStatus, Status, Trouble, Wake},
     catalog::{Kind, Risk},
     hostd::Request,
     pictures,
@@ -24,6 +24,8 @@ const LOW_BATTERY: u8 = 15;
 pub struct State {
     /// Rows showing their details.
     open: HashSet<String>,
+    /// The row whose battery says how long it lasts.
+    lasting: Option<String>,
     /// The row asking whether to take its device from another host.
     taking: Option<String>,
     /// The row asking whether one device's timing goes to all of its model.
@@ -224,6 +226,8 @@ fn relay(s: &App, l: &Look, status: &Status, r: &RelayStatus, layer: &mut Vec<El
             Some(latency) => speed(s, l, &network::ms(latency.average)),
             None => row().key("speed").h(26.0).px(8.0).center_y().child(online(l)),
         });
+    } else if let Some(at) = r.gone_since.filter(|_| !r.hung_up && !r.pairing_required) {
+        name = name.child(text(format!("Offline since {}", super::time::short(at))).key("gone").font(look::BODY).color(l.dim).ml(8.0));
     }
     let head = row().key("head").w_full().h(36.0).pl(PAD).pr(4.0).center_y().justify_between().child(name).child(actions);
     // What opens here slides out from under the name, over nothing below it.
@@ -317,24 +321,28 @@ fn offline(s: &App, l: &Look, r: &RelayStatus) -> El {
         button(l, "wake", label, None, Tone::Tint).on_press(move |s: &mut App| s.act(format!("wake/{id}"), "Waking…", Request::Wake { relay: Some(id.clone()) }, None))
     };
     let updating = s.updates.get(&Some(r.id.clone())).and_then(|u| u.doing());
-    let (lead, title, detail, action) = if let Some(stage) = updating {
-        (&icons::DOWNLOAD, "Updating…", stage, None)
+    let (title, detail, action) = if let Some(stage) = updating {
+        ("Updating…", stage, None)
     } else if r.pairing_required {
-        (&icons::UNPLUG, "No longer knows this computer", "Pair it again with a new code.", Some(button(l, "pair", "Pair again", None, Tone::Tint).on_press(|s: &mut App| s.open(Sheet::Pair))))
+        ("No longer knows this computer", "Pair it again with a new code.", Some(button(l, "pair", "Pair again", None, Tone::Tint).on_press(|s: &mut App| s.open(Sheet::Pair))))
     } else if r.hung_up {
         let id = id.clone();
-        (&icons::DOWNLOAD, "Runs an older Plugover", "Update it to use its devices here. It stays paired.", Some(button(l, "update", "Update", None, Tone::Tint).on_press(move |s: &mut App| s.manage_sender(&id))))
+        ("Runs an older Plugover", "Update it to use its devices here. It stays paired.", Some(button(l, "update", "Update", None, Tone::Tint).on_press(move |s: &mut App| s.manage_sender(&id))))
     } else {
         match r.wake {
-            Some(Wake::Waking) => (&icons::POWER, "Waking up…", "This usually takes a few seconds.", None),
-            Some(Wake::Failed) => (&icons::POWER, "Did not wake up", "It may be off, or Wake-on-LAN is off in its BIOS.", Some(wake("Try again"))),
-            Some(Wake::Ready) => (&icons::POWER, "Asleep or turned off", "It does not answer.", Some(wake("Wake up"))),
-            None => (&icons::POWER, "Not responding", "Check that it is on and that Plugover runs there.", Some(button(l, "why", "Details", None, Tone::Plain).on_press(move |s: &mut App| s.manage_sender(&id)))),
+            Some(Wake::Waking) => ("Waking up…", "This usually takes a few seconds.", None),
+            Some(Wake::Failed) => ("Did not wake up", "It may be off, or Wake-on-LAN is off in its BIOS.", Some(wake("Try again"))),
+            Some(Wake::Ready) => ("Asleep or turned off", "It can be woken from here.", Some(wake("Wake up"))),
+            None => {
+                let (title, detail) = r.trouble.map_or(("Does not answer", "Plugover keeps trying."), Trouble::says);
+                (title, detail, None)
+            }
         }
     };
-    let lead = if r.wake == Some(Wake::Waking) || updating.is_some() { look::spinner(l) } else { icon(lead, 20.0).key("icon").color(l.dim).a11y_hidden() };
+    let size = if s.prefs.compact { 28.0 } else { PICTURE };
+    let lead = if r.wake == Some(Wake::Waking) || updating.is_some() { look::spinner(l) } else { icon(pictures::computer(l.dark), size).key("picture").opacity(0.55).a11y_hidden() };
     row().key("offline").w_full().min_h(if s.prefs.compact { 44.0 } else { 56.0 }).px(PAD).py(6.0).gap(GAP).center_y()
-        .child(row().key("lead").w(if s.prefs.compact { 28.0 } else { PICTURE }).justify_center().child(lead))
+        .child(row().key("lead").w(size).justify_center().child(lead))
         .child(
             col().key("text").grow(1.0).shrink().gap(2.0).live_region(rune::LiveRegion::Polite)
                 .child(text(title).key("title").font(look::NAME).color(l.ink).truncate())
@@ -385,6 +393,25 @@ pub fn battery(l: &Look, percent: u8, charging: bool) -> El {
                 .child(el().key("level").h_full().w(18.0 * f32::from(percent.min(100)) / 100.0).radius(1.0).fill(color)),
         )
         .child(text(format!("{percent}%{}", if charging { " charging" } else { "" })).key("text").font(look::SMALL).color(color).a11y_hidden())
+}
+
+/// A battery that says under the pointer how long it lasts, in words that slide out from behind it.
+fn lasting(s: &App, l: &Look, key: &str, battery: El, left: String) -> El {
+    let open = s.devices.lasting.as_deref() == Some(key);
+    let me = key.to_string();
+    let words = row().key("left").clip_x().h_full().center_y().justify_end()
+        .child(text(left.clone()).key("text").font(look::SMALL).color(l.dim).mr(9.0).nowrap().opacity(if open { 1.0 } else { 0.0 }).a11y_hidden());
+    row().key("lasting").role("status").label(left).h(28.0).center_y()
+        .on_hover_change(move |s: &mut App, inside, tx| {
+            tx.animated();
+            if inside {
+                s.devices.lasting = Some(me.clone());
+            } else if s.devices.lasting.as_ref() == Some(&me) {
+                s.devices.lasting = None;
+            }
+        })
+        .child(if open { words } else { words.w(0.0) })
+        .child(battery)
 }
 
 pub const PULLED: &str = "Eject it in the system first. Returning a drive that is still in use is like pulling it out, and files can be damaged.";
@@ -539,11 +566,11 @@ fn device(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus,
     };
     // The chevron turns with the row, which opens anywhere it holds nothing else to press.
     let more = quiet(l, "more", &format!("Details of {name}"), &icons::CHEVRON_DOWN).size(MORE, MORE).expanded(open).rotate(if open { std::f32::consts::PI } else { 0.0 }).on_press(turn.clone());
-    let mut level = row().key("battery-cell").w(BATTERY).justify_end();
+    let mut level = row().key("battery-cell").min_w(BATTERY).justify_end();
     if let Some(b) = info.battery {
         let shown = battery(l, b.percent, b.charging);
         level = level.child(match super::battery::left(&s.battery, &r.id, d) {
-            Some(left) => shown.help(left),
+            Some(left) => lasting(s, l, &key, shown, left),
             None => shown,
         });
     }
@@ -744,17 +771,17 @@ fn naming(s: &App, l: &Look, r: &RelayStatus, d: &DeviceStatus, key: &str, layer
 /// A device with a rule that is not plugged into the relay now.
 fn missing(s: &App, l: &Look, r: &RelayStatus, m: &Missing) -> El {
     let key = format!("{}/missing/{}/{}/{}", r.id, m.id, m.port.as_deref().unwrap_or_default(), m.serial.as_deref().unwrap_or_default());
-    let mut where_ = if m.ambiguous { "Shared serial number. Choose a port for Auto".into() } else if r.online { format!("Not plugged into {}", r.name) } else { "Waiting for the sender".into() };
+    let mut where_ = if m.ambiguous { "Shared serial number. Choose a port for Auto".into() } else if r.online { format!("Not plugged into {}", r.name) } else { String::new() };
     if let Some(p) = m.port.as_ref().filter(|_| r.online) {
         where_ += &format!(" at port {p}");
     }
     if let Some(sn) = &m.serial {
-        where_ += &format!(", serial {sn}");
+        where_ += &format!("{}serial {sn}", if where_.is_empty() { "" } else { ", " });
     }
     let mut out = row().key(key.clone()).w_full().transition(look::leaving()).min_h(if s.prefs.compact { 44.0 } else { 56.0 }).px(PAD).py(6.0).gap(GAP).center_y().child(picture(l, m.kind.unwrap_or(Kind::Other), if s.prefs.compact { 28.0 } else { PICTURE }).opacity(0.55)).child(
         col().key("text").grow(1.0).shrink().gap(2.0)
             .child(text(m.title.clone()).key("title").font(look::NAME).color(l.dim).truncate())
-            .child(look::words(where_).font(look::SMALL).color(l.dim)),
+            .children((!where_.is_empty()).then(|| look::words(where_).font(look::SMALL).color(l.dim))),
     );
     if let Some(named) = &m.named {
         let req = (r.id.clone(), m.id.clone(), named.port.clone(), named.serial.clone());

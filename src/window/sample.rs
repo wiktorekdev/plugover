@@ -109,6 +109,7 @@ pub const SCENES: &[Scene] = &[
         devices(s);
         let r = &mut s.status.as_mut().unwrap().relays[0];
         (r.online, r.error, r.latency) = (false, Some("connection refused".into()), None);
+        (r.trouble, r.gone_since) = (Some(crate::api::Trouble::NotRunning), Some(crate::state::now() - 1500));
         r.devices.clear();
     }),
     ("other-version", |s| {
@@ -123,10 +124,9 @@ pub const SCENES: &[Scene] = &[
         scene(s, "offline");
         s.status.as_mut().unwrap().relays[0].wake = Some(crate::api::Wake::Waking);
     }),
-    ("offline-why", |s| {
+    ("offline-silent", |s| {
         scene(s, "offline");
-        let id = s.status.as_ref().unwrap().relays[0].id.clone();
-        s.open(Sheet::Relay { id });
+        s.status.as_mut().unwrap().relays[0].trouble = Some(crate::api::Trouble::Silent);
     }),
     ("update-older", |s| {
         scene(s, "other-version");
