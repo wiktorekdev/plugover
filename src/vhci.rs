@@ -4,7 +4,7 @@
 //! then only copies bytes. Bluetooth devices come as HID: Linux recreates them through uhid, and on
 //! Windows the proxy answers the driver as a USB device made of them.
 
-use crate::state::PairedRelay;
+use crate::{catalog::Risk, state::PairedRelay};
 use anyhow::Result;
 use std::path::Path;
 
@@ -34,7 +34,7 @@ mod imp {
     use anyhow::ensure;
     use std::{io::Write, os::fd::AsRawFd, thread};
 
-    pub fn attach(sys: &Path, relay: &PairedRelay, busid: &str, vid: Option<u16>) -> Result<Attachment> {
+    pub fn attach(sys: &Path, relay: &PairedRelay, busid: &str, vid: Option<u16>, _: Option<Risk>) -> Result<Attachment> {
         let (id, key) = host::credentials(relay)?;
         let mut s = host::connect(&relay.address)?;
         ensure!(proto::valid_busid(busid), "{busid:?} is not a busid");
@@ -149,16 +149,16 @@ mod imp {
         Ok(())
     }
 
-    pub fn attach(_sys: &Path, relay: &PairedRelay, busid: &str, vid: Option<u16>) -> Result<Attachment> {
-        attach_checked(relay, busid, vid, None)
+    pub fn attach(_sys: &Path, relay: &PairedRelay, busid: &str, vid: Option<u16>, risk: Option<Risk>) -> Result<Attachment> {
+        attach_checked(relay, busid, vid, None, risk)
     }
 
-    pub fn attach_checked(relay: &PairedRelay, busid: &str, vid: Option<u16>, pid: Option<u16>) -> Result<Attachment> {
+    pub fn attach_checked(relay: &PairedRelay, busid: &str, vid: Option<u16>, pid: Option<u16>, risk: Option<Risk>) -> Result<Attachment> {
         let (relay2, busid2) = (relay.clone(), busid.to_string());
         if hid::is_bluetooth(busid) {
             let lent = hid::borrow(relay, busid)?;
             ensure!(pid.is_none_or(|p| p == lent.info.pid && vid == Some(lent.info.vid)), "the device at {busid} changed");
-            return plug_in(relay, busid, move |mut driver| {
+            return plug_in(relay, busid, risk, move |mut driver| {
                 driver.set_read_timeout(Some(net::HANDSHAKE_TIMEOUT))?;
                 let asked = usbip::read_import_request(&mut driver)?;
                 ensure!(asked == busid2, "the driver asked for {asked} instead of {busid2}");
@@ -166,11 +166,11 @@ mod imp {
                 Ok(usbhid::serve(&busid2, driver, &lent.info, lent.from_relay, lent.to_relay, lent.stream)?)
             });
         }
-        plug_in(relay, busid, move |driver| proxy(driver, &relay2, &busid2, vid, pid))
+        plug_in(relay, busid, risk, move |driver| proxy(driver, &relay2, &busid2, vid, pid))
     }
 
     /// Has the driver plug in `busid` and `serve` its connection.
-    fn plug_in(relay: &PairedRelay, busid: &str, serve: impl FnOnce(TcpStream) -> Result<()> + Send + 'static) -> Result<Attachment> {
+    fn plug_in(relay: &PairedRelay, busid: &str, risk: Option<Risk>, serve: impl FnOnce(TcpStream) -> Result<()> + Send + 'static) -> Result<Attachment> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let local = listener.local_addr()?.port().to_string();
         let alive = Arc::new(AtomicBool::new(true));
@@ -179,6 +179,7 @@ mod imp {
         thread::spawn(move || {
             // `--once` means the driver connects a single time; the listener goes with this thread.
             if let Ok((driver, _)) = listener.accept()
+                && alive2.load(Ordering::SeqCst)
                 && let Err(e) = serve(driver)
             {
                 eprintln!("{busid2} from {name}: {e:#}");
@@ -197,15 +198,19 @@ mod imp {
             "--terse",
             "--once",
             "--receive-mode",
-            "low-latency",
+            // Measured through the driver: drives are 9 % faster without the copy, where the network
+            // lets them, and small devices answer more evenly with it.
+            if risk.is_some() { "zero-copy" } else { "low-latency" },
         ]);
         let out = match out {
             Ok(o) => o,
             Err(e) => {
-                // Unblock the proxy thread waiting in accept().
+                // The sender's own words say more than the driver's, if it came to asking the sender.
+                let why = why.recv_timeout(Duration::from_secs(1)).unwrap_or(e);
+                // Unblock the proxy thread, which still waits in accept() if it did not.
+                alive.store(false, Ordering::SeqCst);
                 let _ = TcpStream::connect_timeout(&format!("127.0.0.1:{local}").parse()?, Duration::from_secs(1));
-                // The sender's own words say more than the driver's.
-                return Err(why.recv_timeout(Duration::from_secs(1)).unwrap_or(e));
+                return Err(why);
             }
         };
         let port = out
@@ -240,8 +245,8 @@ fn same_device(dev: &crate::usbip::ExportedDevice, busid: &str, vid: Option<u16>
 }
 
 #[cfg(windows)]
-pub fn restore(relay: &PairedRelay, busid: &str, (vid, pid): (u16, u16)) -> Result<Attachment> {
-    imp::attach_checked(relay, busid, Some(vid), Some(pid))
+pub fn restore(relay: &PairedRelay, busid: &str, (vid, pid): (u16, u16), risk: Option<Risk>) -> Result<Attachment> {
+    imp::attach_checked(relay, busid, Some(vid), Some(pid), risk)
 }
 
 /// The vendor half of a `vendor:product` id.
@@ -251,13 +256,14 @@ pub fn vendor(id: &str) -> Option<u16> {
 
 /// Plugs the relay's device at `busid` in here: on Linux USB/IP for USB devices and uhid for
 /// Bluetooth ones.
-/// `vid` is the maker of the device chosen, when known (see `same_device`).
-pub fn attach(sys: &Path, relay: &PairedRelay, busid: &str, vid: Option<u16>) -> Result<Attachment> {
+/// `vid` is the maker of the device chosen, when known (see `same_device`). `risk` tells drives and
+/// network adapters, which move a lot of data, from the rest.
+pub fn attach(sys: &Path, relay: &PairedRelay, busid: &str, vid: Option<u16>, risk: Option<Risk>) -> Result<Attachment> {
     #[cfg(target_os = "linux")]
     if crate::hid::is_bluetooth(busid) {
         return Ok(Attachment { port: 0, devid: 0, hid: Some(crate::hid::attach(relay, busid)?) });
     }
-    imp::attach(sys, relay, busid, vid)
+    imp::attach(sys, relay, busid, vid, risk)
 }
 
 pub fn alive(sys: &Path, a: &Attachment) -> bool {

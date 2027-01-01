@@ -287,8 +287,8 @@ impl Daemon {
                     }
                     anyhow::bail!("{owner} has {}; take it over with plugover attach --take {}, or in Plugover", slot.1, slot.1);
                 }
-                let (id, serial, kind) = dev.map(|d| (d.id, d.serial, Some(d.identity.kind))).unwrap_or_default();
-                let a = vhci::attach(&self.sys, &relay, &slot.1, vhci::vendor(&id))
+                let (id, serial, kind, risk) = dev.map(|d| (d.id, d.serial, Some(d.identity.kind), d.risk)).unwrap_or_default();
+                let a = vhci::attach(&self.sys, &relay, &slot.1, vhci::vendor(&id), risk)
                     .inspect_err(|e| eprintln!("could not plug in {} from {}: {e:#}", slot.1, relay.name))?;
                 let port = a.port;
                 self.release(&slot, &DeviceKey { model: id.clone(), serial: serial.clone() });

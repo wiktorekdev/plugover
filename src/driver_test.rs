@@ -32,6 +32,8 @@ const VID: u16 = 0x1209;
 const PID: u16 = 0x0001;
 const BUSID: &str = "1-2";
 const REPORT: usize = 16;
+/// Where the made-up drive is.
+const DRIVE: &str = "1-10";
 
 /// Made-up devices of real makers, for what `winhid` finds out about them.
 struct Fake {
@@ -167,6 +169,9 @@ fn descriptor(fake: &Fake, kind: u8, index: u8) -> Option<Vec<u8>> {
 fn serve(mut s: TcpStream) -> std::io::Result<()> {
     s.set_nodelay(true)?;
     let busid = usbip::read_import_request(&mut s)?;
+    if busid == DRIVE {
+        return drive::serve(s);
+    }
     let fake = fakes().into_iter().find(|f| f.busid == busid).ok_or(std::io::ErrorKind::NotFound)?;
     let dev = ExportedDevice {
         path: "test".into(), busid, busnum: 1, devnum: 2, speed: 2, vid: fake.vid, pid: fake.pid, bcd_device: 0x0100,
@@ -179,6 +184,7 @@ fn serve(mut s: TcpStream) -> std::io::Result<()> {
         s.read_exact(&mut h)?;
         let word = |i: usize| u32::from_be_bytes(h[4 * i..4 * i + 4].try_into().unwrap());
         let (command, seq, to_host, endpoint, length) = (word(0), word(1), word(3) == 1, word(4), word(6) as usize);
+        assert!(command != 1 || word(8) == 0, "no request here is isochronous");
         let answer = |s: &mut TcpStream, command: u32, seq: u32, status: i32, length: usize, data: &[u8]| {
             let mut m = Vec::new();
             for v in [command, seq, 0, 0, 0, status as u32, length as u32, 0, 0, 0, 0, 0] {
@@ -369,7 +375,7 @@ static QUIET: AtomicBool = AtomicBool::new(false);
 fn bluetooth_works(root: &Path, relay: &PairedRelay) {
     let limit = Duration::from_secs(40);
     let attach = |busid: &str| {
-        let a = vhci::attach(root, relay, busid, None).unwrap();
+        let a = vhci::attach(root, relay, busid, None, None).unwrap();
         println!("{busid} at port {}", a.port);
         a
     };
@@ -428,15 +434,13 @@ fn at<'a>(found: &'a [(Fake, vhci::Attachment)], busid: &str) -> (&'a vhci::Atta
     (a, (f.vid, f.pid))
 }
 
-#[test]
-#[ignore = "needs the usbip-win2 driver and administrator rights"]
-fn a_device_works_through_the_real_driver() {
-    let root = std::env::temp_dir().join(format!("plugover-driver-{}", std::process::id()));
-    fs::create_dir_all(&root).unwrap();
+/// Has a relay lend the made-up devices. Returns it as paired here, and how often one was lent.
+fn lend(root: &Path) -> (PairedRelay, Arc<Mutex<i32>>) {
+    fs::create_dir_all(root).unwrap();
     // `usbipd state` says the device is there and already shared, so nothing gets bound.
     let state_file = root.join("state.json");
-    let devices: Vec<_> = fakes().iter().map(|f| serde_json::json!({
-        "BusId": f.busid, "ClientIPAddress": null, "Description": "Test device", "InstanceId": format!("USB\\VID_{:04X}&PID_{:04X}\\1", f.vid, f.pid), "PersistedGuid": "x",
+    let devices: Vec<_> = fakes().iter().map(|f| (f.busid, f.vid, f.pid)).chain([(DRIVE, VID, 0x0004)]).map(|(busid, vid, pid)| serde_json::json!({
+        "BusId": busid, "ClientIPAddress": null, "Description": "Test device", "InstanceId": format!("USB\\VID_{:04X}&PID_{:04X}\\1", vid, pid), "PersistedGuid": "x",
     })).collect();
     fs::write(&state_file, serde_json::json!({ "Devices": devices }).to_string()).unwrap();
     let stand_in = root.join("usbipd.cmd");
@@ -461,11 +465,18 @@ fn a_device_works_through_the_real_driver() {
         id: "r1".into(), name: "relay".into(), address: listener.local_addr().unwrap().to_string(), named: None, host_id: host.id, key: host.key,
     };
     thread::spawn(move || relay.accept(listener));
+    (paired, served)
+}
 
+#[test]
+#[ignore = "needs the usbip-win2 driver and administrator rights"]
+fn a_device_works_through_the_real_driver() {
+    let root = std::env::temp_dir().join(format!("plugover-driver-{}", std::process::id()));
+    let (paired, served) = lend(&root);
     for round in 1..=3 {
         println!("--- round {round}");
         let start = Instant::now();
-        let a = vhci::attach(&root, &paired, BUSID, Some(VID)).unwrap();
+        let a = vhci::attach(&root, &paired, BUSID, Some(VID), None).unwrap();
         println!("attached to port {} in {:.1} s", a.port, start.elapsed().as_secs_f32());
         let id = within(Duration::from_secs(40), "Windows uses it", hid_instance);
         let path = format!(r"\\?\{}#{{4d1e55b2-f16f-11cf-88cb-001111000030}}", id.replace('\\', "#"));
@@ -495,7 +506,7 @@ fn a_device_works_through_the_real_driver() {
 
     // All at once, so each has to be told from the others by its port.
     let found: Vec<_> = fakes().into_iter().skip(1).map(|f| {
-        let a = vhci::attach(&root, &paired, f.busid, Some(f.vid)).unwrap();
+        let a = vhci::attach(&root, &paired, f.busid, Some(f.vid), None).unwrap();
         println!("{:04x}:{:04x} at port {}", f.vid, f.pid, a.port);
         (f, a)
     }).collect();
@@ -566,4 +577,198 @@ fn windows_volumes() {
     drop(open);
     prepare(&volumes).unwrap();
     assert_eq!(fs::read_to_string(path).unwrap(), "saved");
+}
+
+/// A USB drive that keeps what is written to it in memory.
+mod drive {
+    use super::*;
+
+    pub const SECTOR: usize = 512;
+    pub const SIZE: usize = 256 << 20;
+
+    /// What the next requests for data get: these bytes of the drive, this answer, and the status of
+    /// the command, with how much less there was than asked for.
+    enum Next {
+        Sectors(std::ops::Range<usize>),
+        Answer(Vec<u8>),
+        Done { tag: [u8; 4], residue: u32, failed: bool },
+    }
+
+    pub fn serve(mut s: TcpStream) -> std::io::Result<()> {
+        let dev = ExportedDevice {
+            path: "test".into(), busid: DRIVE.into(), busnum: 1, devnum: 3, speed: 3, vid: VID, pid: 0x0004, bcd_device: 0x0100,
+            class: 0, subclass: 0, protocol: 0, config_value: 1, num_configs: 1, num_interfaces: 1,
+        };
+        usbip::write_import_reply(&mut s, Some(&dev))?;
+        let mut disk = vec![0u8; SIZE];
+        let (mut next, mut waiting) = (VecDeque::<Next>::new(), VecDeque::<(u32, usize)>::new());
+        // Where the data that comes next goes, and the command it belongs to.
+        let mut writing: Option<(std::ops::Range<usize>, [u8; 4])> = None;
+        let mut out = Vec::with_capacity(2 << 20);
+        let answer = |out: &mut Vec<u8>, command: u32, seq: u32, status: i32, length: usize, data: &[u8]| {
+            for v in [command, seq, 0, 0, 0, status as u32, length as u32, 0, 0, 0, 0, 0] {
+                out.extend(v.to_be_bytes());
+            }
+            out.extend(data);
+        };
+        loop {
+            let mut h = [0u8; 48];
+            s.read_exact(&mut h)?;
+            let word = |i: usize| u32::from_be_bytes(h[4 * i..4 * i + 4].try_into().unwrap());
+            let (command, seq, to_host, endpoint, length) = (word(0), word(1), word(3) == 1, word(4), word(6) as usize);
+            assert!(command != 1 || word(8) == 0, "no request here is isochronous");
+            out.clear();
+            if command == 2 {
+                let was = waiting.len();
+                waiting.retain(|w| w.0 != word(5));
+                answer(&mut out, 4, seq, if waiting.len() < was { -104 } else { 0 }, 0, &[]);
+                s.write_all(&out)?;
+                continue;
+            }
+            match (endpoint, to_host) {
+                (0, true) => {
+                    let setup = &h[40..48];
+                    let wanted = usize::from(u16::from_le_bytes([setup[6], setup[7]]));
+                    let text = |t: &str| [vec![2 + 2 * t.len() as u8, 3], t.encode_utf16().flat_map(u16::to_le_bytes).collect()].concat();
+                    let found = match (setup[1], setup[3], setup[2]) {
+                        (6, 1, _) => Some(vec![18, 1, 0, 2, 0, 0, 0, 64, 0x09, 0x12, 4, 0, 0, 1, 1, 2, 3, 1]),
+                        (6, 2, _) => Some(vec![9, 2, 32, 0, 1, 1, 0, 0x80, 50, 9, 4, 0, 0, 2, 8, 6, 0x50, 0, 7, 5, 0x81, 2, 0, 2, 0, 7, 5, 0x02, 2, 0, 2, 0]),
+                        (6, 3, 0) => Some(vec![4, 3, 9, 4]),
+                        (6, 3, 3) => Some(text("000000000001")),
+                        (6, 3, _) => Some(text("Plugover")),
+                        (6, ..) => None,
+                        _ => Some(vec![0; wanted.min(2)]),
+                    };
+                    match found {
+                        Some(mut d) => {
+                            d.truncate(wanted);
+                            answer(&mut out, 3, seq, 0, d.len(), &d);
+                        }
+                        None => answer(&mut out, 3, seq, -32, 0, &[]),
+                    }
+                }
+                (_, true) => waiting.push_back((seq, length)),
+                _ => {
+                    if let Some((to, tag)) = &mut writing {
+                        let n = length.min(to.len());
+                        s.read_exact(&mut disk[to.start..to.start + n])?;
+                        to.start += n;
+                        if to.start == to.end {
+                            next.push_back(Next::Done { tag: *tag, residue: 0, failed: false });
+                            writing = None;
+                        }
+                    } else {
+                        let mut c = vec![0; length];
+                        s.read_exact(&mut c)?;
+                        if endpoint != 0 && c.starts_with(b"USBC") {
+                            let (tag, asked) = (c[4..8].try_into().unwrap(), u32::from_le_bytes(c[8..12].try_into().unwrap()));
+                            let scsi = &c[15..31];
+                            let at = u32::from_be_bytes(scsi[2..6].try_into().unwrap()) as usize * SECTOR;
+                            let sectors = at..at + usize::from(u16::from_be_bytes([scsi[7], scsi[8]])) * SECTOR;
+                            let data = match scsi[0] {
+                                0x28 => Some(Next::Sectors(sectors)),
+                                0x2a => {
+                                    writing = Some((sectors, tag));
+                                    None
+                                }
+                                0x12 if scsi[1] & 1 == 0 => Some(Next::Answer([&[0, 0, 4, 2, 31, 0, 0, 0][..], b"Plugover", b"Test drive      ", b"1   "].concat())),
+                                0x25 => Some(Next::Answer([((SIZE / SECTOR - 1) as u32).to_be_bytes(), (SECTOR as u32).to_be_bytes()].concat())),
+                                0x1a => Some(Next::Answer(vec![3, 0, 0, 0])),
+                                0x03 => Some(Next::Answer(vec![0x70, 0, 5, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0x20, 0, 0, 0, 0, 0])),
+                                0x00 | 0x1b | 0x1e | 0x2f | 0x35 => Some(Next::Answer(Vec::new())),
+                                // Nothing else is known here: as many zeros as asked for, and a failure.
+                                _ => {
+                                    if asked > 0 && c[12] & 0x80 != 0 {
+                                        next.push_back(Next::Answer(vec![0; asked as usize]));
+                                    }
+                                    next.push_back(Next::Done { tag, residue: asked, failed: true });
+                                    None
+                                }
+                            };
+                            if let Some(data) = data {
+                                let has = match &data {
+                                    Next::Sectors(r) => r.len(),
+                                    Next::Answer(a) => a.len().min(asked as usize),
+                                    Next::Done { .. } => 0,
+                                };
+                                if has > 0 {
+                                    next.push_back(data);
+                                }
+                                next.push_back(Next::Done { tag, residue: asked - has as u32, failed: false });
+                            }
+                        }
+                    }
+                    answer(&mut out, 3, seq, 0, length, &[]);
+                }
+            }
+            while !waiting.is_empty() && !next.is_empty() {
+                let (seq, room) = waiting.pop_front().unwrap();
+                match next.pop_front().unwrap() {
+                    Next::Sectors(r) => {
+                        let n = room.min(r.len());
+                        answer(&mut out, 3, seq, 0, n, &disk[r.start..r.start + n]);
+                        if n < r.len() {
+                            next.push_front(Next::Sectors(r.start + n..r.end));
+                        }
+                    }
+                    Next::Answer(mut a) => {
+                        let rest = a.split_off(room.min(a.len()));
+                        answer(&mut out, 3, seq, 0, a.len(), &a);
+                        if !rest.is_empty() {
+                            next.push_front(Next::Answer(rest));
+                        }
+                    }
+                    Next::Done { tag, residue, failed } => {
+                        answer(&mut out, 3, seq, 0, 13, &[&b"USBS"[..], &tag, &residue.to_le_bytes(), &[u8::from(failed)]].concat());
+                    }
+                }
+            }
+            s.write_all(&out)?;
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs the usbip-win2 driver and administrator rights"]
+fn a_drive_works_through_the_real_driver() {
+    use std::{io::{Seek, SeekFrom}, os::windows::fs::OpenOptionsExt};
+    let root = std::env::temp_dir().join(format!("plugover-drive-{}", std::process::id()));
+    let (paired, _) = lend(&root);
+    let limit = Duration::from_secs(40);
+    let a = vhci::attach(&root, &paired, DRIVE, None, Some(crate::catalog::Risk::Storage)).unwrap();
+    let number = within(limit, "Windows uses the drive", || {
+        let n = powershell("(Get-Disk | Where-Object FriendlyName -like '*Test drive*').Number");
+        (!n.is_empty()).then_some(n)
+    });
+    // Past Windows' cache and straight to the device.
+    let mut disk = fs::File::options().read(true).write(true).custom_flags(0x2000_0000 | 0x8000_0000).open(format!(r"\\.\PhysicalDrive{number}")).unwrap();
+    // That wants memory that starts where a sector could.
+    const BLOCK: usize = 1 << 20;
+    let mut memory = vec![0u8; BLOCK + 4096];
+    let start = memory.as_ptr().align_offset(4096);
+    let block = &mut memory[start..start + BLOCK];
+    let fill = |block: &mut [u8], nth: usize| block.as_chunks_mut::<8>().0.iter_mut().enumerate().for_each(|(i, w)| *w = ((nth * BLOCK + i) as u64).to_le_bytes());
+    let count = drive::SIZE / BLOCK;
+    let began = Instant::now();
+    // The first and the last blocks stay empty: Windows looks for partitions there.
+    disk.seek(SeekFrom::Start(BLOCK as u64)).unwrap();
+    for nth in 1..count - 1 {
+        fill(block, nth);
+        disk.write_all(block).unwrap();
+    }
+    let speed = |began: Instant| ((count - 2) * BLOCK) as f64 / 1e6 / began.elapsed().as_secs_f64();
+    println!("written at {:.0} MB/s", speed(began));
+    let began = Instant::now();
+    let mut expected = vec![0; BLOCK];
+    disk.seek(SeekFrom::Start(BLOCK as u64)).unwrap();
+    for nth in 1..count - 1 {
+        disk.read_exact(block).unwrap();
+        fill(&mut expected, nth);
+        assert!(block == expected, "block {nth} came back different");
+    }
+    println!("read at {:.0} MB/s", speed(began));
+    drop(disk);
+    vhci::detach(&root, &a).unwrap();
+    within(limit, "the connection ends", || (!vhci::alive(&root, &a)).then_some(()));
+    let _ = fs::remove_dir_all(root);
 }

@@ -141,10 +141,10 @@ impl Daemon {
                     }
                     let key = DeviceKey::seen(d, &snap.devices);
                     if held.contains(&key.instance(&slot)) { continue; }
-                    if let Some(always) = wanted(&rules, &slot, &key, d, tracks.get(&slot), session, watching) {
-                        todo.push((relay.clone(), d.busid.clone(), key.model, key.serial, d.identity.kind, always, false));
-                    } else if back.contains(&slot) {
-                        todo.push((relay.clone(), d.busid.clone(), key.model, key.serial, d.identity.kind, false, true));
+                    let always = wanted(&rules, &slot, &key, d, tracks.get(&slot), session, watching);
+                    if always.is_some() || back.contains(&slot) {
+                        let (always, by_hand) = (always.unwrap_or(false), always.is_none());
+                        todo.push(Plug { relay: relay.clone(), busid: slot.1, key, kind: d.identity.kind, risk: d.risk, always, by_hand });
                     }
                 }
             }
@@ -154,7 +154,7 @@ impl Daemon {
         // Wi-Fi link, say) does not hold up the devices of another.
         let mut by_relay: Vec<Vec<Plug>> = Vec::new();
         for p in todo {
-            match by_relay.iter_mut().find(|g| g[0].0.id == p.0.id) {
+            match by_relay.iter_mut().find(|g| g[0].relay.id == p.relay.id) {
                 Some(g) => g.push(p),
                 None => by_relay.push(vec![p]),
             }
@@ -233,12 +233,12 @@ impl Daemon {
     }
 
     /// Plugs one device in for `reconcile`, and notes how that went.
-    pub(super) fn plug_in(&self, (relay, busid, id, serial, kind, always, by_hand): Plug) {
+    pub(super) fn plug_in(&self, Plug { relay, busid, key, kind, risk, always, by_hand }: Plug) {
         let slot = (relay.id.clone(), busid);
-        match vhci::attach(&self.sys, &relay, &slot.1, vhci::vendor(&id)) {
+        match vhci::attach(&self.sys, &relay, &slot.1, vhci::vendor(&key.model), risk) {
             Ok(a) => {
                 eprintln!("plugged in {} from {} (port {})", slot.1, relay.name, a.port);
-                self.plugged(&slot, &id, serial, Some(kind), always);
+                self.plugged(&slot, &key.model, key.serial, Some(kind), always);
                 self.missed.lock().unwrap().remove(&slot);
                 let mut manual = self.manual.lock().unwrap();
                 if by_hand { manual.insert(slot.clone()); } else { manual.remove(&slot); }

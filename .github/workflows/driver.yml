@@ -205,6 +205,10 @@ jobs:
         env:
           PLUGOVER_TEST_XBOX: ${{ matrix.os == 'windows-11-arm' && 'yes' || '' }}
         run: ./driver-test.exe --ignored --exact driver_test::a_device_works_through_the_real_driver --nocapture
+      - name: Use a drive
+        shell: pwsh
+        timeout-minutes: 3
+        run: ./driver-test.exe --ignored --exact driver_test::a_drive_works_through_the_real_driver --nocapture
       - name: What Windows says
         if: always()
         shell: pwsh

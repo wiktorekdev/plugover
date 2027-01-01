@@ -171,9 +171,18 @@ fn punktfunk() -> String {
 }
 
 type Slot = (String, String); // (relay id, busid)
-/// A device `reconcile` plugs in: its relay, busid, id, serial number, kind, and whether it stays
-/// outside streams. The last one says that it was connected by hand before the connection broke.
-type Plug = (PairedRelay, String, String, Option<String>, catalog::Kind, bool, bool);
+/// A device `reconcile` plugs in.
+struct Plug {
+    relay: PairedRelay,
+    busid: String,
+    key: DeviceKey,
+    kind: catalog::Kind,
+    risk: Option<catalog::Risk>,
+    /// It stays outside streams.
+    always: bool,
+    /// It was connected by hand before the connection broke.
+    by_hand: bool,
+}
 
 fn device_name<'a>(
     names: &'a [state::DeviceName],
