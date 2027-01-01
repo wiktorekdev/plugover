@@ -34,7 +34,7 @@ fn summary(connected: usize, streaming: bool) -> String {
         1 => "1 device connected".into(),
         n => format!("{n} devices connected"),
     };
-    if streaming { format!("{devices} · Streaming") } else { devices }
+    if streaming { format!("{devices}, streaming") } else { devices }
 }
 
 fn menu(d: &Daemon) -> MenuBuilder<Action> {
@@ -114,7 +114,7 @@ fn run(d: &Arc<Daemon>) -> Result<()> {
         if let Some(icon) = &mut shown {
             let _ = icon.set_menu(&menu(d));
             let (connected, streaming) = d.summary();
-            let _ = icon.set_tooltip(&format!("Plugover · {}", summary(connected, streaming)));
+            let _ = icon.set_tooltip(&format!("Plugover: {}", summary(connected, streaming)));
         }
         if let Ok(action) = rx.recv_timeout(TICK) {
             act(d, action);
@@ -143,7 +143,7 @@ fn run(d: &Arc<Daemon>) -> Result<()> {
         rx.try_iter().for_each(|action| act(d, action));
         let _ = shown.set_menu(&menu(d));
         let (connected, streaming) = d.summary();
-        let _ = shown.set_tooltip(&format!("Plugover · {}", summary(connected, streaming)));
+        let _ = shown.set_tooltip(&format!("Plugover: {}", summary(connected, streaming)));
     }
 }
 
@@ -153,6 +153,6 @@ mod tests {
     fn the_first_line_says_what_runs() {
         assert_eq!(super::summary(0, false), "No devices connected");
         assert_eq!(super::summary(1, false), "1 device connected");
-        assert_eq!(super::summary(2, true), "2 devices connected · Streaming");
+        assert_eq!(super::summary(2, true), "2 devices connected, streaming");
     }
 }

@@ -103,7 +103,7 @@ pub fn graphs(s: &App, l: &Look, relay: &str) -> El {
         // Only what was measured, not the line between.
         .on_hover(move |s: &mut App, i| s.network.hover = i.map(|i| (id.clone(), (i + PIECES / 2) / PIECES * PIECES)))
         .build(&l.k);
-    let when = drops.iter().rev().take(3).map(|(at, what)| format!("{what} at {}", super::time::clock(*at))).collect::<Vec<_>>().join(" · ");
+    let when = drops.iter().rev().take(3).map(|(at, what)| format!("{what} at {}", super::time::clock(*at))).collect::<Vec<_>>().join(", ");
     let out = col().key("network").w_full().gap(14.0).pt(14.0).pb(12.0)
         .child(row().key("head").w_full().center_y().justify_between().child(title).child(range))
         .child(chart);

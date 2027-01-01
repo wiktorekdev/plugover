@@ -4,7 +4,7 @@ use super::{
     App, Sheet,
     devices::{PAD, battery, picture_of, port_label, unnamed_maker},
     icons,
-    look::{self, Look, Tone, button, dialog, ghost, notice, quiet, switch, when},
+    look::{self, Look, Tone, button, dialog, fact, ghost, notice, quiet, switch, when},
 };
 use crate::{
     catalog::Risk,
@@ -288,7 +288,7 @@ pub fn page(s: &App, l: &Look) -> El {
     );
     let left = side("devices", 1.45).child(head).child(list);
     let right = side("people", 1.0)
-        .child(row().key("head").w_full().h(36.0).pl(PAD).center_y().justify_between().child(text("Receivers").key("title").font(look::HEAD).color(l.ink)).child(invite.on_press(|s: &mut App| s.invite())))
+        .child(row().key("head").w_full().h(36.0).pl(PAD).center_y().justify_between().child(text("Paired receivers").key("title").font(look::HEAD).color(l.ink)).child(invite.on_press(|s: &mut App| s.invite())))
         .child(people)
         .child(new);
     out.child(if narrow { col() } else { row() }.key("halves").w_full().gap(24.0).items_start().child(left).child(right))
@@ -346,8 +346,8 @@ fn device(s: &App, l: &Look, here: &Here, d: &Shared) -> El {
         about.push(port_label(&info.busid));
     }
     let mut names = col().key("names").grow(1.0).shrink().gap(2.0).child(text(title.clone()).key("title").font(look::NAME).color(l.ink).wrap());
-    if !about.is_empty() {
-        names = names.child(row().key("about").w_full().child(look::words(about.join(" · ")).font(look::SMALL).color(if user.is_some() { l.violet } else { l.dim }).shrink().truncate()));
+    for (i, line) in about.into_iter().enumerate() {
+        names = names.child(row().key(format!("about{i}")).w_full().child(look::words(line).font(look::SMALL).color(if i == 0 && user.is_some() { l.violet } else { l.dim }).shrink().truncate()));
     }
 
     let mut end = row().key("end").gap(PAD).center_y();
@@ -393,7 +393,7 @@ fn device(s: &App, l: &Look, here: &Here, d: &Shared) -> El {
     out
 }
 
-/// Who may use a device, each pressed on or off, and what else there is to know about it in a line.
+/// Who may use a device, each pressed on or off, and what else there is to know about it.
 fn details(s: &App, l: &Look, here: &Here, d: &Shared, shared: bool) -> El {
     let info = &d.info;
     let who = here.computers.iter().map(|c| {
@@ -406,42 +406,39 @@ fn details(s: &App, l: &Look, here: &Here, d: &Shared, shared: bool) -> El {
             s.tell_relay(Some((me.clone(), !on)), Ask::Share { device: device.clone(), on: !on, host: Some(host.clone()) }, None);
         })
     });
-    let mut facts = Vec::new();
-    facts.extend(unnamed_maker(info).map(str::to_string));
-    facts.push(format!("USB ID {}", info.id));
-    if !info.busid.starts_with("bt-") {
-        facts.push(port_label(&info.busid).replace(" · ", ", "));
+    let mut facts = col().key("facts").w_full().gap(6.0);
+    if let Some(maker) = unnamed_maker(info) {
+        facts = facts.child(fact(l, "Maker", maker));
     }
-    facts.extend(info.serial.as_ref().map(|serial| format!("Serial {serial}")));
+    facts = facts.child(fact(l, "USB ID", info.id.clone()));
+    if !info.busid.starts_with("bt-") {
+        facts = facts.child(fact(l, "Location", port_label(&info.busid)));
+    }
+    if let Some(serial) = &info.serial {
+        facts = facts.child(fact(l, "Serial number", serial.clone()));
+    }
     let twins = here.devices.iter().filter(|o| o.info.id == info.id).count();
     if twins > 1 {
-        facts.push(format!("The switches cover all {twins} of this model"));
+        facts = facts.child(fact(l, "Switches cover", format!("all {twins} of this model")));
     }
     col().key("details").w_full().gap(12.0).pl(PAD + 34.0 + PAD).pr(PAD).pt(2.0).pb(16.0)
         .children((!here.computers.is_empty()).then(|| row().key("who").w_full().flex_wrap().gap(8.0).children(who)))
-        .child(text(facts.join(" · ")).key("facts").font(look::SMALL).color(l.dim).wrap_anywhere().selectable(true))
+        .child(facts)
 }
 
 /// A paired computer. What it may do unfolds under it, as the details of a device do.
 fn computer(s: &App, l: &Look, here: &Here, c: &Computer) -> El {
     let uses: Vec<&str> = here.devices.iter().filter(|d| d.info.lent_to.as_deref() == Some(&c.name)).map(|d| d.info.identity.title.as_str()).collect();
-    let mut about = vec![match (c.online, uses.as_slice()) {
+    let about = match (c.online, uses.as_slice()) {
         (false, _) => "Offline".to_string(),
         (true, []) => "Online".into(),
         (true, [one]) => format!("Uses {one}"),
         (true, uses) => format!("Uses {} devices", uses.len()),
-    }];
+    };
     let (takes, manages) = (format!("takeover/{}", c.id), format!("manage/{}", c.id));
     let (may_take, may_manage) = (s.placed(&takes, !c.free_only), s.placed(&manages, !c.no_manage));
     let key = format!("computer/{}", c.id);
     let (me, open) = (key.clone(), s.sharing.open.contains(&key));
-    // Open, its switches say the rest.
-    if !may_take && !open {
-        about.push("Only takes free devices".into());
-    }
-    if !may_manage && !open {
-        about.push("May not manage this sender".into());
-    }
     let turn = move |s: &mut App| {
         if !s.sharing.open.remove(&me) {
             s.sharing.open.insert(me.clone());
@@ -451,7 +448,7 @@ fn computer(s: &App, l: &Look, here: &Here, c: &Computer) -> El {
         .child(icon(pictures::computer(l.dark), 30.0).key("icon").opacity(if c.online { 1.0 } else { 0.5 }).a11y_hidden())
         .children(c.online.then(|| el().key("dot").size(8.0, 8.0).radius(4.0).fill(l.good).absolute(25.0, -2.0).a11y_hidden()));
     let more = quiet(l, "more", &format!("What {} may do", c.name), &icons::CHEVRON_DOWN).size(MORE, MORE).expanded(open).rotate(if open { std::f32::consts::PI } else { 0.0 }).on_press(turn.clone());
-    let main = plain(s, "main", lead, l, &c.name, &about.join(" · ")).child(more).hover(l.hover).cursor(Cursor::Pointer).focusable(false).on_press(turn);
+    let main = plain(s, "main", lead, l, &c.name, &about).child(more).hover(l.hover).cursor(Cursor::Pointer).focusable(false).on_press(turn);
     let mut out = col().key(key).w_full().clip_y().transition(look::leaving()).child(main);
     if open {
         let right = |key: &str, name: &str, why: &str, on: bool, f: Box<dyn Fn(&mut App)>| {

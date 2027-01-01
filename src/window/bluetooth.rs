@@ -1,6 +1,6 @@
 //! Bluetooth devices around a relay: finding, pairing, reconnecting and forgetting them.
 
-use super::{App, Sheet, devices::picture, icons, look::{self, Look, Tone, button, dialog, notice, quiet, when}};
+use super::{App, Sheet, devices::{battery, picture}, icons, look::{self, Look, Tone, button, dialog, notice, quiet, when}};
 use crate::{api::{DeviceState, DeviceStatus, RelayStatus}, bluetooth::{NO_ADAPTER, NO_SERVICE, Nearby, WINDOWS_NO_SERVICE}, catalog::Kind, hostd::Request};
 use rune::{El, col, el, icon, row, text};
 use rune_kit::{Menu, MenuItem};
@@ -261,7 +261,7 @@ fn device(s: &App, l: &Look, r: &RelayStatus, d: &Nearby, over: &mut Vec<El>) ->
         },
         |x| x.info.identity.kind,
     );
-    let mut state = if here {
+    let state = if here {
         "On this PC".into()
     } else if in_use {
         format!("In use by {}", linked.and_then(|x| x.info.lent_to.as_deref()).unwrap_or("another receiver"))
@@ -275,17 +275,14 @@ fn device(s: &App, l: &Look, r: &RelayStatus, d: &Nearby, over: &mut Vec<El>) ->
     } else {
         String::new()
     };
-    if d.reconnect == Some(true) {
-        state += " · Auto-reconnect";
-    }
-    if let Some(p) = linked.and_then(|x| x.info.battery) {
-        state += &format!(" · {}%", p.percent);
-    }
     let mut out = row().key(d.address.clone()).w_full().min_h(66.0).px(18.0).py(10.0).gap(16.0).center_y().transition(look::leaving()).child(if b.busy.as_deref() == Some(&d.address) { working(l, 32.0) } else { picture(l, kind, 32.0).transition(look::through()) }).child(
         col().key("text").grow(1.0).shrink().gap(2.0)
             .child(text(name.clone()).key("name").font(look::STRONG).color(l.ink).truncate())
             .children((!state.is_empty()).then(|| text(state).key("state").font(look::SMALL).color(if d.connected { l.good } else { l.dim }).truncate())),
     );
+    if let Some(b) = linked.and_then(|x| x.info.battery) {
+        out = out.child(battery(l, b.percent, b.charging));
+    }
     if let Some(rssi) = d.rssi {
         let bars = [-128, -85, -70, -55].into_iter().enumerate().map(|(i, at)| el().key(format!("bar{i}")).size(3.0, 6.0 + i as f32 * 3.0).radius(1.0).fill(if rssi > at { l.violet } else { l.line }));
         out = out.child(

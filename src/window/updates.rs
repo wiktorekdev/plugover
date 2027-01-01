@@ -30,12 +30,7 @@ pub struct Info {
     installable: bool,
     stage: String,
     failure: Option<String>,
-    pub hostname: String,
     pub platform: String,
-    pub arch: String,
-    pub hosts: u32,
-    pub uptime: u64,
-    pub port: u16,
     pub reconnect_seconds: Option<u64>,
 }
 
@@ -90,7 +85,7 @@ impl State {
     /// What a sender before 0.21 says.
     #[cfg(any(test, debug_assertions))]
     pub fn sample_older(&mut self) {
-        self.info = Some(Info { current: "0.20.0".into(), installable: true, hostname: "rig".into(), platform: "linux".into(), arch: "aarch64".into(), hosts: 1, port: 7275, uptime: 90_000, ..Info::default() });
+        self.info = Some(Info { current: "0.20.0".into(), installable: true, platform: "linux".into(), ..Info::default() });
     }
 
     /// Told to update together with others.

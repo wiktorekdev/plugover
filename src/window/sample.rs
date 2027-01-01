@@ -26,8 +26,6 @@ pub const SCENES: &[Scene] = &[
     }),
     ("details", |s| {
         devices(s);
-        let pad = s.status.as_ref().unwrap().relays[0].devices[2].clone();
-        s.battery.fill(RELAY, &pad);
         s.show_details(PAD_ROW);
     }),
     // Someone who does not stream games.
@@ -335,6 +333,8 @@ fn relay_here(s: &mut App) {
 fn devices(s: &mut App) {
     s.status = Some(status());
     s.network.fill(RELAY);
+    let pad = s.status.as_ref().unwrap().relays[0].devices[2].clone();
+    s.battery.fill(RELAY, &pad);
 }
 
 /// As most people have it: nothing streams and nothing went wrong.

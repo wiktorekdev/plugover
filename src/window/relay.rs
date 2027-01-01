@@ -47,29 +47,21 @@ pub fn sheet(s: &App, l: &Look, id: &str, layer: &mut Vec<El>) {
     let mut over = Vec::new();
     let key = Some(r.id.clone());
     let state = s.updates.get(&key);
-    let mut facts = col().key("facts").w_full().gap(10.0)
-        .child(fact(l, "Sender ID", r.id.clone()))
-        .child(fact(l, "Connection", if r.online { "Online · Encrypted" } else { "Offline" }));
+    // Only what someone may have to act on.
+    let mut facts = Vec::new();
     if let Some(e) = r.error.as_ref().filter(|_| !r.online && !r.hung_up) {
-        facts = facts.child(fact(l, "Problem", e.clone()));
+        facts.push(fact(l, "Problem", e.clone()));
     }
-    if let Some(i) = state.and_then(|u| u.info.as_ref()) {
-        let up = i.uptime;
-        facts = facts
-            .child(fact(l, "System", format!("{} · {} {}", i.hostname, i.platform, i.arch)))
-            .child(fact(l, "Service uptime", format!("{}h {}m", up / 3600, up / 60 % 60)))
-            .child(fact(l, "Paired receivers", i.hosts.to_string()))
-            .child(fact(l, "Listening port", i.port.to_string()));
-        if let Some(now) = i.reconnect_seconds.filter(|_| r.online && !r.no_manage) {
-            let times: Vec<(String, String)> = [15, 30, 60, 120].iter().map(|t| (t.to_string(), format!("Every {t} s"))).collect();
-            let options: Vec<(&str, &str)> = times.iter().map(|(v, n)| (v.as_str(), n.as_str())).collect();
-            let id = r.id.clone();
-            facts = facts.child(fact_el(l, "Bluetooth retry", choice(s, l, "bt-retry", "Bluetooth retry interval", &options, &now.to_string(), 160.0, &mut over, move |s, v, _| {
-                if let Ok(seconds) = v.parse() {
-                    s.set_retry(&id, seconds);
-                }
-            })));
-        }
+    let retry = state.and_then(|u| u.info.as_ref()).and_then(|i| i.reconnect_seconds);
+    if let Some(now) = retry.filter(|_| r.online && !r.no_manage) {
+        let times: Vec<(String, String)> = [15, 30, 60, 120].iter().map(|t| (t.to_string(), format!("Every {t} s"))).collect();
+        let options: Vec<(&str, &str)> = times.iter().map(|(v, n)| (v.as_str(), n.as_str())).collect();
+        let id = r.id.clone();
+        facts.push(fact_el(l, "Bluetooth retry", choice(s, l, "bt-retry", "Bluetooth retry interval", &options, &now.to_string(), 160.0, &mut over, move |s, v, _| {
+            if let Ok(seconds) = v.parse() {
+                s.set_retry(&id, seconds);
+            }
+        })));
     }
     // Hubs are left out: they never leave, and nobody looks for them.
     let kept: Vec<String> = r.devices.iter().filter(|d| !d.available_or_connected()).filter_map(|d| {
@@ -77,7 +69,7 @@ pub fn sheet(s: &App, l: &Look, id: &str, layer: &mut Vec<El>) {
         i.blocked.as_ref().filter(|why| *why != "USB hub").map(|why| format!("{} ({why})", i.title))
     }).collect();
     if !kept.is_empty() {
-        facts = facts.child(fact(l, "Stays there", kept.join(", ")));
+        facts.push(fact(l, "Stays there", kept.join(", ")));
     }
     let end = if r.no_manage {
         text(format!("Plugover {}. This computer may not manage {}. Turn that on in Plugover there, under Paired receivers.", r.version.as_deref().unwrap_or_default(), r.name)).key("how").font(look::SMALL).color(l.dim).wrap()
@@ -94,7 +86,10 @@ pub fn sheet(s: &App, l: &Look, id: &str, layer: &mut Vec<El>) {
         };
         text(how).key("how").font(look::SMALL).color(l.dim).wrap()
     };
-    dialog("relay-dialog", &r.name, &r.address, 560.0).child(look::inside(col().key("body").w_full().gap(20.0).child(facts).child(end))).build(&l.k, layer);
+    let body = col().key("body").w_full().gap(16.0)
+        .children((!facts.is_empty()).then(|| col().key("facts").w_full().gap(10.0).children(facts)))
+        .child(end);
+    dialog("relay-dialog", &r.name, &r.address, 560.0).child(look::inside(body)).build(&l.k, layer);
     layer.extend(over);
 }
 

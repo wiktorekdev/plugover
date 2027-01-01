@@ -2,7 +2,7 @@
 
 use super::{
     App, Sheet, icons,
-    look::{self, Look, Tone, button, choice, fact, fact_el, ghost, quiet, switch, when},
+    look::{self, Look, Tone, button, choice, fact, ghost, quiet, switch, when},
     network,
 };
 use crate::{
@@ -188,7 +188,7 @@ pub fn port_label(busid: &str) -> String {
     }
     let mut ports = ports.split('.');
     let root = ports.next().unwrap_or_default();
-    ports.fold(format!("Bus {bus} · Port {root}"), |l, p| format!("{l} → Hub port {p}"))
+    ports.fold(format!("Bus {bus}, port {root}"), |l, p| format!("{l}, hub port {p}"))
 }
 
 /// Rules for one of several of the same model need to say which one is meant.
@@ -427,10 +427,9 @@ fn device(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus,
         _ => None,
     };
     let place = if show_port { Some(port_label(&info.busid)) } else { model_rule.then(|| "All ports".to_string()) };
-    let about = [state, place].into_iter().flatten().collect::<Vec<_>>().join(" · ");
     let mut names = col().key("names").grow(1.0).shrink().gap(2.0).child(text(title.clone()).key("title").font(look::NAME).color(l.ink).wrap());
-    if !about.is_empty() {
-        names = names.child(row().key("about").w_full().child(look::words(about).font(look::SMALL).color(l.dim).shrink().truncate().live_region(rune::LiveRegion::Polite)));
+    for (key, about) in [("about", state), ("place", place)] {
+        names = names.children(about.map(|about| row().key(key).w_full().child(look::words(about).font(look::SMALL).color(l.dim).shrink().truncate().live_region(rune::LiveRegion::Polite))));
     }
     let mut say = |key: &str, what: String, bad: bool| {
         let line = text(what).key(key).font(look::SMALL).color(if bad { l.danger } else { l.dim }).wrap();
@@ -542,7 +541,11 @@ fn device(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus,
     let more = quiet(l, "more", &format!("Details of {name}"), &icons::CHEVRON_DOWN).size(MORE, MORE).expanded(open).rotate(if open { std::f32::consts::PI } else { 0.0 }).on_press(turn.clone());
     let mut level = row().key("battery-cell").w(BATTERY).justify_end();
     if let Some(b) = info.battery {
-        level = level.child(battery(l, b.percent, b.charging));
+        let shown = battery(l, b.percent, b.charging);
+        level = level.child(match super::battery::left(&s.battery, &r.id, d) {
+            Some(left) => shown.help(left),
+            None => shown,
+        });
     }
 
     let compact = s.prefs.compact;
@@ -583,9 +586,6 @@ fn details(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus
 
     let narrow = l.width < 1000.0;
     let mut facts = if narrow { col().w_full() } else { col().grow(1.0).shrink() }.key("facts").gap(9.0);
-    if let Some(history) = super::battery::history(&s.battery, l, &r.id, d) {
-        facts = facts.child(fact_el(l, "Battery", history));
-    }
     if let Some(maker) = unnamed_maker(info) {
         facts = facts.child(fact(l, "Maker", maker));
     }
@@ -749,7 +749,7 @@ fn missing(s: &App, l: &Look, r: &RelayStatus, m: &Missing) -> El {
         where_ += &format!(" at port {p}");
     }
     if let Some(sn) = &m.serial {
-        where_ += &format!(" · Serial {sn}");
+        where_ += &format!(", serial {sn}");
     }
     let mut out = row().key(key.clone()).w_full().transition(look::leaving()).min_h(if s.prefs.compact { 44.0 } else { 56.0 }).px(PAD).py(6.0).gap(GAP).center_y().child(picture(l, m.kind.unwrap_or(Kind::Other), if s.prefs.compact { 28.0 } else { PICTURE }).opacity(0.55)).child(
         col().key("text").grow(1.0).shrink().gap(2.0)
@@ -778,8 +778,8 @@ mod tests {
 
     #[test]
     fn ports_read_as_places() {
-        assert_eq!(port_label("1-2"), "Bus 1 · Port 2");
-        assert_eq!(port_label("3-1.4"), "Bus 3 · Port 1 → Hub port 4");
+        assert_eq!(port_label("1-2"), "Bus 1, port 2");
+        assert_eq!(port_label("3-1.4"), "Bus 3, port 1, hub port 4");
         assert_eq!(port_label("bt-021020304050"), "Bluetooth");
         assert_eq!(port_label("0-4.94.201.79.2"), "Number 2 of this model");
         assert_eq!(port_label("odd"), "Port odd");
