@@ -277,8 +277,9 @@ pub fn fact_el(l: &Look, name: &str, value: El) -> El {
 pub fn pairing_code(l: &Look, code: &str, expires: u64) -> El {
     let left = expires.saturating_sub(crate::state::now());
     let ink = if left < 60 { l.amber } else { l.dim };
+    let (a, b) = code.split_at(code.len() / 2);
     col().key("box").w_full().py(24.0).gap(10.0).items_center().radius(12.0).fill(l.surface).border(1.0, l.edge())
-        .child(text(code).key("code").font(TextStyle::new(46.0, 600.0).mono().tracking(12.0)).color(if left == 0 { l.dim } else { l.ink }).selectable(true))
+        .child(text(format!("{a} {b}")).key("code").font(TextStyle::new(50.0, 600.0).tracking(4.0)).color(if left == 0 { l.dim } else { l.ink }).selectable(true))
         .child(text(if left == 0 { "This code expired".into() } else { format!("Expires in {}:{:02}", left / 60, left % 60) }).key("left").font(BODY).color(ink))
 }
 
@@ -299,7 +300,7 @@ pub fn copyable<S: 'static>(l: &Look, key: &str, value: &str, copied: impl Fn(&m
 pub fn relay_addresses(l: &Look, addresses: &[String]) -> El {
     col().key("addresses").w_full().gap(8.0).items_center()
         .child(text(if addresses.len() > 1 { "Sender not on the list there? Type one of these addresses:" } else { "Sender not on the list there? Type this address:" }).key("how").font(BODY).color(l.dim).wrap())
-        .children(addresses.iter().map(|a| text(a).key(a.as_str()).font(TextStyle::new(19.0, 600.0).mono()).color(l.ink).selectable(true)))
+        .children(addresses.iter().map(|a| text(a).key(a.as_str()).font(TextStyle::new(19.0, 600.0)).color(l.ink).selectable(true)))
 }
 
 /// A tick and what is done. The tick's shape sits high in its box, so it is let down to the

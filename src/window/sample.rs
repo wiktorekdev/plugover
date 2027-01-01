@@ -401,7 +401,7 @@ pub fn status() -> Status {
         "relays":[{
             "id":RELAY,"name":"Sim Rig","address":"192.168.1.42:7275","online":true,"version":crate::proto::VERSION,"bluetooth":true,
             "latency":{"average":1.4,"jitter":0.3,"slowest":1.6},"devices":devices,
-            "missing":[{"id":"044f:b66e","title":"Thrustmaster T300RS","port":"1-3"}]
+            "missing":[{"id":"044f:b66e","title":"Thrustmaster T300RS","kind":"wheel","port":"1-3"}]
         }]
     }))
     .expect("the sample is a valid status")

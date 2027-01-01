@@ -1,7 +1,7 @@
 //! What is plugged in here, and who uses it.
 
-use super::{App, Now, Page, parts::{self, Entry, Room, Tone, button, fact, switch, toggle, under}, pictures};
-use crate::{android, catalog::Risk, look::Look, relay::{self, local::{Ask, Here, Shared}}};
+use super::{App, Now, Page, parts::{self, Entry, Room, Tone, button, fact, switch, toggle, under}};
+use crate::{pictures, android, catalog::Risk, look::Look, relay::{self, local::{Ask, Here, Shared}}};
 use rune::{Color, El, col, el, icon, text};
 
 /// Hubs are not shown: they never leave, and nobody looks for them.

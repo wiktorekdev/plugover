@@ -1,5 +1,5 @@
-//! Drawings that only the app's big tiles need, in the manner of those in `icons`: one solid shape,
-//! with the accent on the part you hold or move.
+//! The pictures of devices and computers: one solid shape, with the accent on the part you hold or
+//! move. Those that are not here are in `icons`.
 
 use crate::{catalog::Kind, icons};
 use rune::Icon;
@@ -43,6 +43,7 @@ pub fn plug(dark: bool) -> &'static Icon {
     if dark { &PLUG_DARK } else { &PLUG_LIGHT }
 }
 
+/// The picture of a kind of device. A drive is one of no kind.
 pub fn device(kind: Kind, drive: bool, dark: bool) -> &'static Icon {
     let (on_dark, on_light) = match kind {
         Kind::Other if drive => (&DRIVE_DARK, &DRIVE_LIGHT),
@@ -51,7 +52,12 @@ pub fn device(kind: Kind, drive: bool, dark: bool) -> &'static Icon {
         Kind::Joystick => (&STICK_DARK, &STICK_LIGHT),
         Kind::Shifter => (&SHIFTER_DARK, &SHIFTER_LIGHT),
         Kind::Bluetooth => (&RADIO_DARK, &RADIO_LIGHT),
-        kind => return icons::device(kind, dark),
+        Kind::Wheel => (&icons::WHEEL_DARK, &icons::WHEEL_LIGHT),
+        Kind::Pedals => (&icons::PEDALS_DARK, &icons::PEDALS_LIGHT),
+        Kind::Gamepad => (&icons::PAD_DARK, &icons::PAD_LIGHT),
+        Kind::Audio => (&icons::AUDIO_DARK, &icons::AUDIO_LIGHT),
+        Kind::Keyboard => (&icons::KEYS_DARK, &icons::KEYS_LIGHT),
+        Kind::Mouse => (&icons::MICE_DARK, &icons::MICE_LIGHT),
     };
     if dark { on_dark } else { on_light }
 }

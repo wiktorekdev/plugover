@@ -11,8 +11,8 @@ pub use linux::{CABLE_SOCKET, CABLE_STATE, add_launcher, cable, input_readable, 
 pub use os::{autostart, fix, installed, open, open_window, set_autostart};
 #[cfg(windows)]
 pub use windows::{finish_usbip, notify, ps, supervise, usbip_outdated, usbip_postponed, usbip_version};
-#[cfg(all(windows, feature = "window"))]
-pub use windows::start_if_stopped;
+#[cfg(feature = "window")]
+pub use os::start_if_stopped;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]

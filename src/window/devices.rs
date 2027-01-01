@@ -9,6 +9,8 @@ use crate::{
     api::{DeviceNaming, DeviceState, DeviceStatus, Missing, RelayStatus, Status, Wake},
     catalog::{Kind, Risk},
     hostd::Request,
+    pictures,
+    proto::DeviceInfo,
     state::Mode,
 };
 use clap::ValueEnum;
@@ -355,7 +357,16 @@ fn message(l: &Look, key: &str, title: &str, detail: &str, edge: rune::Color) ->
 }
 
 pub fn picture(l: &Look, kind: Kind, size: f32) -> El {
-    icon(icons::device(kind, l.dark), size).key("picture").color(l.dim).a11y_hidden()
+    drawn(l, kind, false, size)
+}
+
+/// [`picture`] of a device that is there, which also tells a drive.
+pub fn picture_of(l: &Look, info: &DeviceInfo, size: f32) -> El {
+    drawn(l, info.identity.kind, info.risk == Some(Risk::Storage), size)
+}
+
+fn drawn(l: &Look, kind: Kind, drive: bool, size: f32) -> El {
+    icon(pictures::device(kind, drive, l.dark), size).key("picture").color(l.dim).a11y_hidden()
 }
 
 fn chevron(l: &Look, open: bool, size: f32) -> El {
@@ -548,7 +559,7 @@ fn device(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus,
         .cursor(Cursor::Pointer)
         .focusable(false)
         .on_press(turn)
-        .child(picture(l, info.identity.kind, if compact { 28.0 } else { PICTURE }))
+        .child(picture_of(l, info, if compact { 28.0 } else { PICTURE }))
         .child(names)
         .child(level)
         .child(test)
@@ -651,7 +662,7 @@ fn details(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus
             fields = fields.child(field(l, "Auto covers", only));
         }
     }
-    fields = fields.child(field(l, "Display name", naming(s, l, r, d, key, layer)));
+    fields = naming(s, l, r, d, key, layer).into_iter().fold(fields, |fields, (name, control)| fields.child(field(l, name, control)));
 
     if narrow { col().key("details").gap(18.0) } else { row().key("details").gap(44.0) }.w_full().items_start().pl(PAD + PICTURE + GAP).pr(20.0).pt(8.0).pb(22.0).child(fields).child(facts)
 }
@@ -667,9 +678,9 @@ fn field(l: &Look, name: &str, control: El) -> El {
         .child(col().key("control").grow(1.0).items_start().child(control))
 }
 
-/// What this device, or every one of its model, is called and shown as.
-fn naming(s: &App, l: &Look, r: &RelayStatus, d: &DeviceStatus, key: &str, layer: &mut Vec<El>) -> El {
-    let Some(n) = &d.naming else { return el().key("naming") };
+/// What this device, or every one of its model, is called and shown as: fields and their names.
+fn naming(s: &App, l: &Look, r: &RelayStatus, d: &DeviceStatus, key: &str, layer: &mut Vec<El>) -> Vec<(&'static str, El)> {
+    let Some(n) = &d.naming else { return Vec::new() };
     let busy = s.doing(key).is_some();
     let at = s.devices.names.get(key).cloned().unwrap_or_else(|| Naming::new(false, n));
     let model = at.model;
@@ -693,16 +704,16 @@ fn naming(s: &App, l: &Look, r: &RelayStatus, d: &DeviceStatus, key: &str, layer
         .on_submit(move |s: &mut App, _: &mut Tx| s.save_name(&submit.0, &submit.1, &submit.2))
         .build(&l.k)
         .key(format!("name-{key}"));
-    let mut out = col().key("naming").gap(8.0).items_start().child(scope).child(field);
+    let mut out = vec![("Name", field), ("Applies to", scope)];
     if model {
         let mut kinds = vec![("detected", "Detected kind")];
         let values: Vec<_> = Kind::value_variants().iter().map(|k| (format!("{k:?}").to_lowercase(), k.label())).collect();
         kinds.extend(values.iter().map(|(v, name)| (v.as_str(), *name)));
         let now = n.model_kind.map_or("detected".into(), |k| format!("{k:?}").to_lowercase());
         let (device, name, on) = (d.info.id.clone(), n.model_name.clone(), key.to_string());
-        out = out.child(choice(s, l, &format!("kind-{key}"), "What kind of device it is", &kinds, &now, 240.0, layer, move |s, v, _| {
+        out.push(("Kind", choice(s, l, &format!("kind-{key}"), "What kind of device it is", &kinds, &now, 240.0, layer, move |s, v, _| {
             s.act(on.clone(), SAVING, Request::Label { device: device.clone(), name: name.clone(), kind: Kind::from_str(v, true).ok() }, None);
-        }));
+        })));
     }
     let typed = at.edit.text.trim();
     if typed.is_empty() && at.failed.is_none() && !at.saving && typed == at.saved && at.edits == 0 {
@@ -725,7 +736,9 @@ fn naming(s: &App, l: &Look, r: &RelayStatus, d: &DeviceStatus, key: &str, layer
             s.save_name(&me, &dev, &relay);
         }));
     }
-    out.child(state)
+    let (name, field) = out.remove(0);
+    out.insert(0, (name, col().key("named").gap(8.0).items_start().child(field).child(state)));
+    out
 }
 
 /// A device with a rule that is not plugged into the relay now.
@@ -738,7 +751,7 @@ fn missing(s: &App, l: &Look, r: &RelayStatus, m: &Missing) -> El {
     if let Some(sn) = &m.serial {
         where_ += &format!(" · Serial {sn}");
     }
-    let mut out = row().key(key.clone()).w_full().transition(look::leaving()).min_h(if s.prefs.compact { 44.0 } else { 56.0 }).px(PAD).py(6.0).gap(GAP).center_y().child(picture(l, Kind::Other, if s.prefs.compact { 28.0 } else { PICTURE }).opacity(0.55)).child(
+    let mut out = row().key(key.clone()).w_full().transition(look::leaving()).min_h(if s.prefs.compact { 44.0 } else { 56.0 }).px(PAD).py(6.0).gap(GAP).center_y().child(picture(l, m.kind.unwrap_or(Kind::Other), if s.prefs.compact { 28.0 } else { PICTURE }).opacity(0.55)).child(
         col().key("text").grow(1.0).shrink().gap(2.0)
             .child(text(m.title.clone()).key("title").font(look::NAME).color(l.dim).truncate())
             .child(look::words(where_).font(look::SMALL).color(l.dim)),

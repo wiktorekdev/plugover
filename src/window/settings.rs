@@ -577,10 +577,16 @@ fn checks(report: &str) -> Vec<Check<'_>> {
 
 /// Without the file it was read from, which the copied report has.
 fn briefly(what: &str) -> String {
+    let what = plainly(what);
     match what.split_once(" (/").and_then(|(before, rest)| Some((before, rest.split_once(')')?.1))) {
         Some((before, after)) => format!("{before}{after}"),
-        None => what.into(),
+        None => what,
     }
+}
+
+/// A finding as the terminal shows it, in one line.
+fn plainly(what: &str) -> String {
+    what.replacen('\t', " ", 1)
 }
 
 fn verdict(d: &Diagnosis) -> String {
@@ -610,7 +616,13 @@ pub fn report(s: &App, l: &Look, layer: &mut Vec<El>) {
         if !flagged.is_empty() {
             body = body.child(look::rows(l, l.panel("flagged"), flagged.iter().enumerate().map(|(i, c)| {
                 let ink = if c.outcome == Outcome::Broken { l.danger } else { l.amber };
-                let mut words = col().key("words").grow(1.0).shrink().gap(3.0).child(text(c.what.to_string()).key("what").font(look::STRONG).color(l.ink).wrap_anywhere().selectable(true));
+                let (name, detail) = c.what.split_once('\t').unwrap_or((c.what, ""));
+                let mut words = col().key("words").grow(1.0).shrink().gap(3.0).child(text(name.to_string()).key("what").font(look::STRONG).color(l.ink).wrap_anywhere().selectable(true));
+                if !detail.is_empty() {
+                    let mut rest = detail.chars();
+                    let first = rest.next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+                    words = words.child(text(first + rest.as_str()).key("detail").font(look::BODY).color(l.ink).wrap_anywhere().selectable(true));
+                }
                 // With a button for it, the command is not needed.
                 if let Some(hint) = c.hint.filter(|_| c.fix.is_none()) {
                     words = words.child(text(hint.to_string()).key("hint").font(look::SMALL).color(l.dim).wrap_anywhere().selectable(true));
@@ -618,7 +630,7 @@ pub fn report(s: &App, l: &Look, layer: &mut Vec<El>) {
                 row().key(format!("flag{i}")).w_full().px(16.0).py(13.0).gap(12.0).items_start().child(icon(&icons::CIRCLE_ALERT, 18.0).key("icon").color(ink)).child(words).children(c.fix.map(|fix| {
                     let what = fix.to_string();
                     let now = st.fixing.as_deref() == Some(fix);
-                    when(st.fixing.is_none() && !st.diagnosing, button(l, "fix", if now { "Fixing…" } else { "Fix" }, None, Tone::Tint).label(format!("Fix: {}", c.what)), move |s, _| s.fix(&what))
+                    when(st.fixing.is_none() && !st.diagnosing, button(l, "fix", if now { "Fixing…" } else { "Fix" }, None, Tone::Tint).label(format!("Fix: {}", plainly(c.what))), move |s, _| s.fix(&what))
                 }))
             })));
         }
@@ -641,7 +653,7 @@ pub fn report(s: &App, l: &Look, layer: &mut Vec<El>) {
         }
         foot = foot.child(look::ghost(l, "copy", "Copy report", &icons::COPY).on_press(|s: &mut App, tx: &mut Tx| {
             if let Some((d, _)) = &s.settings.diagnosis {
-                tx.copy(d.report.lines().filter(|l| !l.trim().starts_with(FIX)).collect::<Vec<_>>().join("\n"));
+                tx.copy(d.report.lines().filter(|l| !l.trim().starts_with(FIX)).map(plainly).collect::<Vec<_>>().join("\n"));
                 s.note("Report copied", None);
             }
         }));
@@ -678,7 +690,7 @@ impl State {
             punktfunk_on: true,
             apps: vec![StreamApp { id: "sunshine".into(), title: "Sunshine".into(), editable: true, enabled: true, automatic: false, flatpak: false }],
         });
-        self.diagnosis = Some((Diagnosis { healthy: false, report: "✓ The receiver service runs\n! Bluetooth devices a sender's Bluetooth devices cannot connect: /dev/uhid is not writable for you\n    → plugover setup --receiver adds a udev rule\n    ⇒ uhid\n! Logitech G29 Driving Force no force feedback on this computer\n    → Install new-lg4ff, the driver for this wheel.\n✓ Sunshine streams followed, through its log (/home/me/.config/sunshine.log); experimental\n✓ Sim Rig answers in 1.4 ms".into() }, state::now()));
+        self.diagnosis = Some((Diagnosis { healthy: false, report: "✓ The receiver service runs\n! Bluetooth devices\ta sender's Bluetooth devices cannot connect: /dev/uhid is not writable for you\n    → plugover setup --receiver adds a udev rule\n    ⇒ uhid\n! Logitech G29 Driving Force\tno force feedback on this computer\n    → Install new-lg4ff, the driver for this wheel.\n✓ Sunshine\tstreams followed, through its log (/home/me/.config/sunshine.log); experimental\n✓ Sim Rig answers in 1.4 ms".into() }, state::now()));
     }
 }
 
@@ -695,6 +707,7 @@ mod tests {
         let fixable = super::checks("✗ one\n    → do it\n    ⇒ tls\n! two");
         assert_eq!((fixable[0].fix, fixable[1].fix, fixable.len()), (Some("tls"), None, 2));
         assert_eq!(super::briefly("Streams followed, through its log (/home/me/a.log); experimental"), "Streams followed, through its log; experimental");
+        assert_eq!(super::briefly("Encryption\tin the kernel"), "Encryption in the kernel");
         assert_eq!(super::briefly("Sender home online (fast)"), "Sender home online (fast)");
     }
 }

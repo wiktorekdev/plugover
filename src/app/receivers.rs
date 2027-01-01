@@ -1,7 +1,7 @@
 //! The computers that may use what is plugged in here, and pairing them.
 
-use super::{App, parts::{self, Entry, Room, Tone, band, button, notice, rows, screen, toggle, under}, pictures};
-use crate::{icons, look::Look, relay::local::{Ask, Computer, Here}, state};
+use super::{App, parts::{self, Entry, Room, Tone, band, button, notice, rows, screen, toggle, under}};
+use crate::{pictures, icons, look::Look, relay::local::{Ask, Computer, Here}, state};
 use rune::{El, TextStyle, col, el, icon, row, text};
 
 pub fn list(s: &App, r: &Room, here: &Here) -> El {

@@ -125,6 +125,7 @@ impl Daemon {
                         api::Missing {
                             id: a.device.clone(),
                             title,
+                            kind: cfg.model_label(&a.device).and_then(|l| l.kind).or_else(|| catalog::catalog_kind(&a.device)),
                             port: a.port.clone(),
                             serial: a.serial.clone(),
                             ambiguous: a.serial.as_ref().is_some_and(|sn| devices.iter().any(|d|

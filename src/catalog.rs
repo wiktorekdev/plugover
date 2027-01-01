@@ -274,9 +274,18 @@ pub fn identify(dev: &UsbDevice, ids: Option<&UsbIds>) -> Identity {
 
 /// The catalog's title for a vendor:product id, for a device that is not plugged in.
 pub fn catalog_title(id: &str) -> Option<String> {
-    let (v, p) = id.split_once(':')?;
-    let e = CATALOG.get(&(u16::from_str_radix(v, 16).ok()?, u16::from_str_radix(p, 16).ok()?))?;
+    let e = entry(id)?;
     Some(Identity::new(e.name.clone(), e.maker.clone(), e.kind, Source::Catalog, None).title)
+}
+
+/// The catalog's kind for such a device.
+pub fn catalog_kind(id: &str) -> Option<Kind> {
+    entry(id).map(|e| e.kind)
+}
+
+fn entry(id: &str) -> Option<&'static Entry> {
+    let (v, p) = id.split_once(':')?;
+    CATALOG.get(&(u16::from_str_radix(v, 16).ok()?, u16::from_str_radix(p, 16).ok()?))
 }
 
 impl Identity {

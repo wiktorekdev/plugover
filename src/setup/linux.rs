@@ -1115,7 +1115,8 @@ pub fn open(socket: &Path) -> Result<()> {
     run_packed(socket)
 }
 
-fn start_if_stopped(socket: &Path) -> Result<()> {
+/// Starts the host when the window opens and it does not run.
+pub fn start_if_stopped(socket: &Path) -> Result<()> {
     let up = || crate::hostd::call(socket, &crate::hostd::Request::Status).is_ok();
     if up() {
         return Ok(());

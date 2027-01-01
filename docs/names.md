@@ -1,7 +1,7 @@
 # Names and identical devices
 
 Plugover knows the names of many devices and otherwise uses the one the device reports. You can
-change it under **Display name** in the device's details, for this device or for every one of its
+change it under **Name** in the device's details, for this device or for every one of its
 model.
 
 In a terminal, `label` does the same:

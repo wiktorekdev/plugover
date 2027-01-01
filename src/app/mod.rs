@@ -4,7 +4,6 @@
 mod devices;
 mod home;
 mod parts;
-mod pictures;
 mod receivers;
 #[cfg(any(test, debug_assertions))]
 mod sample;

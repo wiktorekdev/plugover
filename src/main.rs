@@ -42,6 +42,8 @@ mod icons;
 mod look;
 mod maintenance;
 mod net;
+#[cfg(feature = "window")]
+mod pictures;
 mod proto;
 mod relay;
 mod release;

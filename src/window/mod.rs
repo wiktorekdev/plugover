@@ -291,6 +291,18 @@ impl App {
         });
     }
 
+    /// Starts the daemon, which the window then sees by itself.
+    fn start(&mut self) {
+        let Some((socket, _)) = self.api.clone() else { return };
+        self.busy.insert(START.into(), "Starting…");
+        self.aside(move || crate::setup::start_if_stopped(&socket), |s, answer, _| {
+            s.busy.remove(START);
+            if let Err(e) = answer {
+                s.problem("Plugover did not start", e);
+            }
+        });
+    }
+
     fn refresh(&self, then: impl FnOnce(&mut App) + Send + 'static) {
         self.ask::<Status>(Request::Status, move |s, answer, tx| {
             s.take_status(answer, tx);
@@ -497,6 +509,9 @@ impl App {
     }
 }
 
+/// What is busy while the daemon starts.
+const START: &str = "start";
+
 const SIZE: (f32, f32) = (1040.0, 700.0);
 
 fn view(s: &App, cx: &mut Cx<App>) -> El {
@@ -524,7 +539,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     let whole = s.page == Page::Automations && s.status.is_some();
     let mut page = if whole { col().key("inner").w_full().h_full() } else { col().key("inner").w_full().max_w(1180.0).px(side).pt(14.0).pb(24.0).gap(16.0) };
     if let Some(why) = s.down.as_ref().filter(|_| s.status.is_some()) {
-        page = page.child(look::notice(l, "down", &format!("Plugover does not answer: {why}")));
+        page = page.child(l.panel("down").border(1.0, l.danger.alpha(0.35)).child(row().key("in").w_full().px(18.0).py(14.0).gap(16.0).center_y().child(stopped(l, why, false).grow(1.0).shrink()).child(start(s, l))));
     }
     page = page.child(body);
     for sheet in &s.sheets {
@@ -621,10 +636,29 @@ fn waiting(s: &App, l: &Look) -> El {
     body = match &s.down {
         None => body.child(look::ring(l, 22.0, l.dim)),
         Some(why) => body
-            .child(text("Plugover does not answer").key("title").font(look::HEAD).color(l.ink))
-            .child(text(why.clone()).key("why").font(look::BODY).color(l.dim).max_w(560.0).wrap()),
+            .child(icon(&icons::POWER, 28.0).key("icon").color(l.violet).a11y_hidden())
+            .child(stopped(l, why, true))
+            .child(el().key("go").pt(4.0).child(start(s, l))),
     };
     body
+}
+
+/// Why the window has nothing new to show, in words for who only wants it back.
+fn stopped(l: &Look, why: &str, alone: bool) -> El {
+    let (title, detail) = if why.contains("is not running") {
+        ("Plugover is not running", "Your devices connect while it runs in the background.")
+    } else {
+        ("Plugover does not answer", why)
+    };
+    let words = col().key("stopped").role("alert").gap(4.0)
+        .child(text(title).key("title").font(if alone { look::TITLE } else { look::STRONG }).color(l.ink))
+        .child(text(detail.to_string()).key("why").font(look::BODY).color(l.dim).max_w(560.0).wrap());
+    if alone { words.items_center() } else { words }
+}
+
+fn start(s: &App, l: &Look) -> El {
+    let busy = s.busy.contains_key(START);
+    look::when(!busy, look::button(l, "start", if busy { "Starting…" } else { "Start Plugover" }, None, look::Tone::Main), |s, _| s.start())
 }
 
 fn spec() -> AppSpec<App> {

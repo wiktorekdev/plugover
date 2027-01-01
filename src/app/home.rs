@@ -46,7 +46,7 @@ pub fn view(s: &App, r: &Room) -> El {
         .child(text(about).key("about").font(parts::SMALL).color(l.dim).wrap());
 
     let on = s.placed("new", here.new_devices);
-    let new = toggle(l, "new", Some(parts::sign(&icons::USB, l.dim)), "Share new devices", "Drives and network adapters stay off", on, move |s, _| s.tell(Some(("new".into(), !on)), Ask::NewDevices { shared: !on })).pl(12.0).pr(8.0).gap(12.0);
+    let new = toggle(l, "new", Some(parts::sign(&icons::USB, l.dim)), "Share new devices", "Not drives or network adapters", on, move |s, _| s.tell(Some(("new".into(), !on)), Ask::NewDevices { shared: !on })).pl(12.0).pr(8.0).gap(12.0);
     out = out.child(head);
     screen(r, tabs(s, r, false), out.child(r.halves(1.2, vec![col().key("devices").w_full().gap(6.0).child(devices::list(s, r, here)).child(new)], vec![receivers::list(s, r, here)])))
 }

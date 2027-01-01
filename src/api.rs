@@ -258,6 +258,9 @@ pub struct Missing {
     /// vendor:product.
     pub id: String,
     pub title: String,
+    /// What it was last known as, if anything.
+    #[serde(default)]
+    pub kind: Option<crate::catalog::Kind>,
     /// Set when the rule is for one port.
     #[serde(default)]
     pub port: Option<String>,
