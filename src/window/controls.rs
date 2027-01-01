@@ -402,7 +402,7 @@ fn node(c: &State, l: &Look, relay: &str, busid: &str, i: usize, n: &InputNode, 
     let zoom = if narrow { 0.635 } else { 1.0 };
 
     let mut head = row().key("live").w_full().h(34.0).center_y().justify_between().child(
-        row().key("say").gap(8.0).center_y().child(el().key("dot").size(7.0, 7.0).radius(3.5).fill(l.good)).child(text("Live input").key("text").font(look::STRONG).color(l.good)),
+        row().key("say").gap(8.0).center_y().child(el().key("dot").size(7.0, 7.0).radius(3.5).fill(l.violet)).child(text("Live input").key("text").font(look::STRONG).color(l.ink)),
     );
     if !n.buttons.is_empty() {
         head = head.child(
@@ -465,8 +465,8 @@ fn node(c: &State, l: &Look, relay: &str, busid: &str, i: usize, n: &InputNode, 
         let label = if pad { format!("B{}", at + 1) } else { (at + 1).to_string() };
         let (down, seen) = (n.pressed.contains(b), lab.seen.contains(b));
         el().key(format!("key{b}")).h(28.0).min_w(34.0).px(9.0).center().radius(6.0)
-            .fill(if down { l.violet } else if seen { l.good.alpha(0.14) } else { l.raised })
-            .child(text(label).key("text").font(look::SMALL).color(if down { l.base } else if seen { l.good } else { l.dim }))
+            .fill(if down { l.violet } else if seen { l.violet.alpha(0.16) } else { l.raised })
+            .child(text(label).key("text").font(look::SMALL).color(if down { l.base } else if seen { l.violet } else { l.dim }))
     }).collect();
     if !keys.is_empty() {
         out = out.child(row().key("keys").w_full().flex_wrap().gap(6.0).children(keys));
@@ -489,7 +489,7 @@ fn triggers(l: &Look, n: &InputNode, rest: [&'static str; 9], seen: &HashSet<u16
         let value = axis(n, code).map_or(f32::from(u8::from(down)), share);
         Some(
             row().key(format!("trigger{i}")).grow(1.0).gap(12.0).center_y()
-                .child(text(rest[2 + usize::from(i)]).key("name").font(look::STRONG).color(if down { l.violet } else if seen.contains(&button) { l.good } else { l.ink }).w(28.0))
+                .child(text(rest[2 + usize::from(i)]).key("name").font(look::STRONG).color(if down { l.violet } else if seen.contains(&button) { l.ink } else { l.dim }).w(28.0))
                 .child(bar(l, value))
                 .child(text(format!("{:.0}%", value * 100.0)).key("value").font(look::SMALL).color(l.dim).w(40.0)),
         )
@@ -505,7 +505,7 @@ fn ring(s: Shape, at: [f32; 2], r: f32, width: f32, color: Color) -> Shape {
     s.stroke_path(&Path::arc(at, r, 0.0, TAU), width, LineCap::Butt, color)
 }
 
-/// A pad seen from above, in a 520 by 317 space. What was pressed since the test began has a green edge.
+/// A pad seen from above, in a 520 by 317 space. What was pressed since the test began has a violet edge.
 fn gamepad(n: &InputNode, seen: &HashSet<u16>, face: [&'static str; 4], rest: [&'static str; 9], family: Option<PadFamily>) -> El {
     const BODY: &str = "M166 42 Q115 24 83 54 C40 93 20 227 24 265 C28 305 59 309 84 279 L142 206 Q153 193 169 206 Q194 222 221 202 H299 Q326 222 351 206 Q367 193 378 206 L436 279 C461 309 492 305 496 265 C500 227 480 93 437 54 Q405 24 354 42 Q260 37 166 42Z";
     let c = Color::srgb;
@@ -514,11 +514,11 @@ fn gamepad(n: &InputNode, seen: &HashSet<u16>, face: [&'static str; 4], rest: [&
     let lit = c(0xa77cff);
     let down = |b: u16| n.pressed.contains(&b);
     let on = |b: u16, off: Color| if down(b) { lit } else { off };
-    let tested = c(0x35c27f);
-    let edge_of = |b: u16| if seen.contains(&b) { (3.0, tested) } else { (1.5, rim) };
+    let tested = c(0x7a5cc4);
+    let edge_of = |b: u16| if seen.contains(&b) { (2.0, tested) } else { (1.5, rim) };
     // A box with that edge.
     let key = |s: Shape, [x, y, w, h]: [f32; 4], r: f32, b: u16| {
-        let s = if seen.contains(&b) { s.rounded_rect([x - 2.5, y - 2.5, w + 5.0, h + 5.0], r + 2.5, tested) } else { s };
+        let s = if seen.contains(&b) { s.rounded_rect([x - 2.0, y - 2.0, w + 4.0, h + 4.0], r + 2.0, tested) } else { s };
         s.rounded_rect([x, y, w, h], r, on(b, part))
     };
 
@@ -545,9 +545,9 @@ fn gamepad(n: &InputNode, seen: &HashSet<u16>, face: [&'static str; 4], rest: [&
         let [x, y] = stick(n, code).unwrap_or_default();
         let cap = [at[0] + x * 11.0, at[1] + y * 11.0];
         s = ring(disc(s, at, 38.0, well), at, 38.0, 1.5, rim);
-        let (width, color) = edge_of(button);
-        s = ring(disc(s, cap, 25.0, on(button, part)), cap, 25.0, width, color);
-        s = ring(s, cap, 18.0, 1.0, rim);
+        // It moves all the time, so it stays calm: only its ring lights up, and only while pressed in.
+        s = ring(disc(s, cap, 25.0, part), cap, 25.0, 1.5, rim);
+        s = if down(button) { ring(s, cap, 16.0, 3.0, lit) } else { ring(s, cap, 18.0, 1.0, rim) };
     }
 
     let cross = if even { [111.0, 115.0] } else { [189.0, 171.0] };
@@ -559,7 +559,7 @@ fn gamepad(n: &InputNode, seen: &HashSet<u16>, face: [&'static str; 4], rest: [&
         let (sin, cos) = (i as f32 * PI / 2.0).sin_cos();
         let spin = |[x, y]: [f32; 2]| [cross[0] + x * cos - y * sin, cross[1] + x * sin + y * cos];
         let arm: Vec<[f32; 2]> = [[0.0, -3.0], [-11.0, -13.0], [-11.0, -33.0], [11.0, -33.0], [11.0, -13.0]].map(spin).to_vec();
-        s = s.fill(arm, if held { lit } else if seen.contains(&button) { tested } else { part });
+        s = s.fill(arm, if held { lit } else if seen.contains(&button) { c(0x564684) } else { part });
     }
     let mut out = el().key("pad").role("img").label("Stick positions, D-pad and face buttons").size(520.0, 317.0);
     let colors = if even { [0x60dec8, 0xff9099, 0x96bbff, 0xeda3ed] } else { [0xffd06b, 0xff8579, 0x7de698, 0x85bfff] }.map(c);
@@ -567,7 +567,7 @@ fn gamepad(n: &InputNode, seen: &HashSet<u16>, face: [&'static str; 4], rest: [&
     for (i, (button, [dx, dy])) in [NORTH, EAST, SOUTH, WEST].into_iter().zip([[0.0, -32.0], [32.0, 0.0], [0.0, 32.0], [-32.0, 0.0]]).enumerate() {
         let at = [409.0 + dx, 115.0 + dy];
         let (width, color) = edge_of(button);
-        s = ring(disc(s, at, 17.0, if down(button) { colors[i] } else { well }), at, 17.0, width, color);
+        s = ring(disc(s, at, 17.0, if down(button) { lit } else { well }), at, 17.0, width, color);
         words.push((face[i], at, 34.0, if down(button) { c(0x13121e) } else { colors[i] }, 16.0));
     }
     for (i, x) in [(0, 131.0), (1, 389.0)] {
@@ -701,14 +701,14 @@ fn scope(l: &Look, name: &str, trace: &[[f32; 2]], drift: bool, zone: f32) -> El
         for (i, reach) in st.sectors.iter().enumerate() {
             let (sin, cos) = ((i as f32 + 0.5) / SECTORS as f32 * TAU).sin_cos();
             let at = |d: f32| [mid[0] + cos * d, mid[1] + sin * d];
-            s = s.line(at(72.0), at(78.0), 4.0, LineCap::Butt, if *reach > 0.0 { l.good } else { l.line });
+            s = s.line(at(72.0), at(78.0), 4.0, LineCap::Butt, if *reach > 0.0 { l.violet } else { l.line });
         }
     }
     if trace.len() > 1 {
         s = s.stroke(trace.iter().copied().map(place).collect::<Vec<_>>(), 1.6, l.violet);
     }
     if let Some(last) = trace.last() {
-        s = disc(s, place(*last), 3.5, l.good);
+        s = disc(s, place(*last), 3.5, l.ink);
     }
     let pct = |v: f32| if trace.is_empty() { "-".to_string() } else { format!("{:.1}%", v * 100.0) };
     let covered = st.sectors.iter().filter(|r| **r > 0.0).count();
@@ -722,7 +722,7 @@ fn scope(l: &Look, name: &str, trace: &[[f32; 2]], drift: bool, zone: f32) -> El
         .child(text(name).key("name").font(look::STRONG).color(l.ink))
         .child(el().key("trace").role("img").label(format!("{name} trace")).size(180.0, 180.0).shape(s));
     if drift && !trace.is_empty() {
-        out = out.child(text(if outside { "Outside dead zone" } else { "Inside dead zone" }).key("verdict").font(look::SMALL).color(if outside { l.danger } else { l.good }));
+        out = out.child(text(if outside { "Outside dead zone" } else { "Inside dead zone" }).key("verdict").font(look::SMALL).color(if outside { l.danger } else { l.dim }));
     }
     out.child(text(main).key("main").font(look::STRONG).color(l.ink)).child(text(more).key("more").font(look::SMALL).color(l.dim))
 }
