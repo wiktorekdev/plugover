@@ -209,7 +209,7 @@ fn relay(s: &App, l: &Look, status: &Status, r: &RelayStatus, layer: &mut Vec<El
     let unpaired = r.pairing_required;
     let id = r.id.clone();
     let mut actions = row().key("actions").gap(4.0).center_y();
-    if r.online && status.bluetooth && r.bluetooth {
+    if r.online && status.bluetooth && r.bluetooth && !r.no_manage {
         let id = id.clone();
         actions = actions.child(ghost(l, "bluetooth", "Bluetooth", &icons::BLUETOOTH).on_press(move |s: &mut App| s.open_bluetooth(&id)));
     }

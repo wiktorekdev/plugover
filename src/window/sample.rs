@@ -148,6 +148,18 @@ pub const SCENES: &[Scene] = &[
         s.updates.entry(Some(RELAY.into())).or_default().sample();
         s.open(Sheet::Relay { id: RELAY.into() });
     }),
+    ("relay-not-ours", |s| {
+        devices(s);
+        s.status.as_mut().unwrap().relays[0].no_manage = true;
+        s.updates.entry(Some(RELAY.into())).or_default().sample();
+        s.open(Sheet::Relay { id: RELAY.into() });
+    }),
+    ("computer-menu", |s| {
+        relay_here(s);
+        let laptop = &mut s.sharing.here.as_mut().unwrap().computers[1];
+        laptop.no_manage = true;
+        s.menu = Some(format!("computer-menu-{}", laptop.id));
+    }),
     ("drive", |s| {
         devices(s);
         let d = &mut s.status.as_mut().unwrap().relays[0].devices[5];

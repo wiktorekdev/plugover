@@ -101,6 +101,9 @@ pub struct PairedHost {
     /// This host can connect free devices but cannot interrupt another host.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub free_only: bool,
+    /// This host may not change anything on the relay: its Bluetooth devices and its Plugover.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_manage: bool,
     pub id: String,
     pub name: String,
     pub key: String,

@@ -135,6 +135,7 @@ impl Daemon {
                     .collect();
                 api::RelayStatus {
                     free_only: snap.is_some_and(|s| s.free_only),
+                    no_manage: snap.is_some_and(|s| s.no_manage),
                     id: r.id.clone(),
                     name: r.name.clone(),
                     address: r.address.clone(),

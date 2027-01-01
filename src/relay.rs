@@ -757,17 +757,15 @@ impl Relay {
         let mut details = None;
         let result = match req {
             proto::RelayRequest::Manage { action } => {
-                let paired = |st: &RelayState| {
-                    ensure!(st.hosts.iter().any(|h| h.id == host.id && h.key == host.key), "Receiver no longer paired");
-                    Ok(())
-                };
+                let looks = matches!(action, Action::Info);
+                let paired = |st: &RelayState| if looks { still_paired(st, &host).map(drop) } else { self.may_manage(st, &host) };
                 self.manage(action, paired).map(|info| {
                     details = Some(info);
                     None
                 })
             }
             proto::RelayRequest::Take { busid, expected_owner } => self.may_have(&busid, &host).and_then(|()| self.take(&busid, &host, expected_owner.as_deref())).map(|()| None),
-            other => bluetooth(other, &host.name, &self.state_path),
+            other => self.state().and_then(|st| self.may_manage(&st, &host)).and_then(|()| bluetooth(other, &host.name, &self.state_path)),
         };
         let reply = match &result {
             Ok(nearby) => proto::RelayReply { ok: true, details, nearby: nearby.clone(), ..Default::default() },
@@ -806,6 +804,11 @@ impl Relay {
         info["port"] = st.port.unwrap_or(proto::DEFAULT_PORT).into();
         info["hostname"] = self.name.clone().into();
         Ok(info)
+    }
+
+    fn may_manage(&self, st: &RelayState, host: &PairedHost) -> Result<()> {
+        ensure!(!still_paired(st, host)?.no_manage, "This computer may not manage {}. Turn that on in Plugover there, under Paired receivers.", self.name);
+        Ok(())
     }
 
     /// Refuses what `host` could not use anyway, before anyone loses it to it.
@@ -903,8 +906,10 @@ impl Relay {
                 d.identity.blocked = Some(format!("Allow it in Plugover on {}", self.name));
             }
         }
+        let now = st.hosts.iter().find(|h| h.id == host.id);
         Ok(Snapshot {
-            free_only: st.hosts.iter().any(|h| h.id == host.id && h.free_only),
+            free_only: now.is_some_and(|h| h.free_only),
+            no_manage: now.is_some_and(|h| h.no_manage),
             relay_id: self.id.clone(), relay: self.name.clone(), devices, version: proto::VERSION.into(),
             #[cfg(any(target_os = "linux", windows))]
             bluetooth: crate::bluetooth::adapter(&self.sys),
@@ -1208,6 +1213,19 @@ pub fn set_takeover(path: &Path, who: &str, allow: bool) -> Result<RelayState> {
     state::load(path)
 }
 
+/// Whether a paired host may change things on this relay, not only use its devices.
+pub fn set_managing(path: &Path, who: &str, allow: bool) -> Result<RelayState> {
+    state::update(path, |st: &mut RelayState| {
+        one_host(&mut st.hosts, who)?.no_manage = !allow;
+        Ok(())
+    })?;
+    state::load(path)
+}
+
+fn still_paired<'a>(st: &'a RelayState, host: &PairedHost) -> Result<&'a PairedHost> {
+    st.hosts.iter().find(|h| h.id == host.id && h.key == host.key).context("Receiver no longer paired")
+}
+
 /// What to know before sharing such a device.
 pub fn warning(risk: Risk) -> &'static str {
     match risk {
@@ -1449,8 +1467,31 @@ mod tests {
         assert!(host::request(&paired, &interval(1)).is_err());
         host::request(&paired, &interval(60)).unwrap();
         assert_eq!(relay.state().unwrap().reconnect_seconds, Some(60));
-        let invalid = proto::RelayRequest::BtReconnect { address: "bad".into(), on: true };
-        assert!(host::request(&paired, &invalid).is_err());
+        let invalid = || proto::RelayRequest::BtReconnect { address: "bad".into(), on: true };
+        assert!(host::request(&paired, &invalid()).is_err());
+
+        // One that may not manage the relay still sees how it is, and changes nothing there.
+        let rules = root.join("relay.toml");
+        let limited = set_managing(&rules, "desktop", false).unwrap();
+        assert!(relay.snapshot(&limited, &limited.hosts[0]).unwrap().no_manage);
+        let refused = |req: proto::RelayRequest| format!("{:#}", host::request(&paired, &req).unwrap_err()).contains("may not manage");
+        for action in [Action::ReconnectInterval { seconds: 30 }, Action::Check, Action::Install { version: "99.0.0".into() }] {
+            assert!(refused(proto::RelayRequest::Manage { action }));
+        }
+        let address = || "AA:BB:CC:DD:EE:FF".to_string();
+        for req in [
+            invalid(),
+            proto::RelayRequest::BtScan { seconds: 0 },
+            proto::RelayRequest::BtPair { address: address() },
+            proto::RelayRequest::BtForget { address: address() },
+            proto::RelayRequest::BtDisconnect { address: address() },
+        ] {
+            assert!(refused(req));
+        }
+        assert_eq!(relay.state().unwrap().reconnect_seconds, Some(60));
+        host::request(&paired, &request).unwrap();
+        set_managing(&rules, "desktop", true).unwrap();
+        host::request(&paired, &interval(30)).unwrap();
 
         // So does unpairing: the host is told, not just dropped.
         assert_eq!(unpair(&root.join("relay.toml"), "desktop").unwrap().name, "desktop");

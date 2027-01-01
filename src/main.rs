@@ -343,7 +343,7 @@ enum Cmd {
         device: Option<String>,
         #[arg(value_name = "on|off", value_parser = ["on", "off"], requires = "device")]
         toggle: Option<String>,
-        /// Allow every eligible model again. This keeps the takeover setting.
+        /// Allow every eligible model again. This keeps the takeover and manage settings.
         #[arg(long, conflicts_with = "device")]
         all: bool,
         /// Only for this paired computer: its name or id, as `plugover status` shows it.
@@ -352,6 +352,9 @@ enum Cmd {
         /// Allow this computer to take devices from another receiver (on by default).
         #[arg(long, value_name = "on|off", value_parser = ["on", "off"], requires = "with", conflicts_with_all = ["device", "all"])]
         takeover: Option<String>,
+        /// Allow this computer to manage this sender: its Bluetooth devices and updates (on by default).
+        #[arg(long, value_name = "on|off", value_parser = ["on", "off"], requires = "with", conflicts_with_all = ["device", "all"])]
+        manage: Option<String>,
         #[arg(long, default_value_os_t = relay_state())]
         state: PathBuf,
     },
@@ -579,7 +582,7 @@ fn run(cli: Cli) -> Result<()> {
                 done(format!("Unpaired {}. Devices it had come back within a second.", paint(BOLD, &h.name)));
             }
         }
-        Cmd::Share { device, toggle, all, with, takeover, state } => {
+        Cmd::Share { device, toggle, all, with, takeover, manage, state } => {
             let with = with.as_deref();
             let st = match (device, all) {
                 // A device that is not plugged in can still be named by its id.
@@ -593,8 +596,13 @@ fn run(cli: Cli) -> Result<()> {
                     relay::share(&state, with, Some(relay::Change { device: &id, on, risk, narrow: true }))?
                 }
                 (None, true) => relay::share(&state, with, None)?,
-                (None, false) if takeover.is_some() => relay::set_takeover(&state, with.expect("clap requires --with"), takeover.as_deref() == Some("on"))?,
                 (None, false) => {
+                    if let (Some(who), Some(allow)) = (with, &takeover) {
+                        relay::set_takeover(&state, who, allow == "on")?;
+                    }
+                    if let (Some(who), Some(allow)) = (with, &manage) {
+                        relay::set_managing(&state, who, allow == "on")?;
+                    }
                     let st: state::RelayState = state::load(&state)?;
                     anyhow::ensure!(with.is_none_or(|w| st.host(w).is_some()), "no paired receiver called {} (see `plugover status`)", with.unwrap_or_default());
                     st

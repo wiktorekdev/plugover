@@ -347,7 +347,8 @@ pub fn print_relay_status(st: Option<&state::RelayState>) {
                     Some(l) => format!("  may use only {}", l.join(", ")),
                 };
                 let limit = if h.free_only { "  free devices only" } else { "" };
-                println!("  {}  {}{may}{limit}", cell(BOLD, &h.name, wn), paint(DIM, &h.id));
+                let manage = if h.no_manage { "  may not manage" } else { "" };
+                println!("  {}  {}{may}{limit}{manage}", cell(BOLD, &h.name, wn), paint(DIM, &h.id));
             }
         }
     }
@@ -420,10 +421,14 @@ pub fn print_share(st: &state::RelayState, only: Option<&str>) {
         println!("Storage and network adapters turned on:");
         list(&st.risky);
     }
-    for h in st.hosts.iter().filter(|h| only.map_or(h.free_only || h.share.is_some() || !h.unshared.is_empty(), |o| h.name == o || h.id == o)) {
+    for h in st.hosts.iter().filter(|h| only.map_or(h.free_only || h.no_manage || h.share.is_some() || !h.unshared.is_empty(), |o| h.name == o || h.id == o)) {
         if h.free_only || only.is_some() {
             let rule = if h.free_only { "can only connect free devices" } else { "can take over devices in use" };
             println!("{} {rule}.", paint(BOLD, &h.name));
+        }
+        if h.no_manage || only.is_some() {
+            let rule = if h.no_manage { "may not manage" } else { "may manage" };
+            println!("{} {rule} {me}: its Bluetooth devices and updates.", paint(BOLD, &h.name));
         }
         match &h.share {
             None if h.unshared.is_empty() => println!("All models shared by {me} are allowed."),

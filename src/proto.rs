@@ -242,6 +242,9 @@ pub struct Snapshot {
     /// This host can connect free devices but cannot interrupt another host.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub free_only: bool,
+    /// This host may not manage the relay (`PairedHost::no_manage`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_manage: bool,
     pub relay_id: String,
     pub relay: String,
     pub devices: Vec<DeviceInfo>,
@@ -284,7 +287,7 @@ mod tests {
 
     #[test]
     fn pongs_and_snapshots_tell_apart() {
-        let snap = Snapshot { free_only: false, bluetooth: false, relay_id: "r".into(), relay: "rig".into(), devices: vec![], version: "0.5.1".into() };
+        let snap = Snapshot { free_only: false, no_manage: false, bluetooth: false, relay_id: "r".into(), relay: "rig".into(), devices: vec![], version: "0.5.1".into() };
         let mut buf = Vec::new();
         send(&mut buf, &Pong { pong: 7 }).unwrap();
         send(&mut buf, &snap).unwrap();

@@ -56,6 +56,20 @@ take over devices in use**, or run:
 sudo plugover share --with laptop --takeover off
 ```
 
+## Managing the sender
+
+A receiver may also pair, disconnect and forget the sender's [Bluetooth devices](bluetooth.md) and
+have the sender install an update. To forbid that to one computer, such as a friend's, turn off
+**May manage Bluetooth and updates here** in the same menu, or run:
+
+```sh
+sudo plugover share --with laptop --manage off
+```
+
+It can still use the devices you share with it, also the Bluetooth ones.
+
+## Taking devices back
+
 If you stop sharing a device while a receiver uses it, the receiver keeps it until it returns it.
 **Take back** beside the device returns it at once, and no receiver connects it again by itself until
 its next stream. To take everything away from a computer, [unpair

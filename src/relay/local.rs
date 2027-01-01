@@ -27,6 +27,8 @@ pub enum Ask {
     NewDevices { shared: bool },
     /// Whether `host` may take devices others have.
     Takeover { host: String, allow: bool },
+    /// Whether `host` may manage this relay.
+    Managing { host: String, allow: bool },
     Unpair { host: String },
     /// Opens pairing with a new code.
     Code { anywhere: bool },
@@ -73,6 +75,9 @@ pub struct Computer {
     pub name: String,
     pub online: bool,
     pub free_only: bool,
+    /// It may not manage this relay.
+    #[serde(default)]
+    pub no_manage: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -154,6 +159,7 @@ impl Relay {
                 })?;
             }
             Ask::Takeover { host, allow } => drop(set_takeover(path, &host, allow)?),
+            Ask::Managing { host, allow } => drop(set_managing(path, &host, allow)?),
             Ask::Unpair { host } => drop(unpair(path, &host)?),
             Ask::Code { anywhere } => drop(open_pairing(path, anywhere)?),
             Ask::TakeBack { busid } => {
@@ -208,7 +214,7 @@ impl Relay {
             addresses: net::addresses().into_iter().map(|ip| if port == proto::DEFAULT_PORT { ip.to_string() } else { SocketAddr::new(ip, port).to_string() }).collect(),
             new_devices: st.share.is_none(),
             devices,
-            computers: st.hosts.iter().map(|h| Computer { id: h.id.clone(), name: h.name.clone(), online: online.get(&h.id).is_some_and(|n| *n > 0), free_only: h.free_only }).collect(),
+            computers: st.hosts.iter().map(|h| Computer { id: h.id.clone(), name: h.name.clone(), online: online.get(&h.id).is_some_and(|n| *n > 0), free_only: h.free_only, no_manage: h.no_manage }).collect(),
             pairing: state::load::<PairingWindow>(&PairingWindow::path(&self.state_path)).ok().filter(PairingWindow::is_open).map(|w| Pairing { code: w.code, expires: w.expires, anywhere: w.anywhere }),
             // Android has no firewall of its own.
             #[cfg(target_os = "android")]
@@ -404,6 +410,7 @@ mod tests {
         let narrowed = told(Ask::Share { device: "046d:c294".into(), on: false, host: Some(laptop.id.clone()) }).unwrap();
         assert_eq!((shared(&narrowed), &narrowed.devices[1].not_for), (vec![false, true], &vec![laptop.id.clone()]));
         assert!(told(Ask::Takeover { host: laptop.id.clone(), allow: false }).unwrap().computers[0].free_only);
+        assert!(told(Ask::Managing { host: laptop.id.clone(), allow: false }).unwrap().computers[0].no_manage);
         let code = told(Ask::Code { anywhere: true }).unwrap().pairing.unwrap();
         assert!(code.code.len() == 6 && code.anywhere && code.expires > state::now());
         assert!(told(Ask::TakeBack { busid: "1-1".into() }).unwrap_err().contains("no computer has 1-1"));

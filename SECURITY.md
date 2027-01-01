@@ -51,8 +51,9 @@ The sender does not ask before any of these, except that Windows asks there befo
 Bluetooth device. For an update, the sender itself chooses where to download from and checks the
 signature and checksum. The receiver cannot supply a file or an address, or choose an older version.
 
-On the sender, you can limit a receiver to some devices, forbid it to take over devices in use, or
-unpair it, which ends its access at once. A receiver cannot change these settings.
+On the sender, you can limit a receiver to some devices, forbid it to take over devices in use,
+forbid it to manage the sender, which covers Bluetooth and updates, or unpair it, which ends its
+access at once. A receiver cannot change these settings.
 
 Some devices are never lent: USB hubs, the drive the sender runs from, a drive in use there and the
 network adapter that carries the connection. Other drives and network adapters are lent only after

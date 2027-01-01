@@ -50,7 +50,7 @@ pub fn sheet(s: &App, l: &Look, id: &str, layer: &mut Vec<El>) {
             .child(fact(l, "Service uptime", format!("{}h {}m", up / 3600, up / 60 % 60)))
             .child(fact(l, "Paired receivers", i.hosts.to_string()))
             .child(fact(l, "Listening port", i.port.to_string()));
-        if let Some(now) = i.reconnect_seconds.filter(|_| r.online) {
+        if let Some(now) = i.reconnect_seconds.filter(|_| r.online && !r.no_manage) {
             let times: Vec<(String, String)> = [15, 30, 60, 120].iter().map(|t| (t.to_string(), format!("Every {t} s"))).collect();
             let options: Vec<(&str, &str)> = times.iter().map(|(v, n)| (v.as_str(), n.as_str())).collect();
             let id = r.id.clone();
@@ -69,7 +69,9 @@ pub fn sheet(s: &App, l: &Look, id: &str, layer: &mut Vec<El>) {
     if !kept.is_empty() {
         facts = facts.child(fact(l, "Stays there", kept.join(", ")));
     }
-    let end = if r.online || state.is_some_and(|u| u.running()) {
+    let end = if r.no_manage {
+        text(format!("Plugover {}. This computer may not manage {}. Turn that on in Plugover there, under Paired receivers.", r.version.as_deref().unwrap_or_default(), r.name)).key("how").font(look::SMALL).color(l.dim).wrap()
+    } else if r.online || state.is_some_and(|u| u.running()) {
         l.panel("updates").child(updates::panel(s, l, key, &r.name, r.version.as_deref(), None))
     } else {
         let how = if r.hung_up { "Update Plugover on the sender itself once; later updates work from here." } else { "Reconnect to manage updates." };

@@ -433,8 +433,12 @@ fn computer(s: &App, l: &Look, here: &Here, c: &Computer, layer: &mut Vec<El>) -
     if c.free_only {
         about.push("Only takes free devices".into());
     }
+    if c.no_manage {
+        about.push("May not manage this sender".into());
+    }
     let id = format!("computer-menu-{}", c.id);
     let (toggle, host, unpair, free_only) = (id.clone(), c.id.clone(), c.id.clone(), c.free_only);
+    let (managing, no_manage) = (c.id.clone(), c.no_manage);
     let menu = Menu::new(id.clone())
         .label(format!("Options for {}", c.name))
         .trigger(quiet(l, "options", &format!("Options for {}", c.name), &icons::ELLIPSIS))
@@ -444,6 +448,10 @@ fn computer(s: &App, l: &Look, here: &Here, c: &Computer, layer: &mut Vec<El>) -
         .item(MenuItem::new("May take over devices in use").checked(!free_only).on_select(move |s: &mut App| {
             s.menu = None;
             s.tell_relay(None, Ask::Takeover { host: host.clone(), allow: free_only }, None);
+        }))
+        .item(MenuItem::new("May manage Bluetooth and updates here").checked(!no_manage).on_select(move |s: &mut App| {
+            s.menu = None;
+            s.tell_relay(None, Ask::Managing { host: managing.clone(), allow: no_manage }, None);
         }))
         .separator()
         .item(MenuItem::new(format!("Unpair {}", c.name)).icon(&icons::TRASH_2).danger(true).on_select(move |s: &mut App| s.open(Sheet::Unpair { id: unpair.clone() })))
