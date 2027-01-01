@@ -7,7 +7,7 @@ mod linux;
 #[cfg(not(windows))]
 use linux as os;
 #[cfg(not(windows))]
-pub use linux::{add_launcher, input_readable, punktfunk_lacks_plugin};
+pub use linux::{CABLE_SOCKET, CABLE_STATE, add_launcher, cable, input_readable, is_root, punktfunk_lacks_plugin};
 pub use os::{autostart, fix, installed, open, open_window, set_autostart};
 #[cfg(windows)]
 pub use windows::{finish_usbip, notify, ps, supervise, usbip_outdated, usbip_postponed, usbip_version};
@@ -53,6 +53,11 @@ pub struct Args {
     /// Install the sender (the devices are plugged in here); with --uninstall, remove only the sender.
     #[arg(long = "sender", alias = "relay")]
     pub relay: bool,
+    /// Install the receiver on a small computer that hands the devices on over its USB cable, such as
+    /// a Raspberry Pi 4 or 5, to a computer without Plugover.
+    #[cfg(not(windows))]
+    #[arg(long, conflicts_with_all = ["host", "relay", "uninstall"])]
+    pub cable: bool,
     /// Remove Plugover from this computer: every role installed, or the one --sender or --receiver names.
     #[arg(long)]
     pub uninstall: bool,
@@ -257,6 +262,8 @@ fn setup(args: Args) -> Result<()> {
         (true, true, _) => BOTH.into(),
         (true, _, _) => vec![Role::Host],
         (_, true, _) => vec![Role::Relay],
+        #[cfg(not(windows))]
+        _ if ctx.args.cable => vec![Role::Host],
         _ if !ctx.interactive => bail!("no terminal to ask on; pass --receiver, --sender or --uninstall"),
         _ => choose(&found)?,
     };

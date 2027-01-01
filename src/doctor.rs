@@ -130,7 +130,15 @@ fn check_relay(state_path: &Path) -> bool {
 fn check_host(endpoint: &Path) -> bool {
     let mut healthy = true;
     #[cfg(not(windows))]
-    {
+    if crate::setup::cable() {
+        match crate::cable::port() {
+            Ok(port) => ok("USB port for the cable", port),
+            Err(e) => {
+                healthy = false;
+                fail("USB port for the cable", "not there", Some(&e.to_string()));
+            }
+        }
+    } else {
         let sys: &Path = SYS.as_ref();
         match crate::sysfs::vhci_free(sys) {
             Ok((usb2, usb3)) => ok("Virtual USB ports", format!("ready, {usb2} for USB 2 and {usb3} for USB 3 free")),

@@ -28,6 +28,8 @@ mod driver_test;
 mod follow;
 #[cfg(any(target_os = "linux", windows))]
 mod games;
+#[cfg(target_os = "linux")]
+mod cable;
 mod hid;
 mod host;
 mod hostd;
@@ -385,6 +387,10 @@ enum Cmd {
     Host {
         #[arg(long, default_value_os_t = config_dir().join("host.toml"))]
         config: PathBuf,
+        /// Hand devices on over the USB cable of this computer, such as a Raspberry Pi 4 or 5.
+        #[cfg(target_os = "linux")]
+        #[arg(long)]
+        cable: bool,
         /// Run it again when it crashes, with its output in the log file.
         #[cfg(windows)]
         #[arg(long)]
@@ -514,6 +520,10 @@ fn config_dir() -> PathBuf {
 
 #[cfg(not(windows))]
 fn config_dir() -> PathBuf {
+    // Anyone else has settings of their own here, such as those of a sender's window.
+    if setup::cable() && setup::is_root() {
+        return setup::CABLE_STATE.into();
+    }
     env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".config")).join("plugover")
 }
 
@@ -536,6 +546,9 @@ fn endpoint() -> PathBuf {
 /// Outside /run on purpose: the punktfunk plugin sandbox can be given this directory.
 #[cfg(not(windows))]
 fn endpoint() -> PathBuf {
+    if setup::cable() {
+        return setup::CABLE_SOCKET.into();
+    }
     env::var_os("XDG_STATE_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".local/state")).join("plugover/host.sock")
 }
 
@@ -591,7 +604,16 @@ fn run(cli: Cli) -> Result<()> {
         }
         #[cfg(windows)]
         Cmd::Host { supervise: true, .. } => setup::supervise()?,
-        Cmd::Host { config, .. } => {
+        Cmd::Host {
+            config,
+            #[cfg(target_os = "linux")]
+            cable,
+            ..
+        } => {
+            #[cfg(target_os = "linux")]
+            if cable {
+                cable::start()?;
+            }
             // For the test of going back to an earlier version (driver.yml).
             #[cfg(all(windows, debug_assertions))]
             anyhow::ensure!(!program_data().join("broken").exists(), "this version is broken on purpose");
@@ -854,6 +876,9 @@ fn window_roles() -> (bool, bool) {
             (_, false) => (true, false),
             found => found,
         },
+        // One for the cable belongs to root, and a window to who sits here.
+        #[cfg(not(windows))]
+        (true, true) if setup::cable() => (false, true),
         (relay, host) => (host, relay),
     }
 }

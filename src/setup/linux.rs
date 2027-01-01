@@ -27,6 +27,14 @@ const VHCI_RULE: &str = "/etc/udev/rules.d/70-plugover-vhci.rules";
 const HOST_RULES: [&str; 3] = [UHID_RULE, VHCI_RULE, INPUT_RULE];
 /// punktfunk-host's packaged rule, which gives the `punktfunk` group vhci-hcd.
 const PUNKTFUNK_RULE: &str = "/usr/lib/udev/rules.d/60-punktfunk.rules";
+/// The receiver that hands devices on over its USB cable. It runs as root, which making a USB device
+/// takes, and so has its own places.
+const CABLE_UNIT: &str = "/etc/systemd/system/plugover-cable.service";
+pub const CABLE_STATE: &str = "/var/lib/plugover-cable";
+pub const CABLE_SOCKET: &str = "/run/plugover-cable/api.sock";
+const PI_CONFIG: &str = "/boot/firmware/config.txt";
+/// What makes the USB-C port of a Raspberry Pi the device's end of a cable.
+const PI_PORT: &str = "# Plugover: USB-C as the device's end of a cable\n[all]\ndtoverlay=dwc2,dr_mode=peripheral\n";
 const NFT_CONF: &str = "/etc/nftables.conf";
 const ZSH_COMPLETION: &str = "/usr/local/share/zsh/site-functions/_plugover";
 const VHCI: &str = "/sys/devices/platform/vhci_hcd.0";
@@ -48,6 +56,11 @@ fn relay_bin() -> &'static str {
 fn os_id() -> Option<String> {
     let text = fs::read_to_string("/etc/os-release").ok()?;
     text.lines().find_map(|l| l.strip_prefix("ID=").map(|v| v.trim_matches('"').to_string()))
+}
+
+/// The receiver here is one for the cable.
+pub fn cable() -> bool {
+    Path::new(CABLE_UNIT).exists()
 }
 
 fn host_bin() -> PathBuf {
@@ -73,6 +86,7 @@ pub fn logs(role: Role, follow: bool, lines: usize) -> Result<()> {
     let mut c = Command::new("journalctl");
     match role {
         Role::Relay => c.args(["-u", "plugover-relay"]),
+        _ if cable() => c.args(["-u", "plugover-cable"]),
         _ => c.args(["--user", "-u", "plugover-host"]),
     };
     c.args(["--no-pager", "-o", "short-iso", "-n", &lines.to_string()]);
@@ -86,7 +100,7 @@ pub fn logs(role: Role, follow: bool, lines: usize) -> Result<()> {
 
 /// Which roles are installed here.
 pub fn installed() -> (bool, bool) {
-    (Path::new(RELAY_UNIT).exists(), host_unit().exists())
+    (Path::new(RELAY_UNIT).exists(), host_unit().exists() || cable())
 }
 
 pub fn service_binary(relay: bool) -> Option<PathBuf> {
@@ -175,7 +189,7 @@ pub fn punktfunk_lacks_plugin() -> bool {
     super::plugin_files(&plugin_vendor()).next().is_none() && probe("punktfunk-host", &["--version"]).is_some()
 }
 
-fn is_root() -> bool {
+pub fn is_root() -> bool {
     fs::metadata("/proc/self").is_ok_and(|m| m.uid() == 0)
 }
 
@@ -278,7 +292,7 @@ pub fn detect() -> Result<Found> {
     let systemd = probe("systemctl", &["--version"]).map(|l| l.split_whitespace().take(2).collect::<Vec<_>>().join(" "));
     let punktfunk = probe("punktfunk-host", &["--version"]).and_then(|l| l.split_whitespace().nth(1).map(str::to_string));
     let relay = unit_bin(Path::new(RELAY_UNIT)).and_then(|b| version_of(&b));
-    let host = unit_bin(&host_unit()).and_then(|b| version_of(&b));
+    let host = unit_bin(&host_unit()).or_else(|| unit_bin(Path::new(CABLE_UNIT))).and_then(|b| version_of(&b));
 
     let mut lines = vec![line(Mark::Ok, os, format!("{}{}", std::env::consts::ARCH, systemd.as_ref().map(|s| format!(" · {s}")).unwrap_or_default()))];
     // Installed is not enough: containers and WSL often have systemctl without systemd running.
@@ -308,6 +322,7 @@ pub fn detect() -> Result<Found> {
 pub fn plan(role: Role, found: &Found, ctx: &Ctx) -> Result<Plan> {
     match role {
         Role::Relay => plan_relay(found, ctx),
+        Role::Host if ctx.args.cable || cable() => plan_cable(found),
         Role::Host => plan_host(found),
         Role::Uninstall => plan_uninstall(found, ctx),
     }
@@ -338,7 +353,7 @@ fn install_self(target: &Path, as_root: bool) -> Result<()> {
 }
 
 pub fn binary(role: Role) -> PathBuf {
-    if role == Role::Relay { relay_bin().into() } else { host_bin() }
+    if role == Role::Relay || cable() { relay_bin().into() } else { host_bin() }
 }
 
 /// Removes a file of ours, whoever owns it.
@@ -948,6 +963,89 @@ fn plan_host(found: &Found) -> Result<Plan> {
     Ok(Plan { lines, notices: Vec::new(), root, steps, after })
 }
 
+const CABLE_SERVICE: &str = "[Unit]
+Description=Plugover receiver: hands devices on over the USB cable
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=@BIN@ host --cable
+Restart=on-failure
+RestartSec=5
+StateDirectory=plugover-cable
+RuntimeDirectory=plugover-cable
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target
+";
+
+/// A small computer whose USB port is the device's end of a cable.
+fn plan_cable(found: &Found) -> Result<Plan> {
+    anyhow::ensure!(!host_unit().exists(), "this computer is a receiver already; remove that first with {}", cmd("plugover setup --uninstall --receiver"));
+    anyhow::ensure!(has_module("libcomposite") && has_module("usb_f_fs"), "this Linux cannot act as a USB device: its kernel has no libcomposite and usb_f_fs modules");
+    let port = crate::cable::port();
+    let config = fs::read_to_string(PI_CONFIG).ok().filter(|_| port.is_err());
+    let mut lines = vec![install_line(&found.host, "receiver for the cable", &format!("{}, systemd service", relay_bin()))];
+    match (&port, &config) {
+        (Ok(port), _) => lines.push(line(Mark::Ok, "USB port for the cable", port.clone())),
+        (_, Some(c)) if !c.contains(PI_PORT) => lines.push(line(Mark::Todo, "Make the USB-C port one for the cable", format!("in {PI_CONFIG}, after a restart"))),
+        (_, Some(_)) => lines.push(line(Mark::Warn, "USB port for the cable", "needs a restart of this computer")),
+        (Err(e), None) => bail!("{e}"),
+    }
+    let mut steps: Vec<(String, Action)> = vec![
+        (format!("Installing plugover {VERSION}"), Box::new(|| install_self(Path::new(relay_bin()), true))),
+        ("Adding tab completion".into(), Box::new(|| add_completion(true))),
+        ("Loading libcomposite".into(), Box::new(|| load_module("libcomposite"))),
+    ];
+    if let Some(config) = config.filter(|c| !c.contains(PI_PORT)) {
+        steps.push((format!("Changing {PI_CONFIG}"), Box::new(move || root_write(PI_CONFIG, &format!("{}\n{PI_PORT}", config.trim_end_matches('\n'))))));
+    }
+    let ready = port.is_ok();
+    steps.push((
+        "Adding the service".into(),
+        Box::new(move || {
+            root_write(CABLE_UNIT, &CABLE_SERVICE.replace("@BIN@", relay_bin()))?;
+            root("systemctl", &["daemon-reload"])?;
+            root("systemctl", &["enable", "plugover-cable"])?;
+            if ready { root("systemctl", &["restart", "plugover-cable"]).map(drop) } else { Ok(()) }
+        }),
+    ));
+    if ready {
+        steps.push(("Checking that it answers".into(), Box::new(|| wait_for("the receiver", || root(relay_bin(), &["status"]).is_ok()))));
+    }
+    let after: Action = Box::new(move || {
+        if !ready {
+            warn("Restart this computer", "its USB-C port is one for the cable only after that", None);
+        }
+        println!("\n  {} {}, then {} to choose what goes over the cable.", paint(DIM, "Next:"), cmd("sudo plugover pair"), cmd("sudo plugover auto <device> on"));
+        Ok(())
+    });
+    Ok(Plan { lines, notices: Vec::new(), root: true, steps, after })
+}
+
+fn remove_cable(purge: bool) -> Result<()> {
+    let _ = root("systemctl", &["disable", "--now", "plugover-cable"]);
+    let ours = unit_bin(Path::new(CABLE_UNIT)).filter(|b| b == Path::new(own_relay_bin()) && !Path::new(RELAY_UNIT).exists());
+    root("rm", &["-f", CABLE_UNIT, &modules_file("libcomposite")])?;
+    if let Some(config) = fs::read_to_string(PI_CONFIG).ok().filter(|c| c.contains(PI_PORT)) {
+        root_write(PI_CONFIG, &config.replace(&format!("\n{PI_PORT}"), "\n").replace(PI_PORT, ""))?;
+    }
+    if let Some(bin) = ours {
+        root("rm", &["-f", &bin.to_string_lossy()])?;
+        remove_completion(true)?;
+    }
+    root("systemctl", &["daemon-reload"])?;
+    if purge {
+        root("rm", &["-rf", CABLE_STATE])?;
+    }
+    Ok(())
+}
+
 /// Plugover in the app menu. A package brings its own files; otherwise the host writes them each
 /// time it starts, so an update from a version without them adds them too, and setup does on a
 /// relay with a desktop. For everyone when root runs setup.
@@ -1002,6 +1100,9 @@ pub fn open(socket: &Path) -> Result<()> {
         ["WAYLAND_DISPLAY", "DISPLAY"].iter().any(|v| std::env::var_os(v).is_some()),
         "there is no desktop here to open a window on; plugover --help lists the commands that do the same"
     );
+    if cable() && !Path::new(RELAY_UNIT).exists() {
+        bail!("a receiver for the cable has no window; {} lists the commands that do the same", cmd("plugover --help"));
+    }
     if crate::window_roles().0 {
         start_if_stopped(socket)?;
     }
@@ -1095,7 +1196,7 @@ fn plan_uninstall(found: &Found, ctx: &Ctx) -> Result<Plan> {
         steps.push(("Removing the sender".into(), Box::new(move || remove_relay(purge))));
     }
     if host {
-        steps.push(("Removing the receiver".into(), Box::new(move || remove_host(purge))));
+        steps.push(("Removing the receiver".into(), Box::new(move || if cable() { remove_cable(purge) } else { remove_host(purge) })));
     }
     let everything = relay == found.relay.is_some() && host == found.host.is_some();
     let after: Action = Box::new(move || {
@@ -1106,12 +1207,12 @@ fn plan_uninstall(found: &Found, ctx: &Ctx) -> Result<Plan> {
     // The host's completion for everyone goes with the last role.
     let rules = HOST_RULES.iter().any(|r| Path::new(r).exists());
     let completion = found.relay.is_none() && Path::new(ZSH_COMPLETION).exists();
-    Ok(Plan { lines, notices: Vec::new(), steps, root: relay || (host && (rules || completion)), after })
+    Ok(Plan { lines, notices: Vec::new(), steps, root: relay || (host && (rules || completion || cable())), after })
 }
 
 fn remove_relay(purge: bool) -> Result<()> {
     // A package's binary stays for the package manager to remove.
-    let ours = unit_bin(Path::new(RELAY_UNIT)).filter(|b| [RELAY_BIN, RELAY_BIN_STEAMOS].iter().any(|own| b == Path::new(own)));
+    let ours = unit_bin(Path::new(RELAY_UNIT)).filter(|b| [RELAY_BIN, RELAY_BIN_STEAMOS].iter().any(|own| b == Path::new(own)) && !cable());
     let _ = root("systemctl", &["disable", "--now", "plugover-relay"]);
     // A firewall that has gone away since should not leave the rest half removed.
     if let Err(e) = close_firewall() {
@@ -1121,7 +1222,9 @@ fn remove_relay(purge: bool) -> Result<()> {
     if let Some(bin) = ours {
         root("rm", &["-f", &bin.to_string_lossy()])?;
     }
-    remove_completion(true)?;
+    if !cable() {
+        remove_completion(true)?;
+    }
     if !host_unit().exists() {
         launcher_files().iter().for_each(|f| drop(fs::remove_file(f)));
         if purge {

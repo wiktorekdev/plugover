@@ -175,8 +175,10 @@ pub fn call(endpoint: &Path, req: &Request) -> Result<Value> {
     #[allow(unused_mut)]
     let mut msg = serde_json::to_value(req)?;
     #[cfg(unix)]
-    let s = std::os::unix::net::UnixStream::connect(endpoint)
-        .with_context(|| format!("the receiver daemon is not running ({}); start `plugover host`", endpoint.display()))?;
+    let s = std::os::unix::net::UnixStream::connect(endpoint).map_err(|e| match e.kind() {
+        std::io::ErrorKind::PermissionDenied => anyhow::anyhow!("only root may talk to the receiver here; run this with sudo"),
+        _ => anyhow::anyhow!("the receiver daemon is not running ({}: {e}); start `plugover host`", endpoint.display()),
+    })?;
     #[cfg(windows)]
     let s = {
         let token = fs::read_to_string(endpoint).map_err(|e| match e.kind() {

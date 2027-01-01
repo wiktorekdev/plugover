@@ -35,6 +35,12 @@ makes a USB device of it instead, and translates the reports of PlayStation and 
 what they use on a cable. For Xbox controllers that is Microsoft's [GIP
 protocol](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gipusb/e7c90904-5e21-426e-b9ad-d82adeee0dbc).
 
+## Over a USB cable
+
+On a [receiver for a cable](cable.md) Plugover makes the device on the computer's own USB port,
+through FunctionFS, a part of Linux. Its description is that of the real device, without what
+FunctionFS does not know, and every request that comes over the cable goes to the real one.
+
 ## Keyboards and mice in gamescope
 
 A headless gamescope reads no input devices. While a stream runs on one, the receiver takes the

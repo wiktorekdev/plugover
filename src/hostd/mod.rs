@@ -368,8 +368,15 @@ impl Daemon {
         for id in ids {
             self.watch(id);
         }
-        crate::tray::start(self.clone());
-        crate::alerts::start(self.clone());
+        // A receiver for the cable runs as root, with no desktop to tell.
+        #[cfg(target_os = "linux")]
+        let desktop = !crate::cable::on();
+        #[cfg(not(target_os = "linux"))]
+        let desktop = true;
+        if desktop {
+            crate::tray::start(self.clone());
+            crate::alerts::start(self.clone());
+        }
         #[cfg(any(target_os = "linux", windows))]
         self.automate();
         let probe = self.clone();

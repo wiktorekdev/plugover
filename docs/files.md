@@ -45,6 +45,17 @@ The `.deb` package puts the program in `/usr/bin` and the menu entry, icon and t
 `/usr/share`. Logs go to the system journal, and the log of the last setup to `plugover-setup.log` in
 the temporary folder.
 
+## Linux receiver for a USB cable
+
+| What | Where |
+|---|---|
+| Program and tab completion | The same as on a sender |
+| Service | `/etc/systemd/system/plugover-cable.service` |
+| Pairings, settings and connected devices | `/var/lib/plugover-cable/`, only for root |
+| Socket for the commands | `/run/plugover-cable/api.sock`, only for root |
+| Kernel modules loaded at boot | `/etc/modules-load.d/plugover-libcomposite.conf` |
+| The port for the cable | Three lines at the end of `/boot/firmware/config.txt`, on a Raspberry Pi |
+
 ## Windows
 
 | What | Where |

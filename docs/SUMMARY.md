@@ -19,6 +19,7 @@
 - [Sharing](sharing.md)
 - [Bluetooth](bluetooth.md)
 - [Over the internet](remote.md)
+- [Over a USB cable](cable.md)
 - [Names and identical devices](names.md)
 - [Keyboards and mice during streams](keyboards.md)
 

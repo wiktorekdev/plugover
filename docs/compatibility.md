@@ -17,6 +17,7 @@ work. This page says what has been tried on real hardware.
 - [Android](android.md) as sender, in emulators with Android 11 and 16
 - Bluetooth on Windows, both as sender and as receiver
 - Battery levels and the controls test on Windows
+- A Raspberry Pi as a receiver [over a USB cable](cable.md)
 
 **Not tried yet**
 

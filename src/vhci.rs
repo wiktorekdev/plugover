@@ -15,7 +15,7 @@ pub struct Attachment {
     /// takes the port after it.
     #[cfg(target_os = "linux")]
     pub devid: u32,
-    /// A Bluetooth device, recreated through uhid instead of USB/IP.
+    /// A Bluetooth device, recreated through uhid instead of USB/IP, or one on the cable.
     #[cfg(target_os = "linux")]
     pub hid: Option<crate::hid::Link>,
     /// What its battery and force feedback were when last read.
@@ -233,7 +233,7 @@ mod imp {
 /// The relay's answer is for the device asked for: the same busid and, when `vid` says which
 /// maker's device was there when it was chosen, still that maker's. Another device may have been
 /// plugged into the port since; a wheel switching modes keeps its maker.
-fn same_device(dev: &crate::usbip::ExportedDevice, busid: &str, vid: Option<u16>) -> Result<()> {
+pub(crate) fn same_device(dev: &crate::usbip::ExportedDevice, busid: &str, vid: Option<u16>) -> Result<()> {
     anyhow::ensure!(dev.busid == busid, "the sender answered for {} instead of {busid}", dev.busid);
     anyhow::ensure!(
         vid.is_none_or(|v| v == dev.vid),
@@ -259,6 +259,10 @@ pub fn vendor(id: &str) -> Option<u16> {
 /// `vid` is the maker of the device chosen, when known (see `same_device`). `risk` tells drives and
 /// network adapters, which move a lot of data, from the rest.
 pub fn attach(sys: &Path, relay: &PairedRelay, busid: &str, vid: Option<u16>, risk: Option<Risk>) -> Result<Attachment> {
+    #[cfg(target_os = "linux")]
+    if crate::cable::on() {
+        return Ok(Attachment { port: 0, devid: 0, hid: Some(crate::cable::attach(relay, busid, vid)?) });
+    }
     #[cfg(target_os = "linux")]
     if crate::hid::is_bluetooth(busid) {
         return Ok(Attachment { port: 0, devid: 0, hid: Some(crate::hid::attach(relay, busid)?) });

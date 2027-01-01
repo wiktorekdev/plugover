@@ -397,6 +397,11 @@ mod linux {
     }
 
     impl Link {
+        /// Something that runs until `alive` is false, which closing `stream` brings about.
+        pub(crate) fn new(alive: Arc<AtomicBool>, stream: TcpStream) -> Self {
+            Self { alive, stream }
+        }
+
         pub fn alive(&self) -> bool {
             self.alive.load(Ordering::SeqCst)
         }
