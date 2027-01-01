@@ -322,7 +322,8 @@ mod linux {
                 OUTPUT if !p.is_empty() => {
                     let mut out = if numbered { Vec::new() } else { vec![0] };
                     out.extend(&p[1..]);
-                    to_dev.write_all(&out)?;
+                    // One report the device does not take is no reason to take the device away.
+                    let _ = to_dev.write_all(&out);
                 }
                 GET if p.len() >= 6 => {
                     let (id, rnum, rtype) = (&p[..4], p[4], p[5]);

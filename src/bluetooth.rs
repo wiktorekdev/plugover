@@ -237,7 +237,6 @@ mod linux {
         Ok(())
     }
 
-    /// Unpairs the device at `address`.
     /// How full BlueZ says each device's battery is, by address as busids spell it (lowercase, no
     /// colons): the devices that report it over Bluetooth LE's battery service rather than to the
     /// kernel.
@@ -256,6 +255,7 @@ mod linux {
         })
     }
 
+    /// Unpairs the device at `address`.
     pub fn forget(address: &str) -> Result<()> {
         zbus::block_on(async {
             let c = Connection::system().await.context("connecting to the system bus")?;
