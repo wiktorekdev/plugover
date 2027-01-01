@@ -34,6 +34,7 @@ pub const SCENES: &[Scene] = &[
     ("sunshine", |s| {
         devices(s);
         s.status.as_mut().unwrap().sessions = vec!["Sunshine".into()];
+        s.stream.0 = true;
     }),
     ("waiting", |s| {
         devices(s);
@@ -223,6 +224,7 @@ pub const SCENES: &[Scene] = &[
         s.sharing.sample();
         s.sharing.here.as_mut().unwrap().computers.clear();
         s.page = Page::Sharing;
+        s.stream.0 = true;
     }),
     ("menu", |s| {
         devices(s);

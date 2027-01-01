@@ -160,6 +160,8 @@ pub struct App {
     updates: HashMap<Option<String>, updates::State>,
     /// Updating this computer updates its senders too.
     senders_too: bool,
+    /// Whether the header says what streams: under the pointer, and for a moment after a change.
+    stream: (bool, bool),
     /// Until when senders that show up are updated without being asked about.
     senders_until: Option<std::time::Instant>,
 }
@@ -196,6 +198,7 @@ impl App {
             settings: Default::default(),
             updates: HashMap::new(),
             senders_too: true,
+            stream: (false, false),
             senders_until: None,
         }
     }
@@ -314,6 +317,11 @@ impl App {
                 if status.version != ours && self.status.as_ref().is_some_and(|s| s.version == ours) {
                     self.app_action::<Value>("window", serde_json::json!({}), |_, _, tx| tx.quit());
                 }
+                let streams = |s: &Status| (s.session, s.sessions.clone());
+                if self.status.as_ref().is_some_and(|s| streams(s) != streams(&status)) {
+                    self.stream.1 = true;
+                    self.later(Duration::from_secs(4), |s, _| s.stream.1 = false);
+                }
                 self.status = Some(status);
                 self.senders_follow();
                 self.bluetooth_moved();
@@ -417,18 +425,11 @@ fn header(s: &App, l: &Look, controls: (f32, f32)) -> El {
         }
         tabs = tabs.child(tab);
     }
-    let mut right = row().key("right").gap(6.0).center_y();
+    // One pace for all of it, or the words of `stream` slide over what is next to them.
+    let mut right = row().key("right").gap(6.0).center_y().motion(rune::Spring::new(0.36, 0.0));
     if let Some(status) = &s.status {
         // Many never stream; only those who do want to know that nothing streams now.
-        right = right.children((status.session || status.watching).then(|| {
-            let apps: Vec<&str> = if status.sessions.is_empty() { vec![""] } else { status.sessions.iter().map(String::as_str).collect() };
-            row().key("stream").gap(8.0).center_y().px(8.0)
-                .children(apps.into_iter().map(|app| {
-                    let glyph = icon(icons::app(&app.to_ascii_lowercase()), 18.0).key(app).a11y_hidden();
-                    if status.session { glyph.color(l.ink) } else { glyph.color(l.dim) }
-                }))
-                .child(look::words(stream_line(status)).font(look::BODY).color(if status.session { l.ink } else { l.dim }).max_w(if l.width < 1000.0 { 150.0 } else { 300.0 }).truncate())
-        }));
+        right = right.children((status.session || status.watching).then(|| stream(s, l, status)));
         if !status.relays.is_empty() {
             right = right.child(look::ghost(l, "pair", "Add sender", &icons::PLUS).on_press(|s: &mut App| s.start_pairing()));
         }
@@ -449,12 +450,35 @@ fn header(s: &App, l: &Look, controls: (f32, f32)) -> El {
         .child(right)
 }
 
-fn stream_line(s: &Status) -> String {
-    match s.session {
-        true if s.sessions.is_empty() => "Streaming".into(),
-        true => format!("{} active", s.sessions.join(", ")),
-        false => "Waiting for a stream".into(),
-    }
+/// The apps that stream, or that none does. Their icons are enough to know at a glance; what they
+/// say slides out from behind them under the pointer, and by itself when that changes.
+fn stream(s: &App, l: &Look, status: &Status) -> El {
+    let what = if !status.session {
+        "Waiting for a stream".into()
+    } else if status.sessions.is_empty() {
+        "Streaming".into()
+    } else if l.width < 1000.0 {
+        status.sessions.join(", ")
+    } else {
+        format!("Streaming with {}", status.sessions.join(" and "))
+    };
+    let open = s.stream.0 || s.stream.1;
+    let apps = if status.sessions.is_empty() { vec![String::new()] } else { status.sessions.clone() };
+    let last = apps.len() - 1;
+    let icons = apps.iter().enumerate().map(|(i, app)| {
+        let glyph = icon(icons::app(&app.to_ascii_lowercase()), 20.0).key("icon").color(if status.session { l.ink } else { l.dim });
+        let live = (status.session && i == last).then(|| el().key("live").size(8.0, 8.0).radius(4.0).fill(l.good).border(1.5, l.frame[0]).absolute(14.0, 13.0));
+        el().key(app.clone()).size(20.0, 20.0).ml(if i == 0 { 0.0 } else { 6.0 }).child(glyph).children(live)
+    });
+    let words = row().key("words").clip_x().h_full().center_y()
+        .child(text(what.clone()).key("text").font(look::BODY).color(if status.session { l.ink } else { l.dim }).ml(9.0).nowrap().opacity(if open { 1.0 } else { 0.0 }).a11y_hidden());
+    row().key("stream").role("status").label(what).h(32.0).px(8.0).center_y()
+        .on_hover_change(|s: &mut App, inside, tx| {
+            tx.animated();
+            s.stream.0 = inside;
+        })
+        .children(icons)
+        .child(if open { words } else { words.w(0.0) })
 }
 
 impl App {
@@ -801,6 +825,23 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
+    #[test]
+    fn what_streams_is_told_under_the_pointer() {
+        let mut s = App::new(None, (true, false));
+        sample::scene(&mut s, "devices");
+        let mut rt = rune::Runtime::new(s, view, (1180.0, 800.0), rune::Env { system_dark: true, scale: 1.0 });
+        // It gets wider towards the left.
+        let middle = |rt: &mut rune::Runtime<App>| {
+            (0..60).for_each(|i| { rt.frame(f64::from(i) / 60.0); });
+            rt.find("stream").unwrap()
+        };
+        let before = middle(&mut rt);
+        rt.pointer_move(before.0, before.1);
+        assert!(middle(&mut rt).0 < before.0 - 50.0);
+        rt.pointer_move(300.0, 400.0);
+        assert!((middle(&mut rt).0 - before.0).abs() < 1.0);
+    }
+
     #[test]
     fn corners_are_round_until_turned_off() {
         let prefs: Prefs = serde_json::from_str(r#"{"theme":"dark","compact":true}"#).unwrap();
