@@ -159,7 +159,13 @@ pub fn pair(address: &str, our_name: &str, code: &str) -> Result<PairedRelay> {
 pub fn request(relay: &PairedRelay, req: &proto::RelayRequest) -> Result<proto::RelayReply> {
     let (id, key) = credentials(relay)?;
     let mut s = connect(&relay.address)?;
-    let session = proto::open(&mut s, proto::REQUEST, &id, &key)?;
+    let session = match proto::open(&mut s, proto::REQUEST, &id, &key) {
+        Err(e) if proto::hung_up(&e) && matches!(req, proto::RelayRequest::Manage { .. }) => {
+            s = connect(&relay.address)?;
+            proto::open_before_0_21(&mut s, proto::REQUEST, &id, &key)?
+        }
+        r => r?,
+    };
     s.write_all(&session.sign(proto::REQUEST_CONTEXT))?;
     s.set_read_timeout(Some(std::time::Duration::from_secs(60)))?;
     let (r, mut w) = tls::wrap(s.try_clone()?, s.try_clone()?, &session, false);

@@ -1714,6 +1714,39 @@ mod tests {
         address
     }
 
+    /// A sender before 0.21 hangs up on the handshake of this one, and still takes an update.
+    #[test]
+    fn an_older_sender_can_be_told_to_update() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let (address, key) = (l.local_addr().unwrap().to_string(), [7u8; 32]);
+        let sender = thread::spawn(move || {
+            let mut asked = Vec::new();
+            for mut s in l.incoming().flatten().take(3) {
+                let mut hello = [0u8; 4 + 4 + 8 + 32];
+                s.read_exact(&mut hello[..4]).unwrap();
+                if &hello[..4] != b"PLV3" {
+                    continue;
+                }
+                s.read_exact(&mut hello[4..]).unwrap();
+                let nonce = [5u8; 32];
+                s.write_all(&nonce).unwrap();
+                let both = [&nonce[..], &hello[16..], &hello[4..8]].concat();
+                let mut tag = [0u8; auth::TAG_LEN];
+                s.read_exact(&mut tag).unwrap();
+                assert!(auth::verify(&key, &both, proto::REQUEST_CONTEXT, &tag));
+                let (r, mut w) = tls::wrap(s.try_clone().unwrap(), s, &auth::Session::before_0_21(key, both), true);
+                asked.push(proto::read_line(&mut BufReader::new(r)).unwrap().unwrap());
+                proto::send(&mut w, &proto::RelayReply { ok: true, details: Some(serde_json::json!({ "current": "0.20.0" })), ..Default::default() }).unwrap();
+            }
+            asked
+        });
+        let relay = PairedRelay { id: "r".into(), name: "rig".into(), address, named: None, host_id: hex::encode([1u8; 8]), key: hex::encode(key) };
+        let install = proto::RelayRequest::Manage { action: proto::Action::Install { version: "0.21.1".into() } };
+        assert_eq!(host::request(&relay, &install).unwrap().details.unwrap()["current"], "0.20.0");
+        assert!(host::request(&relay, &proto::RelayRequest::Take { busid: "1-2".into(), expected_owner: None }).is_err(), "and nothing else");
+        assert_eq!(sender.join().unwrap(), ["{\"op\":\"manage\",\"action\":{\"action\":\"install\",\"version\":\"0.21.1\"}}\n"]);
+    }
+
     /// How many pings a sender gets in the two seconds after it sent `snap`, and how many of them
     /// the receiver timed.
     fn pings(snap: Snapshot) -> (usize, usize) {

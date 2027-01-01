@@ -56,6 +56,10 @@ impl State {
         self.target.is_some() || self.stage().is_some()
     }
 
+    pub fn waits(&self) -> bool {
+        self.asking.is_some()
+    }
+
     fn stage(&self) -> Option<usize> {
         let now = &self.info.as_ref()?.stage;
         STAGES.iter().position(|(s, _)| s == now)
@@ -77,6 +81,12 @@ impl State {
     pub fn sample(&mut self) {
         self.info = Some(Info { current: crate::proto::VERSION.into(), latest: Some("9.0.0".into()), available: Some(true), installable: true, ..Info::default() });
         self.checked = true;
+    }
+
+    /// What a sender before 0.21 says.
+    #[cfg(any(test, debug_assertions))]
+    pub fn sample_older(&mut self) {
+        self.info = Some(Info { current: "0.20.0".into(), installable: true, hostname: "rig".into(), platform: "linux".into(), arch: "aarch64".into(), hosts: 1, port: 7275, uptime: 90_000, ..Info::default() });
     }
 
     /// Being looked at again, with a newer version seen before or not.

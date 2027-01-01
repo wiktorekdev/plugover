@@ -75,6 +75,24 @@ pub fn open(s: &mut (impl Read + Write), magic: &[u8; 4], host: &auth::HostId, p
     ours.meet(theirs, pairing, magic, false).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "the sender sent a malformed key"))
 }
 
+/// `open` as senders before 0.21 know it. Their devices stay out of reach; this only lets a
+/// receiver that was updated first tell them to update too.
+pub fn open_before_0_21(s: &mut (impl Read + Write), magic: &[u8; 4], host: &auth::HostId, pairing: &auth::Key) -> io::Result<auth::Session> {
+    let ours: [u8; 32] = auth::random();
+    s.write_all(&[&b"PLV3"[..], magic, host, &ours].concat())?;
+    let mut theirs = [0u8; 32];
+    answered(s.read_exact(&mut theirs))?;
+    if &theirs == UNPAIRED {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, Unpaired));
+    }
+    Ok(auth::Session::before_0_21(*pairing, [&theirs[..], &ours, magic].concat()))
+}
+
+/// Whether `open` failed because the relay hung up.
+pub fn hung_up(e: &io::Error) -> bool {
+    e.get_ref().is_some_and(|e| e.is::<HungUp>())
+}
+
 /// A busid as Linux (`1-2`, `3-1.4.2`) and usbipd-win (`2-11`) write them, or a Bluetooth one
 /// (`bt-8c41f2974f28`). The host signs it in the handshake, so nothing else may pass for one.
 pub fn valid_busid(busid: &str) -> bool {

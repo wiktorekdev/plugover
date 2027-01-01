@@ -10,6 +10,16 @@ pub struct State {
     name: TextEdit,
 }
 
+impl App {
+    pub fn manage_sender(&mut self, id: &str) {
+        self.open(Sheet::Relay { id: id.into() });
+        // One that runs an older Plugover answers this much.
+        if self.relay(id).is_some_and(|r| r.online || r.hung_up) {
+            self.look_up(Some(id.into()));
+        }
+    }
+}
+
 pub fn menu(s: &App, l: &Look, r: &RelayStatus, layer: &mut Vec<El>) -> El {
     let id = format!("relay-menu-{}", r.id);
     let (toggle, manage, rename, forget, name) = (id.clone(), r.id.clone(), r.id.clone(), r.id.clone(), r.name.clone());
@@ -20,10 +30,7 @@ pub fn menu(s: &App, l: &Look, r: &RelayStatus, layer: &mut Vec<El>) -> El {
         .on_toggle(move |s: &mut App| s.menu = if s.menu.as_ref() == Some(&toggle) { None } else { Some(toggle.clone()) })
         .on_close(|s: &mut App| s.menu = None)
         .item(MenuItem::new("Manage sender").icon(&icons::SERVER).on_select(move |s: &mut App| {
-            s.open(Sheet::Relay { id: manage.clone() });
-            if s.relay(&manage).is_some_and(|r| r.online) {
-                s.look_up(Some(manage.clone()));
-            }
+            s.manage_sender(&manage);
         }))
         .item(MenuItem::new("Rename").icon(&icons::PENCIL).on_select_tx(move |s: &mut App, tx: &mut Tx| {
             s.relay.name = TextEdit::new(name.clone());
@@ -71,10 +78,16 @@ pub fn sheet(s: &App, l: &Look, id: &str, layer: &mut Vec<El>) {
     }
     let end = if r.no_manage {
         text(format!("Plugover {}. This computer may not manage {}. Turn that on in Plugover there, under Paired receivers.", r.version.as_deref().unwrap_or_default(), r.name)).key("how").font(look::SMALL).color(l.dim).wrap()
-    } else if r.online || state.is_some_and(|u| u.running()) {
-        l.panel("updates").child(updates::panel(s, l, key, &r.name, r.version.as_deref(), None))
+    } else if r.online || state.is_some_and(|u| u.running() || r.hung_up && u.info.is_some()) {
+        let theirs = state.and_then(|u| u.info.as_ref()).map(|i| i.current.as_str());
+        let ours = s.status.as_ref().map(|s| s.version.as_str()).filter(|v| r.hung_up && theirs.is_some_and(|t| crate::setup::newer(v, t)));
+        l.panel("updates").child(updates::panel(s, l, key, &r.name, r.version.as_deref(), ours))
     } else {
-        let how = if r.hung_up { "Update Plugover on the sender itself once; later updates work from here." } else { "Reconnect to manage updates." };
+        let how = match state {
+            _ if !r.hung_up => "Reconnect to manage updates.",
+            Some(u) if u.waits() => "Asking which Plugover runs there…",
+            _ => "It does not say which Plugover runs there. Update it on that computer, in Settings or with plugover update.",
+        };
         text(how).key("how").font(look::SMALL).color(l.dim).wrap()
     };
     dialog("relay-dialog", &r.name, &r.address, 560.0).child(look::inside(col().key("body").w_full().gap(20.0).child(facts).child(end))).build(&l.k, layer);

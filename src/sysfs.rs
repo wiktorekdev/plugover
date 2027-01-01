@@ -543,7 +543,8 @@ mod tests {
         for (from, to) in [(usb.join("block/sda"), "class/block/sda"), (usb.join("block/sda/sda1"), "class/block/sda1"), (dm, "class/block/dm-0"), (usb.join("net/eth1"), "class/net/eth1")] {
             symlink(from, sys.join(to)).unwrap();
         }
-        let mut dev = read_device(&fake_sys_named("inuse-dev").join("bus/usb/devices"), "1-2").unwrap();
+        let other = fake_sys_named("inuse-dev");
+        let mut dev = read_device(&other.join("bus/usb/devices"), "1-2").unwrap();
         dev.path = usb.to_string_lossy().into_owned();
         let none = "";
         assert!(storage_in_use(&sys, &dev, "22 1 0:5 / /proc rw - proc proc rw\n23 1 8:17 / /data rw - ext4 /dev/sdb1 rw", none).is_empty());
@@ -554,6 +555,7 @@ mod tests {
         assert!(net_runs_over(&sys, "eth1", &dev) && net_runs_over(&sys, "br0", &dev));
         assert!(!net_runs_over(&sys, "wlan0", &dev) && !net_runs_over(&sys, "gone", &dev));
         fs::remove_dir_all(sys).unwrap();
+        fs::remove_dir_all(other).unwrap();
     }
 
     #[test]

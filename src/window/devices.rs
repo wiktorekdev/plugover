@@ -236,7 +236,7 @@ fn relay(s: &App, l: &Look, status: &Status, r: &RelayStatus, layer: &mut Vec<El
         } else if r.hung_up {
             (
                 format!("{} closed the connection.", r.name),
-                "It most likely runs an older Plugover, which this one cannot talk to. Update it on that computer, in Settings or with plugover update. It then connects here by itself, still paired.".to_string(),
+                "It most likely runs an older Plugover, whose devices this one cannot use. After an update it connects here by itself, still paired.".to_string(),
             )
         } else {
             (
@@ -247,7 +247,12 @@ fn relay(s: &App, l: &Look, status: &Status, r: &RelayStatus, layer: &mut Vec<El
                 ),
             )
         };
-        out = out.child(message(l, "offline", &title, &detail, l.line));
+        let mut note = message(l, "offline", &title, &detail, l.line);
+        if r.hung_up && !unpaired {
+            let id = r.id.clone();
+            note = note.child(row().key("do").pt(8.0).child(button(l, "update", "Update it", Some(&icons::DOWNLOAD), Tone::Tint).on_press(move |s: &mut App| s.manage_sender(&id))));
+        }
+        out = out.child(note);
     }
     if let Some(v) = r.version.as_ref().filter(|v| r.online && **v != status.version) {
         let which = if crate::setup::newer(v, &status.version) { "this computer" } else { r.name.as_str() };

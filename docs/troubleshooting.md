@@ -25,8 +25,9 @@ internet](remote.md).
 
 ## "Closed the connection"
 
-Most often the sender runs an older Plugover. Versions up to 0.20 and newer ones cannot connect to
-each other, so update both computers: in **Settings**, or with `plugover update`. They stay paired.
+Most often the sender runs an older Plugover. Versions up to 0.20 and newer ones cannot use each
+other's devices. Click **Update it** below the message in the Plugover app, or run `plugover update`
+on the sender. They stay paired.
 
 The sender also does this for ten minutes to an internet address after several failed connections.
 

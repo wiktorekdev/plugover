@@ -61,25 +61,34 @@ impl Half {
     pub fn meet(self, theirs: [u8; 32], pairing: &Key, magic: &[u8; 4], relay: bool) -> Option<Session> {
         let shared = self.secret.diffie_hellman(&PublicKey::from(theirs));
         let (relay, host) = if relay { (self.public, theirs) } else { (theirs, self.public) };
-        shared.was_contributory().then(|| Session(sign(pairing, &[&shared.as_bytes()[..], &relay, &host, magic].concat(), "plugover session")))
+        shared.was_contributory().then(|| Session { key: sign(pairing, &[&shared.as_bytes()[..], &relay, &host, magic].concat(), "plugover session"), nonce: Vec::new() })
     }
 }
 
 /// The key of one connection, from which its encryption keys and its tag derive.
-pub struct Session(Key);
+pub struct Session {
+    key: Key,
+    /// Empty but for a sender before 0.21.
+    nonce: Vec<u8>,
+}
 
 impl Session {
+    /// As senders before 0.21 make one: from the pairing key and what both sides picked.
+    pub fn before_0_21(pairing: Key, nonce: Vec<u8>) -> Self {
+        Self { key: pairing, nonce }
+    }
+
     pub fn sign(&self, context: &str) -> [u8; TAG_LEN] {
-        sign(&self.0, &[], context)
+        sign(&self.key, &self.nonce, context)
     }
 
     pub fn verify(&self, context: &str, tag: &[u8]) -> bool {
-        verify(&self.0, &[], context, tag)
+        verify(&self.key, &self.nonce, context, tag)
     }
 
     #[cfg(test)]
     pub fn of(key: Key) -> Self {
-        Self(key)
+        Self { key, nonce: Vec::new() }
     }
 }
 
@@ -134,7 +143,7 @@ mod tests {
         let run = |host_key: &Key, relay_key: &Key, host_magic: &[u8; 4], relay_magic: &[u8; 4]| {
             let (h, r) = (Half::new(), Half::new());
             let (hp, rp) = (h.public, r.public);
-            (h.meet(rp, host_key, host_magic, false).unwrap().0, r.meet(hp, relay_key, relay_magic, true).unwrap().0)
+            (h.meet(rp, host_key, host_magic, false).unwrap().key, r.meet(hp, relay_key, relay_magic, true).unwrap().key)
         };
         let (h, r) = run(&[7; 32], &[7; 32], b"AAAA", b"AAAA");
         assert_eq!(h, r);
@@ -154,7 +163,7 @@ mod tests {
         let (hp, rp) = (h.public, r.public);
         let session = h.meet(rp, &[7; 32], b"AAAA", false).unwrap();
         let recorded = [&rp[..], &hp, b"AAAA"].concat();
-        assert_ne!(sign(&[7; 32], &recorded, "plugover session"), session.0);
+        assert_ne!(sign(&[7; 32], &recorded, "plugover session"), session.key);
     }
 
     #[test]

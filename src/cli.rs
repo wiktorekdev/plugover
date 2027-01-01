@@ -134,7 +134,7 @@ fn print_relay(r: &RelayStatus, ours: &str) {
             let code = cmd(if cfg!(windows) { "plugover code" } else { "sudo plugover code" });
             println!("    {} {code} on {} (on Android, Add receiver in the app), then {} here", paint(DIM, "→"), r.name, cmd("plugover pair"));
         } else if r.hung_up {
-            println!("    {} {} on {}", paint(DIM, "→"), cmd("plugover update"), r.name);
+            println!("    {} {} on {}, or Update it in the window here", paint(DIM, "→"), cmd("plugover update"), r.name);
         } else {
             println!("    {} run {} on {} to see why, or open Plugover there if it runs Android", paint(DIM, "→"), cmd("plugover doctor"), r.name);
         }
