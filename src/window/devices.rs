@@ -206,7 +206,6 @@ pub fn page(s: &App, l: &Look, status: &Status, layer: &mut Vec<El>) -> El {
 }
 
 fn relay(s: &App, l: &Look, status: &Status, r: &RelayStatus, layer: &mut Vec<El>) -> El {
-    let unpaired = r.pairing_required;
     let id = r.id.clone();
     let mut actions = row().key("actions").gap(4.0).center_y();
     if r.online && status.bluetooth && r.bluetooth && !r.no_manage {
@@ -214,14 +213,15 @@ fn relay(s: &App, l: &Look, status: &Status, r: &RelayStatus, layer: &mut Vec<El
         actions = actions.child(ghost(l, "bluetooth", "Bluetooth", &icons::BLUETOOTH).on_press(move |s: &mut App| s.open_bluetooth(&id)));
     }
     actions = actions.child(super::relay::menu(s, l, r, layer));
-    let state = if r.online { "Online" } else if unpaired { "Unpaired" } else { "Offline" };
     let mut name = row().key("name").gap(10.0).center_y()
         .child(text(r.name.clone()).key("title").font(look::HEAD).color(l.ink).max_w(460.0).truncate())
-        .child(el().key("dot").size(7.0, 7.0).radius(3.5).fill(if r.online { l.good } else { l.dim }).label(state));
-    if !r.online {
-        name = name.child(look::words(state).font(look::BODY).color(l.dim));
-    } else if let Some(latency) = &r.latency {
-        name = name.child(speed(s, l, &network::ms(latency.average)));
+;
+    // Why one is offline is said below.
+    if r.online {
+        name = name.child(match &r.latency {
+            Some(latency) => speed(s, l, &network::ms(latency.average)),
+            None => row().key("speed").h(26.0).px(8.0).center_y().child(online(l)),
+        });
     }
     let head = row().key("head").w_full().h(36.0).pl(PAD).pr(4.0).center_y().justify_between().child(name).child(actions);
     // What opens here slides out from under the name, over nothing below it.
@@ -279,12 +279,17 @@ fn relay(s: &App, l: &Look, status: &Status, r: &RelayStatus, layer: &mut Vec<El
     out
 }
 
+fn online(l: &Look) -> El {
+    el().key("dot").size(7.0, 7.0).radius(3.5).fill(l.good).label("Online")
+}
+
 /// The round trip next to the relay's name, which shows and hides the network graphs.
 fn speed(s: &App, l: &Look, now: &str) -> El {
     let open = s.prefs.graphs;
     row().key("speed").transition(look::through()).role("button").label(format!("Round trip {now}, network graphs")).help(if open { "Hide network graphs" } else { "Show network graphs" }).expanded(open)
-        .focusable(true).cursor(Cursor::Pointer).h(26.0).px(8.0).gap(4.0).center().radius(7.0).hover(l.hover).press(l.press)
+        .focusable(true).cursor(Cursor::Pointer).h(26.0).px(8.0).gap(6.0).center().radius(7.0).hover(l.hover).press(l.press)
         .on_press(move |s: &mut App| s.set_prefs(|p| p.graphs = !open))
+        .child(online(l))
         .child(text(now).key("text").font(look::BODY).color(l.dim).a11y_hidden())
         .child(chevron(l, open, 13.0))
 }
