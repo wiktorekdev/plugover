@@ -926,9 +926,20 @@ fn roles() -> (bool, bool) {
     roles_with(&endpoint(), &config_dir().join("host.toml"), &relay_state())
 }
 
+/// Whether this user may not even look there: on Windows only administrators may, and for a receiver
+/// with a cable only root.
+fn hidden(path: &Path) -> bool {
+    path.try_exists().is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
+}
+
 /// The roles with settings here. An uninstalled role leaves its settings, so with both, the
 /// installed ones count, unless none is, as in a build being worked on.
 fn roles_with(endpoint: &Path, host_config: &Path, relay_state: &Path) -> (bool, bool) {
+    // What is installed, everyone may see.
+    if [endpoint, host_config, relay_state].into_iter().any(hidden) {
+        let (relay, host) = setup::installed();
+        return (host, relay);
+    }
     match (endpoint.exists() || host_config.exists(), relay_state.exists()) {
         (true, true) => match setup::installed() {
             (false, false) => (true, true),
@@ -956,7 +967,8 @@ fn window_roles() -> (bool, bool) {
 /// `plugover` on its own: the mark, what to do next, and the commands.
 fn welcome() {
     let (host, relay) = roles();
-    let paired = || state::load::<state::HostConfig>(&config_dir().join("host.toml")).is_ok_and(|c| !c.relay.is_empty());
+    // Who may not read that is not told to pair.
+    let paired = || state::load::<state::HostConfig>(&config_dir().join("host.toml")).map_or(true, |c| !c.relay.is_empty());
     let next = match (host, relay) {
         (false, false) => format!("Start with {}", cmd("plugover setup")),
         (true, _) if !paired() => format!("Next, pair a sender: {}", cmd("plugover pair")),

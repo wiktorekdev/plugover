@@ -193,7 +193,8 @@ fn check_host(endpoint: &Path) -> bool {
         Ok(v) => v,
         Err(e) => {
             let hint = if cfg!(windows) { "Get-ScheduledTask 'Plugover host' (or run the installer again)" } else { "systemctl --user status plugover-host" };
-            fail("Receiver daemon", format!("{e:#}"), Some(hint));
+            // Then the error says what to do.
+            fail("Receiver daemon", format!("{e:#}"), (!crate::hidden(endpoint)).then_some(hint));
             return false;
         }
     };

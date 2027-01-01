@@ -226,7 +226,12 @@ pub fn os_name() -> String {
 }
 
 fn task_exists(name: &str) -> bool {
-    Command::new("schtasks").args(["/Query", "/TN", name]).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+    // Windows refuses an ordinary user the sender's task, which runs as SYSTEM, and so says it is there.
+    let refused = || {
+        let windows = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| r"C:\Windows".into());
+        fs::metadata(windows.join(r"System32\Tasks").join(name)).is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
+    };
+    Command::new("schtasks").args(["/Query", "/TN", name]).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success()) || refused()
 }
 
 /// Which roles are installed here.
@@ -1095,13 +1100,48 @@ fn remove(relay: bool, host: bool, everything: bool, purge: bool) -> Result<()> 
     if !everything {
         return Ok(());
     }
-    // A running program cannot delete itself; setup run from Program Files leaves just its exe.
+    let mut last = None;
     for e in fs::read_dir(install_dir()).into_iter().flatten().flatten() {
-        if !is_me(&e.path()) {
+        if is_me(&e.path()) {
+            last = Some(e.path());
+        } else {
             let _ = fs::remove_file(e.path());
         }
     }
-    let _ = fs::remove_dir(install_dir());
+    match last {
+        Some(me) => delete_after_this(&me),
+        None => {
+            let _ = fs::remove_dir(install_dir());
+            Ok(())
+        }
+    }
+}
+
+/// A running program cannot delete itself, so another one waits for its end and does it, unless setup
+/// put Plugover back by then.
+fn delete_after_this(me: &Path) -> Result<()> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let script = format!(
+        "Wait-Process -Id {} -ErrorAction SilentlyContinue
+         if (-not (Get-ScheduledTask -TaskName {}, {} -ErrorAction SilentlyContinue)) {{
+             Remove-Item {} -Force
+             Remove-Item {}
+         }}",
+        std::process::id(),
+        q(RELAY_TASK),
+        q(HOST_TASK),
+        q(me),
+        q(install_dir())
+    );
+    let quiet = Stdio::null;
+    Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", &encode(&script)])
+        .current_dir(std::env::temp_dir())
+        .stdin(quiet()).stdout(quiet()).stderr(quiet())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .context("deleting plugover.exe once setup ends")?;
     Ok(())
 }
 
