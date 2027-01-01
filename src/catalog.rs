@@ -214,11 +214,12 @@ impl UsbIds {
     }
 }
 
-/// "Logitech, Inc." reads better as "Logitech".
+/// "Logitech, Inc." reads better as "Logitech", and "Nintendo Co., Ltd" as "Nintendo".
 fn tidy_vendor(v: &str) -> String {
+    const FORMS: [&str; 10] = ["Inc.", "Inc", "Ltd.", "Ltd", "Co.", "Corp.", "Corporation", "LLC", "GmbH", "USA"];
     let mut v = v.trim();
-    for suffix in [", Inc.", " Inc.", ", Ltd", " Co., Ltd", ", Ltd.", " Ltd.", " Corp.", " Corporation", ", LLC", " GmbH", " USA"] {
-        v = v.strip_suffix(suffix).unwrap_or(v);
+    while let Some(rest) = FORMS.iter().find_map(|f| v.strip_suffix(f)?.strip_suffix([' ', ','])) {
+        v = rest.trim_end_matches([' ', ',']);
     }
     v.to_string()
 }
@@ -543,6 +544,8 @@ mod tests {
         assert_eq!(ids.lookup(0x046d, 0xc24f), (Some("Logitech, Inc."), Some("G29 Driving Force Racing Wheel [PS3]")));
         assert_eq!(ids.lookup(0x046d, 0xffff), (Some("Logitech, Inc."), None));
         assert_eq!(ids.lookup(0xdead, 0xc24f), (None, None));
-        assert_eq!(tidy_vendor("Logitech, Inc."), "Logitech");
+        for (long, short) in [("Logitech, Inc.", "Logitech"), ("Nintendo Co., Ltd", "Nintendo"), ("Giga-Byte Technology Co., Ltd.", "Giga-Byte Technology"), ("HP, Inc", "HP"), ("Nisco", "Nisco"), ("USA", "USA")] {
+            assert_eq!(tidy_vendor(long), short);
+        }
     }
 }
