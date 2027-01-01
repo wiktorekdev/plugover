@@ -31,12 +31,9 @@ const POLL: Duration = Duration::from_millis(700);
 /// What is open over the first screen; Back closes the last one.
 #[derive(Clone, PartialEq, Debug)]
 enum Page {
-    Device { busid: String },
-    Receiver { id: String },
     /// The code that pairs a receiver.
     Code,
-    /// The code did its work, for this computer.
-    Paired { name: String },
+    /// The other tab. Back leads from it to the first one.
     Settings,
     Name,
     Log,
@@ -92,6 +89,8 @@ pub struct App {
     /// Android lets apps use USB devices here.
     usb: bool,
     pages: Vec<Page>,
+    /// The device or receiver that shows its details, by the key of its row.
+    unfolded: Option<String>,
     question: Option<Question>,
     /// Switches pressed and not answered yet, and where they were put.
     turned: HashMap<String, bool>,
@@ -113,6 +112,7 @@ impl App {
             own_name: android::own_name(),
             tv: android::television(),
             pages: Vec::new(),
+            unfolded: None,
             question: None,
             turned: HashMap::new(),
             notes: Vec::new(),
@@ -166,29 +166,24 @@ impl App {
 
     fn take(&mut self, now: Now, tx: &mut Tx) {
         let before = std::mem::replace(&mut self.now, now);
-        let (Some(old), Some(new)) = (&before.here, &self.now.here) else { return };
+        let (Some(old), Some(new)) = (&before.here, self.now.here.clone()) else { return };
         let paired: Vec<String> = new.computers.iter().filter(|c| !old.computers.iter().any(|o| o.id == c.id)).map(|c| c.name.clone()).collect();
-        // What a page was about may be gone.
-        let there = |p: &Page| match p {
-            Page::Device { busid } => new.devices.iter().any(|d| d.info.busid == *busid),
-            Page::Receiver { id } => new.computers.iter().any(|c| c.id == *id),
-            _ => true,
-        };
-        let open = self.pages.len();
-        self.pages.retain(there);
         // What it is for makes sense from the first receiver on. Televisions show no notifications.
         if !paired.is_empty() && !self.tv && !self.now.settings.asked && self.now.allowed.is_some_and(|a| !a.notifications) {
             self.set(None, |s| s.asked = true);
             self.system(android::Ask::Notifications);
         }
         for name in paired {
-            match self.pages.iter_mut().find(|p| **p == Page::Code) {
-                Some(p) => *p = Page::Paired { name },
-                None => self.note(format!("Paired with {name}")),
+            // The code did its work. It was opened with the button that is under it.
+            if self.pages.last() == Some(&Page::Code) {
+                self.back(tx);
             }
+            self.note(format!("Paired with {name}"));
         }
-        if self.pages.len() < open {
-            // What opened it is mostly gone too, and the nearest thing left could be anything.
+        // What was unfolded may be gone, and the focus with it. The nearest thing left could be anything.
+        let there = |key: &String| new.devices.iter().any(|d| devices::row_key(d) == *key) || new.computers.iter().any(|c| c.id == *key);
+        if self.unfolded.as_ref().is_some_and(|key| !there(key)) {
+            self.unfolded = None;
             tx.focus_when_shown(home::start(self), self.tv);
         }
         if self.now.installing != before.installing {
@@ -262,8 +257,7 @@ impl App {
         match self.pages.pop() {
             // Typing hides the ring, and with a remote it has to be seen again.
             Some(Page::Name) => tx.focus_when_shown("rename", self.tv),
-            // The button that led here made room for the new receiver.
-            Some(Page::Paired { .. }) => tx.focus_when_shown("add", self.tv),
+            Some(Page::Code) => tx.focus_when_shown("add", self.tv),
             _ => {}
         }
     }
@@ -281,7 +275,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     };
     let width = cx.window_size().0;
     let l = Look::new(dark, width);
-    cx.focus_ring(3.0, 2.0, if s.pages.is_empty() && dark { rune::Color::srgb(0xcdb8ff) } else { l.violet });
+    cx.focus_ring(3.0, 2.0, if dark { rune::Color::srgb(0xcdb8ff) } else { l.violet });
     cx.press_on_return();
     let [top, right, bottom, left] = cx.safe_area();
     // Televisions may cut off the edges of the picture.
@@ -299,17 +293,14 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     let mut root = el().key("root").w_full().h_full().fill(r.l.base).directional_focus().child(home::view(s, r).key("home"));
     for (i, p) in s.pages.iter().enumerate() {
         let (title, page) = match p {
-            Page::Device { busid } => ("Device", devices::page(s, r, busid)),
-            Page::Receiver { id } => ("Receiver", receivers::page(s, r, id)),
             Page::Code => ("Add receiver", receivers::code(s, r)),
-            Page::Paired { name } => ("Paired", receivers::paired(r, name)),
             Page::Settings => ("Settings", settings::page(s, r)),
             Page::Name => ("Name", settings::name(s, r)),
             Page::Log => ("Log", settings::log(s, r)),
         };
         // The focus stays in it, and goes back to what opened it.
         root = root.child(
-            page.key(format!("page{i}-{title}")).role("dialog").label(title).absolute(0.0, 0.0).directional_focus().transition(parts::arriving()).modal_tx(false, |s: &mut App, tx: &mut Tx| s.back(tx)),
+            page.key(format!("page{i}-{title}")).role("dialog").label(title).absolute(0.0, 0.0).directional_focus().transition(if *p == Page::Settings { Transition::opacity() } else { parts::arriving() }).modal_tx(false, |s: &mut App, tx: &mut Tx| s.back(tx)),
         );
     }
     if let Some(q) = &s.question {
@@ -338,9 +329,9 @@ fn question(r: &Room, q: &Question) -> El {
     let under = col().key("question").role("alertdialog").label(q.title.clone()).absolute(0.0, 0.0).w_full().h_full().items_center().fill(rune::Color::BLACK.alpha(0.6)).directional_focus()
         .modal(true, |s: &mut App| s.question = None);
     if r.wide {
-        under.justify_center().pt(top + 20.0).pr(right + 20.0).pb(bottom + 20.0).pl(left + 20.0).child(card.max_w(460.0).padding(26.0).radius(20.0).transition(Transition::scale(0.95)))
+        under.justify_center().pt(top + 20.0).pr(right + 20.0).pb(bottom + 20.0).pl(left + 20.0).child(card.max_w(460.0).padding(24.0).radius(14.0).transition(Transition::scale(0.95)))
     } else {
-        under.justify_end().pt(top + 40.0).child(card.pt(26.0).px(22.0).pb(bottom + 22.0).corners([20.0, 20.0, 0.0, 0.0]).transition(Transition::move_edge(Edge::Bottom)))
+        under.justify_end().pt(top + 40.0).child(card.pt(26.0).px(22.0).pb(bottom + 22.0).transition(Transition::move_edge(Edge::Bottom)))
     }
 }
 

@@ -34,11 +34,13 @@ pub const SCENES: &[Scene] = &[
     }),
     ("device", |s| {
         fill(s);
-        s.open(Page::Device { busid: "0-1.1.1.1.1".into() });
+        s.unfolded = Some("at-0-1.1.1.1.1".into());
     }),
     ("drive", |s| {
         fill(s);
-        s.open(Page::Device { busid: "0-1.1.1.4.1".into() });
+        let drive = s.now.here.as_mut().unwrap().devices.iter_mut().find(|d| d.info.risk.is_some()).unwrap();
+        drive.shared = true;
+        s.unfolded = Some("at-0-1.1.1.4.1".into());
     }),
     ("alone", |s| {
         fill(s);
@@ -59,16 +61,12 @@ pub const SCENES: &[Scene] = &[
     }),
     ("receiver", |s| {
         fill(s);
-        s.open(Page::Receiver { id: "pc".into() });
+        s.unfolded = Some("pc".into());
     }),
     ("code", |s| {
         fill(s);
         s.now.here.as_mut().unwrap().pairing = Some(Pairing { code: "482915".into(), expires: crate::state::now() + 872, anywhere: false });
         s.open(Page::Code);
-    }),
-    ("paired", |s| {
-        fill(s);
-        s.open(Page::Paired { name: "Desktop PC".into() });
     }),
     ("expired", |s| {
         fill(s);
@@ -234,18 +232,21 @@ mod tests {
     #[test]
     fn back_closes_one_thing_at_a_time_and_the_focus_returns() {
         let mut rt = show(app("devices"), TV);
+        rt.click("settings");
+        settle(&mut rt);
+        assert_eq!(rt.state.pages, [Page::Settings]);
+        press(&mut rt, Key::Escape);
+        assert!(rt.state.pages.is_empty());
+        assert!(focused(&rt).unwrap().ends_with("tabs/settings"), "{:?}", focused(&rt));
         rt.click("pc");
         settle(&mut rt);
-        assert_eq!(rt.state.pages, [Page::Receiver { id: "pc".into() }]);
         rt.click("unpair");
         settle(&mut rt);
         assert!(rt.state.question.is_some());
         assert!(focused(&rt).is_some_and(|f| f.contains("no")), "the safe answer is first");
         press(&mut rt, Key::Escape);
-        assert!(rt.state.question.is_none() && !rt.state.pages.is_empty());
-        press(&mut rt, Key::Escape);
-        assert!(rt.state.pages.is_empty());
-        assert!(focused(&rt).unwrap().ends_with("tiles/pc"), "{:?}", focused(&rt));
+        assert!(rt.state.question.is_none());
+        assert!(focused(&rt).unwrap().ends_with("/unpair"), "{:?}", focused(&rt));
     }
 
     #[test]
@@ -256,7 +257,7 @@ mod tests {
         rt.update(|s, tx| tx.focus_when_shown(home::start(s), true));
         settle(&mut rt);
         let at = rt.elements().into_iter().find(|e| e.focused).unwrap();
-        assert!(at.focus_visible && at.path.ends_with("list/at-0-1.1.1.1.1"), "{}", at.path);
+        assert!(at.focus_visible && at.path.ends_with("/at-0-1.1.1.1.1"), "{}", at.path);
     }
 
     #[test]
@@ -276,10 +277,8 @@ mod tests {
         paired.here.as_mut().unwrap().computers.pop();
         rt.update(|s, tx| s.take(paired, tx));
         settle(&mut rt);
-        assert_eq!(rt.state.pages, [Page::Paired { name: "Desktop PC".into() }]);
-        assert!(focused(&rt).unwrap().ends_with("/done"), "{:?}", focused(&rt));
-        press(&mut rt, Key::Enter);
-        assert!(rt.state.pages.is_empty());
+        assert!(rt.state.pages.is_empty(), "the code did its work");
+        assert_eq!(rt.state.notes[0].what, "Paired with Desktop PC");
         assert!(focused(&rt).unwrap().ends_with("/add"), "{:?}", focused(&rt));
     }
 
@@ -290,13 +289,14 @@ mod tests {
         let mut rt = show(s, TV);
         rt.click("at-0-1.1.1.1.1");
         settle(&mut rt);
-        assert_eq!(rt.state.pages, [Page::Device { busid: "0-1.1.1.1.1".into() }]);
+        assert_eq!(rt.state.unfolded.as_deref(), Some("at-0-1.1.1.1.1"));
         let mut now = rt.state.now.clone();
         now.here.as_mut().unwrap().devices.remove(0);
         rt.update(|s, tx| s.take(now, tx));
         settle(&mut rt);
-        assert!(rt.state.pages.is_empty());
-        assert!(focused(&rt).unwrap().ends_with("list/at-0-1.1.1.2.1"), "{:?}", focused(&rt));
+        assert!(rt.state.unfolded.is_none());
+        let first = home::start(&rt.state);
+        assert!(focused(&rt).unwrap().ends_with(&first), "{:?}", focused(&rt));
     }
 
     #[test]
@@ -318,11 +318,8 @@ mod tests {
     #[test]
     fn a_drive_is_shared_only_after_a_warning() {
         for (nth, asks) in [(3, false), (4, true)] {
-            let mut s = app("devices");
-            s.now.here.as_mut().unwrap().devices.retain(|d| d.info.busid == format!("0-1.1.1.{nth}.1"));
-            s.open(Page::Device { busid: format!("0-1.1.1.{nth}.1") });
-            let mut rt = show(s, PHONE);
-            rt.click("share");
+            let mut rt = show(app("devices"), PHONE);
+            rt.click(&format!("share-0-1.1.1.{nth}.1"));
             settle(&mut rt);
             assert_eq!(rt.state.question.is_some(), asks);
             assert_eq!(rt.state.turned.is_empty(), asks);
@@ -330,18 +327,10 @@ mod tests {
     }
 
     #[test]
-    fn a_page_closes_with_what_it_was_about() {
-        let mut s = app("code");
-        let mut now = s.now.clone();
-        s.now.here.as_mut().unwrap().computers.pop();
-        let mut tx = rune::Tx::default();
-        s.take(now.clone(), &mut tx);
-        assert_eq!(s.pages, [Page::Paired { name: "Laptop".into() }], "the code did its work");
-        s.pages.clear();
-        s.open(Page::Device { busid: "0-1.1.1.1.1".into() });
-        s.open(Page::Log);
-        now.here.as_mut().unwrap().devices.remove(0);
-        s.take(now, &mut tx);
-        assert_eq!(s.pages, [Page::Log]);
+    fn a_device_android_did_not_allow_asks_instead_of_being_shared() {
+        let rt = show(app("allow"), PHONE);
+        let has = |end: &str| rt.elements().iter().any(|e| e.path.ends_with(end));
+        assert!(has("allow-0-1.1.1.1.1") && !has("share-0-1.1.1.1.1"));
+        assert!(has("share-0-1.1.1.2.1") && !has("allow-0-1.1.1.2.1"));
     }
 }

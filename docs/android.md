@@ -39,9 +39,9 @@ The app works by touch, with a remote and with a gamepad.
 
 ## Permission for devices
 
-Android lets an app use a USB device only after you agree. Until then the app shows
-**Allow in Android** on the device, and receivers see that it needs your permission. Choose the device
-to be asked again.
+Android lets an app use a USB device only after you agree. Until then the device has an **Allow**
+button in the app, which shows Android's question again, and receivers see that it needs your
+permission.
 
 Only the **Always** box makes Android remember it. Without it, Android asks again each time the
 device is plugged in or the Android device restarts. The box is there while **Ask when something is

@@ -1,7 +1,7 @@
 //! What the app does by itself, its updates, and help.
 
-use super::{App, Page, parts::{self, Room, Tone, band, button, choice, input, line, link, rows, screen, section, toggle}};
-use crate::{android::{self, Theme, updates::{self, Installing}}, icons, proto::VERSION, relay::local::Ask, state};
+use super::{App, Page, parts::{self, Room, Tone, band, button, choice, input, line, link, panel, rows, screen, section, tabs, toggle}};
+use crate::{android::{self, Theme, updates::{self, Installing}}, icons, proto::VERSION, state};
 use rune::{El, TextEdit, TextStyle, Tx, col, row, text};
 
 const GUIDE: &str = "https://wiktorekdev.github.io/plugover/android.html";
@@ -78,30 +78,20 @@ pub fn page(s: &App, r: &Room) -> El {
         rename(s);
         tx.focus_when_shown("name-field", false);
     })];
-    if let Some(here) = &s.now.here {
-        let on = s.placed("new", here.new_devices);
-        sharing.push(toggle(l, "new", None, "Share new devices", "Drives and network adapters stay off", on, move |s, _| s.tell(Some(("new".into(), !on)), Ask::NewDevices { shared: !on })));
-    }
     let (offer, boot) = (s.placed("offer", now.offer), s.placed("boot", now.boot));
     sharing.push(toggle(l, "offer", None, "Ask when something is plugged in", "Choose Always in Android's question and it does not ask about that device again", offer, move |s, _| s.set(Some(("offer".into(), !offer)), move |s| s.offer = !offer)));
     sharing.push(toggle(l, "boot", None, "Start with Android", "", boot, move |s, _| s.set(Some(("boot".into(), !boot)), move |s| s.boot = !boot)));
-    let mut left = vec![group("sharing", "Sharing", sharing)];
-
     if let Some(may) = s.now.allowed {
-        let mut all = Vec::new();
         if !s.tv {
-            let about = if may.notifications { "Shows what is used and by whom" } else { "Off. Turn it on to see what is used and by whom" };
-            all.push(link(l, "notifications", "Notification", about, |s, _| s.system(android::Ask::Notifications)));
+            sharing.push(link(l, "notifications", "Notification", if may.notifications { "On" } else { "Off" }, |s, _| s.system(android::Ask::Notifications)));
         }
         if may.background {
-            all.push(line(l, "background", None, "Running in the background", "Allowed", None));
+            sharing.push(line(l, "background", None, "Running in the background", "Allowed", None));
         } else if may.can_ask_background {
-            all.push(link(l, "background", "Running in the background", "Android may stop Plugover to save the battery", |s, _| s.system(android::Ask::Background)));
-        }
-        if !all.is_empty() {
-            left.push(group("android", "Android", all));
+            sharing.push(link(l, "background", "Running in the background", "Android may stop it to save the battery", |s, _| s.system(android::Ask::Background)));
         }
     }
+    let left = vec![group("sharing", "This device", sharing)];
 
     let u = &s.settings;
     let about = match (&u.busy, &u.failed, &u.newer) {
@@ -124,33 +114,33 @@ pub fn page(s: &App, r: &Room) -> El {
         line(l, "version", None, &format!("Plugover {VERSION}"), &about, Some(act)),
         toggle(l, "checks", None, "Look for updates", "Asks GitHub when the app is opened", checks, move |s, _| s.set(Some(("checks".into(), !checks)), move |s| s.update_checks = !checks)),
     ]);
-    let theme = section(l, "look", "Appearance", choice(
+    let theme = section(l, "look", "Appearance", panel(l, "panel").child(choice(
         l, "theme", "Appearance", &[(Theme::System, "Automatic"), (Theme::Light, "Light"), (Theme::Dark, "Dark")], now.theme,
         |s, theme| {
             // At once: the file is written on the side.
             s.now.settings.theme = theme;
             s.set(None, move |s| s.theme = theme);
         },
-    ));
+    )));
     let help = group("help", "Help", vec![
-        link(l, "guide", "Guide", GUIDE.trim_start_matches("https://"), |s, tx| {
+        link(l, "guide", "Guide", if s.tv { GUIDE.trim_start_matches("https://") } else { "" }, |s, tx| {
             // Most televisions have no browser, and what opens instead says nothing useful.
             if s.tv || tx.open_url(GUIDE).is_err() {
                 s.note(format!("Open {} on a phone or computer", GUIDE.trim_start_matches("https://")));
             }
         }),
-        link(l, "log", "Log", "For a report of a problem", |s, _| {
+        link(l, "log", "Log", "", |s, _| {
             s.settings.log = None;
             s.open(Page::Log);
             s.aside(|| Ok(android::log()), |s, log, _| s.settings.log = log.ok());
         }),
-        link(l, "reset", "Start over", "Forgets receivers and settings", |s, _| {
+        link(l, "reset", "Start over", "", |s, _| {
             s.ask("Start over?", "Every receiver has to be paired again, and all settings go back to how they were at first.", "Start over", true, |s| {
                 s.change(None, android::reset);
             });
         }),
     ]);
-    screen(r, band(r, "Settings", None, None, None), r.halves(left, vec![updates, theme, help]))
+    screen(r, tabs(s, r, true), r.halves(1.0, left, vec![updates, theme, help]))
 }
 
 /// Opens the page for a new name.
@@ -172,7 +162,7 @@ pub fn name(s: &App, r: &Room) -> El {
     let go = button(l, "save", "Save", None, Tone::Main);
     let go = if error.is_some() { parts::off(go) } else { go.on_press(save) };
     let hint = error.unwrap_or_else(|| format!("What receivers call this device. Leave it empty for {}.", s.own_name));
-    screen(r, band(r, "Name", None, None, None), col().w_full().max_w(560.0).gap(16.0)
+    screen(r, band(r, "Name"), col().w_full().max_w(560.0).gap(16.0)
         .child(input(l, "name-field", "Name", &s.settings.name, ["back", "save"], |s| &mut s.settings.name, save))
         .child(text(hint).key("hint").font(parts::SMALL).color(l.dim).wrap())
         .child(row().key("save-row").w_full().child(go)))
@@ -196,5 +186,5 @@ pub fn log(s: &App, r: &Room) -> El {
                 }))
         }
     };
-    screen(r, band(r, "Log", None, None, None), col().w_full().child(body))
+    screen(r, band(r, "Log"), col().w_full().child(body))
 }

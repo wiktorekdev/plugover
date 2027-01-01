@@ -1,8 +1,8 @@
 //! What is plugged in here, and who uses it.
 
-use super::{App, Page, parts::{self, Room, Tone, Weight, band, button, card, fact, rows, screen, section, toggle}, pictures};
-use crate::{android, catalog::Risk, icons, look::Look, relay::{self, local::{Ask, Shared}}};
-use rune::{El, el, col, icon};
+use super::{App, Page, parts::{self, Entry, Room, Tone, button, fact, switch, toggle, under}, pictures};
+use crate::{android, catalog::Risk, look::Look, relay::{self, local::{Ask, Here, Shared}}};
+use rune::{Color, El, col, el, icon, text};
 
 /// Hubs are not shown: they never leave, and nobody looks for them.
 fn seen(d: &Shared) -> bool {
@@ -13,134 +13,112 @@ fn key(d: &Shared) -> String {
     format!("{}/{}", d.info.busid, d.info.id)
 }
 
-/// What is going on with it.
-fn state(s: &App, d: &Shared) -> (String, Weight) {
-    let (info, shared) = (&d.info, s.placed(&key(d), d.shared));
-    if let Some(why) = &info.identity.blocked {
-        return (format!("Stays here: {why}"), Weight::Faint);
-    }
-    if !s.sharing() {
-        return if shared { ("Paused".into(), Weight::Calm) } else { ("Not shared".into(), Weight::Faint) };
-    }
-    if s.now.waiting.contains(&info.busid) {
-        return ("Allow in Android".into(), Weight::Asks);
-    }
-    match &info.lent_to {
-        Some(by) if info.reserved => (format!("Waiting for {by}"), Weight::Calm),
-        Some(by) if shared => (format!("On {by}"), Weight::Bright),
-        Some(by) => (format!("On {by} until it is returned"), Weight::Bright),
-        None if shared && !d.used_here.is_empty() => ("Eject it in Android first".into(), Weight::Asks),
-        None if shared => ("Ready".into(), Weight::Calm),
-        None => ("Not shared".into(), Weight::Faint),
-    }
-}
-
-fn picture(l: &Look, d: &Shared, size: f32) -> El {
-    icon(pictures::device(d.info.identity.kind, d.info.risk == Some(Risk::Storage), l.dark), size).key("picture").color(l.ink).a11y_hidden()
-}
-
-/// What the tile of a device is called, for the focus.
-pub fn tile_key(d: &Shared) -> String {
+/// What the row of a device is called, for the focus.
+pub fn row_key(d: &Shared) -> String {
     format!("at-{}", d.info.busid)
 }
 
-/// The devices as the first screen shows them: what is used comes first.
-pub fn shown(s: &App) -> Vec<(&Shared, String, Weight)> {
-    let mut all: Vec<_> = s.now.here.iter().flat_map(|h| &h.devices).filter(|d| seen(d)).map(|d| {
-        let (about, weight) = state(s, d);
-        (d, about, weight)
-    }).collect();
-    all.sort_by(|(a, _, x), (b, _, y)| {
-        let of = |d: &Shared| (d.info.identity.kind, d.info.identity.title.clone(), d.info.busid.clone());
-        x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal).then_with(|| of(a).cmp(&of(b)))
-    });
+/// The devices in the order of the window.
+pub fn shown(here: &Here) -> Vec<&Shared> {
+    let mut all: Vec<&Shared> = here.devices.iter().filter(|d| seen(d)).collect();
+    all.sort_by(|a, b| (a.info.identity.kind, &a.info.identity.title, &a.info.busid).cmp(&(b.info.identity.kind, &b.info.identity.title, &b.info.busid)));
     all
 }
 
-pub fn tile(s: &App, l: &Look, (d, about, weight): &(&Shared, String, Weight), long: bool) -> El {
-    let busid = d.info.busid.clone();
-    let page = Page::Device { busid: busid.clone() };
-    let size = if long { 60.0 } else { 52.0 };
-    // It flies to the page it opens, and back.
-    let picture = if s.pages.contains(&page) { el().key("away").size(size, size) } else { picture(l, d, size).matched(format!("picture-{busid}")) };
-    let asks = s.sharing() && s.now.waiting.contains(&busid);
-    parts::tile(l, &tile_key(d), picture, &d.info.identity.title, about, *weight, long).on_press(move |s: &mut App| {
-        if asks { s.permit(&busid) } else { s.open(page.clone()) }
-    })
+/// What is going on with it, if the switch does not say it all.
+fn state(s: &App, l: &Look, here: &Here, d: &Shared) -> (String, Color) {
+    let (info, shared) = (&d.info, s.placed(&key(d), d.shared));
+    if let Some(why) = &info.identity.blocked {
+        return (format!("Stays here: {why}"), l.dim);
+    }
+    if s.sharing() && s.now.waiting.contains(&info.busid) {
+        return ("Android asks you first".into(), l.amber);
+    }
+    let off = here.computers.iter().filter(|c| d.not_for.contains(&c.id)).count();
+    match &info.lent_to {
+        Some(by) if info.reserved => (format!("Waiting for {by}"), l.dim),
+        Some(by) if shared => (format!("In use by {by}"), l.violet),
+        Some(by) => (format!("In use by {by} until it is returned"), l.violet),
+        None if shared && !d.used_here.is_empty() => ("Eject it in Android first".into(), l.amber),
+        None if shared && off > 0 => (format!("Off for {off} of {}", here.computers.len()), l.dim),
+        None => (info.risk.map(|r| r.label()).map(|kind| kind[..1].to_uppercase() + &kind[1..]).unwrap_or_default(), l.dim),
+    }
 }
 
-pub fn page(s: &App, r: &Room, busid: &str) -> El {
+/// The list, under its titles.
+pub fn list(s: &App, r: &Room, here: &Here) -> El {
     let l = &r.l;
-    let found = s.now.here.as_ref().and_then(|h| Some((h, h.devices.iter().find(|d| d.info.busid == busid)?)));
-    let Some((here, d)) = found else { return screen(r, band(r, "Device", None, None, None), el()) };
+    let all = shown(here);
+    let out = col().key("list").w_full().gap(2.0).child(parts::titles(r, "Plugged in here", (!all.is_empty()).then(|| parts::column(l, "Shared"))));
+    if all.is_empty() {
+        return out.child(parts::empty(l, if s.tv { "Plug in a device to share it." } else { "Plug in a device to share it. Phones need a USB\u{2060}-\u{2060}C adapter." }));
+    }
+    out.children(all.into_iter().map(|d| device(s, l, here, d)))
+}
+
+fn device(s: &App, l: &Look, here: &Here, d: &Shared) -> El {
+    let info = &d.info;
+    let title = &info.identity.title;
+    let shared = s.placed(&key(d), d.shared);
+    let (about, ink) = state(s, l, here, d);
+    let waiting = s.sharing() && s.now.waiting.contains(&info.busid) && info.identity.blocked.is_none();
+    let end = if waiting {
+        let busid = info.busid.clone();
+        button(l, &format!("allow-{}", info.busid), "Allow", None, Tone::Main).on_press(move |s: &mut App| s.permit(&busid))
+    } else {
+        let one = d.clone();
+        switch(l, &format!("share-{}", info.busid), &format!("Share {title}"), shared, info.identity.blocked.is_none().then_some(move |s: &mut App, _: &mut rune::Tx| s.share_device(&one, !shared)))
+    };
+    let lead = icon(pictures::device(info.identity.kind, info.risk == Some(Risk::Storage), l.dark), 36.0).key("picture").color(l.ink).opacity(if shared && s.sharing() { 1.0 } else { 0.5 }).a11y_hidden();
+    let open = s.unfolded.as_ref() == Some(&row_key(d));
+    Entry { key: row_key(d), lead, title, about: &about, ink, end: Some(end), open: open.then(|| details(s, l, here, d, shared, waiting)) }.build(l)
+}
+
+/// What a device shows when it was pressed.
+fn details(s: &App, l: &Look, here: &Here, d: &Shared, shared: bool, waiting: bool) -> Vec<El> {
     let info = &d.info;
     let title = info.identity.title.clone();
-    let shared = s.placed(&key(d), d.shared);
-    let waiting = s.sharing() && s.now.waiting.contains(busid);
-    let (about, weight) = state(s, d);
-    let take_back = info.lent_to.clone().filter(|_| !info.reserved).map(|user| {
-        let (busid, drive, ask) = (busid.to_string(), info.risk == Some(Risk::Storage), format!("Take {title} back from {user}?"));
-        let why = if drive { "That is like pulling the drive out. Files it is still writing can be damaged." } else { "It stops working there at once." };
-        button(&r.bar, "take-back", "Take back", None, Tone::Plain).on_press(move |s: &mut App| {
+    let words = |what: &str| text(what).key("text").font(parts::SMALL).color(l.dim).wrap();
+    let mut out = Vec::new();
+    if waiting {
+        out.push(under("how", words(if s.now.settings.offer {
+            "Check Always in Android's question, and it does not ask about this device again."
+        } else {
+            "Android asks each time it is plugged in, unless you turn on Ask when something is plugged in, in Settings."
+        })));
+    }
+    if let Some(user) = info.lent_to.clone().filter(|_| !info.reserved) {
+        let (busid, ask) = (info.busid.clone(), format!("Take {title} back from {user}?"));
+        let why = if info.risk == Some(Risk::Storage) { "That is like pulling the drive out. Files it is still writing can be damaged." } else { "It stops working there at once." };
+        out.push(under("take-back-row", button(l, "take-back", "Take back", None, Tone::Plain).on_press(move |s: &mut App| {
             let busid = busid.clone();
             s.ask(ask.clone(), why, "Take back", true, move |s| s.tell(None, Ask::TakeBack { busid: busid.clone() }));
-        })
-    });
-    let ink = match weight {
-        Weight::Bright => rune::Color::srgb(0xcdb8ff),
-        Weight::Asks => r.bar.amber,
-        _ => r.bar.dim,
-    };
-    let top = band(r, &title, Some(picture(&r.bar, d, 72.0).matched(format!("picture-{busid}"))), Some((&about, ink)), take_back);
-
-    let mut out = col().w_full().gap(24.0);
-    if waiting {
-        let busid = busid.to_string();
-        let how = if s.now.settings.offer {
-            "Choose OK in Android's question. Check Always there too, and it does not ask about this device again."
-        } else {
-            "Choose OK in Android's question. It asks each time the device is plugged in, unless you turn on Ask when something is plugged in, in Settings."
-        };
-        out = out.child(card(l, "allow", &icons::LOCK, l.violet, "Android asks you first", how, vec![
-            button(l, "ask", "Allow", None, Tone::Main).on_press(move |s: &mut App| s.permit(&busid)),
-        ]));
+        })));
+    } else if !d.used_here.is_empty() && info.identity.blocked.is_none() {
+        out.push(under("mounted", words(&format!("Android has {} open. Eject it in Android's storage settings, then another computer can use it.", d.used_here.join(", ")))));
+        out.push(under("storage-row", button(l, "storage", "Storage settings", None, Tone::Plain).on_press(|s: &mut App| s.system(android::Ask::Storage))));
     }
-    if !d.used_here.is_empty() && info.identity.blocked.is_none() && info.lent_to.is_none() {
-        out = out.child(card(l, "mounted", &icons::CIRCLE_ALERT, l.amber, "Eject the drive first", &format!("Android itself has {} open. Eject it in Android's storage settings, then another computer can use it.", d.used_here.join(", ")), vec![
-            button(l, "storage", "Storage settings", None, Tone::Main).on_press(|s: &mut App| s.system(android::Ask::Storage)),
-        ]));
-    }
-    let mut sharing = Vec::new();
-    if !waiting && info.identity.blocked.is_none() {
-        let one = d.clone();
-        let what = if info.risk.is_some() { "Losing the connection to it can do harm, so it is off until you turn it on" } else { "" };
-        let mut all = vec![toggle(l, "share", None, "Share this device", what, shared, move |s, _| s.share_device(&one, !shared))];
-        if shared {
-            all.extend(here.computers.iter().map(|c| {
-                let key = format!("{}/{}", info.id, c.id);
-                let on = s.placed(&key, !d.not_for.contains(&c.id));
-                let (device, host, me) = (info.id.clone(), c.id.clone(), key.clone());
-                toggle(l, &key, Some(icon(pictures::computer(l.dark), 28.0).key("lead").a11y_hidden()), &c.name, "", on, move |s, _| {
-                    s.tell(Some((me.clone(), !on)), Ask::Share { device: device.clone(), on: !on, host: Some(host.clone()) });
-                })
-            }));
-        }
-        sharing.push(section(l, "sharing", "Sharing", rows(l, "panel", all)));
+    if shared && info.identity.blocked.is_none() {
+        out.extend(here.computers.iter().map(|c| {
+            let key = format!("{}/{}", info.id, c.id);
+            let on = s.placed(&key, !d.not_for.contains(&c.id));
+            let (device, host, me) = (info.id.clone(), c.id.clone(), key.clone());
+            toggle(l, &key, Some(el().key("space").w(28.0)), &format!("For {}", c.name), "", on, move |s, _| {
+                s.tell(Some((me.clone(), !on)), Ask::Share { device: device.clone(), on: !on, host: Some(host.clone()) });
+            }).pr(8.0)
+        }));
     }
     let i = &info.identity;
-    let mut facts = vec![fact(l, "Kind", i.kind.label())];
     if !i.maker.is_empty() && !i.title.to_lowercase().contains(&i.maker.to_lowercase()) {
-        facts.push(fact(l, "Maker", &i.maker));
+        out.push(fact(l, "Maker", &i.maker));
     }
-    facts.push(fact(l, "USB ID", &info.id));
-    facts.extend(info.serial.as_ref().map(|n| fact(l, "Serial number", n)));
+    out.push(fact(l, "USB ID", &info.id));
+    out.extend(info.serial.as_ref().map(|n| fact(l, "Serial number", n)));
     let twins = here.devices.iter().filter(|o| o.info.id == info.id).count();
     if twins > 1 {
-        facts.push(fact(l, "Switches cover", &format!("all {twins} of this model")));
+        out.push(fact(l, "Switches cover", &format!("all {twins} of this model")));
     }
-    let facts = section(l, "about", "Details", rows(l, "facts", facts));
-    let body = if sharing.is_empty() { facts } else { r.halves(sharing, vec![facts]) };
-    screen(r, top, out.child(body))
+    out
 }
 
 impl App {
