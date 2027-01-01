@@ -132,6 +132,7 @@ fn read_interface(i: &Path) -> Interface {
         .into_iter()
         .flatten()
         .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().matches(':').count() == 2)
         .find_map(|e| fs::read(e.path().join("report_descriptor")).ok());
     Interface {
         class: hex(i, "bInterfaceClass").unwrap_or(0),
