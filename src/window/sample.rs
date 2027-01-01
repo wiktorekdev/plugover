@@ -290,8 +290,12 @@ pub const SCENES: &[Scene] = &[
     }),
     ("notes", |s| {
         devices(s);
-        s.note("Connected Logitech G29 Driving Force", None);
+        s.note("Paired with Living Room", None);
         s.problem("That did not work", "the sender refused: Desktop PC has 1-1");
+    }),
+    ("note", |s| {
+        devices(s);
+        s.note("Paired with Living Room", None);
     }),
     // The pictures in the docs, which scripts/pictures.sh makes.
     ("docs-devices", plain),

@@ -524,12 +524,12 @@ fn device(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus,
         actions = actions.child(when(busy.is_none(), b, move |s, _| {
             let (relay, busid) = (Some(relay.clone()), busid.clone());
             if here {
-                let (key, said) = (key.clone(), said.clone());
+                let key = key.clone();
                 s.careful(drive.then_some(PULLED), format!("Return {said}?"), "Return", move |s| {
-                    s.act(key.clone(), "Returning…", Request::Detach { relay: relay.clone(), busid: busid.clone() }, Some(format!("Returned {said}")));
+                    s.act(key.clone(), "Returning…", Request::Detach { relay: relay.clone(), busid: busid.clone() }, None);
                 });
             } else {
-                s.act(key.clone(), "Connecting…", Request::Attach { relay, busid, take: false, expected_owner: None }, Some(format!("Connected {said}")));
+                s.act(key.clone(), "Connecting…", Request::Attach { relay, busid, take: false, expected_owner: None }, None);
             }
         }));
     }
@@ -545,9 +545,9 @@ fn device(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus,
                 return;
             }
             s.devices.taking = None;
-            let (relay, busid, key, said, owner) = (relay.clone(), busid.clone(), key.clone(), said.clone(), owner.clone());
+            let (relay, busid, key, owner) = (relay.clone(), busid.clone(), key.clone(), owner.clone());
             s.careful(drive.then_some("The other computer loses it at once, which is like pulling the drive out. Files it is still writing can be damaged."), format!("Take over {said}?"), "Take over", move |s| {
-                s.act(key.clone(), "Taking over…", Request::Attach { relay: Some(relay.clone()), busid: busid.clone(), take: true, expected_owner: Some(owner.clone()) }, Some(format!("Connected {said}")));
+                s.act(key.clone(), "Taking over…", Request::Attach { relay: Some(relay.clone()), busid: busid.clone(), take: true, expected_owner: Some(owner.clone()) }, None);
             });
         }));
     }

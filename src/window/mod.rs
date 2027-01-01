@@ -29,7 +29,6 @@ use crate::{
 };
 use look::{Look, quiet};
 use rune::{App as RuneApp, AppHandle, AppSpec, Cx, El, ScrollSpec, Tx, col, el, icon, row, text};
-use rune_kit::{Toast, ToastRegion};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
@@ -125,6 +124,8 @@ struct Note {
     title: String,
     detail: Option<String>,
     bad: bool,
+    /// Its words are out. They slide out of the icon, and back in before it goes.
+    open: bool,
 }
 
 pub struct App {
@@ -369,17 +370,28 @@ impl App {
     }
 
     fn problem(&mut self, title: impl Into<String>, detail: impl Into<String>) {
-        self.show_note(title.into(), Some(detail.into()), true);
+        // Errors begin small, to follow others; here one stands alone.
+        let detail: String = detail.into();
+        let mut rest = detail.chars();
+        let detail = rest.next().map(|c| c.to_uppercase().chain(rest).collect()).unwrap_or_default();
+        self.show_note(title.into(), Some(detail), true);
     }
 
     fn show_note(&mut self, title: String, detail: Option<String>, bad: bool) {
         self.next_note += 1;
         let id = self.next_note;
-        self.notes.push(Note { id, title, detail, bad });
+        // What went well is told one at a time.
+        self.notes.retain(|n| bad || n.bad);
+        // The sample screens stand still.
+        self.notes.push(Note { id, title, detail, bad, open: self.api.is_none() });
         if self.notes.len() > 3 {
             self.notes.remove(0);
         }
-        self.later(Duration::from_secs(if bad { 9 } else { 4 }), move |s, _| s.notes.retain(|n| n.id != id));
+        let turn = move |s: &mut App, open: bool| s.notes.iter_mut().filter(|n| n.id == id).for_each(|n| n.open = open);
+        let stay = Duration::from_secs(if bad { 9 } else { 3 });
+        self.later(Duration::from_millis(160), move |s, _| turn(s, true));
+        self.later(stay, move |s, _| turn(s, false));
+        self.later(stay + Duration::from_millis(260), move |s, _| s.notes.retain(|n| n.id != id));
     }
 
     fn open(&mut self, sheet: Sheet) {
@@ -562,20 +574,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         }
     }
     if !s.notes.is_empty() {
-        let mut region = ToastRegion::new();
-        for n in &s.notes {
-            let id = n.id;
-            let mut toast = Toast::new(format!("note{id}"), n.title.clone())
-                .wrap_title(true)
-                .lead(icon(if n.bad { &icons::CIRCLE_ALERT } else { &icons::CHECK }, 18.0).color(if n.bad { l.danger } else { l.good }))
-                .on_close(move |s: &mut App| s.notes.retain(|n| n.id != id))
-                .closable();
-            if let Some(detail) = &n.detail {
-                toast = toast.description(detail.clone());
-            }
-            region = region.toast(toast.build(&l.k));
-        }
-        layer.push(region.build(&l.k));
+        layer.push(notes(s, l));
     }
     // Pages change on the pane, which stays.
     let holder = col()
@@ -630,6 +629,26 @@ fn shaped(cx: &mut Cx<App>, round: bool, content: El) -> El {
             s.paste(text);
         })
         .child(content)
+}
+
+/// What was done and what went wrong, in the middle at the bottom, away from the rows' buttons.
+fn notes(s: &App, l: &Look) -> El {
+    let one = |n: &Note| {
+        let (id, color) = (n.id, if n.bad { l.danger } else { l.good });
+        let mut words = col().key("words").pl(10.0).pr(6.0).gap(2.0).max_w(440.0).child(text(n.title.clone()).key("title").font(look::STRONG).color(l.ink).nowrap());
+        if let Some(detail) = &n.detail {
+            words = words.child(text(detail.clone()).key("detail").font(look::BODY).color(l.dim).wrap());
+        }
+        let clip = row().key("clip").clip_x().items_center().opacity(if n.open { 1.0 } else { 0.0 }).a11y_hidden().child(words);
+        let mark = icon(if n.bad { &icons::CIRCLE_ALERT } else { &icons::CHECK }, 18.0).key("icon").color(color);
+        let pill = row().key(format!("note{id}")).role(if n.bad { "alert" } else { "status" }).label(n.title.clone()).description(n.detail.clone().unwrap_or_default())
+            .min_h(40.0).px(11.0).py(if n.detail.is_some() { 11.0 } else { 0.0 }).center_y().radius(20.0).fill(l.k.c.layer_01).cursor(rune::Cursor::Pointer)
+            .motion(look::SNAP).transition(rune::Transition::move_edge(rune::Edge::Bottom))
+            .on_press(move |s: &mut App| s.notes.retain(|n| n.id != id))
+            .child(mark).child(if n.open { clip } else { clip.w(0.0).h(18.0) });
+        l.k.elevate(pill, &l.k.elevation.floating)
+    };
+    col().key("notes").role("region").label("Notifications").pin(Some(0.0), None, Some(0.0), Some(24.0)).items_center().gap(8.0).children(s.notes.iter().map(one))
 }
 
 fn waiting(s: &App, l: &Look) -> El {
@@ -771,6 +790,21 @@ mod tests {
                 assert_eq!(rt.state.width, size.0, "{name}");
             }
         }
+    }
+
+    #[test]
+    fn a_note_leaves_the_buttons_beside_it_alone_and_goes_when_pressed() {
+        let mut s = App::new(None, (true, false));
+        sample::scene(&mut s, "note");
+        // Low enough for the first row to be as far down as the note.
+        let mut rt = rune::Runtime::new(s, view, (1040.0, 218.0), rune::Env { system_dark: true, scale: 1.0 });
+        rt.frame(0.1);
+        let (button, note) = (rt.find("connect").unwrap(), rt.find("note1").unwrap());
+        assert!((button.1 - note.1).abs() < 20.0, "{button:?} {note:?}");
+        rt.click("connect");
+        assert_eq!(rt.state.busy.len(), 1);
+        rt.click("note1");
+        assert!(rt.state.notes.is_empty());
     }
 
     #[test]
