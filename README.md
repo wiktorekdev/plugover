@@ -29,33 +29,26 @@ With Sunshine, Apollo or punktfunk, devices connect when a stream starts and ret
   <img alt="Plugover, VirtualHere and plain USB/IP compared in that order. Price: free, paid for two or more devices, free. Open source: GPL-3.0, proprietary, yes. Encryption: always on, SSL with a licence, none built in. Stream integration: built in, not built in, not built in. Installation: same installer, separate downloads, manual setup." src="docs/img/readme-comparison-light.webp" width="760">
 </picture>
 
-## Install
+## Download
 
-Install on both computers. Choose **Sender** on the computer with the USB devices and
-**Receiver** on the computer that will use them.
+[![Windows](docs/img/download-windows.svg)](https://github.com/wiktorekdev/plugover/releases/latest)
+[![Linux](docs/img/download-linux.svg)](https://wiktorekdev.github.io/plugover/install.html#linux)
+[![Android](docs/img/download-android.svg)](https://github.com/wiktorekdev/plugover/releases/latest/download/plugover-android.apk)
 
-**Linux** (x86-64, arm64, armv7)
+Or install it on Linux with one command:
 
 ```sh
 curl -fsSL https://github.com/wiktorekdev/plugover/releases/latest/download/installer.sh | sh
 ```
 
-**Windows** (x86-64, arm64)
-
-Download the `.exe` from the [latest release](https://github.com/wiktorekdev/plugover/releases/latest)
-and open it. If SmartScreen stops it, choose **More info**, then **Run anyway**.
-
-**Android** (sender only)
-
-Install `plugover-android.apk` from the [latest
-release](https://github.com/wiktorekdev/plugover/releases/latest). The app is new and has been tested
-only on emulators: [what to know](https://wiktorekdev.github.io/plugover/android.html).
-
-See also [how releases are made](https://wiktorekdev.github.io/plugover/code-signing.html) and the
-[privacy policy](https://wiktorekdev.github.io/plugover/privacy.html).
+Install it on both computers, then follow the [first
+steps](https://wiktorekdev.github.io/plugover/first-steps.html).
 
 ## License
 
 Copyright (C) 2026 wiktorekdev. Plugover is free software under the
 [GNU General Public License](LICENSE), version 3 or later. You can use, change and share it. If you
 share a changed version, its source code has to stay open under the same license.
+
+[Privacy](https://wiktorekdev.github.io/plugover/privacy.html) ·
+[Code signing](https://wiktorekdev.github.io/plugover/code-signing.html)

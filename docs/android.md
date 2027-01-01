@@ -6,8 +6,7 @@ computer. It cannot be a receiver, so the computer that uses the devices runs Li
 The app needs Android 8 or newer and a device with a USB port that takes accessories (USB host).
 Most phones need a USB-C adapter or hub for it.
 
-So far the app has been tested only on emulators, with simulated USB devices. If you use it on a real
-one, please [say how it went](https://github.com/wiktorekdev/plugover/issues/new?template=2-works-with.yml).
+If you use it, please [say how it went](https://github.com/wiktorekdev/plugover/issues/new?template=2-works-with.yml).
 
 ## Installing
 
