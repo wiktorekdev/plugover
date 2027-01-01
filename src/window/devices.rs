@@ -213,9 +213,9 @@ fn relay(s: &App, l: &Look, status: &Status, r: &RelayStatus, layer: &mut Vec<El
         actions = actions.child(ghost(l, "bluetooth", "Bluetooth", &icons::BLUETOOTH).on_press(move |s: &mut App| s.open_bluetooth(&id)));
     }
     actions = actions.child(super::relay::menu(s, l, r, layer));
-    let mut name = row().key("name").gap(10.0).center_y()
-        .child(text(r.name.clone()).key("title").font(look::HEAD).color(l.ink).max_w(460.0).truncate())
-;
+    // What can be pressed has room around it, so its words stand further away than this.
+    let mut name = row().key("name").gap(2.0).center_y()
+        .child(text(r.name.clone()).key("title").font(look::HEAD).color(l.ink).max_w(460.0).truncate());
     // Why one is offline is said below.
     if r.online {
         name = name.child(match &r.latency {

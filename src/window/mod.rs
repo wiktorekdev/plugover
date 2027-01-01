@@ -421,8 +421,12 @@ fn header(s: &App, l: &Look, controls: (f32, f32)) -> El {
     if let Some(status) = &s.status {
         // Many never stream; only those who do want to know that nothing streams now.
         right = right.children((status.session || status.watching).then(|| {
+            let apps: Vec<&str> = if status.sessions.is_empty() { vec![""] } else { status.sessions.iter().map(String::as_str).collect() };
             row().key("stream").gap(8.0).center_y().px(8.0)
-                .child(el().key("dot").size(7.0, 7.0).radius(3.5).fill(if status.session { l.good } else { l.dim.alpha(0.6) }))
+                .children(apps.into_iter().map(|app| {
+                    let glyph = icon(icons::app(&app.to_ascii_lowercase()), 18.0).key(app).a11y_hidden();
+                    if status.session { glyph.color(l.ink) } else { glyph.color(l.dim) }
+                }))
                 .child(look::words(stream_line(status)).font(look::BODY).color(if status.session { l.ink } else { l.dim }).max_w(if l.width < 1000.0 { 150.0 } else { 300.0 }).truncate())
         }));
         if !status.relays.is_empty() {

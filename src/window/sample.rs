@@ -31,6 +31,15 @@ pub const SCENES: &[Scene] = &[
         s.show_details(PAD_ROW);
     }),
     // Someone who does not stream games.
+    ("sunshine", |s| {
+        devices(s);
+        s.status.as_mut().unwrap().sessions = vec!["Sunshine".into()];
+    }),
+    ("waiting", |s| {
+        devices(s);
+        let status = s.status.as_mut().unwrap();
+        (status.session, status.sessions) = (false, Vec::new());
+    }),
     ("no-streams", |s| {
         devices(s);
         s.show_details("sim-rig/1-1/046d:c24f");
