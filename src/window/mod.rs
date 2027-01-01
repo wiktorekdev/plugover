@@ -780,6 +780,19 @@ mod tests {
     }
 
     #[test]
+    fn a_pairing_code_shows_a_digit_in_each_box() {
+        let mut s = App::new(None, (true, false));
+        sample::scene(&mut s, "code");
+        let mut rt = rune::Runtime::new(s, view, SIZE, rune::Env { system_dark: true, scale: 1.0 });
+        rt.frame(0.1);
+        rt.click("digits");
+        rt.ime(rune::Ime::Commit("48-2 9".into()));
+        rt.frame(0.1);
+        assert_eq!(rt.state.pairing.code.text, "4829");
+        assert!(rt.find("typed3").is_some() && rt.find("typed4").is_none());
+    }
+
+    #[test]
     fn a_name_being_typed_is_not_overwritten() {
         let mut s = App::new(None, (true, false));
         sample::scene(&mut s, "details");

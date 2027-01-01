@@ -3,7 +3,7 @@
 use super::{App, Sheet, icons, look::{self, Look, Tone, button, dialog, ghost, notice, quiet, when}};
 use crate::{api::{Axis, DeviceStatus, InputNode}, catalog::{self, Kind, PadFamily}, hostd::{self, Request}};
 use rune::{Color, El, LineCap, Path, Shape, col, el, row, text};
-use rune_kit::{LineChart, Slider};
+use rune_kit::{LineChart, SegmentedControl, Slider};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::{HashMap, HashSet}, f32::consts::{PI, TAU}, sync::Arc, thread, time::{Duration, Instant}};
@@ -214,7 +214,9 @@ impl State {
 
     #[cfg(any(test, debug_assertions))]
     pub fn sample(&mut self, node: InputNode, circles: bool) {
+        let before: Vec<u16> = node.buttons.iter().step_by(2).copied().collect();
         self.take(vec![node]);
+        self.labs.entry(0).or_default().seen.extend(before);
         if circles {
             let lab = self.labs.entry(0).or_default();
             lab.tool = Some(Tool::Circularity);
@@ -360,6 +362,25 @@ fn printed(family: Option<PadFamily>, ps5: bool) -> ([&'static str; 4], [&'stati
     }
 }
 
+/// The pedals of a wheel as they stand on the floor.
+const PEDALS: [&str; 3] = ["Clutch", "Brake", "Gas"];
+
+/// The axes of [`PEDALS`] on wheels whose order is known, and whether they are at their highest while
+/// the pedals are not pressed. From https://github.com/berarma/oversteer, which supports them all.
+fn pedals_of(id: &str) -> Option<([u16; 3], bool)> {
+    Some(match id {
+        // Logitech G25, G27, G29, G923 for PlayStation
+        "046d:c299" | "046d:c29b" | "046d:c24f" | "046d:c266" => ([1, 5, 2], true),
+        // Logitech G920, G923 for Xbox
+        "046d:c262" | "046d:c26e" => ([5, 2, 1], true),
+        // Logitech G PRO
+        "046d:c268" | "046d:c272" => ([5, 4, 3], false),
+        // Thrustmaster T150, TMX, T248
+        "044f:b677" | "044f:b67f" | "044f:b696" => ([6, 1, 5], true),
+        _ => return None,
+    })
+}
+
 fn axis_name(code: u16) -> String {
     const NAMES: [&str; 11] = ["X", "Y", "Z", "RX", "RY", "RZ", "Throttle", "Rudder", "Wheel", "Gas", "Brake"];
     match code {
@@ -375,6 +396,7 @@ fn node(c: &State, l: &Look, relay: &str, busid: &str, i: usize, n: &InputNode, 
     let pad = is_pad(n, kind == Kind::Wheel);
     let wheel = (kind == Kind::Wheel).then(|| axis(n, 8).or_else(|| axis(n, 0))).flatten();
     let (face, rest) = printed(family, catalog::is_ps5_pad(&d.info.id));
+    let known = wheel.and_then(|_| pedals_of(&d.info.id));
     // The sheet is 1040 wide where it fits.
     let narrow = l.width < 1090.0;
     let zoom = if narrow { 0.635 } else { 1.0 };
@@ -395,8 +417,8 @@ fn node(c: &State, l: &Look, relay: &str, busid: &str, i: usize, n: &InputNode, 
     }
     let mut out = col().key("controls").w(520.0 * zoom).gap(16.0).child(head);
     if pad {
-        out = out.child(triggers(l, n, rest)).child(row().key("pad-row").w_full().justify_center().child(
-            el().key("pad-box").size(520.0 * zoom, 317.0 * zoom).child(gamepad(l, n, face, rest, family).absolute(0.0, 0.0).origin(0.0, 0.0).scale(zoom)),
+        out = out.child(triggers(l, n, rest, &lab.seen)).child(row().key("pad-row").w_full().justify_center().child(
+            el().key("pad-box").size(520.0 * zoom, 317.0 * zoom).child(gamepad(n, &lab.seen, face, rest, family).absolute(0.0, 0.0).origin(0.0, 0.0).scale(zoom)),
         ));
     }
     if wheel.is_some() || kind == Kind::Pedals {
@@ -404,12 +426,16 @@ fn node(c: &State, l: &Look, relay: &str, busid: &str, i: usize, n: &InputNode, 
         if let Some(w) = wheel {
             bank = bank.child(steering(l, share(w), zoom));
         }
-        let pedals = n.axes.iter().filter(|a| wheel.is_none_or(|w| w.code != a.code) && a.code < 16).map(|a| pedal(l, a));
+        let pedals: Vec<El> = match known {
+            Some((codes, up)) => codes.iter().zip(PEDALS).filter_map(|(code, name)| axis(n, *code).map(|a| pedal(l, a, name, up))).collect(),
+            None => n.axes.iter().filter(|a| wheel.is_none_or(|w| w.code != a.code) && a.code < 16).map(|a| pedal(l, a, &axis_name(a.code), false)).collect(),
+        };
         out = out.child(bank.child(row().key("pedals").gap(22.0).items_end().children(pedals)));
     }
 
     let name = |a: &Axis| match a.code {
         _ if wheel.is_some_and(|w| w.code == a.code) => "Steering".into(),
+        code if known.is_some_and(|(codes, _)| codes.contains(&code)) => PEDALS[known.unwrap().0.iter().position(|x| *x == code).unwrap()].into(),
         0 if pad => "Left X".into(),
         1 if pad => "Left Y".into(),
         3 if pad => "Right X".into(),
@@ -433,21 +459,18 @@ fn node(c: &State, l: &Look, relay: &str, busid: &str, i: usize, n: &InputNode, 
     if !drawn || c.axes {
         out = out.child(row().key("axes").w_full().flex_wrap().gap(if narrow { 6.0 } else { 16.0 }).children(axes));
     }
-    let keys = n.buttons.iter().enumerate().map(|(at, b)| {
-        let label = if pad {
-            let place = [NORTH, EAST, SOUTH, WEST].iter().position(|x| x == b).map(|i| face[i]);
-            let arrow = ARROWS.iter().position(|x| x == b).map(|i| ["↑", "→", "↓", "←"][i]);
-            let other = b.checked_sub(L1).and_then(|i| rest.get(usize::from(i))).copied();
-            place.or(arrow).or(other).map_or_else(|| format!("B{}", at + 1), str::to_string)
-        } else {
-            (at + 1).to_string()
-        };
+    // The picture of a pad shows its usual buttons, so only those it has besides are listed.
+    let drawn = |b: &u16| pad && ([NORTH, EAST, SOUTH, WEST].contains(b) || ARROWS.contains(b) || (L1..=L3 + 1).contains(b));
+    let keys: Vec<El> = n.buttons.iter().enumerate().filter(|(_, b)| !drawn(b)).map(|(at, b)| {
+        let label = if pad { format!("B{}", at + 1) } else { (at + 1).to_string() };
         let (down, seen) = (n.pressed.contains(b), lab.seen.contains(b));
         el().key(format!("key{b}")).h(28.0).min_w(34.0).px(9.0).center().radius(6.0)
             .fill(if down { l.violet } else if seen { l.good.alpha(0.14) } else { l.raised })
             .child(text(label).key("text").font(look::SMALL).color(if down { l.base } else if seen { l.good } else { l.dim }))
-    });
-    out = out.child(row().key("keys").w_full().flex_wrap().gap(6.0).children(keys));
+    }).collect();
+    if !keys.is_empty() {
+        out = out.child(row().key("keys").w_full().flex_wrap().gap(6.0).children(keys));
+    }
     // Side by side, so both fit on the screen.
     row().key(format!("node{i}")).w_full().flex_wrap().items_start().gap(28.0).child(out).child(laboratory(l, lab, relay, busid, i, n, pad))
 }
@@ -456,7 +479,7 @@ fn bar(l: &Look, value: f32) -> El {
     el().key("bar").h(6.0).grow(1.0).radius(3.0).fill(l.raised).child(el().key("level").h_full().w_frac(value.clamp(0.0, 1.0)).radius(3.0).fill(l.violet))
 }
 
-fn triggers(l: &Look, n: &InputNode, rest: [&'static str; 9]) -> El {
+fn triggers(l: &Look, n: &InputNode, rest: [&'static str; 9], seen: &HashSet<u16>) -> El {
     let sides = [(2, 0), (5, 1)].into_iter().filter_map(|(code, i)| {
         let button = L2 + i;
         let down = n.pressed.contains(&button);
@@ -466,7 +489,7 @@ fn triggers(l: &Look, n: &InputNode, rest: [&'static str; 9]) -> El {
         let value = axis(n, code).map_or(f32::from(u8::from(down)), share);
         Some(
             row().key(format!("trigger{i}")).grow(1.0).gap(12.0).center_y()
-                .child(text(rest[2 + usize::from(i)]).key("name").font(look::STRONG).color(if down { l.violet } else { l.ink }).w(28.0))
+                .child(text(rest[2 + usize::from(i)]).key("name").font(look::STRONG).color(if down { l.violet } else if seen.contains(&button) { l.good } else { l.ink }).w(28.0))
                 .child(bar(l, value))
                 .child(text(format!("{:.0}%", value * 100.0)).key("value").font(look::SMALL).color(l.dim).w(40.0)),
         )
@@ -482,8 +505,8 @@ fn ring(s: Shape, at: [f32; 2], r: f32, width: f32, color: Color) -> Shape {
     s.stroke_path(&Path::arc(at, r, 0.0, TAU), width, LineCap::Butt, color)
 }
 
-/// A pad seen from above, in a 520 by 317 space.
-fn gamepad(l: &Look, n: &InputNode, face: [&'static str; 4], rest: [&'static str; 9], family: Option<PadFamily>) -> El {
+/// A pad seen from above, in a 520 by 317 space. What was pressed since the test began has a green edge.
+fn gamepad(n: &InputNode, seen: &HashSet<u16>, face: [&'static str; 4], rest: [&'static str; 9], family: Option<PadFamily>) -> El {
     const BODY: &str = "M166 42 Q115 24 83 54 C40 93 20 227 24 265 C28 305 59 309 84 279 L142 206 Q153 193 169 206 Q194 222 221 202 H299 Q326 222 351 206 Q367 193 378 206 L436 279 C461 309 492 305 496 265 C500 227 480 93 437 54 Q405 24 354 42 Q260 37 166 42Z";
     let c = Color::srgb;
     let even = family == Some(PadFamily::Playstation);
@@ -491,20 +514,28 @@ fn gamepad(l: &Look, n: &InputNode, face: [&'static str; 4], rest: [&'static str
     let lit = c(0xa77cff);
     let down = |b: u16| n.pressed.contains(&b);
     let on = |b: u16, off: Color| if down(b) { lit } else { off };
+    let tested = c(0x35c27f);
+    let edge_of = |b: u16| if seen.contains(&b) { (3.0, tested) } else { (1.5, rim) };
+    // A box with that edge.
+    let key = |s: Shape, [x, y, w, h]: [f32; 4], r: f32, b: u16| {
+        let s = if seen.contains(&b) { s.rounded_rect([x - 2.5, y - 2.5, w + 5.0, h + 5.0], r + 2.5, tested) } else { s };
+        s.rounded_rect([x, y, w, h], r, on(b, part))
+    };
 
     let mut s = Shape::new();
     for (i, x) in [(0, 92.0), (1, 350.0)] {
-        s = s.rounded_rect([x, 10.0, 78.0, 44.0], 14.0, on(L1 + i, part));
+        s = key(s, [x, 10.0, 78.0, 44.0], 14.0, L1 + i);
     }
     s = s.fill_svg(BODY, shell).stroke_svg(BODY, 1.6, LineCap::Round, edge);
     if even {
         s = s.rounded_rect([182.0, 46.0, 156.0, 70.0], 10.0, c(0xc9ccdd));
     }
     for (i, x) in [(0, 153.0), (1, 367.0)] {
-        s = s.rounded_rect([x - 6.0, 54.0, 12.0, 25.0], 6.0, on(SELECT + i, part));
+        s = key(s, [x - 6.0, 54.0, 12.0, 25.0], 6.0, SELECT + i);
     }
     let home = [260.0, if even { 162.0 } else { 88.0 }];
-    s = ring(disc(s, home, 14.0, on(HOME, well)), home, 14.0, 1.5, rim);
+    let (width, color) = edge_of(HOME);
+    s = ring(disc(s, home, 14.0, on(HOME, well)), home, 14.0, width, color);
 
     let mut pads = vec![(if even { [189.0, 171.0] } else { [113.0, 114.0] }, 0, L3)];
     if stick(n, 3).is_some() {
@@ -514,7 +545,8 @@ fn gamepad(l: &Look, n: &InputNode, face: [&'static str; 4], rest: [&'static str
         let [x, y] = stick(n, code).unwrap_or_default();
         let cap = [at[0] + x * 11.0, at[1] + y * 11.0];
         s = ring(disc(s, at, 38.0, well), at, 38.0, 1.5, rim);
-        s = ring(disc(s, cap, 25.0, on(button, part)), cap, 25.0, 1.5, rim);
+        let (width, color) = edge_of(button);
+        s = ring(disc(s, cap, 25.0, on(button, part)), cap, 25.0, width, color);
         s = ring(s, cap, 18.0, 1.0, rim);
     }
 
@@ -527,20 +559,20 @@ fn gamepad(l: &Look, n: &InputNode, face: [&'static str; 4], rest: [&'static str
         let (sin, cos) = (i as f32 * PI / 2.0).sin_cos();
         let spin = |[x, y]: [f32; 2]| [cross[0] + x * cos - y * sin, cross[1] + x * sin + y * cos];
         let arm: Vec<[f32; 2]> = [[0.0, -3.0], [-11.0, -13.0], [-11.0, -33.0], [11.0, -33.0], [11.0, -13.0]].map(spin).to_vec();
-        s = s.fill(arm, if held { lit } else { part });
+        s = s.fill(arm, if held { lit } else if seen.contains(&button) { tested } else { part });
     }
     let mut out = el().key("pad").role("img").label("Stick positions, D-pad and face buttons").size(520.0, 317.0);
     let colors = if even { [0x60dec8, 0xff9099, 0x96bbff, 0xeda3ed] } else { [0xffd06b, 0xff8579, 0x7de698, 0x85bfff] }.map(c);
     let mut words = Vec::new();
     for (i, (button, [dx, dy])) in [NORTH, EAST, SOUTH, WEST].into_iter().zip([[0.0, -32.0], [32.0, 0.0], [0.0, 32.0], [-32.0, 0.0]]).enumerate() {
         let at = [409.0 + dx, 115.0 + dy];
-        s = ring(disc(s, at, 17.0, if down(button) { colors[i] } else { well }), at, 17.0, 1.5, rim);
+        let (width, color) = edge_of(button);
+        s = ring(disc(s, at, 17.0, if down(button) { colors[i] } else { well }), at, 17.0, width, color);
         words.push((face[i], at, 34.0, if down(button) { c(0x13121e) } else { colors[i] }, 16.0));
     }
     for (i, x) in [(0, 131.0), (1, 389.0)] {
         words.push((rest[usize::from(i as u8)], [x, 24.0], 78.0, if down(L1 + i) { c(0x150e2c) } else { Color::WHITE }, 12.5));
     }
-    let _ = l;
     out = out.shape(s);
     for (i, (word, [x, y], w, color, size)) in words.into_iter().enumerate() {
         out = out.child(el().key(format!("word{i}")).absolute(x - w / 2.0, y - 14.0).size(w, 28.0).center().a11y_hidden().child(text(word).key("text").font(rune::TextStyle::new(size, 600.0)).color(color)));
@@ -560,27 +592,34 @@ fn steering(l: &Look, at: f32, zoom: f32) -> El {
         .child(text(format!("{:.0}%", (at - 0.5) * 200.0)).key("value").font(look::HEAD).color(l.ink))
 }
 
-fn pedal(l: &Look, a: &Axis) -> El {
-    let v = share(a);
+/// How far a pedal is down. `up` is an axis at its highest while it is not pressed.
+fn pressed(a: &Axis, up: bool) -> f32 {
+    if up { 1.0 - share(a) } else { share(a) }
+}
+
+fn pedal(l: &Look, a: &Axis, name: &str, up: bool) -> El {
+    let v = pressed(a, up);
     col().key(format!("pedal{}", a.code)).items_center().gap(6.0)
         .child(col().key("travel").size(34.0, 150.0).justify_end().radius(7.0).fill(l.raised).child(el().key("level").w_full().h(150.0 * v).radius(7.0).fill(l.violet)))
-        .child(text(axis_name(a.code)).key("name").font(look::STRONG).color(l.ink))
+        .child(text(name).key("name").font(look::STRONG).color(l.ink))
         .child(text(format!("{:.0}%", v * 100.0)).key("value").font(look::SMALL).color(l.dim))
 }
 
 fn laboratory(l: &Look, lab: &Lab, relay: &str, busid: &str, i: usize, n: &InputNode, pad: bool) -> El {
     let open = lab.open(n, pad);
-    let picks = tools(n, pad).into_iter().map(|(tool, name)| {
-        let on = open == tool;
-        when(!lab.waiting, button(l, name, name, None, if on { Tone::Tint } else { Tone::Plain }).checked(on), move |s, _| {
+    let (kinds, names): (Vec<Tool>, Vec<&str>) = tools(n, pad).into_iter().unzip();
+    let now = kinds.iter().position(|k| *k == open);
+    let mut picks = SegmentedControl::new(&names, now).label("Test").fit();
+    if !lab.waiting {
+        picks = picks.on_pick(move |s: &mut App, at, _| {
             if let Some(lab) = s.controls.labs.get_mut(&i) {
                 (lab.until, lab.error, lab.said, lab.trace) = (None, None, None, Default::default());
                 (lab.measuring, lab.rate) = (None, Rate::default());
-                lab.tool = Some(tool);
+                lab.tool = Some(kinds[at]);
             }
-        })
-    });
-    let out = col().key("lab").grow(1.0).flex_basis(400.0).min_w(0.0).gap(14.0).child(row().key("tools").gap(8.0).children(picks));
+        });
+    }
+    let out = col().key("lab").grow(1.0).flex_basis(400.0).min_w(0.0).gap(14.0).child(row().key("tools").child(picks.build(&l.k)));
     let tool = open;
 
     let how = match tool {
@@ -717,6 +756,15 @@ mod tests {
         assert_eq!((r.now, r.peak, r.average()), (500.0, 500.0, 312.5));
         (0..TRAIL).for_each(|_| r.take(&[1.0, 3.0]));
         assert_eq!((r.trail.len(), r.jitter), (TRAIL, 1.0));
+    }
+
+    #[test]
+    fn the_pedals_of_known_wheels_have_names_and_rest_at_nothing() {
+        let ([clutch, brake, gas], up) = pedals_of("046d:c24f").unwrap();
+        assert_eq!((clutch, brake, gas, up), (1, 5, 2, true));
+        assert!(pedals_of("046d:c21d").is_none(), "a pad");
+        let at = |value: i32| pressed(&Axis { code: gas, value, min: 0, max: 255 }, up);
+        assert_eq!((at(255), at(0)), (0.0, 1.0));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! The colours of Plugover's screens, in the window and in the Android app.
 
-use rune::{Color, El, col, el};
-use rune_kit::{Kit, PaletteFocus, PaletteSeed};
+use rune::{Color, El, TextStyle, col, el};
+use rune_kit::{DialogMetrics, Kit, PaletteFocus, PaletteSeed};
 
 pub struct Look {
     pub k: Kit,
@@ -42,7 +42,9 @@ impl Look {
         let [raised, line] = if dark { [0.11, 0.09] } else { [0.075, 0.1] }.map(|a| wash.alpha(a));
         // On a light page a box is a white sheet with an edge; on a dark one it is only lighter.
         let surface = if dark { wash.alpha(0.045) } else { Color::WHITE };
-        let k = Kit::from_palette_focus(PaletteSeed { bg: if dark { base } else { Color::WHITE }, fg: ink, accent: violet }, PaletteFocus::Accent);
+        let mut k = Kit::from_palette_focus(PaletteSeed { bg: if dark { base } else { Color::WHITE }, fg: ink, accent: violet }, PaletteFocus::Accent);
+        // Rounder than the boxes in it, and its title is larger than the headings under it.
+        k.metrics.dialog = Some(DialogMetrics { radius: 16.0, padding: 20.0, title: Some(TextStyle::new(18.0, 600.0).tracking(-0.2).lh(24.0)), ..DialogMetrics::kit(&k) });
         Self { k, dark, width, base, surface, raised, line, ink, dim, violet, accent, frame, good, danger, amber, hover: wash.alpha(0.05), press: wash.alpha(0.1) }
     }
 

@@ -22,7 +22,7 @@ pub struct State {
     refused: Option<String>,
     /// Name and address of the relay being paired.
     pub target: Option<(String, String)>,
-    code: TextEdit,
+    pub code: TextEdit,
     pairing: bool,
     failure: Option<String>,
 }
@@ -181,6 +181,9 @@ fn list(s: &App, l: &Look) -> El {
     }
 }
 
+/// Height of the box of one digit.
+const CELL: f32 = 64.0;
+
 pub fn sheet(s: &App, l: &Look, which: &Sheet, layer: &mut Vec<El>) {
     if *which == Sheet::Pair {
         dialog("pair", TITLE, SUBTITLE, 560.0).child(look::inside(list(s, l))).build(&l.k, layer);
@@ -191,8 +194,8 @@ pub fn sheet(s: &App, l: &Look, which: &Sheet, layer: &mut Vec<El>) {
     let code = rune_kit::TextInput::new(&p.code)
         .label("Pairing code")
         .placeholder("000000")
-        .text_style(TextStyle::new(30.0, 600.0).mono().tracking(10.0))
-        .height(64.0)
+        .plain()
+        .height(CELL)
         .width(None)
         .invalid(p.failure.is_some())
         .on_edit(|s: &mut App| &mut s.pairing.code)
@@ -206,8 +209,19 @@ pub fn sheet(s: &App, l: &Look, which: &Sheet, layer: &mut Vec<El>) {
         .on_submit(|s: &mut App, _: &mut Tx| s.pair())
         .build(&l.k)
         .key("code")
-        .border(1.0, if p.failure.is_some() { l.danger } else { l.edge() });
-    let mut body = col().key("body").w_full().gap(14.0).child(code);
+        .absolute(0.0, 0.0)
+        // What is drawn at nothing at all cannot be pressed either.
+        .opacity(0.01);
+    // What is typed goes into a field nobody sees, and shows in a box for each digit.
+    let typed: Vec<char> = p.code.text.chars().collect();
+    let cells = (0..6).map(|i| {
+        let next = i == typed.len() && !p.pairing;
+        let edge = if p.failure.is_some() { l.danger } else if next { l.accent } else { l.edge() };
+        row().key(format!("digit{i}")).grow(1.0).flex_basis(0.0).h(CELL).center().radius(10.0).fill(l.surface).border(if next { 2.0 } else { 1.0 }, edge)
+            .children(typed.get(i).map(|c| text(c.to_string()).key(format!("typed{i}")).font(TextStyle::new(28.0, 600.0)).color(l.ink)))
+    });
+    let code = el().key("digits").w_full().h(CELL).child(row().key("boxes").w_full().gap(10.0).a11y_hidden().children(cells)).child(code);
+    let mut body = col().key("body").w_full().gap(16.0).child(code);
     if let Some(e) = &p.failure {
         body = body.child(notice(l, "failure", e));
     }

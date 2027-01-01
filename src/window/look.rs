@@ -239,7 +239,7 @@ pub fn dialog(key: &str, title: &str, subtitle: &str, width: f32) -> Dialog {
 
 /// What a dialog holds: as wide as its title, and scrolling when the window is too low for it.
 pub fn inside(body: El) -> El {
-    el().key("inside").w_full().shrink().min_h(0.0).scroll(rune::ScrollSpec::default()).child(el().key("pad").w_full().px(16.0).pt(4.0).pb(18.0).child(body))
+    el().key("inside").w_full().shrink().min_h(0.0).scroll(rune::ScrollSpec::default()).child(el().key("pad").w_full().px(20.0).pt(2.0).pb(20.0).child(body))
 }
 
 /// Asks before something that is not easily undone.

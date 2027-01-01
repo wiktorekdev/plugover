@@ -238,7 +238,7 @@ pub const SCENES: &[Scene] = &[
     ("circles", |s| pad(s, true)),
     ("wheel", |s| {
         devices(s);
-        let axes = json!([{"code":0,"value":9000,"min":-32768,"max":32767},{"code":2,"value":40,"min":0,"max":255},{"code":5,"value":200,"min":0,"max":255},{"code":1,"value":0,"min":0,"max":255}]);
+        let axes = json!([{"code":0,"value":9000,"min":-32768,"max":32767},{"code":1,"value":255,"min":0,"max":255},{"code":2,"value":55,"min":0,"max":255},{"code":5,"value":215,"min":0,"max":255}]);
         s.controls.sample(node(axes, (0x120..0x134).collect(), vec![0x122], "constant"), false);
         s.controls.sample_rate();
         s.open(Sheet::Controls { relay: RELAY.into(), busid: "1-1".into() });
