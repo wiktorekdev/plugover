@@ -196,8 +196,18 @@ mod imp {
         Ok(text)
     }
 
+    /// The USB controller a device is plugged into, past any hubs.
+    fn controller(instance_id: &str) -> Option<String> {
+        let chain = crate::winhid::lineage(crate::winhid::node(instance_id)?);
+        let root_hub = chain.iter().position(|(_, name)| name.starts_with("USB\\ROOT_HUB"))?;
+        chain.get(root_hub + 1).map(|(_, name)| name.clone())
+    }
+
     pub fn list() -> Result<Vec<Device>> {
         let mut devices = parse(&run(&["state"])?, cm::classes)?;
+        for d in &mut devices {
+            d.dev.path = controller(&d.instance_id).unwrap_or_default();
+        }
         crate::winnet::identify(&mut devices)?;
         Ok(devices)
     }
