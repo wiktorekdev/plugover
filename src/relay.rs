@@ -799,20 +799,22 @@ impl Relay {
                 return Err(e);
             }
         };
-        net::tune(&s)?;
-        s.set_read_timeout(None)?;
         eprintln!("lent {busid} ({}) to {}", dev.info.name, host.name);
         // Bluetooth lends raise no USB uevent, so hosts hear about them from here.
         self.bump();
-        #[cfg(any(windows, target_os = "linux", target_os = "android"))]
-        let result = crate::hid::lend(&dev, r, w, s.try_clone()?);
+        // Whatever fails from here on, the device is free again below.
+        let result = (|| {
+            net::tune(&s)?;
+            #[cfg(any(windows, target_os = "linux", target_os = "android"))]
+            return crate::hid::lend(&dev, r, w, s.try_clone()?);
+            #[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
+            {
+                let _ = (r, w);
+                Err(anyhow!("this sender cannot lend Bluetooth devices"))
+            }
+        })();
         // The thread that waits for the device's next report holds the connection too.
         let _ = s.shutdown(std::net::Shutdown::Both);
-        #[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
-        let result: Result<()> = {
-            let _ = (r, w);
-            Err(anyhow!("this sender cannot lend Bluetooth devices"))
-        };
         self.lent.lock().unwrap().remove(&busid);
         self.bump();
         eprintln!("{busid} is back from {}", host.name);
