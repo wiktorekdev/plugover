@@ -796,7 +796,7 @@ mod tests {
         rt.frame(0.1);
         assert!(rt.find(&field).is_none(), "Return does not open the details");
         for open in [true, false] {
-            rt.click("names");
+            rt.click("names-here");
             rt.frame(0.1);
             assert_eq!(rt.find(&field).is_some(), open);
         }

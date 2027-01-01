@@ -271,7 +271,9 @@ fn relay(s: &App, l: &Look, status: &Status, r: &RelayStatus, layer: &mut Vec<El
             if group.is_empty() && !missing_too {
                 continue;
             }
-            list = list.child(group_head(l, key, &title, !std::mem::replace(&mut titled, true)));
+            // It takes its new place without sliding through the row that passes it.
+            let at = format!("{key}-{}", if titled { here.len() } else { 0 });
+            list = list.child(group_head(l, &at, &title, !std::mem::replace(&mut titled, true)).transition(look::through()));
             for d in group {
                 let same_name = devices.iter().any(|o| o.info.busid != d.info.busid && o.info.identity.title == d.info.identity.title);
                 list = list.child(device(s, l, status, r, d, same_name, layer));
@@ -572,6 +574,8 @@ fn device(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus,
     }
 
     let compact = s.prefs.compact;
+    // A row that moves to the other list passes others, so its words show again once it is there.
+    let moves = |what: El, name: &str| what.key(format!("{name}-{}", if here { "here" } else { "there" })).transition(look::through());
     let main = row()
         .key("main")
         .w_full()
@@ -585,9 +589,9 @@ fn device(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus,
         .cursor(Cursor::Pointer)
         .focusable(false)
         .on_press(turn)
-        .child(picture_of(l, info, if compact { 28.0 } else { PICTURE }))
-        .child(names)
-        .child(level)
+        .child(moves(picture_of(l, info, if compact { 28.0 } else { PICTURE }), "picture"))
+        .child(moves(names, "names"))
+        .child(moves(level, "battery-cell"))
         .child(test)
         .child(auto)
         .child(actions)
