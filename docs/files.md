@@ -13,6 +13,7 @@ add `--purge`, and the USB drivers setup installed on Windows.
 | Program | `/usr/local/bin/plugover`; on SteamOS, where updates wipe `/usr`, `/var/lib/plugover/plugover` |
 | Service | `/etc/systemd/system/plugover-relay.service` |
 | Update service, runs only during an update | `/etc/systemd/system/plugover-relay-update.service` |
+| Helper that asks a desktop not to sleep, runs only while a device is in use | `plugover-awake-….service`, which systemd keeps in memory |
 | Pairings, sharing and Bluetooth choices | `/var/lib/plugover/relay.toml`, readable only by root, and an empty `relay.lock` |
 | Open pairing code | `/var/lib/plugover/pairing.toml` |
 | Update request and progress | `/var/lib/plugover/relay-update.toml` and `relay-update.lock` |

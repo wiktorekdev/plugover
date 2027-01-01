@@ -291,6 +291,8 @@ impl Relay {
                 }
                 thread::sleep(Duration::from_secs(wait));
             });
+            let me = self.clone();
+            crate::awake::hold_while::<crate::awake::Awake>(move || !me.lent.lock().unwrap().is_empty());
         }
         // On Android the window is in this process.
         #[cfg(not(target_os = "android"))]
@@ -884,6 +886,7 @@ impl Relay {
         net::tune(&s)?;
         s.set_write_timeout(Some(HEARTBEAT))?;
         let _online = local::Online::new(self, &host.id);
+        let wireless = net::wireless(s.local_addr()?.ip());
         let (r, w) = tls::wrap(s.try_clone()?, s.try_clone()?, &session, true);
         // Pings come in on the same connection; answering them shares the writer.
         let w = Arc::new(Mutex::new(w));
@@ -902,7 +905,7 @@ impl Relay {
                 ensure!(!self.stopped(), "sharing was turned off");
                 let st = self.state()?;
                 ensure!(st.hosts.iter().any(|h| h.id == host.id), "{} was unpaired", host.name);
-                let snap = self.snapshot(&st, &host)?;
+                let snap = Snapshot { wireless, ..self.snapshot(&st, &host)? };
                 if last.as_ref() != Some(&snap) || sent_at.elapsed() >= HEARTBEAT {
                     proto::send(&mut *w.lock().unwrap(), &snap)?;
                     (last, sent_at) = (Some(snap), Instant::now());
@@ -930,6 +933,8 @@ impl Relay {
         Ok(Snapshot {
             free_only: now.is_some_and(|h| h.free_only),
             no_manage: now.is_some_and(|h| h.no_manage),
+            using: self.lent.lock().unwrap().values().any(|l| l.host_id == host.id),
+            wireless: false,
             relay_id: self.id.clone(), relay: self.name.clone(), devices, version: proto::VERSION.into(),
             #[cfg(any(target_os = "linux", windows))]
             bluetooth: crate::bluetooth::adapter(&self.sys),
@@ -1707,6 +1712,48 @@ mod tests {
             }
         });
         address
+    }
+
+    /// How many pings a sender gets in the two seconds after it sent `snap`, and how many of them
+    /// the receiver timed.
+    fn pings(snap: Snapshot) -> (usize, usize) {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let (address, key) = (l.local_addr().unwrap().to_string(), [7u8; 32]);
+        let sender = thread::spawn(move || {
+            let mut s = l.accept().unwrap().0;
+            let mut hello = [0u8; 4 + 4 + 8 + 32];
+            s.read_exact(&mut hello).unwrap();
+            let ours = auth::Half::new();
+            s.write_all(&ours.public).unwrap();
+            let session = ours.meet(hello[16..].try_into().unwrap(), &key, proto::CONTROL, true).unwrap();
+            s.read_exact(&mut [0u8; auth::TAG_LEN]).unwrap();
+            let (r, mut w) = tls::wrap(s.try_clone().unwrap(), s.try_clone().unwrap(), &session, true);
+            proto::send(&mut w, &snap).unwrap();
+            let (mut r, start, mut n) = (BufReader::new(r), Instant::now(), 0);
+            while start.elapsed() < Duration::from_millis(2200) {
+                let Ping { ping } = proto::recv(&mut r).unwrap();
+                proto::send(&mut w, &Pong { pong: ping }).unwrap();
+                n += 1;
+            }
+            let _ = s.shutdown(std::net::Shutdown::Both);
+            n
+        });
+        let relay = PairedRelay { id: "r".into(), name: "rig".into(), address, named: None, host_id: hex::encode([1u8; 8]), key: hex::encode(key) };
+        let timed = std::cell::Cell::new(0);
+        let _ = host::watch(&relay, |_| true, |_| timed.set(timed.get() + 1));
+        (sender.join().unwrap(), timed.get())
+    }
+
+    #[test]
+    fn a_device_over_wifi_keeps_the_radios_awake() {
+        let snap = Snapshot { free_only: false, no_manage: false, using: true, wireless: true, bluetooth: false, relay_id: "r".into(), relay: "rig".into(), devices: vec![], version: "1".into() };
+        let quiet = [Snapshot { using: false, ..snap.clone() }, Snapshot { wireless: false, ..snap.clone() }].map(|s| thread::spawn(move || pings(s)));
+        let (sent, timed) = pings(snap);
+        assert!(sent > 20 && timed <= 3, "{sent} sent, {timed} timed");
+        for q in quiet {
+            let (sent, _) = q.join().unwrap();
+            assert!(sent <= 4, "{sent} sent over a cable or for nothing");
+        }
     }
 
     #[test]

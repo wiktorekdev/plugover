@@ -11,7 +11,7 @@ use anyhow::{Context, Result, bail, ensure};
 use std::{
     io::{self, BufReader, Write},
     net::{IpAddr, Ipv6Addr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}},
     thread,
     time::{Duration, Instant},
 };
@@ -20,6 +20,9 @@ use std::{
 const SILENCE: Duration = Duration::from_secs(8);
 /// How often the link is timed.
 const PING: Duration = Duration::from_secs(1);
+/// A Wi-Fi radio dozes after 50 to 200 ms without packets, and what comes next waits for it to wake
+/// up, up to a few hundred milliseconds. Pings this close, and their answers, keep both ends up.
+const AWAKE: Duration = Duration::from_millis(30);
 
 /// The host and port in an address as people type it: a name or an IP address, with or without
 /// a port; an IPv6 address takes one only in brackets, like `[fd7a::1]:7275`.
@@ -180,10 +183,18 @@ pub fn watch(relay: &PairedRelay, mut on_snapshot: impl FnMut(Snapshot) -> bool,
     let (r, mut w) = tls::wrap(s.try_clone()?, s.try_clone()?, &session, false);
     let last_ping: Arc<Mutex<(u64, Instant)>> = Arc::new(Mutex::new((0, Instant::now())));
     let pinged = last_ping.clone();
+    let wireless = net::wireless(s.local_addr()?.ip());
+    let close = Arc::new(AtomicBool::new(false));
+    let closer = close.clone();
     thread::spawn(move || {
         for n in 1.. {
-            thread::sleep(PING);
-            *pinged.lock().unwrap() = (n, Instant::now());
+            thread::sleep(if closer.load(Ordering::Relaxed) { AWAKE } else { PING });
+            // One a second is timed, however many there are.
+            let mut timed = pinged.lock().unwrap();
+            if timed.1.elapsed() >= PING {
+                *timed = (n, Instant::now());
+            }
+            drop(timed);
             // Fails once `watch` returns and shuts the socket down.
             if proto::send(&mut w, &Ping { ping: n }).is_err() {
                 break;
@@ -197,6 +208,7 @@ pub fn watch(relay: &PairedRelay, mut on_snapshot: impl FnMut(Snapshot) -> bool,
     let result = loop {
         match proto::recv(&mut r) {
             Ok(FromRelay::Snapshot(snap)) => {
+                close.store(snap.using && (wireless || snap.wireless), Ordering::Relaxed);
                 if !on_snapshot(snap) {
                     break Ok(());
                 }

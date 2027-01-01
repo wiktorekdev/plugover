@@ -398,6 +398,11 @@ impl Daemon {
                 }
             }
         });
+        #[cfg(windows)]
+        {
+            let me = self.clone();
+            crate::awake::hold_while::<crate::awake::Streaming>(move || !me.attached.lock().unwrap().is_empty());
+        }
         let me = self.clone();
         // Also notices a device that dropped out, to plug it in again; reading vhci's status is cheap.
         thread::spawn(move || loop {

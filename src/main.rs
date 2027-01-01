@@ -12,6 +12,7 @@ mod api;
 mod app;
 mod auth;
 mod automations;
+mod awake;
 mod backup;
 mod bluetooth;
 mod cards;
@@ -221,6 +222,10 @@ enum Cmd {
     Open,
     /// Return every device and stop Plugover until you open it or log in again.
     Quit,
+    /// What a sender runs in the session of whoever is logged in (`awake`).
+    #[cfg(target_os = "linux")]
+    #[command(hide = true)]
+    KeepAwake { sender: String },
     /// The window itself; `plugover open` runs it.
     #[cfg(feature = "window")]
     #[command(hide = true)]
@@ -804,6 +809,8 @@ fn run(cli: Cli) -> Result<()> {
             call(Request::Quit)?;
             done("Plugover stopped. Its devices are back with the sender.".into());
         }
+        #[cfg(target_os = "linux")]
+        Cmd::KeepAwake { sender } => awake::keep(&sender)?,
         #[cfg(feature = "window")]
         Cmd::Window { args } => {
             #[cfg(windows)]

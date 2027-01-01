@@ -59,6 +59,39 @@ pub fn tailscale() -> bool {
     let ours = |ip: IpAddr| matches!(ip, IpAddr::V6(v6) if v6.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0]);
     if_addrs::get_if_addrs().is_ok_and(|all| all.iter().any(|i| i.name.to_lowercase().contains("tailscale") || ours(i.ip())))
 }
+
+/// Whether what goes through our address `at` may go over Wi-Fi. A VPN or a bridge does not say what
+/// carries it, so there any Wi-Fi in use counts.
+pub fn wireless(at: IpAddr) -> bool {
+    let all = if_addrs::get_if_addrs().unwrap_or_default();
+    let Some(ours) = all.iter().find(|i| i.ip() == at.to_canonical() && !i.is_loopback()) else { return false };
+    wifi(ours) || (!hardware(ours) && all.iter().any(wifi))
+}
+
+#[cfg(target_os = "linux")]
+fn wifi(i: &if_addrs::Interface) -> bool {
+    std::path::Path::new("/sys/class/net").join(&i.name).join("phy80211").exists()
+}
+
+#[cfg(target_os = "linux")]
+fn hardware(i: &if_addrs::Interface) -> bool {
+    std::path::Path::new("/sys/class/net").join(&i.name).join("device").exists()
+}
+
+#[cfg(windows)]
+use crate::winnet::{hardware, wifi};
+
+/// Android shows apps nothing but names.
+#[cfg(target_os = "android")]
+fn wifi(i: &if_addrs::Interface) -> bool {
+    i.name.starts_with("wlan")
+}
+
+#[cfg(target_os = "android")]
+fn hardware(i: &if_addrs::Interface) -> bool {
+    ["eth", "usb", "en", "wlan"].iter().any(|p| i.name.starts_with(p))
+}
+
 /// How long unanswered data may wait before the connection counts as dead.
 #[cfg(target_os = "linux")]
 const DEAD_LINK: Duration = Duration::from_secs(5);

@@ -12,6 +12,18 @@ As much as your network, because each USB transfer has to cross it. A cable keep
 steady; Wi-Fi takes longer and varies more. The number beside the sender in the Plugover app shows
 the time there and back.
 
+While a device is connected over Wi-Fi, Plugover keeps the Wi-Fi on both computers from dozing off,
+so the first press after a pause is not late.
+
+## Does the sender stay awake?
+
+While a receiver has one of its devices, and for two minutes after, the sender does not fall asleep
+by itself. You can still put it to sleep, close its lid or press its power button, and its screen
+turns off as usual. Return the devices, or quit Plugover on the receiver, to let it sleep.
+
+On Linux this works with KDE, GNOME, Cinnamon, MATE, Xfce, COSMIC, swayidle and hypridle. The Steam
+Deck's Game Mode and LXQt have timers that nothing can hold back, so turn off automatic sleep there.
+
 ## Can two computers use the same device at once?
 
 No. A device is on one receiver at a time, and another one can [take it

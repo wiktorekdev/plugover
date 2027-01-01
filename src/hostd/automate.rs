@@ -1045,7 +1045,7 @@ mod tests {
             let info = |(busid, battery): &(&str, u8)| -> proto::DeviceInfo {
                 serde_json::from_value(json!({"title":format!("Pad {busid}"),"name":"Pad","maker":"","kind":"gamepad","source":"catalog","blocked":if *busid == "1-9" { json!("hub") } else { json!(null) },"lent_to":null,"id":"054c:0ce6","busid":busid,"battery":{"percent":battery,"charging":false}})).unwrap()
             };
-            d.live.lock().unwrap().insert("r".into(), Snapshot { free_only: false, no_manage: false, bluetooth: false, relay_id: "r".into(), relay: "rig".into(), devices: ports.iter().map(info).collect(), version: proto::VERSION.into() });
+            d.live.lock().unwrap().insert("r".into(), Snapshot { free_only: false, no_manage: false, using: false, wireless: false, bluetooth: false, relay_id: "r".into(), relay: "rig".into(), devices: ports.iter().map(info).collect(), version: proto::VERSION.into() });
         };
         d.cfg.lock().unwrap().relay.push(PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), named: None, host_id: "00".repeat(8), key: "00".repeat(32) });
         sees(&[("1-1", 80), ("1-9", 80)]);
@@ -1119,7 +1119,7 @@ mod tests {
         let info = |busid: &str| -> proto::DeviceInfo {
             serde_json::from_value(json!({"title":"G29","name":"G29","maker":"","kind":"wheel","source":"catalog","blocked":null,"lent_to":null,"id":"046d:c24f","busid":busid})).unwrap()
         };
-        d.live.lock().unwrap().insert("r".into(), Snapshot { free_only: false, no_manage: false, bluetooth: false, relay_id: "r".into(), relay: "rig".into(), devices: vec![info("1-1"), info("1-2")], version: proto::VERSION.into() });
+        d.live.lock().unwrap().insert("r".into(), Snapshot { free_only: false, no_manage: false, using: false, wireless: false, bluetooth: false, relay_id: "r".into(), relay: "rig".into(), devices: vec![info("1-1"), info("1-2")], version: proto::VERSION.into() });
         d.cfg.lock().unwrap().relay.push(PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), named: None, host_id: "00".repeat(8), key: "00".repeat(32) });
         let wheel = Device { relay: "r".into(), device: "046d:c24f".into(), title: "G29".into(), kind: catalog::Kind::Wheel, port: Some("1-1".into()), serial: None };
         let slot: Slot = ("r".into(), "1-1".into());
