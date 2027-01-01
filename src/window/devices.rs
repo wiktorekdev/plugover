@@ -314,7 +314,10 @@ fn offline(s: &App, l: &Look, r: &RelayStatus) -> El {
         let id = id.clone();
         button(l, "wake", label, None, Tone::Tint).on_press(move |s: &mut App| s.act(format!("wake/{id}"), "Waking…", Request::Wake { relay: Some(id.clone()) }, None))
     };
-    let (lead, title, detail, action) = if r.pairing_required {
+    let updating = s.updates.get(&Some(r.id.clone())).and_then(|u| u.doing());
+    let (lead, title, detail, action) = if let Some(stage) = updating {
+        (&icons::DOWNLOAD, "Updating…", stage, None)
+    } else if r.pairing_required {
         (&icons::UNPLUG, "No longer knows this computer", "Pair it again with a new code.", Some(button(l, "pair", "Pair again", None, Tone::Tint).on_press(|s: &mut App| s.open(Sheet::Pair))))
     } else if r.hung_up {
         let id = id.clone();
@@ -327,7 +330,7 @@ fn offline(s: &App, l: &Look, r: &RelayStatus) -> El {
             None => (&icons::POWER, "Not responding", "Check that it is on and that Plugover runs there.", Some(button(l, "why", "Details", None, Tone::Plain).on_press(move |s: &mut App| s.manage_sender(&id)))),
         }
     };
-    let lead = if r.wake == Some(Wake::Waking) { look::spinner(l) } else { icon(lead, 20.0).key("icon").color(l.dim).a11y_hidden() };
+    let lead = if r.wake == Some(Wake::Waking) || updating.is_some() { look::spinner(l) } else { icon(lead, 20.0).key("icon").color(l.dim).a11y_hidden() };
     row().key("offline").w_full().min_h(if s.prefs.compact { 44.0 } else { 56.0 }).px(PAD).py(6.0).gap(GAP).center_y()
         .child(row().key("lead").w(if s.prefs.compact { 28.0 } else { PICTURE }).justify_center().child(lead))
         .child(

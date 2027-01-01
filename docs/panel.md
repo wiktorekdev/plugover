@@ -51,7 +51,10 @@ On Linux, choose **Unlock** first and enter an administrator's password.
 
 ## Settings
 
-- **Check for updates** looks for a newer version and then turns into **Update**.
+- **Check for updates** looks for a newer version and then turns into **Update**. The same step can
+  update the receiver's senders right after it.
+- **Update all** appears when senders run an older version than this receiver. A sender that is off is
+  left out, and one on Android is updated on the device itself.
 - **Role** makes this computer a receiver, a sender or both.
 - **Start at login** has Plugover connect devices and run automations from the moment you sign in.
   With it off, Plugover starts when you open it.

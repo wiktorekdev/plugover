@@ -308,7 +308,7 @@ fn headed(l: &Look, key: &str, title: &str, end: Option<El>, body: El) -> El {
 }
 
 pub fn page(s: &App, l: &Look, status: &Status, layer: &mut Vec<El>) -> El {
-    columns(l, [vec![section(l, "computer", &status.host, look::rows(l, l.panel("panel"), [updates::panel(s, l, None, &status.host, Some(&status.version), status.update.as_deref()), roles(s, l), autostart(s, l), reconnect(s, l)])), streams(s, l, status)], vec![appearance(s, l), alerts(s, l, layer), section(l, "maintenance", "Maintenance", look::rows(l, l.panel("panel"), [diagnostics(s, l), backup_line(l)]))]])
+    columns(l, [vec![section(l, "computer", &status.host, look::rows(l, l.panel("panel"), [Some(updates::panel(s, l, None, &status.host, Some(&status.version), status.update.as_deref())), updates::senders(s, l, status), Some(roles(s, l)), Some(autostart(s, l)), Some(reconnect(s, l))].into_iter().flatten())), streams(s, l, status)], vec![appearance(s, l), alerts(s, l, layer), section(l, "maintenance", "Maintenance", look::rows(l, l.panel("panel"), [diagnostics(s, l), backup_line(l)]))]])
 }
 
 /// Side by side where there is room.

@@ -243,6 +243,26 @@ pub const SCENES: &[Scene] = &[
         s.updates.entry(None).or_default().sample_checking(false);
         s.settings.sample_rescanning();
     }),
+    ("senders-older", |s| {
+        scene(s, "settings");
+        s.updates.clear();
+        more_senders(s);
+    }),
+    ("senders-updating", |s| {
+        scene(s, "senders-older");
+        for (id, stage) in [(RELAY, "downloading"), ("aa02", "checking")] {
+            s.updates.entry(Some(id.into())).or_default().sample_along(stage);
+        }
+    }),
+    ("sender-updating", |s| {
+        scene(s, "other-version");
+        s.updates.entry(Some(RELAY.into())).or_default().sample_along("installing");
+    }),
+    ("update-here", |s| {
+        scene(s, "settings");
+        more_senders(s);
+        s.open(Sheet::Change { relay: None, name: "Desktop PC".into(), version: "9.0.0".into() });
+    }),
     ("settings-updating", |s| {
         scene(s, "settings");
         s.updates.entry(None).or_default().sample_checking(true);
@@ -329,6 +349,15 @@ fn pad(s: &mut App, circles: bool) {
     ]);
     s.controls.sample(node(axes, vec![0x130, 0x131, 0x133, 0x134, 0x136, 0x137, 0x138, 0x139, 0x13a, 0x13b, 0x13c, 0x13d, 0x13e], vec![0x130, 0x136], "rumble"), circles);
     s.open(Sheet::Controls { relay: RELAY.into(), busid: PAD.into() });
+}
+
+/// Two senders that run an older version.
+fn more_senders(s: &mut App) {
+    let relays = &mut s.status.as_mut().unwrap().relays;
+    relays.push(serde_json::from_value(json!({"id":"aa02","name":"Living room Pi","address":"192.168.1.50:7275","online":true,"devices":[]})).unwrap());
+    for r in relays {
+        r.version = Some("0.21.0".into());
+    }
 }
 
 fn node(axes: Value, buttons: Vec<u16>, pressed: Vec<u16>, feedback: &str) -> InputNode {

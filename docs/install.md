@@ -78,9 +78,8 @@ lists the other options.
 
 ## Updating
 
-Open **Settings** and choose **Check for updates**, or run `plugover update`. Update the receiver
-and every sender; a receiver can also [update its senders](panel.md#senders). Pairings and settings
-stay.
+Open **Settings** on the receiver and choose **Check for updates**. It can update its senders right
+after itself. `plugover update` updates only the computer you run it on. Pairings and settings stay.
 
 Plugover installs only releases with a valid signature. If a new version does not work, the previous
 one comes back.

@@ -108,11 +108,15 @@ struct Prefs {
     /// Kept by the host since 0.20, which takes them over from here once.
     battery_alerts: bool,
     battery_at: u8,
+    /// This computer was told to update to this version and its senders after it, which the window
+    /// of the new version does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    senders_next: Option<String>,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { theme: Theme::System, compact: false, round_corners: true, graphs: false, battery_alerts: true, battery_at: 15 }
+        Self { theme: Theme::System, compact: false, round_corners: true, graphs: false, battery_alerts: true, battery_at: 15, senders_next: None }
     }
 }
 
@@ -154,6 +158,10 @@ pub struct App {
     sharing: sharing::State,
     settings: settings::State,
     updates: HashMap<Option<String>, updates::State>,
+    /// Updating this computer updates its senders too.
+    senders_too: bool,
+    /// Until when senders that show up are updated without being asked about.
+    senders_until: Option<std::time::Instant>,
 }
 
 fn prefs_file() -> PathBuf {
@@ -187,6 +195,8 @@ impl App {
             sharing: Default::default(),
             settings: Default::default(),
             updates: HashMap::new(),
+            senders_too: true,
+            senders_until: None,
         }
     }
 
@@ -305,6 +315,7 @@ impl App {
                     self.app_action::<Value>("window", serde_json::json!({}), |_, _, tx| tx.quit());
                 }
                 self.status = Some(status);
+                self.senders_follow();
                 self.bluetooth_moved();
                 if self.status.as_ref().is_some_and(|s| s.relays.is_empty()) {
                     self.look_for_first();
@@ -503,7 +514,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             Sheet::Roles { to } => settings::ask_roles(s, l, *to, &mut layer),
             Sheet::Restore => settings::restore(l, &mut layer),
             Sheet::Report => settings::report(s, l, &mut layer),
-            Sheet::Change { relay, name, version } => updates::confirm(l, relay, name, version, &mut layer),
+            Sheet::Change { relay, name, version } => updates::confirm(s, l, relay, name, version, &mut layer),
         }
     }
     if !s.notes.is_empty() {
