@@ -360,7 +360,7 @@ pub fn run() {
     if !rune::single_instance("plugover-setup") {
         return;
     }
-    let app = rune::App::new(spec());
+    let app = rune::App::new(spec()).cpu_first(rune::CpuFirst::Only);
     let handle = app.handle();
     app.centered()
         .titlebar(rune::Titlebar::new(super::HEADER).own_frame(true))

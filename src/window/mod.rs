@@ -614,6 +614,37 @@ fn spec() -> AppSpec<App> {
     }
 }
 
+/// Where the system looks for graphics drivers.
+#[cfg(target_os = "linux")]
+const DRIVERS: [&str; 3] = ["VK_DRIVER_FILES", "VK_ICD_FILENAMES", "__EGL_VENDOR_LIBRARY_FILENAMES"];
+
+/// Rune gives a window with round corners to the graphics card whenever it finds one, so it is not
+/// to find one. Where this does not help, the window is drawn by the card as before.
+#[cfg(target_os = "linux")]
+fn hide_drivers() -> [Option<std::ffi::OsString>; 3] {
+    DRIVERS.map(|name| {
+        let before = std::env::var_os(name);
+        // SAFETY: nothing else runs in this process yet.
+        unsafe { std::env::set_var(name, "/dev/null") };
+        before
+    })
+}
+
+/// Undoes [`hide_drivers`] once the window is there, or a browser opened from it would find none.
+#[cfg(target_os = "linux")]
+fn show_drivers(before: &[Option<std::ffi::OsString>; 3]) {
+    for (name, value) in DRIVERS.iter().zip(before) {
+        // SAFETY: only the thread this runs on, the window's, uses libraries that read variables
+        // without Rust's lock.
+        unsafe {
+            match value {
+                Some(value) => std::env::set_var(name, value),
+                None => std::env::remove_var(name),
+            }
+        }
+    }
+}
+
 pub fn run(socket: PathBuf, roles: (bool, bool), _args: Args) {
     // Run from memory on Linux, the process would be named after a number.
     #[cfg(target_os = "linux")]
@@ -630,6 +661,8 @@ pub fn run(socket: PathBuf, roles: (bool, bool), _args: Args) {
     if !_args._tool.is_empty() {
         return rune::run(spec());
     }
+    #[cfg(target_os = "linux")]
+    let drivers = hide_drivers();
     rune::set_app_id(APP_ID);
     // The icon build.rs puts into the program.
     #[cfg(windows)]
@@ -644,12 +677,16 @@ pub fn run(socket: PathBuf, roles: (bool, bool), _args: Args) {
     app.centered()
         // For the round corners, see `shaped`.
         .transparent(cfg!(target_os = "linux"))
+        // A graphics driver alone takes more memory than all the rest, and time to start.
+        .cpu_first(rune::CpuFirst::Only)
         .titlebar(rune::Titlebar::new(HEADER).own_frame(true))
         .init(move || App::new(Some((socket, window)), roles))
         .on_ready(move |_| {
             if std::mem::replace(&mut started, true) {
                 return;
             }
+            #[cfg(target_os = "linux")]
+            show_drivers(&drivers);
             // A laptop's screen can be lower than the window, title bar and taskbar together.
             let low = |d: &rune::Display| d.primary && f64::from(d.size.1) / d.scale < f64::from(SIZE.1) + 90.0;
             if rune::displays().iter().any(low) {
