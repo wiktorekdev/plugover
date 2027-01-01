@@ -69,6 +69,8 @@ pub fn screen(r: &Room, band: El, body: El) -> El {
     let l = &r.l;
     let [frame, light] = l.frame;
     let [top, _, bottom, _] = r.edges;
+    // The page goes on under the thin line of Android's gestures, but not under its buttons or a keyboard.
+    let (below, bottom) = if bottom >= 40.0 { (bottom, 0.0) } else { (0.0, bottom) };
     let glow = el().key("glow").w_full().h(320.0).absolute(0.0, 0.0).a11y_hidden()
         .radial_gradient([0.5, 0.0], [l.width.max(1.0) * if r.wide { 0.6 } else { 1.05 }, 300.0], [(0.0, light), (1.0, light.alpha(0.0))])
         .opacity(match (r.lit, r.busy) {
@@ -81,7 +83,7 @@ pub fn screen(r: &Room, band: El, body: El) -> El {
         .child(glow)
         .child(r.column("band", band).pt(top))
         .child(
-            col().key("pane").w_full().grow(1.0).min_h(0.0).fill(l.base).child(
+            col().key("pane").w_full().grow(1.0).min_h(0.0).pb(below).fill(l.base).child(
                 // What a remote goes to stops clear of the edges, and shows a little of what follows. It goes
                 // through all of the page before it leaves for the band, also through what scrolled away.
                 col().key("scroll").w_full().grow(1.0).min_h(0.0).directional_focus().scroll(ScrollSpec::default()).scroll_margin(bottom + 44.0)

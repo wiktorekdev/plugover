@@ -264,6 +264,7 @@ mod tests {
     fn pairing_ends_with_a_word_and_leads_back() {
         let mut s = app("first");
         s.tv = true;
+        s.now.here.as_mut().unwrap().pairing = app("code").now.here.unwrap().pairing;
         let mut rt = show(s, TV);
         rt.update(|s, tx| tx.focus_when_shown(home::start(s), true));
         settle(&mut rt);

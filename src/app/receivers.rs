@@ -2,7 +2,7 @@
 
 use super::{App, parts::{self, Entry, Room, Tone, band, button, notice, rows, screen, toggle, under}, pictures};
 use crate::{icons, look::Look, relay::local::{Ask, Computer, Here}, state};
-use rune::{El, TextStyle, Transition, col, el, icon, row, text};
+use rune::{El, TextStyle, col, el, icon, row, text};
 
 pub fn list(s: &App, r: &Room, here: &Here) -> El {
     let l = &r.l;
@@ -71,7 +71,7 @@ pub fn code(s: &App, r: &Room) -> El {
             .child(text("The last one was used, or it expired.").key("why").font(parts::BODY).color(l.dim).wrap()),
     };
     let new = button(l, "new", "New code", Some(&icons::REFRESH_CW), if open.is_some() { Tone::Plain } else { Tone::Main }).autofocus().on_press(move |s: &mut App| s.tell(None, Ask::Code { anywhere }));
-    let code = parts::panel(l, "box").child(col().key("in").w_full().px(12.0).py(26.0).gap(20.0).items_center().child(code.transition(Transition::opacity())).child(new));
+    let code = parts::panel(l, "box").child(col().key("in").w_full().px(12.0).py(26.0).gap(20.0).items_center().child(code).child(new));
 
     let mut more = Vec::new();
     if !here.addresses.is_empty() && open.is_some() {

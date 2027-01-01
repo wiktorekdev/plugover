@@ -1,6 +1,6 @@
 //! What is plugged in here, and who uses it.
 
-use super::{App, Page, parts::{self, Entry, Room, Tone, button, fact, switch, toggle, under}, pictures};
+use super::{App, Now, Page, parts::{self, Entry, Room, Tone, button, fact, switch, toggle, under}, pictures};
 use crate::{android, catalog::Risk, look::Look, relay::{self, local::{Ask, Here, Shared}}};
 use rune::{Color, El, col, el, icon, text};
 
@@ -165,14 +165,26 @@ impl App {
         }
     }
 
-    /// Opens pairing and shows the code.
+    /// Opens pairing, and the page once there is a code to show.
     pub fn invite(&mut self) {
         if !self.sharing() {
             self.turn(true);
         }
-        self.open(Page::Code);
-        if self.now.here.as_ref().is_some_and(|h| h.pairing.is_none()) {
-            self.tell(None, Ask::Code { anywhere: false });
+        if self.now.here.as_ref().is_none_or(|h| h.pairing.is_some()) {
+            return self.open(Page::Code);
         }
+        self.aside(
+            || {
+                android::relay()?.do_here(Ask::Code { anywhere: false })?;
+                Ok(Now::look())
+            },
+            |s, answer, tx| match answer {
+                Ok(now) => {
+                    s.take(now, tx);
+                    s.open(Page::Code);
+                }
+                Err(why) => s.problem(why),
+            },
+        );
     }
 }
