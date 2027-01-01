@@ -21,6 +21,16 @@ pub struct StreamApp {
     pub flatpak: bool,
 }
 
+impl StreamApp {
+    fn key(&self) -> String {
+        format!("{}{}", self.id, self.flatpak)
+    }
+
+    fn same(&self, other: &Self) -> bool {
+        self.id == other.id && self.flatpak == other.flatpak
+    }
+}
+
 #[derive(Deserialize)]
 pub struct Integrations {
     pub apps: Vec<StreamApp>,
@@ -49,7 +59,12 @@ pub struct State {
     error: Option<String>,
     /// Apps that still run with their old configuration.
     changed: HashSet<String>,
+    /// One is being turned on or off.
     changing: bool,
+    /// Apps to turn on or off next, as they shall be.
+    wanted: Vec<StreamApp>,
+    /// Something was turned on or off since the scan that runs now began.
+    stale: bool,
     pub autostart: Option<bool>,
     pub reconnect: Option<bool>,
     pub alerts: Option<Alerts>,
@@ -123,7 +138,16 @@ impl App {
         if std::mem::replace(&mut self.settings.scanning, true) {
             return;
         }
+        self.settings.stale = false;
         self.app_action::<Integrations>("integrations", json!({}), |s, answer, tx| {
+            // It may still say what was so before, and a switch would jump back.
+            if s.settings.stale {
+                s.settings.scanning = false;
+                if !s.settings.changing {
+                    s.scan_apps();
+                }
+                return;
+            }
             let took = |s: &mut App, _: &mut Tx| {
                 let at = &mut s.settings;
                 (at.scanning, at.rescanning) = (false, None);
@@ -266,36 +290,43 @@ impl App {
         });
     }
 
+    /// Turns an app on or off. The switch moves at once, and may be pressed again before that is done.
     fn set_hook(&mut self, app: &StreamApp) {
-        if std::mem::replace(&mut self.settings.changing, true) {
+        let app = StreamApp { enabled: !app.enabled, ..app.clone() };
+        let st = &mut self.settings;
+        if let Some(found) = &mut st.found {
+            if app.id == "punktfunk" {
+                found.punktfunk_on = app.enabled;
+            }
+            found.apps.iter_mut().filter(|a| a.same(&app)).for_each(|a| a.enabled = app.enabled);
+        }
+        st.stale = true;
+        st.wanted.retain(|a| !a.same(&app));
+        st.wanted.push(app);
+        self.next_hook();
+    }
+
+    /// Does what was pressed, one after another, then looks at how it all is.
+    fn next_hook(&mut self) {
+        if self.settings.changing {
             return;
         }
-        let (app, enable) = (app.clone(), !app.enabled);
-        // The switch moves at once; the scan below puts right what did not work.
-        if let Some(found) = &mut self.settings.found {
-            if app.id == "punktfunk" {
-                found.punktfunk_on = enable;
-            }
-            found.apps.iter_mut().filter(|a| a.id == app.id && a.flatpak == app.flatpak).for_each(|a| a.enabled = enable);
+        if self.settings.wanted.is_empty() {
+            return self.scan_apps();
         }
-        self.app_action::<Value>("integration", json!({"id":app.id,"flatpak":app.flatpak,"enable":enable}), move |s, answer, _| {
+        self.settings.changing = true;
+        let app = self.settings.wanted.remove(0);
+        self.app_action::<Value>("integration", json!({"id":app.id,"flatpak":app.flatpak,"enable":app.enabled}), move |s, answer, _| {
             s.settings.changing = false;
             match answer {
-                Ok(answer) => {
-                    let restart = (answer["restart"] == true).then(|| format!("Restart {} to apply changes.", app.title));
-                    let id = format!("{}{}", app.id, app.flatpak);
-                    if restart.is_some() {
-                        s.settings.changed.insert(id);
-                    } else {
-                        s.settings.changed.remove(&id);
-                    }
-                    s.note(format!("{} {}", app.title, if enable { "enabled" } else { "disabled" }), restart);
-                }
-                Err(e) => s.problem("The app was not changed", e),
+                Ok(answer) if answer["restart"] == true => drop(s.settings.changed.insert(app.key())),
+                Ok(_) => drop(s.settings.changed.remove(&app.key())),
+                Err(e) => s.problem(format!("{} was not changed", app.title), e),
             }
-            s.scan_apps();
+            s.next_hook();
         });
     }
+
 }
 
 fn section(l: &Look, key: &str, title: &str, body: El) -> El {
@@ -445,7 +476,7 @@ fn streams(s: &App, l: &Look, status: &Status) -> El {
     if let Some(found) = &st.found {
         let mut rows = Vec::new();
         for a in &found.apps {
-            let id = format!("{}{}", a.id, a.flatpak);
+            let id = a.key();
             let active = live(&a.id);
             let restart = format!("Restart {} to apply changes", a.title);
             let detail = if active {
@@ -684,6 +715,21 @@ impl State {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_switch_pressed_again_while_the_first_press_is_saved_goes_back() {
+        let mut s = super::App::new(None, (true, false));
+        s.settings.sample();
+        let app = |s: &super::App| s.settings.found.as_ref().unwrap().apps[0].clone();
+        for on in [false, true, false] {
+            let now = app(&s);
+            s.set_hook(&now);
+            assert_eq!(app(&s).enabled, on);
+        }
+        // The first is on its way, and only the last of the others follows it.
+        assert!(s.settings.changing);
+        assert_eq!(s.settings.wanted.iter().map(|a| a.enabled).collect::<Vec<_>>(), [false]);
+    }
+
     #[test]
     fn a_report_is_summed_up_by_its_findings() {
         let d = |healthy, report: &str| super::verdict(&super::Diagnosis { healthy, report: report.into() });
