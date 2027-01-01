@@ -293,6 +293,13 @@ pub const SCENES: &[Scene] = &[
         s.note("Paired with Living Room", None);
         s.problem("That did not work", "the sender refused: Desktop PC has 1-1");
     }),
+    ("charging", |s| {
+        devices(s);
+        let devices = &mut s.status.as_mut().unwrap().relays[0].devices;
+        for (at, percent) in [(2, 55), (4, 9)] {
+            devices[at].info.battery = Some(crate::proto::Battery { percent, charging: true });
+        }
+    }),
     ("note", |s| {
         devices(s);
         s.note("Paired with Living Room", None);

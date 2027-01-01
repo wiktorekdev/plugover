@@ -14,7 +14,7 @@ use crate::{
     state::Mode,
 };
 use clap::ValueEnum;
-use rune::{Cursor, El, TextEdit, Tx, col, el, icon, row, text};
+use rune::{Color, Cursor, El, LoopSpec, Shape, TextEdit, Tx, col, el, icon, row, text};
 use std::{collections::{HashMap, HashSet}, rc::Rc, time::Duration};
 
 /// Same as LOW_BATTERY in src/cli.rs.
@@ -380,17 +380,29 @@ fn drawn(l: &Look, kind: Kind, drive: bool, size: f32) -> El {
 }
 
 pub fn battery(l: &Look, percent: u8, charging: bool) -> El {
-    let color = if percent <= LOW_BATTERY && !charging { l.danger } else if charging { l.good } else { l.dim };
+    let color = if charging { l.violet } else if percent <= LOW_BATTERY { l.danger } else { l.dim };
+    let level = el().key("level").h_full().w(18.0 * f32::from(percent.min(100)) / 100.0).radius(1.0).fill(color);
+    // A wave that goes through the whole battery, also where it is still empty. Few frames are
+    // enough for something this small.
+    let wave = charging.then(|| {
+        let (clear, light) = (Color::srgb(0xe4daff).alpha(0.0), Color::srgb(0xe4daff).alpha(0.8));
+        el().key("wave").size(18.0, 6.0).absolute(0.0, 0.0).linear_gradient(std::f32::consts::FRAC_PI_2, [(0.0, clear), (0.7, light), (1.0, clear)])
+            .looping(LoopSpec::slide(1.8, [-1.0, 0.0], [1.0, 0.0]).easing(rune::Easing::LINEAR).fps(20.0))
+    });
+    let inside = row().key("inside").size(18.0, 6.0).clip_rounded(1.0).child(level).children(wave);
+    let bolt = charging.then(|| {
+        let edge = [[7.5, 0.0], [1.0, 9.0], [5.0, 9.0], [3.5, 16.0], [10.0, 7.0], [6.0, 7.0]];
+        let (around, ink) = (edge.into_iter().chain([edge[0], edge[1]]).collect::<Vec<_>>(), if l.dark { Color::WHITE } else { l.ink });
+        el().key("bolt").size(11.0, 16.0).absolute(6.5, -2.0).a11y_hidden().shape(Shape::new().stroke(around, 1.8, l.base).fill(edge.to_vec(), ink))
+    });
     row()
         .key("battery")
         .label(format!("Battery {percent}%{}", if charging { ", charging" } else { "" }))
         .gap(5.0)
         .center_y()
-        .child(
-            row().key("cell").size(24.0, 12.0).radius(3.5).border(1.5, color).padding(3.0)
-                .child(el().key("level").h_full().w(18.0 * f32::from(percent.min(100)) / 100.0).radius(1.0).fill(color)),
-        )
-        .child(text(format!("{percent}%{}", if charging { " charging" } else { "" })).key("text").font(look::SMALL).color(color).a11y_hidden())
+        .child(row().key("cell").size(24.0, 12.0).radius(3.5).border(1.5, color).padding(3.0).child(inside).children(bolt))
+        // As wide for any number, so batteries stand in line.
+        .child(text(format!("{percent}%")).key("text").font(look::SMALL).color(if charging { l.dim } else { color }).w(31.0).a11y_hidden())
 }
 
 /// A battery that says under the pointer how long it lasts, in words that slide out from behind it.
