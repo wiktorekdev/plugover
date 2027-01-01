@@ -25,12 +25,16 @@ internet](remote.md).
 
 ## "Runs an older Plugover"
 
-Versions up to 0.20 and newer ones cannot use each
-other's devices. Click **Update** beside the message in the Plugover app, or run `plugover update`
-on the sender. They stay paired.
+Versions up to 0.20 and newer ones cannot use each other's devices. Click **Update** beside the
+message in the Plugover app, or run `plugover update` on the sender. They stay paired.
 
 A sender on a current version also shows up like this for ten minutes when your internet address had
 several failed connections to it.
+
+## The sender is offline
+
+The Plugover app says why under the sender's name. If it does not answer although it is on, its
+firewall may block TCP port 7275.
 
 ## A device keeps dropping out
 

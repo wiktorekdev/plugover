@@ -31,7 +31,7 @@ connects from the internet, see [Over the internet](remote.md#with-an-open-port)
 ## Removing a pairing
 
 On the receiver, open the **...** menu beside the sender and choose **Forget**. On the sender, open
-the receiver under **Paired receivers** and choose **Unpair**; the receiver loses the sender's devices at once.
+the receiver under **Paired receivers** and choose **Unpair**; it loses the sender's devices at once.
 
 In a terminal, `plugover unpair <name>` does this on either side, with `sudo` on a Linux sender.
 `plugover status` shows the names.

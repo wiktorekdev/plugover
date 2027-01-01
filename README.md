@@ -22,7 +22,7 @@ Plugover uses USB/IP and adds pairing, encrypted connections, per-device sharing
 desktop app. You can use it on your local network, through Tailscale or over the internet.
 With Sunshine, Apollo or punktfunk, devices connect when a stream starts and return when it ends.
 
-> **[Documentation ↗](https://wiktorekdev.github.io/plugover/)**
+**[Read the documentation](https://wiktorekdev.github.io/plugover/)**
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/readme-comparison-dark.webp">
@@ -34,25 +34,25 @@ With Sunshine, Apollo or punktfunk, devices connect when a stream starts and ret
 Install on both computers. Choose **Sender** on the computer with the USB devices and
 **Receiver** on the computer that will use them.
 
-**Linux** · x86-64, arm64, armv7
+**Linux** (x86-64, arm64, armv7)
 
 ```sh
 curl -fsSL https://github.com/wiktorekdev/plugover/releases/latest/download/installer.sh | sh
 ```
 
-**Windows** · x86-64, arm64
+**Windows** (x86-64, arm64)
 
 Download the `.exe` from the [latest release](https://github.com/wiktorekdev/plugover/releases/latest)
 and open it. If SmartScreen stops it, choose **More info**, then **Run anyway**.
 
-**Android** · sender only
+**Android** (sender only)
 
 Install `plugover-android.apk` from the [latest
 release](https://github.com/wiktorekdev/plugover/releases/latest). The app is new and has been tested
 only on emulators: [what to know](https://wiktorekdev.github.io/plugover/android.html).
 
-[How releases are made](https://wiktorekdev.github.io/plugover/code-signing.html) ·
-[Privacy policy](https://wiktorekdev.github.io/plugover/privacy.html)
+See also [how releases are made](https://wiktorekdev.github.io/plugover/code-signing.html) and the
+[privacy policy](https://wiktorekdev.github.io/plugover/privacy.html).
 
 ## License
 

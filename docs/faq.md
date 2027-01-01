@@ -37,24 +37,13 @@ over](connecting.md#taking-over-a-device).
 Yes. Choose **Both** under **Role** in **Settings**. It cannot lend on a device that it uses from
 another sender.
 
-## Does it work outside my home network?
-
-Yes, over Tailscale, another VPN or an open port. See [Over the internet](remote.md).
-
 ## Can it replace VirtualHere?
 
-On Linux and Windows it does the same job. Plugover is free and open source, encrypts every
-connection and lets you choose what each computer may use. VirtualHere runs on more systems and has
-been used with more kinds of devices. [What has been tested](compatibility.md) lists what Plugover
-has been tried with.
+On Linux and Windows it does the same job, and the [comparison](index.md#compared-with-other-tools)
+shows how they differ. VirtualHere runs on more systems and has been used with more kinds of devices.
+[What has been tested](compatibility.md) lists what Plugover has been tried with.
 
 If you come from VirtualHere, its server is the sender here and its client the receiver.
-
-## How is it different from usbip or usbipd-win?
-
-Plugover uses USB/IP to forward devices, on Windows through usbipd-win and usbip-win2. It adds what
-they leave out: pairing, encryption, automatic connections and an app. See [How it
-works](how-it-works.md).
 
 ## Do I need to stream games?
 

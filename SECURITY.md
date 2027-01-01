@@ -33,8 +33,9 @@ The X25519 keys are never saved. Someone who records your connections and steals
 later still cannot read the recordings (forward secrecy). With a stolen pairing key they can connect
 as that receiver, until you unpair it.
 
-There is no unencrypted mode and no older handshake to fall back to. Plugover 0.20 and older had no
-key exchange, so newer versions do not connect to them.
+There is no unencrypted mode. Plugover 0.20 and older had no key exchange, so newer versions do not use
+their devices. The only thing a receiver still asks of such a sender is to update itself. That goes
+over the older connection, which is encrypted too but without forward secrecy.
 
 ## What a paired receiver can do
 
@@ -43,7 +44,8 @@ Pair only computers you trust. A paired receiver can:
 - use every device the sender shares, and take over one that another receiver is using
 - pair, connect, disconnect and forget the sender's Bluetooth input devices, and set whether the
   sender reconnects them
-- read the sender's computer name, system, uptime, Plugover version and number of paired receivers
+- read the sender's computer name, system, uptime, Plugover version, number of paired receivers and
+  the hardware addresses of its wired network cards
 - have the sender install the latest Plugover release, except on Android, where only someone at the
   device can
 

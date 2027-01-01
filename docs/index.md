@@ -4,8 +4,6 @@ Plugover lets you use a USB device plugged into one computer on another one, ove
 other computer sees the real device, as if it were plugged in there, and uses its own drivers for
 it. Plugover is free, open source and runs on Linux and Windows.
 
-Two words come up everywhere in these pages:
-
 - The **sender** is the computer the devices are plugged into, such as a laptop, a mini PC or a
   Raspberry Pi.
 - The **receiver** is the computer that uses them.

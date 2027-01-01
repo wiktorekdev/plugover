@@ -57,7 +57,8 @@ cd plugin && bun test && bun run typecheck && bun run build
 - Rune is young and changes fast, so it is pinned to one revision in `Cargo.toml`.
 - Hosts and relays are often on different versions for a while. Fields added to the wire or the
   API get `#[serde(default)]`; `doctor` warns about version mismatches. 0.21 broke this once, on
-  purpose: it has a new handshake and does not connect to 0.20 and older. Do not add a fallback.
+  purpose: it has a new handshake and does not use the devices of 0.20 and older. All a receiver
+  still does with such a sender is tell it to update. Do not add another fallback.
 - Settings files (`host.toml`, `relay.toml`) from older versions must keep loading, and
   setup has to accept what the updater of 0.13 passes it.
 - Everything people read says **sender** and **receiver**. The code, the wire format, the API, the

@@ -29,9 +29,9 @@ add `--purge`, and the USB drivers setup installed on Windows.
 |---|---|
 | Program | `~/.local/bin/plugover` |
 | Service, for your user | `~/.config/systemd/user/plugover-host.service` |
-| Pairings, connection rules and names | `~/.config/plugover/host.toml` |
+| Pairings, connection rules and names | `~/.config/plugover/host.toml`, and an empty `host.lock` |
 | Connected devices, to keep them when Plugover restarts | `~/.config/plugover/host.plugged.toml` |
-| Automations | `~/.config/plugover/automations.toml` |
+| Automations | `~/.config/plugover/automations.toml`, and a copy called `automations.unread.toml` if it could not be read |
 | Window settings and battery history | `~/.config/plugover/window.toml` and `battery.toml` |
 | Socket for the app and commands | `~/.local/state/plugover/host.sock` |
 | Kernel modules loaded at boot | `/etc/modules-load.d/plugover-vhci-hcd.conf` |
@@ -100,5 +100,6 @@ None of it goes into Android's backups.
 |---|---|
 | TCP 7275 | Connections to the sender, over IPv4 and IPv6. Setup opens it for your local network and the networks you name |
 | UDP 5353 | mDNS, with which receivers find senders on the local network |
+| UDP 9 | Wake-on-LAN, which a receiver sends to wake a sender. No port has to be open for it |
 | TCP 7276 and 7277 | On Windows, how the app and commands reach the receiver and the sender. Reachable only from the computer itself |
 | TCP 3240 | On a Windows sender, usbipd-win. Setup blocks it for other computers |

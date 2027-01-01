@@ -1,11 +1,10 @@
 # Command line
 
-Everything except putting automations together also works in a terminal, so a sender or receiver
-does not need a desktop. `plugover --help` lists the commands for the roles this computer has, and
+Plugover also works in a terminal, so a sender or receiver does not need a desktop. `plugover --help` lists the commands for the roles this computer has, and
 `plugover <command> --help` explains one.
 
-On a Linux sender, `code`, `share`, `allow`, `deny` and `unpair` need `sudo`, and `status` shows more with it. On
-Windows, use an administrator terminal.
+On a Linux sender, `code`, `share`, `allow`, `deny` and `unpair` need `sudo`, and `status` shows more
+with it. On Windows, use an administrator terminal.
 
 ## On the receiver
 

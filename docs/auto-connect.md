@@ -24,7 +24,7 @@ You can choose this under **Connects** in the device's details, or in a terminal
 | **Always** | `always` | Whenever its sender is there |
 | **During streams** | `streams` | Only while a stream runs |
 
-If you choose neither, as with `plugover auto g29 on`, it connects during streams when a streaming app here [reports
+With a plain `plugover auto g29 on`, it connects during streams if a streaming app here [reports
 them](#streams), and always otherwise.
 
 ## Several of the same model

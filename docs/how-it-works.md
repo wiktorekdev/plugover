@@ -18,10 +18,8 @@ Plugover adds the rest in three parts:
 - The **Plugover app** is a separate window that talks to these two. Closing it, or a crash in it,
   does not affect connected devices.
 
-While a device is lent, the sender asks the desktop, or Windows, not to fall asleep by itself. The
-Linux service runs outside every session, so it starts a small helper as each logged-in user. Where
-one end is on Wi-Fi, the receiver also sends 33 tiny pings a second, because a Wi-Fi radio dozes off
-after a tenth of a second of silence.
+While a device is lent, the sender asks its system not to fall asleep. If either computer is on
+Wi-Fi, the receiver also sends a tiny message every 30 ms, because Wi-Fi dozes off in short pauses.
 
 Senders announce themselves on the local network with mDNS, as `_plugover._tcp`, and receivers
 connect to them on TCP port 7275. Every connection has to prove that it holds the key from pairing

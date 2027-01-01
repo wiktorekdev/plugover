@@ -7,9 +7,8 @@ with the sender.
 ## Choosing devices
 
 Open the [Plugover app on the sender](panel.md#sharing) and use the **Shared** switch beside a
-device. The details of a device have a switch for each paired receiver, so one computer can use
-fewer devices than another. A receiver still sees the devices it may not use, but cannot connect
-them.
+device. To let only some computers use it, open its details and choose the receivers there. A
+receiver still sees the devices it may not use, but cannot connect them.
 
 A switch covers every device of that model. **Share new devices** sets whether models you plug in
 later are shared from the start.
@@ -29,7 +28,8 @@ sudo plugover allow laptop                       # what that receiver may do
 ```
 
 After `share only`, devices you plug in later are not shared until you turn them on or run `share
-all`. A device that is not plugged in can be named by its vendor:product id. On Windows, leave out `sudo` and use an administrator terminal.
+all`. A device that is not plugged in can be named by its vendor:product id. On Windows, leave out
+`sudo` and use an administrator terminal.
 
 ## Drives and network adapters
 

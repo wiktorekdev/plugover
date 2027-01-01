@@ -14,8 +14,8 @@ tab of the Plugover app. They run in the background, also with the window closed
 2. Drag steps onto the card. They run from top to bottom.
 3. Press the play button to try it.
 
-Clicking an item in the list adds it to the card you used last. Drag a step to move it, also to
-another card, or back over the list to delete it. Right-click a card to duplicate, copy or delete
+Clicking a start in the list makes a new card, and clicking a step adds it to the card you used
+last. Drag a step to move it, also to another card, or back over the list to delete it. Right-click a card to duplicate, copy or delete
 it, and press Ctrl+Z to undo a change. Everything is saved as you go.
 
 An automation you just made or changed waits for the next time its start happens. If its program is
