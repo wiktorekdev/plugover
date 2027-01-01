@@ -1,6 +1,6 @@
 [package]
 name = "plugover"
-version = "0.21.0"
+version = "0.21.1"
 edition = "2024"
 description = "Use USB devices plugged into another computer, over the network"
 license = "GPL-3.0-or-later"
