@@ -46,37 +46,6 @@ pub(crate) fn local_views(labels: &[state::Label]) -> Result<Vec<DeviceView>> {
         .collect())
 }
 
-pub fn devices(json: bool, labels: &[state::Label]) -> Result<()> {
-    let views = local_views(labels)?;
-    if json {
-        println!("{}", serde_json::to_string_pretty(&views)?);
-        return Ok(());
-    }
-    if views.is_empty() {
-        println!("No USB devices plugged in.");
-        return Ok(());
-    }
-    let w = |f: fn(&DeviceView) -> &str| widest(views.iter().map(f));
-    let (wb, wk) = (w(|v| &v.busid), w(|v| v.identity.kind.label()).max("never shared".len()));
-    println!("{}  {}  {}  {}", cell(DIM, "PORT", wb), cell(DIM, "ID", 9), cell(DIM, "KIND", wk), paint(DIM, "NAME"));
-    for v in &views {
-        let i = &v.identity;
-        let (style, kind) = match &i.blocked {
-            Some(_) => (DIM, "never shared"),
-            None => (BOLD, i.kind.label()),
-        };
-        // "ASM1074 hub (USB hub)" says it twice.
-        let why = i
-            .blocked
-            .as_deref()
-            .filter(|b| !i.title.to_lowercase().contains(b.rsplit(' ').next().unwrap_or(b)))
-            .map(|b| paint(DIM, format!(" ({b})")))
-            .unwrap_or_default();
-        println!("{}  {}  {}  {}{why}", cell(DIM, &v.busid, wb), cell(ACCENT, &v.id, 9), cell(DIM, kind, wk), paint(style, &i.title));
-    }
-    Ok(())
-}
-
 /// The vendor:product id of a device plugged in here, named by its id, its port or (part of) its
 /// name, for `share`.
 pub fn local_id(query: &str) -> Result<String> {
@@ -372,7 +341,7 @@ pub fn print_relay_status(st: Option<&state::RelayState>) {
     let (wb, wt) = (widest(views.iter().map(|v| v.busid.as_str())), widest(views.iter().map(|v| v.identity.title.as_str())).min(40));
     for v in &views {
         let (style, what) = state(v);
-        let (busid, title) = (cell(DIM, &v.busid, wb), short(&v.identity.title));
+        let (busid, title) = (format!("{}  {}", cell(DIM, &v.busid, wb), cell(ACCENT, &v.id, 9)), short(&v.identity.title));
         if what.is_empty() {
             println!("  {busid}  {}", paint(BOLD, title));
         } else {
@@ -384,7 +353,6 @@ pub fn print_relay_status(st: Option<&state::RelayState>) {
     }
 }
 
-/// The share list, and those of single hosts; with `only`, just that host's.
 /// The address and the code after `plugover pair`, either of which may be left out. The code may be
 /// in two halves, as the sender shows it.
 pub fn pairing(words: &[String]) -> Result<(Option<String>, Option<String>)> {
@@ -411,9 +379,10 @@ pub fn set_right(state: &std::path::Path, computer: &str, what: &str, on: bool) 
     Ok(match what {
         "takeover" => format!("{} {may} take over devices in use.", name(&relay::set_takeover(state, computer, on)?)),
         "manage" => format!("{} {may} manage Bluetooth and updates on this sender.", name(&relay::set_managing(state, computer, on)?)),
+        "all" if on => format!("{} may use every device shared here.", name(&relay::share(state, Some(computer), None)?)),
         device => {
             let id = if crate::is_id(device) { device.to_lowercase() } else { local_id(device)? };
-            let st = relay::share(state, Some(computer), Some(relay::Change { device: &id, on, risk: None, narrow: false }))?;
+            let st = relay::share(state, Some(computer), Some(relay::Change { device: &id, on, risk: None }))?;
             let title = local_views(&[]).unwrap_or_default().into_iter().find(|v| v.id == id).map_or(id.clone(), |v| v.identity.title);
             let unshared = on && !st.shares(&id, local_risk(&id));
             let hint = if unshared { format!(" This sender does not share it yet: {}", cmd(&format!("plugover share {id} on"))) } else { String::new() };
@@ -441,7 +410,8 @@ pub fn print_rights(st: &state::RelayState, computer: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn print_share(st: &state::RelayState, only: Option<&str>) {
+/// The share list, and what single hosts may not do.
+pub fn print_share(st: &state::RelayState) {
     let me = state::hostname();
     let plugged = local_views(&[]).unwrap_or_default();
     let list = |ids: &[String]| {
@@ -452,39 +422,35 @@ pub fn print_share(st: &state::RelayState, only: Option<&str>) {
             println!("  {}  {what}", paint(ACCENT, id));
         }
     };
-    if only.is_none() {
-        match &st.share {
-            None => {
-                println!("{} shares every device except storage and network adapters.", paint(BOLD, &me));
-                if !st.unshared.is_empty() {
-                    println!("Turned off:");
-                    list(&st.unshared);
-                }
-                println!("{} {}", paint(DIM, "To share only some, run"), cmd("plugover share only <device>"));
+    match &st.share {
+        None => {
+            println!("{} shares every device except storage and network adapters.", paint(BOLD, &me));
+            if !st.unshared.is_empty() {
+                println!("Turned off:");
+                list(&st.unshared);
             }
-            Some(ids) => {
-                if ids.is_empty() {
-                    println!("{} shares {}.", paint(BOLD, &me), paint(WARN, "no devices"));
-                } else {
-                    println!("{} shares only:", paint(BOLD, &me));
-                }
-                list(ids);
-                println!("{} {}", paint(DIM, "Share everything again with"), cmd("plugover share all"));
+            println!("{} {}", paint(DIM, "To share only some, run"), cmd("plugover share only <device>"));
+        }
+        Some(ids) => {
+            if ids.is_empty() {
+                println!("{} shares {}.", paint(BOLD, &me), paint(WARN, "no devices"));
+            } else {
+                println!("{} shares only:", paint(BOLD, &me));
             }
+            list(ids);
+            println!("{} {}", paint(DIM, "Share everything again with"), cmd("plugover share all"));
         }
     }
-    if only.is_none() && !st.risky.is_empty() {
+    if !st.risky.is_empty() {
         println!("Storage and network adapters turned on:");
         list(&st.risky);
     }
-    for h in st.hosts.iter().filter(|h| only.map_or(h.free_only || h.no_manage || h.share.is_some() || !h.unshared.is_empty(), |o| h.name == o || h.id == o)) {
-        if h.free_only || only.is_some() {
-            let rule = if h.free_only { "can only connect free devices" } else { "can take over devices in use" };
-            println!("{} {rule}.", paint(BOLD, &h.name));
+    for h in st.hosts.iter().filter(|h| h.free_only || h.no_manage || h.share.is_some() || !h.unshared.is_empty()) {
+        if h.free_only {
+            println!("{} can only connect free devices.", paint(BOLD, &h.name));
         }
-        if h.no_manage || only.is_some() {
-            let rule = if h.no_manage { "may not" } else { "may" };
-            println!("{} {rule} manage Bluetooth and updates here.", paint(BOLD, &h.name));
+        if h.no_manage {
+            println!("{} may not manage Bluetooth and updates here.", paint(BOLD, &h.name));
         }
         match &h.share {
             None if h.unshared.is_empty() => println!("All models shared by {me} are allowed."),
@@ -792,7 +758,12 @@ pub mod complete {
         ["on", "off"].into_iter().map(CompletionCandidate::new).collect()
     }
 
-    /// What `allow` and `deny` take.
+    /// What `allow` takes.
+    pub fn allowed() -> Vec<CompletionCandidate> {
+        rights().into_iter().chain([CompletionCandidate::new("all").help(Some("every device shared here".into()))]).collect()
+    }
+
+    /// What `deny` takes.
     pub fn rights() -> Vec<CompletionCandidate> {
         let words = [("takeover", "take devices others are using"), ("manage", "Bluetooth and updates on this sender")];
         words.into_iter().map(|(w, what)| CompletionCandidate::new(w).help(Some(what.into()))).chain(local()).collect()

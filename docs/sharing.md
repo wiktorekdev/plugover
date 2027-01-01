@@ -24,6 +24,7 @@ sudo plugover share only g29 dualsense           # share these and nothing else
 sudo plugover share all                          # share everything again, except drives and network adapters
 sudo plugover deny laptop g29                    # one receiver may not use it
 sudo plugover allow laptop g29                   # and may again
+sudo plugover allow laptop all                   # it may use everything shared here
 sudo plugover allow laptop                       # what that receiver may do
 ```
 

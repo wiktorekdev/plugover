@@ -149,7 +149,7 @@ impl Relay {
             Ask::Status => return Ok(serde_json::to_value(self.look_here()?)?),
             Ask::Share { device, on, host } => {
                 let risk = self.risk_of(&device)?;
-                share(path, host.as_deref(), Some(Change { device: &device, on, risk, narrow: false }))?;
+                share(path, host.as_deref(), Some(Change { device: &device, on, risk }))?;
             }
             Ask::NewDevices { shared } => {
                 let here: Vec<String> = self.here(true)?.into_iter().filter(|d| d.risk.is_none() && d.identity.blocked.is_none()).map(|d| d.id).collect();

@@ -1241,8 +1241,6 @@ pub struct Change<'a> {
     pub on: bool,
     /// It is storage or a network adapter, which the share list does not cover.
     pub risk: Option<Risk>,
-    /// Turning a model on where all are shared leaves only that one, as `plugover share --with` does.
-    pub narrow: bool,
 }
 
 /// Turns a model on or off for every host, or for one paired host (`with`); `None` shares
@@ -1265,7 +1263,7 @@ pub fn share(state_path: &Path, with: Option<&str>, change: Option<Change>) -> R
             }
         };
         match (change, device) {
-            (Some(c), Some(device)) => state::set_shared(share, unshared, &device, c.on, c.narrow),
+            (Some(c), Some(device)) => state::set_shared(share, unshared, &device, c.on),
             _ => (*share, *unshared) = (None, Vec::new()),
         }
         Ok(())
@@ -1454,7 +1452,7 @@ mod tests {
         }
 
         // The share list applies to a running relay right away.
-        share(&root.join("relay.toml"), None, Some(on("045e:028e"))).unwrap();
+        share_only(&root.join("relay.toml"), &[(None, "045e:028e".into())]).unwrap();
         let mut seen = None;
         host::watch(
             &paired,
@@ -1516,7 +1514,7 @@ mod tests {
     }
 
     fn on(device: &str) -> Change<'_> {
-        Change { device, on: true, risk: None, narrow: true }
+        Change { device, on: true, risk: None }
     }
 
     #[test]
@@ -1543,7 +1541,7 @@ mod tests {
         let refused = |h: &PairedHost| format!("{:#}", relay.reserve("1-2", h, &s).err().expect("refused"));
         assert!(refused(&desktop).contains("turn it on"), "{}", refused(&desktop));
 
-        let stick = Change { device: "0781:5581", on: true, risk: Some(Risk::Storage), narrow: false };
+        let stick = Change { device: "0781:5581", on: true, risk: Some(Risk::Storage) };
         share(&rules, None, Some(stick)).unwrap();
         assert_eq!(blocked(&desktop), [None, None], "and the rest stays shared");
         share(&rules, Some("laptop"), Some(Change { on: false, ..stick })).unwrap();
@@ -1607,7 +1605,7 @@ mod tests {
         assert!(format!("{:#}", take(&laptop, Some("desktop")).unwrap_err()).contains("not shared with this computer"), "turned off while the rest is on");
         share(&rules, Some("laptop"), None).unwrap();
         assert!(share(&rules, Some("nobody"), None).is_err());
-        share(&rules, Some("laptop"), Some(on("054c:0ce6"))).unwrap();
+        share(&rules, Some("laptop"), Some(Change { on: false, ..on("046d:c24f") })).unwrap();
         assert!(format!("{:#}", take(&laptop, Some("desktop")).unwrap_err()).contains("not shared with this computer"));
         let (a, _b) = net::loopback().unwrap();
         assert!(relay.lent.lock().unwrap().contains_key("1-2"), "the desktop keeps it");

@@ -52,12 +52,6 @@ Commands that take a device accept its port (`1-11`), its vendor:product id (`04
 name, whole or in part. `status` shows all three. `connect`, `return` and `auto` ask which device
 you mean if you leave it out.
 
-## Names from before 0.21.1
-
-`attach`, `detach` and `label` are now `connect`, `return` and `rename`. The old names and their
-options still work. One thing changed: `share g29 on` shares that device and leaves the others as
-they are. To share nothing else, as it did before, use `share only g29`.
-
 ## Tab completion
 
 Setup installs tab completion for bash, zsh, fish and PowerShell. It also completes the names of

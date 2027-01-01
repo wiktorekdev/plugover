@@ -78,10 +78,8 @@ fn listed(share: &Option<Vec<String>>, unshared: &[String], device: &str) -> boo
     }
 }
 
-/// Turns one model on or off in a share list. `narrow`: turning one on where there is no list yet
-/// starts one with only that model, as `plugover share --with` does.
-pub fn set_shared(share: &mut Option<Vec<String>>, unshared: &mut Vec<String>, device: &str, on: bool, narrow: bool) {
-    let was_off = unshared.iter().any(|d| d == device);
+/// Turns one model on or off in a share list.
+pub fn set_shared(share: &mut Option<Vec<String>>, unshared: &mut Vec<String>, device: &str, on: bool) {
     unshared.retain(|d| d != device);
     match share {
         Some(list) => {
@@ -91,7 +89,6 @@ pub fn set_shared(share: &mut Option<Vec<String>>, unshared: &mut Vec<String>, d
             }
         }
         None if !on => unshared.push(device.into()),
-        None if narrow && !was_off => *share = Some(vec![device.into()]),
         None => {}
     }
 }
