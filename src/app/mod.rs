@@ -21,6 +21,7 @@ use parts::{Room, Tone, button};
 use rune::{App as RuneApp, AppHandle, AppSpec, Cx, Edge, El, Transition, Tx, col, el, icon, row, text};
 use std::{
     collections::{HashMap, HashSet},
+    sync::atomic::{AtomicUsize, Ordering},
     thread,
     time::Duration,
 };
@@ -136,15 +137,18 @@ impl App {
         self.aside(move || { thread::sleep(wait); Ok(()) }, move |s, _, _| then(s));
     }
 
-    /// Keeps the screens true for as long as the app lives.
+    /// Keeps the screens true until the app is opened anew: Android closes the screens with Back
+    /// while the process goes on sharing.
     fn follow(handle: AppHandle<App>) {
+        static OPENED: AtomicUsize = AtomicUsize::new(0);
+        let nth = OPENED.fetch_add(1, Ordering::SeqCst) + 1;
         if android::television() {
             // With a remote it has to be seen from the start.
             handle.update(|s, tx| tx.focus_when_shown(home::start(s), true));
         }
         thread::spawn(move || {
             let mut shown = None;
-            loop {
+            while OPENED.load(Ordering::SeqCst) == nth {
                 if android::visible() {
                     let now = Now::look();
                     if shown.as_ref() != Some(&now) {
