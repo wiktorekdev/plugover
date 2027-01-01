@@ -105,6 +105,7 @@ pub struct Relay {
     /// Connections that have not proven they are paired yet, by the address they come from.
     unproven: Unproven,
     strikes: Strikes,
+    told: Told,
     /// Set once and for good by `stop`.
     stopped: AtomicBool,
     /// The port, once it listens.
@@ -196,6 +197,21 @@ impl std::fmt::Display for Stranger {
 
 impl std::error::Error for Stranger {}
 
+/// What the log said about strangers, and when. They ask again every few seconds.
+type Told = Mutex<HashMap<(IpAddr, String), Instant>>;
+
+/// Whether the log has not said this within the hour.
+fn news(told: &Told, ip: IpAddr, what: &str) -> bool {
+    let mut m = told.lock().unwrap();
+    m.retain(|_, at| at.elapsed() < Duration::from_secs(3600));
+    let known = m.contains_key(&(ip, what.to_string()));
+    // Anyone can make up names, so the list does not grow without end.
+    if !known && m.len() < 256 {
+        m.insert((ip, what.to_string()), Instant::now());
+    }
+    !known
+}
+
 /// Counts a connection from `ip` in `unproven`, unless there are too many already.
 fn admit(unproven: &Unproven, ip: IpAddr) -> bool {
     let mut m = unproven.lock().unwrap();
@@ -264,6 +280,7 @@ impl Relay {
             pairing: Mutex::default(),
             unproven: Mutex::default(),
             strikes: Mutex::default(),
+            told: Mutex::default(),
             stopped: AtomicBool::new(false),
             listening: Mutex::default(),
             online: Mutex::default(),
@@ -394,10 +411,13 @@ impl Relay {
             let spawned = thread::Builder::new().spawn(move || {
                 let p = Pending { unproven: &me.unproven, ip: peer.ip(), done: AtomicBool::new(false) };
                 if let Err(e) = me.handle(stream, &p) {
-                    if !p.done.load(Ordering::SeqCst) && e.downcast_ref::<Stranger>().is_none() {
+                    let stranger = e.downcast_ref::<Stranger>().is_some();
+                    if !p.done.load(Ordering::SeqCst) && !stranger {
                         strike(&me.strikes, peer.ip());
                     }
-                    eprintln!("{peer}: {e:#}");
+                    if !stranger || news(&me.told, peer.ip(), &e.to_string()) {
+                        eprintln!("{peer}: {e:#}");
+                    }
                 }
             });
             if let Err(e) = spawned {
@@ -1421,6 +1441,15 @@ mod tests {
             assert!(admit(&self.unproven, ip));
             self.handle(s, &Pending { unproven: &self.unproven, ip, done: AtomicBool::new(false) })
         }
+    }
+
+    #[test]
+    fn the_log_says_once_why_a_receiver_cannot_connect() {
+        let told = Told::default();
+        let (a, b) = ("192.168.1.2".parse().unwrap(), "192.168.1.3".parse().unwrap());
+        assert!(news(&told, a, "other version"));
+        assert!(!news(&told, a, "other version"));
+        assert!(news(&told, a, "not paired") && news(&told, b, "other version"));
     }
 
     #[test]
