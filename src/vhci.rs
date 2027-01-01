@@ -145,7 +145,7 @@ mod imp {
         };
         let (mut r, w) = tls::wrap(up.try_clone()?, up.try_clone()?, &session, false);
         answer(&mut r)?;
-        net::pump(driver, up, r, w)?;
+        net::pump(usbip::Driver::new(driver), up, r, w)?;
         Ok(())
     }
 
