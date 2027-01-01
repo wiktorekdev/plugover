@@ -1019,3 +1019,30 @@ fn what_was_connected_by_hand_comes_back_after_a_dropout() {
     assert!(!tried() && !waits(), "turned off");
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn pairing_again_keeps_the_name_a_sender_was_given() {
+    let dir = std::env::temp_dir().join(format!("plugover-again-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let path = dir.join("relay.toml");
+    let relay = Arc::new(crate::relay::Relay::open(dir.join("sys"), path.clone()).unwrap());
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let serving = relay.clone();
+    thread::spawn(move || serving.accept(listener));
+    let d = Daemon::open(dir.join("sys"), dir.join("host.toml")).unwrap();
+    let pair = || {
+        let code = crate::relay::open_pairing(&path, false).unwrap();
+        d.handle(Request::Pair { address: address.clone(), code }).unwrap()["relay"].clone()
+    };
+    let id = pair()["id"].as_str().unwrap().to_owned();
+    let key = || d.relay(&id).unwrap().key;
+    let first = key();
+    d.handle(Request::RenameRelay { relay: id.clone(), name: "Sim rig".into() }).unwrap();
+    assert_eq!(pair()["name"], "Sim rig");
+    assert_eq!(d.cfg.lock().unwrap().relay.len(), 1);
+    assert_ne!(key(), first);
+    relay.stop();
+    d.handle(Request::Forget { relay: id }).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+}

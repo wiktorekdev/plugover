@@ -156,11 +156,17 @@ impl Daemon {
                 reply(api::Discovered { relays })?
             }
             Request::Pair { address, code } => {
-                let relay = host::pair(&address, &self.name, &code)?;
+                let mut relay = host::pair(&address, &self.name, &code)?;
                 let mut current = self.cfg.lock().unwrap();
                 let mut cfg = current.clone();
-                cfg.relay.retain(|r| r.id != relay.id);
-                cfg.relay.push(relay.clone());
+                // Paired again, it keeps its place and the name it was given here.
+                match cfg.relay.iter_mut().find(|r| r.id == relay.id) {
+                    Some(known) => {
+                        (relay.name, relay.wake) = (known.name.clone(), known.wake.clone());
+                        *known = relay.clone();
+                    }
+                    None => cfg.relay.push(relay.clone()),
+                }
                 self.commit(&mut current, cfg)?;
                 drop(current);
                 eprintln!("paired with {}", relay.name);
@@ -301,6 +307,7 @@ impl Daemon {
                 eprintln!("plugged in {} from {} by hand (port {port})", slot.1, relay.name);
                 self.attached.lock().unwrap().insert(slot.clone(), a);
                 self.missed.lock().unwrap().remove(&slot);
+                self.failed.lock().unwrap().remove(&slot);
                 self.manual.lock().unwrap().insert(slot);
                 json!({ "ok": true, "port": port })
             }

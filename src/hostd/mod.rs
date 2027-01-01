@@ -536,8 +536,8 @@ impl Daemon {
     /// Has the settings be those of another computer. Pairings stay.
     pub(crate) fn set_settings(&self, new: state::Portable) -> Result<()> {
         let checks = !new.no_update_checks;
+        let _pass = self.reconciling.lock().unwrap();
         {
-            let _pass = self.reconciling.lock().unwrap();
             let mut current = self.cfg.lock().unwrap();
             let mut next = current.clone();
             new.put_into(&mut next);
@@ -559,7 +559,6 @@ impl Daemon {
         self.cfg.lock().unwrap().relay.iter().find(|r| r.id == id).cloned()
     }
 
-    /// One relay by id or name; with a single paired relay the argument may be left out.
     /// Asks the relay to scan, pair or forget, and answers with the devices it then knows.
     fn bluetooth(&self, relay: Option<String>, req: proto::RelayRequest) -> Result<Value> {
         let paired = self.pick(relay.as_deref())?;
@@ -583,6 +582,7 @@ impl Daemon {
         Ok(json!({ "ok": true, "nearby": reply.nearby.unwrap_or_default() }))
     }
 
+    /// One relay by id or name; with a single paired relay the argument may be left out.
     fn pick(&self, relay: Option<&str>) -> Result<PairedRelay> {
         let cfg = self.cfg.lock().unwrap();
         match relay {
