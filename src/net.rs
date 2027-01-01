@@ -202,26 +202,68 @@ pub enum Handed {
 #[cfg(target_os = "linux")]
 impl Handed {
     /// `pump` between the kernel's socket and the remote connection.
-    pub fn pump(self, remote: TcpStream, from_remote: impl Read + Send + 'static, to_remote: impl Write) -> io::Result<()> {
+    pub fn pump(self, remote: TcpStream, from_remote: impl Read + Send + 'static, to_remote: impl Write, input: bool) -> io::Result<()> {
         match self {
-            Handed::Unix(l) => pump(l, remote, from_remote, to_remote),
-            Handed::Tcp(l) => pump(l, remote, from_remote, to_remote),
+            Handed::Unix(l) => pump(l, remote, from_remote, to_remote, input),
+            Handed::Tcp(l) => pump(l, remote, from_remote, to_remote, input),
         }
     }
 }
 
 /// Copies between a local connection and the remote one, through `from_remote` and `to_remote`
-/// (the remote connection itself, or `tls::wrap` of it), until either side hangs up.
-pub fn pump(local: impl Local, remote: TcpStream, mut from_remote: impl Read + Send + 'static, mut to_remote: impl Write) -> io::Result<()> {
-    let (mut local_r, mut local_w) = (local.dup()?, local);
+/// (the remote connection itself, or `tls::wrap` of it), until either side hangs up. `input`: for
+/// a device whose every report counts, not a drive or a network adapter.
+pub fn pump(local: impl Local, remote: TcpStream, from_remote: impl Read + Send + 'static, to_remote: impl Write, input: bool) -> io::Result<()> {
+    let (local_r, mut local_w) = (local.dup()?, local);
     let back = std::thread::spawn(move || {
-        let _ = io::copy(&mut from_remote, &mut local_w);
+        copy(from_remote, &mut local_w, input);
         local_w.close();
     });
-    let _ = io::copy(&mut local_r, &mut to_remote);
+    copy(local_r, to_remote, input);
     let _ = remote.shutdown(Shutdown::Both);
     let _ = back.join();
     Ok(())
+}
+
+/// As much at once as one encrypted record holds: `io::copy` takes half of that, and so encrypts
+/// twice as many.
+fn copy(mut from: impl Read, mut to: impl Write, input: bool) {
+    if input {
+        hurry();
+    }
+    let mut buf = vec![0; crate::tls::MAX_RECORD];
+    loop {
+        match from.read(&mut buf) {
+            Ok(n @ 1..) if to.write_all(&buf[..n]).is_ok() => {}
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            _ => return,
+        }
+    }
+}
+
+/// Input waits for nothing: this thread goes before the rest of the system, a game that wants every
+/// core included, where the system lets it.
+pub fn hurry() {
+    #[cfg(unix)]
+    // SAFETY: only a priority is asked for, which may be refused.
+    unsafe {
+        libc::setpriority(libc::PRIO_PROCESS as _, 0, -19);
+    }
+    #[cfg(windows)]
+    // SAFETY: the handle stands for this thread and needs no closing.
+    unsafe {
+        use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL};
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+    }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn input_goes_before_games() {
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, GetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL};
+    hurry();
+    // SAFETY: as in `hurry`.
+    assert_eq!(unsafe { GetThreadPriority(GetCurrentThread()) }, THREAD_PRIORITY_TIME_CRITICAL);
 }
 
 pub fn exported(d: &UsbDevice) -> ExportedDevice {
@@ -343,13 +385,13 @@ mod bench {
         let (host_net, relay_net) = loopback().unwrap();
         let (host_app, host_ours) = UnixStream::pair().unwrap();
         let (hr, hw) = tls::wrap(host_net.try_clone().unwrap(), host_net.try_clone().unwrap(), &session, false);
-        std::thread::spawn(move || pump(host_ours, host_net, hr, hw));
+        std::thread::spawn(move || pump(host_ours, host_net, hr, hw, true));
         if kernel_relay {
             return encrypt(&relay_net, &session, true).unwrap().then_some((Box::new(host_app), Box::new(relay_net)));
         }
         let (relay_app, relay_ours) = UnixStream::pair().unwrap();
         let (rr, rw) = tls::wrap(relay_net.try_clone().unwrap(), relay_net.try_clone().unwrap(), &session, true);
-        std::thread::spawn(move || pump(relay_ours, relay_net, rr, rw));
+        std::thread::spawn(move || pump(relay_ours, relay_net, rr, rw, true));
         Some((Box::new(host_app), Box::new(relay_app)))
     }
 

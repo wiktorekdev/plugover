@@ -14,7 +14,7 @@ use aes_gcm::{
 use std::io::{self, Read, Write};
 
 /// Largest plaintext in one record, as TLS 1.3 allows.
-const MAX_RECORD: usize = 1 << 14;
+pub const MAX_RECORD: usize = 1 << 14;
 const TAG: usize = 16;
 const HEADER: usize = 5;
 /// TLS 1.3 records all say application data, TLS 1.2, on the outside.

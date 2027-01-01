@@ -214,7 +214,7 @@ mod imp {
             io::Write::write_all(&mut up, &usbip::import_request(busid))?;
             net::tune(&up)?;
             let (r, w) = crypt;
-            net::pump(up, host, r, w)?;
+            net::pump(up, host, r, w, crate::catalog::risk(&dev.dev).is_none())?;
             Ok(())
         })();
         if !dev.bound {

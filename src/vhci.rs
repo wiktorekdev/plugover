@@ -34,7 +34,7 @@ mod imp {
     use anyhow::ensure;
     use std::{io::Write, os::fd::AsRawFd, thread};
 
-    pub fn attach(sys: &Path, relay: &PairedRelay, busid: &str, vid: Option<u16>, _: Option<Risk>) -> Result<Attachment> {
+    pub fn attach(sys: &Path, relay: &PairedRelay, busid: &str, vid: Option<u16>, risk: Option<Risk>) -> Result<Attachment> {
         let (id, key) = host::credentials(relay)?;
         let mut s = host::connect(&relay.address)?;
         ensure!(proto::valid_busid(busid), "{busid:?} is not a busid");
@@ -60,7 +60,7 @@ mod imp {
         let mut port = 0;
         let ours = net::hand_over(|fd| sysfs::vhci_attach(sys, fd, dev.devid(), dev.speed).map(|p| port = p))?;
         // Ends when either side hangs up; the kernel then frees the port, which `alive` sees.
-        thread::spawn(move || ours.pump(s, r, w));
+        thread::spawn(move || ours.pump(s, r, w, risk.is_none()));
         Ok(Attachment { port, devid: dev.devid(), hid: None })
     }
 
@@ -119,7 +119,7 @@ mod imp {
 
     /// Serves the driver's connection: Plugover's handshake upstream, then a byte pipe that
     /// encrypts towards the relay.
-    fn proxy(mut driver: TcpStream, relay: &PairedRelay, busid: &str, vid: Option<u16>, pid: Option<u16>) -> Result<()> {
+    fn proxy(mut driver: TcpStream, relay: &PairedRelay, busid: &str, vid: Option<u16>, pid: Option<u16>, input: bool) -> Result<()> {
         driver.set_read_timeout(Some(net::HANDSHAKE_TIMEOUT))?;
         let asked = usbip::read_import_request(&mut driver)?;
         ensure!(asked == busid, "the driver asked for {asked} instead of {busid}");
@@ -145,7 +145,7 @@ mod imp {
         };
         let (mut r, w) = tls::wrap(up.try_clone()?, up.try_clone()?, &session, false);
         answer(&mut r)?;
-        net::pump(usbip::Driver::new(driver), up, r, w)?;
+        net::pump(usbip::Driver::new(driver), up, r, w, input)?;
         Ok(())
     }
 
@@ -166,7 +166,7 @@ mod imp {
                 Ok(usbhid::serve(&busid2, driver, &lent.info, lent.from_relay, lent.to_relay, lent.stream)?)
             });
         }
-        plug_in(relay, busid, risk, move |driver| proxy(driver, &relay2, &busid2, vid, pid))
+        plug_in(relay, busid, risk, move |driver| proxy(driver, &relay2, &busid2, vid, pid, risk.is_none()))
     }
 
     /// Has the driver plug in `busid` and `serve` its connection.

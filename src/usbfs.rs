@@ -612,12 +612,12 @@ pub fn serve(dev: &Device, mut r: impl Read, w: impl Write + Send, hang_up: impl
     let (wake, woken) = pipe()?;
     let result = thread::scope(|scope| {
         let reaper = scope.spawn(|| {
-            hurry();
+            crate::net::hurry();
             let ended = reap(dev, &flying, &over, &woken, &send);
             hang_up();
             ended
         });
-        hurry();
+        crate::net::hurry();
         let asked = submit(dev, &mut r, &flying, &send);
         over.store(true, Ordering::SeqCst);
         drop(wake);
@@ -627,12 +627,6 @@ pub fn serve(dev: &Device, mut r: impl Read, w: impl Write + Send, hang_up: impl
     });
     dev.give_back();
     result
-}
-
-/// Input waits for nothing: these threads go before the rest of the system where it lets them.
-fn hurry() {
-    // SAFETY: only a priority is asked for, which may be refused.
-    unsafe { libc::setpriority(libc::PRIO_PROCESS as _, 0, -19) };
 }
 
 fn pipe() -> io::Result<(OwnedFd, OwnedFd)> {

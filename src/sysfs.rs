@@ -6,7 +6,7 @@ use std::{fs, io, path::Path};
 #[cfg(unix)]
 use std::os::fd::RawFd;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Interface {
     pub class: u8,
     pub subclass: u8,
@@ -17,7 +17,7 @@ pub struct Interface {
     pub net: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct UsbDevice {
     pub busid: String,
     pub path: String,

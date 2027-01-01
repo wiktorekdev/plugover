@@ -298,6 +298,7 @@ mod linux {
 
         let (mut from_dev, to_host) = (file.try_clone()?, w.clone());
         thread::spawn(move || {
+            net::hurry();
             let mut buf = vec![0u8; MAX_REPORT];
             // Ends when the device disconnects or the host's connection does.
             while let Ok(n) = from_dev.read(&mut buf) {
@@ -308,6 +309,7 @@ mod linux {
             let _ = stop.shutdown(Shutdown::Both);
         });
 
+        net::hurry();
         let mut r = r;
         let mut to_dev = file;
         loop {
@@ -422,6 +424,7 @@ mod linux {
         // Relay to uhid: reports from the device, and answers to the host's requests.
         let (to_uhid, gone, stop) = (uhid.try_clone()?, alive.clone(), s.try_clone()?);
         thread::spawn(move || {
+            net::hurry();
             let mut to_uhid = to_uhid;
             while let Ok((kind, p)) = recv(&mut r) {
                 let e = match kind {
@@ -460,6 +463,7 @@ mod linux {
         // uhid's own, carried through as they are.
         let (gone, stop) = (alive.clone(), s.try_clone()?);
         thread::spawn(move || {
+            net::hurry();
             let mut buf = vec![0u8; EVENT];
             let mut pfd = libc::pollfd { fd: uhid.as_raw_fd(), events: libc::POLLIN, revents: 0 };
             while gone.load(Ordering::SeqCst) {

@@ -130,6 +130,7 @@ pub fn lend(dev: &Paired, mut r: impl Read, mut w: impl Write + Send + 'static, 
     let to_host = w.clone();
     // On a thread of its own: Android waits for the answer about each key.
     let typing = thread::spawn(move || {
+        crate::net::hurry();
         let mut report = [0u8; REPORT];
         for (usage, down) in told {
             let (byte, bit) = if usage >= LEFT_CTRL { (0, usage - LEFT_CTRL) } else { (1 + usize::from(usage / 8), usage % 8) };

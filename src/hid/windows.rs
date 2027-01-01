@@ -281,10 +281,12 @@ pub fn lend(dev: &Paired, mut r: impl Read, mut w: impl Write + Send, stop: TcpS
                 continue;
             }
             scope.spawn(|| {
+                crate::net::hurry();
                 let _ = ch.input(&running, &w);
                 let _ = stop.shutdown(Shutdown::Both);
             });
         }
+        crate::net::hurry();
         let result = (|| -> Result<()> {
             while let Ok((kind, p)) = recv(&mut r) {
                 match kind {

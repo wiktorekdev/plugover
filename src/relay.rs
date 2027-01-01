@@ -46,10 +46,13 @@ const ANYWHERE_HINT: &str = "turn on From the internet too under Add receiver th
 const ANYWHERE_HINT: &str = "get the code with `plugover code --anywhere`";
 const HEARTBEAT: Duration = Duration::from_secs(2);
 /// How often hosts hear about plugs when nothing reports them (no uevents on Linux, no plug
-/// notifications on Windows); also how long one device scan is reused between them.
+/// notifications on Windows); also how long one device scan is reused then.
 const POLL: Duration = Duration::from_millis(500);
+/// How long a scan is reused while plugs are reported: looking at every device again costs much
+/// more than all else an idle relay does, and on Windows it starts a program.
+const RESCAN: Duration = Duration::from_secs(10);
 /// How often hosts hear about changes when plugs are reported, for what that does not cover
-/// (share lists, and on Windows other USB/IP clients taking a device).
+/// (share lists and batteries).
 const SLOW_POLL: Duration = Duration::from_secs(2);
 /// Plug events come in bursts (device, interfaces, drivers); let one settle before scanning.
 const SETTLE: Duration = Duration::from_millis(150);
@@ -500,7 +503,7 @@ impl Relay {
                     let (r, mut w) = tls::wrap(s.try_clone()?, s.try_clone()?, &session, true);
                     usbip::write_import_reply(&mut w, reply.as_ref())?;
                     // tend() takes the device back once either side hangs up.
-                    thread::spawn(move || ours.pump(s, r, w));
+                    thread::spawn(move || ours.pump(s, r, w, catalog::risk(&dev.dev).is_none()));
                 }
             }
             eprintln!("lent {busid} to {}", host.name);
@@ -560,18 +563,34 @@ impl Relay {
         Ok(sysfs::list(&self.sys)?.into_iter().map(|dev| Device { dev, attached: false, bound: false, instance_id: String::new() }).collect())
     }
 
-    /// `scan`, shared by every watching host for one poll (on Windows a scan runs `usbipd state`).
+    /// `scan`, shared by every watching host until something is plugged in or out. What each device
+    /// is stays in `known`.
     fn devices(&self) -> Result<Vec<Device>> {
         let now = *self.changes.lock().unwrap();
         let mut scanned = self.scanned.lock().unwrap();
-        match &*scanned {
-            Some((at, seen, devs)) if at.elapsed() < POLL && *seen == now.unwrap_or(0) => Ok(devs.clone()),
-            _ => {
-                let devs = self.scan()?;
-                *scanned = Some((Instant::now(), now.unwrap_or(0), devs.clone()));
-                Ok(devs)
+        if let Some((at, seen, devs)) = &*scanned {
+            // Another USB/IP client on Windows letting go of a device may not be reported.
+            let others = || {
+                let lent = self.lent.lock().unwrap();
+                devs.iter().any(|d| d.attached && !lent.contains_key(&d.dev.busid))
+            };
+            let good_for = if now.is_none() || cfg!(target_os = "android") || others() { POLL } else { RESCAN };
+            if *seen == now.unwrap_or(0) && at.elapsed() < good_for {
+                return Ok(devs.clone());
             }
         }
+        let devs = self.scan()?;
+        let before = scanned.take().map(|(_, _, devs)| devs).unwrap_or_default();
+        let mut known = self.known.lock().unwrap();
+        for d in devs.iter().map(|d| &d.dev) {
+            let key = (d.busid.clone(), d.vid, d.pid);
+            let same = d.driver.as_deref() == Some("usbip-host") || before.iter().any(|b| b.dev == *d);
+            if !same || !known.contains_key(&key) {
+                known.insert(key, (catalog::identify(d, self.ids.as_ref()), catalog::risk(d)));
+            }
+        }
+        *scanned = Some((Instant::now(), now.unwrap_or(0), devs.clone()));
+        Ok(devs)
     }
 
     pub(crate) fn bump(&self) {
@@ -931,19 +950,12 @@ impl Relay {
         }
         drop(loans);
         let recalled = self.recalled.lock().unwrap().clone();
-        let mut known = self.known.lock().unwrap();
-        let mut devices: Vec<DeviceInfo> = self
-            .devices()?
+        let found = self.devices()?;
+        let known = self.known.lock().unwrap();
+        let mut devices: Vec<DeviceInfo> = found
             .iter()
             .map(|device @ Device { dev: d, attached, #[cfg(windows)] instance_id, .. }| {
-                let key = (d.busid.clone(), d.vid, d.pid);
-                let fresh = (catalog::identify(d, self.ids.as_ref()), catalog::risk(d));
-                let (mut identity, risk) = if d.driver.as_deref() == Some("usbip-host") {
-                    known.get(&key).cloned().unwrap_or(fresh)
-                } else {
-                    known.insert(key, fresh.clone());
-                    fresh
-                };
+                let (mut identity, risk) = known[&(d.busid.clone(), d.vid, d.pid)].clone();
                 let id = format!("{:04x}:{:04x}", d.vid, d.pid);
                 if risk == Some(Risk::Storage) {
                     match self.in_use_here(device) {
@@ -1557,6 +1569,39 @@ mod tests {
         assert_eq!(blocked(&desktop), [None, None], "turning it on again starts no list");
         share(&rules, None, Some(Change { on: false, ..stick })).unwrap();
         assert_eq!(blocked(&desktop)[0].as_deref(), Some("storage device"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn devices_are_looked_at_again_once_something_is_plugged_in_or_out() {
+        let root = std::env::temp_dir().join(format!("plugover-relay-scan-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let plug = |busid: &str, pid: &str| {
+            let dev = root.join("sys/bus/usb/devices").join(busid);
+            fs::create_dir_all(&dev).unwrap();
+            for (f, v) in [("busnum", "1"), ("devnum", "5"), ("speed", "12"), ("idVendor", "046d"), ("idProduct", pid)] {
+                fs::write(dev.join(f), v).unwrap();
+            }
+        };
+        plug("1-2", "c24f");
+        let relay = Relay::open(root.join("sys"), root.join("relay.toml")).unwrap();
+        let here = || relay.here(false).unwrap().into_iter().map(|d| (d.busid, d.identity.title)).collect::<Vec<_>>();
+        *relay.changes.lock().unwrap() = Some(0);
+        let first = here();
+        assert_eq!(first.len(), 1);
+        plug("1-3", "c294");
+        assert_eq!(here(), first, "nothing was reported");
+        relay.bump();
+        assert_eq!(here().len(), 2);
+        // Another device in the same port is told apart.
+        plug("1-2", "c266");
+        relay.bump();
+        assert_ne!(here()[0].1, first[0].1);
+        // Without reports it looks by itself.
+        *relay.changes.lock().unwrap() = None;
+        fs::remove_dir_all(root.join("sys/bus/usb/devices/1-3")).unwrap();
+        thread::sleep(POLL);
+        assert_eq!(here().len(), 1);
         fs::remove_dir_all(root).unwrap();
     }
 
