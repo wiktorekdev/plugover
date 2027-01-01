@@ -23,6 +23,7 @@ mod routing;
 mod serve;
 mod sessions;
 mod status;
+mod waking;
 #[cfg(test)]
 mod tests;
 
@@ -76,6 +77,8 @@ pub enum Request {
     /// `code` is what `plugover code` printed on the relay.
     Pair { address: String, code: String },
     Forget { relay: String },
+    /// Wake a sender that sleeps.
+    Wake { relay: Option<String> },
     /// Pass `device` (vendor:product) through whenever a stream runs; with `port`, only the one
     /// plugged in there; with `serial`, only the one with that serial number, wherever it is.
     Auto {
@@ -165,16 +168,24 @@ pub enum Request {
     },
 }
 
-/// Who sent a session request that names no source: the punktfunk plugin, the only sender
-/// before 0.7.
+/// Who sent a session request that names no source: the punktfunk plugin.
 fn punktfunk() -> String {
     "punktfunk".into()
 }
 
 type Slot = (String, String); // (relay id, busid)
-/// A device `reconcile` plugs in: its relay, busid, id, serial number, kind, and whether it stays
-/// outside streams.
-type Plug = (PairedRelay, String, String, Option<String>, catalog::Kind, bool);
+/// A device `reconcile` plugs in.
+struct Plug {
+    relay: PairedRelay,
+    busid: String,
+    key: DeviceKey,
+    kind: catalog::Kind,
+    risk: Option<catalog::Risk>,
+    /// It stays outside streams.
+    always: bool,
+    /// It was connected by hand before the connection broke.
+    by_hand: bool,
+}
 
 fn device_name<'a>(
     names: &'a [state::DeviceName],
@@ -208,6 +219,9 @@ fn wanted(rules: &[AutoRule], slot: &Slot, key: &DeviceKey, d: &proto::DeviceInf
 struct RelayError {
     message: String,
     pairing_required: bool,
+    hung_up: bool,
+    trouble: Option<api::Trouble>,
+    gone_since: Option<u64>,
 }
 
 /// What happened to one device while the daemon runs.
@@ -225,6 +239,8 @@ struct Track {
     dropped: Option<Instant>,
     /// It was plugged in to stay outside streams too; a device that follows it does as well.
     always: bool,
+    /// Its sender said that someone there took it back, which `held` has noted.
+    recalled: bool,
     history: api::History,
 }
 
@@ -266,6 +282,9 @@ pub struct Daemon {
     left: Mutex<HashMap<Slot, Instant>>,
     /// Plugged in by hand; stays until you unplug it or a stream ends.
     manual: Mutex<HashSet<Slot>>,
+    /// Plugged in by hand until the connection broke, and since when their sender answers without
+    /// having them. They come back by themselves (`missing_back`).
+    missed: Mutex<HashMap<Slot, Option<Instant>>>,
     /// Why plugging a chosen device in failed, and when, while it keeps failing.
     failed: Mutex<HashMap<Slot, (String, Instant)>>,
     /// Latest round trips to each relay.
@@ -294,6 +313,7 @@ pub struct Daemon {
     /// Where gamescope puts its sockets.
     #[cfg(target_os = "linux")]
     runtime: PathBuf,
+    waking: Mutex<waking::Waking>,
     reconciling: Mutex<()>,
     #[cfg(any(target_os = "linux", windows))]
     automations: automate::Automations,
@@ -311,11 +331,7 @@ impl Daemon {
             sys,
             #[cfg(any(target_os = "linux", windows))]
             automations: automate::Automations::load(&config_path),
-            cfg: Mutex::new({
-                let mut cfg: HostConfig = state::load(&config_path)?;
-                cfg.remembered_sources();
-                cfg
-            }),
+            cfg: Mutex::new(state::load(&config_path)?),
             config_path,
             name: state::hostname(),
             live: Mutex::default(),
@@ -324,10 +340,12 @@ impl Daemon {
             held: Mutex::default(),
             left: Mutex::default(),
             manual: Mutex::default(),
+            missed: Mutex::default(),
             failed: Mutex::default(),
             rtt: Mutex::default(),
             tracks: Mutex::default(),
             watched: Mutex::default(),
+            waking: Mutex::default(),
             leases: Mutex::default(),
             heard: Mutex::default(),
             started: Instant::now(),
@@ -357,8 +375,15 @@ impl Daemon {
         for id in ids {
             self.watch(id);
         }
-        crate::tray::start(self.clone());
-        crate::alerts::start(self.clone());
+        // A receiver for the cable runs as root, with no desktop to tell.
+        #[cfg(target_os = "linux")]
+        let desktop = !crate::cable::on();
+        #[cfg(not(target_os = "linux"))]
+        let desktop = true;
+        if desktop {
+            crate::tray::start(self.clone());
+            crate::alerts::start(self.clone());
+        }
         #[cfg(any(target_os = "linux", windows))]
         self.automate();
         let probe = self.clone();
@@ -380,11 +405,17 @@ impl Daemon {
                 }
             }
         });
+        #[cfg(windows)]
+        {
+            let me = self.clone();
+            crate::awake::hold_while::<crate::awake::Streaming>(move || !me.attached.lock().unwrap().is_empty());
+        }
         let me = self.clone();
         // Also notices a device that dropped out, to plug it in again; reading vhci's status is cheap.
         thread::spawn(move || loop {
             thread::sleep(Duration::from_millis(500));
             me.reconcile();
+            me.wake_wanted();
         });
         self.serve(socket)
     }
@@ -411,6 +442,7 @@ impl Daemon {
         #[cfg(windows)]
         self.resuming.lock().unwrap().clear();
         self.hold(&all);
+        self.missed.lock().unwrap().clear();
         self.unplug(|_| true);
         #[cfg(any(target_os = "linux", windows))]
         self.remember();
@@ -469,6 +501,18 @@ impl Daemon {
         Ok(())
     }
 
+    /// Whether devices connected by hand come back after the connection broke.
+    pub(crate) fn reconnects(&self) -> bool {
+        !self.cfg.lock().unwrap().no_reconnect
+    }
+
+    pub(crate) fn set_reconnects(&self, on: bool) -> Result<()> {
+        let mut current = self.cfg.lock().unwrap();
+        let mut next = current.clone();
+        next.no_reconnect = !on;
+        self.commit(&mut current, next)
+    }
+
     pub(crate) fn alerts(&self) -> state::Alerts {
         self.cfg.lock().unwrap().alerts.clone().unwrap_or_default()
     }
@@ -492,8 +536,8 @@ impl Daemon {
     /// Has the settings be those of another computer. Pairings stay.
     pub(crate) fn set_settings(&self, new: state::Portable) -> Result<()> {
         let checks = !new.no_update_checks;
+        let _pass = self.reconciling.lock().unwrap();
         {
-            let _pass = self.reconciling.lock().unwrap();
             let mut current = self.cfg.lock().unwrap();
             let mut next = current.clone();
             new.put_into(&mut next);
@@ -515,7 +559,6 @@ impl Daemon {
         self.cfg.lock().unwrap().relay.iter().find(|r| r.id == id).cloned()
     }
 
-    /// One relay by id or name; with a single paired relay the argument may be left out.
     /// Asks the relay to scan, pair or forget, and answers with the devices it then knows.
     fn bluetooth(&self, relay: Option<String>, req: proto::RelayRequest) -> Result<Value> {
         let paired = self.pick(relay.as_deref())?;
@@ -539,6 +582,7 @@ impl Daemon {
         Ok(json!({ "ok": true, "nearby": reply.nearby.unwrap_or_default() }))
     }
 
+    /// One relay by id or name; with a single paired relay the argument may be left out.
     fn pick(&self, relay: Option<&str>) -> Result<PairedRelay> {
         let cfg = self.cfg.lock().unwrap();
         match relay {

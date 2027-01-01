@@ -120,6 +120,23 @@ mod imp {
         (unsafe { GetIfEntry2(&mut row) } == 0).then_some(row)
     }
 
+    pub fn wifi(i: &if_addrs::Interface) -> bool {
+        // IF_TYPE_IEEE80211
+        i.index.and_then(row).is_some_and(|r| r.Type == 71)
+    }
+
+    /// The hardware address of a network card for cables that is in use.
+    pub fn wired(i: &if_addrs::Interface) -> Option<String> {
+        // IF_TYPE_ETHERNET_CSMACD
+        let r = i.index.and_then(row).filter(|r| r.Type == 6 && r.OperStatus == IfOperStatusUp && r.PhysicalAddressLength == 6)?;
+        hardware(i).then(|| r.PhysicalAddress[..6].iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(":"))
+    }
+
+    pub fn hardware(i: &if_addrs::Interface) -> bool {
+        // The first bit says that an interface is hardware.
+        i.index.and_then(row).is_some_and(|r| r.InterfaceAndOperStatusFlags._bitfield & 1 == 1)
+    }
+
     /// Whether the connection at `ip` runs over the network adapter that is the USB device.
     pub fn reached(ip: IpAddr, usb: &str) -> Result<bool> {
         if ip.to_canonical().is_loopback() {

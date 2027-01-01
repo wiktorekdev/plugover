@@ -1,10 +1,10 @@
 //! Plugging a relay's device into this machine. Linux hands the authenticated socket straight to
 //! the kernel's vhci_hcd. On Windows the usbip-win2 driver insists on opening the connection
-//! itself, so it connects to a loopback proxy that does Plugover's challenge with the relay and
+//! itself, so it connects to a loopback proxy that does Plugover's handshake with the relay and
 //! then only copies bytes. Bluetooth devices come as HID: Linux recreates them through uhid, and on
 //! Windows the proxy answers the driver as a USB device made of them.
 
-use crate::state::PairedRelay;
+use crate::{catalog::Risk, state::PairedRelay};
 use anyhow::Result;
 use std::path::Path;
 
@@ -15,7 +15,7 @@ pub struct Attachment {
     /// takes the port after it.
     #[cfg(target_os = "linux")]
     pub devid: u32,
-    /// A Bluetooth device, recreated through uhid instead of USB/IP.
+    /// A Bluetooth device, recreated through uhid instead of USB/IP, or one on the cable.
     #[cfg(target_os = "linux")]
     pub hid: Option<crate::hid::Link>,
     /// What its battery and force feedback were when last read.
@@ -30,20 +30,20 @@ pub struct Attachment {
 #[cfg(target_os = "linux")]
 mod imp {
     use super::*;
-    use crate::{auth, host, net, proto, sysfs, tls, usbip};
+    use crate::{host, net, proto, sysfs, tls, usbip};
     use anyhow::ensure;
     use std::{io::Write, os::fd::AsRawFd, thread};
 
-    pub fn attach(sys: &Path, relay: &PairedRelay, busid: &str, vid: Option<u16>) -> Result<Attachment> {
+    pub fn attach(sys: &Path, relay: &PairedRelay, busid: &str, vid: Option<u16>, risk: Option<Risk>) -> Result<Attachment> {
         let (id, key) = host::credentials(relay)?;
         let mut s = host::connect(&relay.address)?;
         ensure!(proto::valid_busid(busid), "{busid:?} is not a busid");
-        let nonce = proto::challenge(&mut s, proto::DATA_ENCRYPTED, &id)?;
-        let mut msg = auth::sign(&key, &nonce, busid).to_vec();
+        let session = proto::open(&mut s, proto::DATA, &id, &key)?;
+        let mut msg = session.sign(busid).to_vec();
         msg.extend(usbip::import_request(busid));
         s.write_all(&msg)?;
         // The relay's reply is the first encrypted record; one that arrives before this waits.
-        if net::encrypt(&s, &key, &nonce, false)? {
+        if net::encrypt(&s, &session, false)? {
             let dev = usbip::read_import_reply(&mut s)?;
             same_device(&dev, busid, vid)?;
             net::tune(&s)?;
@@ -53,14 +53,14 @@ mod imp {
         }
         // This kernel cannot encrypt, so it gets one end of a local socket and Plugover encrypts
         // between the other end and the relay.
-        let (mut r, w) = tls::wrap(s.try_clone()?, s.try_clone()?, &key, &nonce, false);
+        let (mut r, w) = tls::wrap(s.try_clone()?, s.try_clone()?, &session, false);
         let dev = usbip::read_import_reply(&mut r)?;
         same_device(&dev, busid, vid)?;
         net::tune(&s)?;
         let mut port = 0;
         let ours = net::hand_over(|fd| sysfs::vhci_attach(sys, fd, dev.devid(), dev.speed).map(|p| port = p))?;
         // Ends when either side hangs up; the kernel then frees the port, which `alive` sees.
-        thread::spawn(move || ours.pump(s, r, w));
+        thread::spawn(move || ours.pump(s, r, w, risk.is_none()));
         Ok(Attachment { port, devid: dev.devid(), hid: None })
     }
 
@@ -76,7 +76,7 @@ mod imp {
 #[cfg(windows)]
 mod imp {
     use super::*;
-    use crate::{auth, hid, host, net, proto, tls, usbhid, usbip};
+    use crate::{hid, host, net, proto, tls, usbhid, usbip};
     use anyhow::{Context, bail, ensure};
     use std::{
         env, io,
@@ -117,17 +117,17 @@ mod imp {
         Ok(text)
     }
 
-    /// Serves the driver's connection: Plugover's challenge upstream, then a byte pipe that
+    /// Serves the driver's connection: Plugover's handshake upstream, then a byte pipe that
     /// encrypts towards the relay.
-    fn proxy(mut driver: TcpStream, relay: &PairedRelay, busid: &str, vid: Option<u16>, pid: Option<u16>) -> Result<()> {
+    fn proxy(mut driver: TcpStream, relay: &PairedRelay, busid: &str, vid: Option<u16>, pid: Option<u16>, input: bool) -> Result<()> {
         driver.set_read_timeout(Some(net::HANDSHAKE_TIMEOUT))?;
         let asked = usbip::read_import_request(&mut driver)?;
         ensure!(asked == busid, "the driver asked for {asked} instead of {busid}");
         let (id, key) = host::credentials(relay)?;
         let mut up = host::connect(&relay.address)?;
         ensure!(proto::valid_busid(busid), "{busid:?} is not a busid");
-        let nonce = proto::challenge(&mut up, proto::DATA_ENCRYPTED, &id)?;
-        let mut msg = auth::sign(&key, &nonce, busid).to_vec();
+        let session = proto::open(&mut up, proto::DATA, &id, &key)?;
+        let mut msg = session.sign(busid).to_vec();
         msg.extend(usbip::import_request(busid));
         io::Write::write_all(&mut up, &msg)?;
         net::tune(&up)?;
@@ -143,22 +143,22 @@ mod imp {
             usbip::write_import_reply(&mut driver, dev.as_ref().ok())?;
             dev.map(drop)
         };
-        let (mut r, w) = tls::wrap(up.try_clone()?, up.try_clone()?, &key, &nonce, false);
+        let (mut r, w) = tls::wrap(up.try_clone()?, up.try_clone()?, &session, false);
         answer(&mut r)?;
-        net::pump(driver, up, r, w)?;
+        net::pump(usbip::Driver::new(driver), up, r, w, input)?;
         Ok(())
     }
 
-    pub fn attach(_sys: &Path, relay: &PairedRelay, busid: &str, vid: Option<u16>) -> Result<Attachment> {
-        attach_checked(relay, busid, vid, None)
+    pub fn attach(_sys: &Path, relay: &PairedRelay, busid: &str, vid: Option<u16>, risk: Option<Risk>) -> Result<Attachment> {
+        attach_checked(relay, busid, vid, None, risk)
     }
 
-    pub fn attach_checked(relay: &PairedRelay, busid: &str, vid: Option<u16>, pid: Option<u16>) -> Result<Attachment> {
+    pub fn attach_checked(relay: &PairedRelay, busid: &str, vid: Option<u16>, pid: Option<u16>, risk: Option<Risk>) -> Result<Attachment> {
         let (relay2, busid2) = (relay.clone(), busid.to_string());
         if hid::is_bluetooth(busid) {
             let lent = hid::borrow(relay, busid)?;
             ensure!(pid.is_none_or(|p| p == lent.info.pid && vid == Some(lent.info.vid)), "the device at {busid} changed");
-            return plug_in(relay, busid, move |mut driver| {
+            return plug_in(relay, busid, risk, move |mut driver| {
                 driver.set_read_timeout(Some(net::HANDSHAKE_TIMEOUT))?;
                 let asked = usbip::read_import_request(&mut driver)?;
                 ensure!(asked == busid2, "the driver asked for {asked} instead of {busid2}");
@@ -166,11 +166,11 @@ mod imp {
                 Ok(usbhid::serve(&busid2, driver, &lent.info, lent.from_relay, lent.to_relay, lent.stream)?)
             });
         }
-        plug_in(relay, busid, move |driver| proxy(driver, &relay2, &busid2, vid, pid))
+        plug_in(relay, busid, risk, move |driver| proxy(driver, &relay2, &busid2, vid, pid, risk.is_none()))
     }
 
     /// Has the driver plug in `busid` and `serve` its connection.
-    fn plug_in(relay: &PairedRelay, busid: &str, serve: impl FnOnce(TcpStream) -> Result<()> + Send + 'static) -> Result<Attachment> {
+    fn plug_in(relay: &PairedRelay, busid: &str, risk: Option<Risk>, serve: impl FnOnce(TcpStream) -> Result<()> + Send + 'static) -> Result<Attachment> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let local = listener.local_addr()?.port().to_string();
         let alive = Arc::new(AtomicBool::new(true));
@@ -179,6 +179,7 @@ mod imp {
         thread::spawn(move || {
             // `--once` means the driver connects a single time; the listener goes with this thread.
             if let Ok((driver, _)) = listener.accept()
+                && alive2.load(Ordering::SeqCst)
                 && let Err(e) = serve(driver)
             {
                 eprintln!("{busid2} from {name}: {e:#}");
@@ -197,15 +198,19 @@ mod imp {
             "--terse",
             "--once",
             "--receive-mode",
-            "low-latency",
+            // Measured through the driver: drives are 9 % faster without the copy, where the network
+            // lets them, and small devices answer more evenly with it.
+            if risk.is_some() { "zero-copy" } else { "low-latency" },
         ]);
         let out = match out {
             Ok(o) => o,
             Err(e) => {
-                // Unblock the proxy thread waiting in accept().
+                // The sender's own words say more than the driver's, if it came to asking the sender.
+                let why = why.recv_timeout(Duration::from_secs(1)).unwrap_or(e);
+                // Unblock the proxy thread, which still waits in accept() if it did not.
+                alive.store(false, Ordering::SeqCst);
                 let _ = TcpStream::connect_timeout(&format!("127.0.0.1:{local}").parse()?, Duration::from_secs(1));
-                // The sender's own words say more than the driver's.
-                return Err(why.recv_timeout(Duration::from_secs(1)).unwrap_or(e));
+                return Err(why);
             }
         };
         let port = out
@@ -228,7 +233,7 @@ mod imp {
 /// The relay's answer is for the device asked for: the same busid and, when `vid` says which
 /// maker's device was there when it was chosen, still that maker's. Another device may have been
 /// plugged into the port since; a wheel switching modes keeps its maker.
-fn same_device(dev: &crate::usbip::ExportedDevice, busid: &str, vid: Option<u16>) -> Result<()> {
+pub(crate) fn same_device(dev: &crate::usbip::ExportedDevice, busid: &str, vid: Option<u16>) -> Result<()> {
     anyhow::ensure!(dev.busid == busid, "the sender answered for {} instead of {busid}", dev.busid);
     anyhow::ensure!(
         vid.is_none_or(|v| v == dev.vid),
@@ -240,8 +245,8 @@ fn same_device(dev: &crate::usbip::ExportedDevice, busid: &str, vid: Option<u16>
 }
 
 #[cfg(windows)]
-pub fn restore(relay: &PairedRelay, busid: &str, (vid, pid): (u16, u16)) -> Result<Attachment> {
-    imp::attach_checked(relay, busid, Some(vid), Some(pid))
+pub fn restore(relay: &PairedRelay, busid: &str, (vid, pid): (u16, u16), risk: Option<Risk>) -> Result<Attachment> {
+    imp::attach_checked(relay, busid, Some(vid), Some(pid), risk)
 }
 
 /// The vendor half of a `vendor:product` id.
@@ -251,13 +256,18 @@ pub fn vendor(id: &str) -> Option<u16> {
 
 /// Plugs the relay's device at `busid` in here: on Linux USB/IP for USB devices and uhid for
 /// Bluetooth ones.
-/// `vid` is the maker of the device chosen, when known (see `same_device`).
-pub fn attach(sys: &Path, relay: &PairedRelay, busid: &str, vid: Option<u16>) -> Result<Attachment> {
+/// `vid` is the maker of the device chosen, when known (see `same_device`). `risk` tells drives and
+/// network adapters, which move a lot of data, from the rest.
+pub fn attach(sys: &Path, relay: &PairedRelay, busid: &str, vid: Option<u16>, risk: Option<Risk>) -> Result<Attachment> {
+    #[cfg(target_os = "linux")]
+    if crate::cable::on() {
+        return Ok(Attachment { port: 0, devid: 0, hid: Some(crate::cable::attach(relay, busid, vid)?) });
+    }
     #[cfg(target_os = "linux")]
     if crate::hid::is_bluetooth(busid) {
         return Ok(Attachment { port: 0, devid: 0, hid: Some(crate::hid::attach(relay, busid)?) });
     }
-    imp::attach(sys, relay, busid, vid)
+    imp::attach(sys, relay, busid, vid, risk)
 }
 
 pub fn alive(sys: &Path, a: &Attachment) -> bool {

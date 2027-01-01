@@ -165,17 +165,17 @@ impl Daemon {
                     Some(owner) => *owner == self.name,
                     None => {
                         if failed.get(&slot).is_none_or(|(_, at)| at.elapsed() >= RETRY) {
-                            ready.push((relay.clone(), k.clone(), d.identity.kind));
+                            ready.push((relay.clone(), k.clone(), d.identity.kind, d.risk));
                         }
                         true
                     }
                 }
             });
         }
-        for (relay, k, kind) in ready {
+        for (relay, k, kind, risk) in ready {
             let slot = (k.relay, k.busid);
             let Some(ids) = crate::winhid::numbers(&k.id) else { continue };
-            match vhci::restore(&relay, &slot.1, ids) {
+            match vhci::restore(&relay, &slot.1, ids, risk) {
                 Ok(a) => {
                     self.plugged(&slot, &k.id, k.serial, Some(kind), k.always);
                     if let Some(t) = self.tracks.lock().unwrap().get_mut(&slot) { t.origin = k.origin; }

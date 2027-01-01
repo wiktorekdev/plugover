@@ -281,19 +281,21 @@ pub fn lend(dev: &Paired, mut r: impl Read, mut w: impl Write + Send, stop: TcpS
                 continue;
             }
             scope.spawn(|| {
+                crate::net::hurry();
                 let _ = ch.input(&running, &w);
                 let _ = stop.shutdown(Shutdown::Both);
             });
         }
+        crate::net::hurry();
         let result = (|| -> Result<()> {
             while let Ok((kind, p)) = recv(&mut r) {
                 match kind {
                     OUTPUT if p.len() >= 2 => {
-                        let ch = channels
-                            .iter()
-                            .find(|ch| ch.layout.is_none_or(|l| l.lengths.contains_key(&(1, p[1])) || l.lengths.contains_key(&(1, 0))))
-                            .context("Unknown output report")?;
-                        ch.output(&p[1..])?;
+                        let takes = |ch: &&Channel| ch.layout.is_none_or(|l| l.lengths.contains_key(&(1, p[1])) || l.lengths.contains_key(&(1, 0)));
+                        // One report the device does not take is no reason to take the device away.
+                        if let Some(ch) = channels.iter().find(takes) {
+                            let _ = ch.output(&p[1..]);
+                        }
                     }
                     GET | SET if p.len() >= 6 => {
                         let mut reply = p[..4].to_vec();

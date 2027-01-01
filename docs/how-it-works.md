@@ -5,6 +5,9 @@ traffic of a device to the network, and the receiver plugs in a virtual USB devi
 On Windows, the same protocol runs through [usbipd-win](https://github.com/dorssel/usbipd-win) on
 the sender and [usbip-win2](https://github.com/vadimgrn/usbip-win2) on the receiver.
 
+Android has nothing like it built in, so there the app itself reads and writes the device through
+Android's USB access and speaks USB/IP.
+
 USB/IP itself has no pairing and no encryption, and someone has to connect every device by hand.
 Plugover adds the rest in three parts:
 
@@ -14,6 +17,9 @@ Plugover adds the rest in three parts:
   your rules and runs automations.
 - The **Plugover app** is a separate window that talks to these two. Closing it, or a crash in it,
   does not affect connected devices.
+
+While a device is lent, the sender asks its system not to fall asleep. If either computer is on
+Wi-Fi, the receiver also sends a tiny message every 30 ms, because Wi-Fi dozes off in short pauses.
 
 Senders announce themselves on the local network with mDNS, as `_plugover._tcp`, and receivers
 connect to them on TCP port 7275. Every connection has to prove that it holds the key from pairing
@@ -30,7 +36,13 @@ ids and description, so its driver treats it like one paired with the receiver.
 On Windows, recreating a Bluetooth device would take a driver signed by Microsoft. The receiver
 makes a USB device of it instead, and translates the reports of PlayStation and Xbox controllers to
 what they use on a cable. For Xbox controllers that is Microsoft's [GIP
-protocol](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gipusb/).
+protocol](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gipusb/e7c90904-5e21-426e-b9ad-d82adeee0dbc).
+
+## Over a USB cable
+
+On a [receiver for a cable](cable.md) Plugover makes the device on the computer's own USB port,
+through FunctionFS, a part of Linux. Its description is that of the real device, without what
+FunctionFS does not know, and every request that comes over the cable goes to the real one.
 
 ## Keyboards and mice in gamescope
 

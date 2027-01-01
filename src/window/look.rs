@@ -1,9 +1,10 @@
 //! Colours, type and the small pieces every screen is made of.
 
 use super::{App, icons};
+pub use crate::look::Look;
 use std::rc::Rc;
 use rune::{Color, Cursor, Effect, El, Icon, LoopSpec, Spring, TextEdit, TextStyle, Transition, Tx, col, el, icon, row, text};
-use rune_kit::{Dialog, Kit, PaletteFocus, PaletteSeed, Select, SelectAppearance, TextInput};
+use rune_kit::{Dialog, Select, SelectAppearance, TextInput};
 
 pub const TITLE: TextStyle = TextStyle::new(21.0, 600.0).tracking(-0.3);
 pub const HEAD: TextStyle = TextStyle::new(15.5, 600.0);
@@ -31,65 +32,6 @@ pub fn leaving() -> Transition {
 pub fn words(what: impl Into<String>) -> El {
     let what = what.into();
     text(what.clone()).key(what).transition(through())
-}
-
-pub struct Look {
-    pub k: Kit,
-    pub dark: bool,
-    /// How wide the window is.
-    pub width: f32,
-    pub base: Color,
-    pub surface: Color,
-    pub raised: Color,
-    pub line: Color,
-    pub ink: Color,
-    pub dim: Color,
-    /// Violet to write with.
-    pub violet: Color,
-    /// Violet to fill with, under white.
-    pub accent: Color,
-    /// The window's frame, and the light at its top.
-    pub frame: [Color; 2],
-    pub good: Color,
-    pub danger: Color,
-    pub amber: Color,
-    pub hover: Color,
-    pub press: Color,
-}
-
-impl Look {
-    pub fn new(dark: bool, width: f32) -> Self {
-        let c = Color::srgb;
-        let [base, ink, dim, violet, accent, good, danger, amber] = if dark {
-            [0x131216, 0xededf0, 0xa29eab, 0xb596ff, 0x7c3aed, 0x48cf8f, 0xff8a8a, 0xefbe79]
-        } else {
-            [0xf5f3fa, 0x1b1922, 0x625d6e, 0x6a35d6, 0x7434e6, 0x0b7a55, 0xb3303a, 0x915607]
-        }
-        .map(c);
-        let frame = if dark { [0x20163a, 0x5a2bc4] } else { [0x3b2180, 0x7a48f0] }.map(c);
-        let wash = if dark { Color::WHITE } else { Color::BLACK };
-        // Lighter or darker than whatever they lie on, the page or a dialog.
-        let [raised, line] = if dark { [0.11, 0.09] } else { [0.075, 0.1] }.map(|a| wash.alpha(a));
-        // On a light page a box is a white sheet with an edge; on a dark one it is only lighter.
-        let surface = if dark { wash.alpha(0.045) } else { Color::WHITE };
-        let k = Kit::from_palette_focus(PaletteSeed { bg: if dark { base } else { Color::WHITE }, fg: ink, accent: violet }, PaletteFocus::Accent);
-        Self { k, dark, width, base, surface, raised, line, ink, dim, violet, accent, frame, good, danger, amber, hover: wash.alpha(0.05), press: wash.alpha(0.1) }
-    }
-
-    /// Around something that has to be seen as a field.
-    pub fn edge(&self) -> Color {
-        self.ink.alpha(0.2)
-    }
-
-    pub fn rule(&self, key: &str) -> El {
-        el().key(key).w_full().h(1.0).fill(self.line).a11y_hidden()
-    }
-
-    /// A box for rows.
-    pub fn panel(&self, key: &str) -> El {
-        let panel = col().key(key).w_full().radius(12.0).fill(self.surface);
-        if self.dark { panel } else { panel.border(1.0, self.line) }
-    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -157,6 +99,10 @@ pub fn ghost(l: &Look, key: &str, label: &str, lead: &'static Icon) -> El {
 
 /// A button that only shows an icon.
 pub fn quiet(l: &Look, key: &str, label: &str, glyph: &'static Icon) -> El {
+    quiet_with(l, key, label, icon(glyph, 17.0).key("icon").color(l.dim))
+}
+
+fn quiet_with(l: &Look, key: &str, label: &str, glyph: El) -> El {
     el().key(key)
         .role("button")
         .label(label)
@@ -168,7 +114,16 @@ pub fn quiet(l: &Look, key: &str, label: &str, glyph: &'static Icon) -> El {
         .radius(8.0)
         .hover(l.hover)
         .press(l.press)
-        .child(icon(glyph, 17.0).key("icon").color(l.dim))
+        .child(glyph)
+}
+
+/// The arrow that shows and hides more under a row. It turns over with it.
+pub fn unfold(l: &Look, label: &str, open: bool) -> El {
+    quiet_with(l, "more", label, arrow(l, open, 17.0).key("icon")).size(30.0, 30.0).expanded(open)
+}
+
+pub fn arrow(l: &Look, open: bool, size: f32) -> El {
+    icon(&icons::CHEVRON_DOWN, size).color(l.dim).icon_rotation(if open { std::f32::consts::PI } else { 0.0 })
 }
 
 /// A button that cannot be pressed now. Its handler goes with it.
@@ -209,6 +164,9 @@ pub fn choice(s: &App, l: &Look, key: &str, label: &str, options: &[(&str, &str)
     let now = options.iter().find(|(v, _)| *v == current).map(|(_, name)| *name);
     let values: Vec<(String, String)> = options.iter().map(|(v, n)| (v.to_string(), n.to_string())).collect();
     let (toggle, id) = (key.to_string(), key.to_string());
+    // It looks like a button, which opens something too; only what is typed into is a field.
+    let mut flat = l.k.clone();
+    flat.elevation = flat.elevation.with_input(Vec::new());
     let select = Select::new(id, &names)
         .label(label)
         .appearance(SelectAppearance::Field)
@@ -222,8 +180,8 @@ pub fn choice(s: &App, l: &Look, key: &str, label: &str, options: &[(&str, &str)
                 f(s, v, tx);
             }
         })
-        .build(&l.k, layer);
-    col().key(format!("{key}-box")).w(width).child(select.w_full())
+        .build(&flat, layer);
+    col().key(format!("{key}-box")).w(width).child(select.w_full().h(32.0).radius(8.0).fill(l.raised).border(0.0, l.raised).hover(l.hover).press(l.press))
 }
 
 pub fn input(l: &Look, key: &str, label: &str, hint: &str, edit: &TextEdit, width: Option<f32>, access: impl Fn(&mut App) -> &mut TextEdit + 'static, submit: impl Fn(&mut App, &mut Tx) + 'static) -> El {
@@ -294,7 +252,7 @@ pub fn dialog(key: &str, title: &str, subtitle: &str, width: f32) -> Dialog {
 
 /// What a dialog holds: as wide as its title, and scrolling when the window is too low for it.
 pub fn inside(body: El) -> El {
-    el().key("inside").w_full().shrink().min_h(0.0).scroll(rune::ScrollSpec::default()).child(el().key("pad").w_full().px(16.0).pt(4.0).pb(18.0).child(body))
+    el().key("inside").w_full().shrink().min_h(0.0).scroll(rune::ScrollSpec::default()).child(el().key("pad").w_full().px(20.0).pt(2.0).pb(20.0).child(body))
 }
 
 /// Asks before something that is not easily undone.
@@ -332,8 +290,9 @@ pub fn fact_el(l: &Look, name: &str, value: El) -> El {
 pub fn pairing_code(l: &Look, code: &str, expires: u64) -> El {
     let left = expires.saturating_sub(crate::state::now());
     let ink = if left < 60 { l.amber } else { l.dim };
+    let (a, b) = code.split_at(code.len() / 2);
     col().key("box").w_full().py(24.0).gap(10.0).items_center().radius(12.0).fill(l.surface).border(1.0, l.edge())
-        .child(text(code).key("code").font(TextStyle::new(46.0, 600.0).mono().tracking(12.0)).color(if left == 0 { l.dim } else { l.ink }).selectable(true))
+        .child(text(format!("{a} {b}")).key("code").font(TextStyle::new(50.0, 600.0).tracking(4.0)).color(if left == 0 { l.dim } else { l.ink }).selectable(true))
         .child(text(if left == 0 { "This code expired".into() } else { format!("Expires in {}:{:02}", left / 60, left % 60) }).key("left").font(BODY).color(ink))
 }
 
@@ -354,7 +313,7 @@ pub fn copyable<S: 'static>(l: &Look, key: &str, value: &str, copied: impl Fn(&m
 pub fn relay_addresses(l: &Look, addresses: &[String]) -> El {
     col().key("addresses").w_full().gap(8.0).items_center()
         .child(text(if addresses.len() > 1 { "Sender not on the list there? Type one of these addresses:" } else { "Sender not on the list there? Type this address:" }).key("how").font(BODY).color(l.dim).wrap())
-        .children(addresses.iter().map(|a| text(a).key(a.as_str()).font(TextStyle::new(19.0, 600.0).mono()).color(l.ink).selectable(true)))
+        .children(addresses.iter().map(|a| text(a).key(a.as_str()).font(TextStyle::new(19.0, 600.0)).color(l.ink).selectable(true)))
 }
 
 /// A tick and what is done. The tick's shape sits high in its box, so it is let down to the

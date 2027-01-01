@@ -1,7 +1,5 @@
 //! Times as this computer's clock shows them.
 
-use crate::state;
-
 /// Year, month, day, hour, minute, second on this computer's clock.
 fn local(at: u64) -> [i32; 6] {
     // SAFETY: both fill `tm`, plain integers (and a pointer nobody reads), from a valid time.
@@ -21,9 +19,12 @@ pub fn clock(at: u64) -> String {
     format!("{h:02}:{m:02}:{s:02}")
 }
 
-pub fn day(at: u64) -> String {
-    let [y, m, d, ..] = local(at);
-    let is = |at: u64| local(at)[..3] == [y, m, d];
-    let now = state::now();
-    if is(now) { "Today".into() } else if is(now.saturating_sub(86_400)) { "Yesterday".into() } else { format!("{y}-{m:02}-{d:02}") }
+/// The time today, or the day before that.
+pub fn short(at: u64) -> String {
+    let ([year, month, day, h, m, _], now) = (local(at), local(crate::state::now()));
+    if [year, month, day] == now[..3] {
+        return format!("{h:02}:{m:02}");
+    }
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    format!("{day} {} {h:02}:{m:02}", MONTHS[(month - 1) as usize])
 }

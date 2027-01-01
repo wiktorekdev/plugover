@@ -5,7 +5,9 @@ drivers. [Bluetooth](bluetooth.md) controllers can be paired with the sender.
 
 ## Battery
 
-Plugover shows the battery level of devices that report it, in the app and in `plugover status`.
+Plugover shows the battery level of devices that report it, in the app and in `plugover status`. Once
+a device has been used for a while, point at its battery in the app to see about how long it will
+last.
 **Notifications** in **Settings** can warn you when one runs low.
 
 On **Linux**, it shows what the device's driver reports as a percentage. DualShock 4 and DualSense

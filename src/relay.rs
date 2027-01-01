@@ -1,22 +1,23 @@
 //! The relay: the machine the wheel is plugged into. It lends devices to paired hosts, tells
 //! them what is plugged in, and takes devices back when a host lets go or disappears. On Linux
-//! the kernel's usbip-host serves the devices, on Windows usbipd-win.
+//! the kernel's usbip-host serves the devices, on Windows usbipd-win, and on Android Plugover itself
+//! (`usbfs`).
 
 use crate::{
     auth,
     catalog::{self, Identity, Risk, UsbIds},
     discovery, net,
     tls,
-    proto::{self, DeviceInfo, PairConfirm, PairHello, PairReply, Ping, Pong, Snapshot},
+    proto::{self, Action, DeviceInfo, PairConfirm, PairHello, PairReply, Ping, Pong, Snapshot},
     state::{self, PairedHost, PairingWindow, RelayState},
     usbip,
     usbipd::Device,
 };
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "android")))]
 use crate::sysfs;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io::{BufReader, Read, Write},
     net::{IpAddr, SocketAddr, TcpListener, TcpStream},
     fs,
@@ -35,14 +36,23 @@ pub const PAIR_MINUTES: u64 = 15;
 const PAIR_ATTEMPTS: u8 = 5;
 #[cfg(windows)]
 const CODE_HINT: &str = "run `plugover code` as administrator";
-#[cfg(not(windows))]
+#[cfg(target_os = "android")]
+const CODE_HINT: &str = "choose Add receiver";
+#[cfg(not(any(windows, target_os = "android")))]
 const CODE_HINT: &str = "run `sudo plugover code`";
+#[cfg(target_os = "android")]
+const ANYWHERE_HINT: &str = "turn on From the internet too under Add receiver there";
+#[cfg(not(target_os = "android"))]
+const ANYWHERE_HINT: &str = "get the code with `plugover code --anywhere`";
 const HEARTBEAT: Duration = Duration::from_secs(2);
 /// How often hosts hear about plugs when nothing reports them (no uevents on Linux, no plug
-/// notifications on Windows); also how long one device scan is reused between them.
+/// notifications on Windows); also how long one device scan is reused then.
 const POLL: Duration = Duration::from_millis(500);
+/// How long a scan is reused while plugs are reported: looking at every device again costs much
+/// more than all else an idle relay does, and on Windows it starts a program.
+const RESCAN: Duration = Duration::from_secs(10);
 /// How often hosts hear about changes when plugs are reported, for what that does not cover
-/// (share lists, and on Windows other USB/IP clients taking a device).
+/// (share lists and batteries).
 const SLOW_POLL: Duration = Duration::from_secs(2);
 /// Plug events come in bursts (device, interfaces, drivers); let one settle before scanning.
 const SETTLE: Duration = Duration::from_millis(150);
@@ -53,7 +63,7 @@ struct Lend {
     host: String,
     /// The kernel has the connection. Until then `tend` leaves the device alone (Linux).
     live: bool,
-    /// Our end of the host's connection, closed to take the device back (Windows).
+    /// Our end of the host's connection, closed to take the device back (all but Linux).
     #[cfg_attr(target_os = "linux", allow(dead_code))]
     conn: Option<TcpStream>,
     /// Another host took it over; `tend` takes it back.
@@ -81,15 +91,25 @@ pub struct Relay {
     lent: Mutex<HashMap<String, Lend>>,
     /// busid -> the host that took it over (id, name), and when; others may not have it meanwhile.
     promised: Mutex<HashMap<String, (String, String, Instant)>>,
+    /// busids that someone here took back, until the device is lent again.
+    recalled: Mutex<HashSet<String>>,
     /// When, and at which `changes` count, the last scan ran.
     scanned: Mutex<Option<(Instant, u64, Vec<Device>)>>,
+    /// What that scan found out about what changes without a plug, by busid.
+    #[cfg(target_os = "linux")]
+    looked: Mutex<HashMap<String, Looked>>,
     /// Bumped on every USB uevent; `None` while nothing watches them, so everything polls.
     changes: Mutex<Option<u64>>,
     changed: Condvar,
     pairing: Mutex<()>,
-    /// Connections that have not passed the challenge yet, by the address they come from.
+    /// Connections that have not proven they are paired yet, by the address they come from.
     unproven: Unproven,
     strikes: Strikes,
+    told: Told,
+    /// Set once and for good by `stop`.
+    stopped: AtomicBool,
+    /// The port, once it listens.
+    listening: Mutex<Option<u16>>,
     /// How many control connections each paired host has.
     online: Mutex<HashMap<String, usize>>,
     /// What BlueZ last said of Bluetooth batteries, and when.
@@ -99,6 +119,13 @@ pub struct Relay {
     /// Batteries of devices here, by Windows' names for them.
     #[cfg(windows)]
     watched: Mutex<HashMap<String, crate::winhid::Watch>>,
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Clone, Default)]
+struct Looked {
+    blocked: Option<String>,
+    battery: Option<proto::Battery>,
 }
 
 /// Bluetooth batteries as Windows last told them, by address as busids spell it.
@@ -115,7 +142,7 @@ const BLUEZ_BATTERIES: Duration = Duration::from_secs(60);
 
 type Unproven = Mutex<HashMap<IpAddr, usize>>;
 
-/// How many connections may wait for their challenge at once.
+/// How many connections may be unproven at once.
 const UNPROVEN: usize = 32;
 /// The same from one address. A paired host needs a few at a time; one machine must not take
 /// them all.
@@ -151,18 +178,39 @@ fn strike(strikes: &Strikes, ip: IpAddr) {
     }
 }
 
-/// A host the relay does not know (never paired, or unpaired since). It is told so, and is no
-/// reason to turn its address away.
+/// A host that cannot connect as it is. That is no reason to turn its address away.
 #[derive(Debug)]
-struct UnknownHost(String);
+enum Stranger {
+    /// Never paired, or unpaired since. It is told so.
+    Unknown(String),
+    OtherVersion,
+}
 
-impl std::fmt::Display for UnknownHost {
+impl std::fmt::Display for Stranger {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        write!(f, "unknown receiver {}; pair it first", self.0)
+        match self {
+            Self::Unknown(id) => write!(f, "unknown receiver {id}; pair it first"),
+            Self::OtherVersion => write!(f, "this receiver runs a Plugover that does not fit {}, the one here; update both", proto::VERSION),
+        }
     }
 }
 
-impl std::error::Error for UnknownHost {}
+impl std::error::Error for Stranger {}
+
+/// What the log said about strangers, and when. They ask again every few seconds.
+type Told = Mutex<HashMap<(IpAddr, String), Instant>>;
+
+/// Whether the log has not said this within the hour.
+fn news(told: &Told, ip: IpAddr, what: &str) -> bool {
+    let mut m = told.lock().unwrap();
+    m.retain(|_, at| at.elapsed() < Duration::from_secs(3600));
+    let known = m.contains_key(&(ip, what.to_string()));
+    // Anyone can make up names, so the list does not grow without end.
+    if !known && m.len() < 256 {
+        m.insert((ip, what.to_string()), Instant::now());
+    }
+    !known
+}
 
 /// Counts a connection from `ip` in `unproven`, unless there are too many already.
 fn admit(unproven: &Unproven, ip: IpAddr) -> bool {
@@ -184,7 +232,7 @@ fn release(unproven: &Unproven, ip: IpAddr) {
     }
 }
 
-/// One connection counted in `Relay::unproven` until it passes the challenge or ends.
+/// One connection counted in `Relay::unproven` until it proves it is paired or ends.
 struct Pending<'a> {
     unproven: &'a Unproven,
     ip: IpAddr,
@@ -223,12 +271,18 @@ impl Relay {
             known: Mutex::default(),
             lent: Mutex::default(),
             promised: Mutex::default(),
+            recalled: Mutex::default(),
             scanned: Mutex::default(),
+            #[cfg(target_os = "linux")]
+            looked: Mutex::default(),
             changes: Mutex::default(),
             changed: Condvar::new(),
             pairing: Mutex::default(),
             unproven: Mutex::default(),
             strikes: Mutex::default(),
+            told: Mutex::default(),
+            stopped: AtomicBool::new(false),
+            listening: Mutex::default(),
             online: Mutex::default(),
             bluez_batteries: Mutex::default(),
             #[cfg(windows)]
@@ -251,7 +305,7 @@ impl Relay {
                 Ok(())
             })?;
         }
-        let _mdns = discovery::advertise(&self.name, &self.id, port)
+        let mdns = discovery::advertise(&self.name, &self.id, port)
             .map_err(|e| eprintln!("not announcing over mDNS: {e:#}"))
             .ok();
         eprintln!("sender {} ({}) {} listening on port {port}", self.name, self.id, proto::VERSION);
@@ -266,14 +320,45 @@ impl Relay {
                 }
                 thread::sleep(Duration::from_secs(wait));
             });
+            let me = self.clone();
+            crate::awake::hold_while::<crate::awake::Awake>(move || !me.lent.lock().unwrap().is_empty());
         }
+        // On Android the window is in this process.
+        #[cfg(not(target_os = "android"))]
         if let Err(e) = self.listen_here() {
             eprintln!("the window on this computer cannot manage the sender: {e:#}");
         }
-        self.accept(listener)
+        let ended = self.accept(listener);
+        // Says goodbye, so nobody keeps finding a sender that is gone.
+        if let Some(mdns) = mdns {
+            let _ = mdns.shutdown();
+        }
+        ended
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.stopped.load(Ordering::SeqCst)
+    }
+
+    /// Takes every device back, hangs up on every receiver and stops listening, for good. For a
+    /// service that ends without its process; elsewhere the process ends.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn stop(&self) {
+        self.stopped.store(true, Ordering::SeqCst);
+        for l in self.lent.lock().unwrap().values() {
+            if let Some(c) = &l.conn {
+                let _ = c.shutdown(std::net::Shutdown::Both);
+            }
+        }
+        self.bump();
+        // The listener looks at `stopped` when someone connects.
+        if let Some(port) = *self.listening.lock().unwrap() {
+            let _ = TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port));
+        }
     }
 
     pub(crate) fn accept(self: Arc<Self>, listener: TcpListener) -> Result<()> {
+        *self.listening.lock().unwrap() = listener.local_addr().ok().map(|a| a.port());
         // Nothing is lent yet, so anything usbip-host still holds is left over from a crash. Its
         // entries for devices unplugged since stay (the kernel keeps them); `reclaim` gives back
         // whatever gets plugged into those ports.
@@ -283,6 +368,11 @@ impl Relay {
                 Ok(()) => eprintln!("gave {busid} back to its local driver (left over from an earlier run)"),
                 Err(e) => eprintln!("could not give {busid} back: {e}"),
             }
+        }
+        // Android tells the app, which calls `bump`.
+        #[cfg(target_os = "android")]
+        {
+            *self.changes.lock().unwrap() = Some(0);
         }
         #[cfg(any(target_os = "linux", windows))]
         {
@@ -298,16 +388,21 @@ impl Relay {
             }
         }
         let me = self.clone();
-        thread::spawn(move || loop {
-            thread::sleep(Duration::from_secs(1));
-            me.tend();
+        thread::spawn(move || {
+            while !me.stopped() {
+                thread::sleep(Duration::from_secs(1));
+                me.tend();
+            }
         });
         for conn in listener.incoming() {
+            if self.stopped() {
+                break;
+            }
             let Ok(stream) = conn else { continue };
             let Ok(peer) = stream.peer_addr() else { continue };
             // IPv4 hosts reach the dual-stack socket as ::ffff:a.b.c.d.
             let peer = SocketAddr::new(peer.ip().to_canonical(), peer.port());
-            // Anyone on the network can connect; until they pass the challenge, each connection
+            // Anyone on the network can connect; until they prove they are paired, each connection
             // holds a thread for seconds.
             if banned(&self.strikes, peer.ip()) || !admit(&self.unproven, peer.ip()) {
                 continue;
@@ -316,10 +411,13 @@ impl Relay {
             let spawned = thread::Builder::new().spawn(move || {
                 let p = Pending { unproven: &me.unproven, ip: peer.ip(), done: AtomicBool::new(false) };
                 if let Err(e) = me.handle(stream, &p) {
-                    if !p.done.load(Ordering::SeqCst) && e.downcast_ref::<UnknownHost>().is_none() {
+                    let stranger = e.downcast_ref::<Stranger>().is_some();
+                    if !p.done.load(Ordering::SeqCst) && !stranger {
                         strike(&me.strikes, peer.ip());
                     }
-                    eprintln!("{peer}: {e:#}");
+                    if !stranger || news(&me.told, peer.ip(), &e.to_string()) {
+                        eprintln!("{peer}: {e:#}");
+                    }
                 }
             });
             if let Err(e) = spawned {
@@ -332,6 +430,7 @@ impl Relay {
 
     fn handle(&self, mut s: TcpStream, p: &Pending) -> Result<()> {
         s.set_read_timeout(Some(net::HANDSHAKE_TIMEOUT))?;
+        s.set_nodelay(true)?;
         let mut magic = [0u8; 4];
         match s.read_exact(&mut magic) {
             // Hosts check that the port answers by connecting and hanging up.
@@ -341,22 +440,29 @@ impl Relay {
         if &magic == proto::PAIR {
             return self.pair(s);
         }
-        // Every other channel says `proto::BOUND` first, then which channel it is.
-        ensure!(&magic == proto::BOUND, "a receiver with a Plugover older than 0.10 tried to connect; update it");
+        // Every other channel says `proto::HELLO` first, then which channel it is.
+        if &magic != proto::HELLO {
+            ensure!(proto::other_version(&magic), "not a Plugover receiver");
+            // Pairing is JSON lines in every version, so whoever asks for it can be told.
+            if magic.starts_with(b"PLP") {
+                proto::read_line(&mut BufReader::new(&s))?;
+                proto::send(&mut s, &PairReply::Refused { reason: Stranger::OtherVersion.to_string() })?;
+            }
+            return Err(Stranger::OtherVersion.into());
+        }
         s.read_exact(&mut magic)?;
         match &magic {
-            proto::DATA_ENCRYPTED => self.lend(s, &magic, p),
-            proto::CONTROL_ENCRYPTED => self.control(s, false, &magic, p),
-            proto::CONTROL_HID => self.control(s, true, &magic, p),
+            proto::DATA => self.lend(s, &magic, p),
+            proto::CONTROL => self.control(s, &magic, p),
             proto::HID => self.lend_hid(s, &magic, p),
             proto::REQUEST => self.request(s, &magic, p),
             _ => bail!("not a Plugover receiver"),
         }
     }
 
-    /// Reads the host id and the host's nonce and sends the relay's nonce. Returns the host and
-    /// what its keys and tags derive from.
-    fn challenge(&self, s: &mut TcpStream, magic: &[u8; 4]) -> Result<(PairedHost, Vec<u8>)> {
+    /// Relay side of the handshake (`proto::open` is the host's). The host has proven nothing until
+    /// it signs with the session.
+    fn open_session(&self, s: &mut TcpStream, magic: &[u8; 4]) -> Result<(PairedHost, auth::Session)> {
         let mut id = [0u8; 8];
         s.read_exact(&mut id)?;
         let mut theirs = [0u8; 32];
@@ -364,28 +470,28 @@ impl Relay {
         let id = hex::encode(id);
         let Some(host) = self.state()?.hosts.into_iter().find(|h| h.id == id) else {
             let _ = s.write_all(proto::UNPAIRED);
-            return Err(UnknownHost(id).into());
+            return Err(Stranger::Unknown(id).into());
         };
-        let nonce: [u8; 32] = auth::random();
-        s.write_all(&nonce)?;
-        Ok((host, proto::bound(&nonce, &theirs, magic)))
+        let ours = auth::Half::new();
+        s.write_all(&ours.public)?;
+        let session = ours.meet(theirs, &state::decode_key(&host.key)?, magic, true).with_context(|| format!("{} sent a malformed key", host.name))?;
+        Ok((host, session))
     }
 
     fn lend(&self, mut s: TcpStream, magic: &[u8; 4], p: &Pending) -> Result<()> {
-        let (host, nonce) = self.challenge(&mut s, magic)?;
+        let (host, session) = self.open_session(&mut s, magic)?;
         let mut tag = [0u8; auth::TAG_LEN];
         s.read_exact(&mut tag)?;
         let busid = usbip::read_import_request(&mut s)?;
         ensure!(proto::valid_busid(&busid), "{} asked for {busid:?}, which is not a busid", host.name);
-        let key = state::decode_key(&host.key)?;
-        let proven = auth::verify(&key, &nonce, &busid, &tag);
+        let proven = session.verify(&busid, &tag);
         let dev = if proven {
             p.proven();
             self.reserve(&busid, &host, &s)
         } else {
-            Err(anyhow!("{} failed the challenge", host.name))
+            Err(anyhow!("{} failed to prove it is paired", host.name))
         };
-        let crypt = Some((&key, &nonce[..]));
+        let crypt = Some(&session);
         let dev = match dev {
             Ok(d) => d,
             Err(e) => {
@@ -402,7 +508,7 @@ impl Relay {
             let (mut relayed, mut kernel) = (None, false);
             let handed = sysfs::export_bind(&self.sys, &busid).and_then(|()| {
                 net::tune(&s)?;
-                kernel = net::encrypt(&s, &key, &nonce, true)?;
+                kernel = net::encrypt(&s, &session, true)?;
                 if !kernel {
                     relayed = Some(net::hand_over(|fd| sysfs::export_socket(&self.sys, &busid, fd))?);
                     return Ok(());
@@ -429,10 +535,10 @@ impl Relay {
             match relayed {
                 None => usbip::write_import_reply(&mut s, reply.as_ref())?,
                 Some(ours) => {
-                    let (r, mut w) = tls::wrap(s.try_clone()?, s.try_clone()?, &key, &nonce, true);
+                    let (r, mut w) = tls::wrap(s.try_clone()?, s.try_clone()?, &session, true);
                     usbip::write_import_reply(&mut w, reply.as_ref())?;
                     // tend() takes the device back once either side hangs up.
-                    thread::spawn(move || ours.pump(s, r, w));
+                    thread::spawn(move || ours.pump(s, r, w, catalog::risk(&dev.dev).is_none()));
                 }
             }
             eprintln!("lent {busid} to {}", host.name);
@@ -445,10 +551,37 @@ impl Relay {
                 // Before the copies: on Windows each keeps the read timeout it was made with, and
                 // would drop a device nobody touches.
                 net::tune(&s)?;
-                let crypt = tls::wrap(s.try_clone()?, s.try_clone()?, &key, &nonce, true);
+                let crypt = tls::wrap(s.try_clone()?, s.try_clone()?, &session, true);
                 crate::usbipd::lend(s, &dev, crypt)
             })();
             self.lent.lock().unwrap().remove(&busid);
+            eprintln!("{busid} is back from {}", host.name);
+            result?;
+        }
+        #[cfg(target_os = "android")]
+        {
+            let result = crate::android::usb::open(&dev.instance_id).and_then(|usb| {
+                usb.claim()?;
+                Ok(usb)
+            });
+            let usb = match result {
+                Ok(usb) => usb,
+                Err(e) => {
+                    self.lent.lock().unwrap().remove(&busid);
+                    let _ = refuse(&s, crypt, &format!("{} could not open it: {e:#}", self.name));
+                    return Err(e.context(format!("lending {busid} to {}", host.name)));
+                }
+            };
+            eprintln!("lent {busid} to {}", host.name);
+            self.bump();
+            let result = (|| {
+                net::tune(&s)?;
+                let (r, mut w) = tls::wrap(s.try_clone()?, s.try_clone()?, &session, true);
+                usbip::write_import_reply(&mut w, Some(&usb.exported(&busid, dev.dev.busnum, dev.dev.devnum)))?;
+                crate::usbfs::serve(&usb, r, w, || drop(s.shutdown(std::net::Shutdown::Both)))
+            })();
+            self.lent.lock().unwrap().remove(&busid);
+            self.bump();
             eprintln!("{busid} is back from {}", host.name);
             result?;
         }
@@ -459,25 +592,52 @@ impl Relay {
     fn scan(&self) -> Result<Vec<Device>> {
         #[cfg(windows)]
         return crate::usbipd::list();
-        #[cfg(not(windows))]
+        #[cfg(target_os = "android")]
+        return Ok(crate::android::usb::list());
+        #[cfg(not(any(windows, target_os = "android")))]
         Ok(sysfs::list(&self.sys)?.into_iter().map(|dev| Device { dev, attached: false, bound: false, instance_id: String::new() }).collect())
     }
 
-    /// `scan`, shared by every watching host for one poll (on Windows a scan runs `usbipd state`).
+    /// `scan`, shared by every watching host until something is plugged in or out. What each device
+    /// is stays in `known`.
     fn devices(&self) -> Result<Vec<Device>> {
         let now = *self.changes.lock().unwrap();
         let mut scanned = self.scanned.lock().unwrap();
-        match &*scanned {
-            Some((at, seen, devs)) if at.elapsed() < POLL && *seen == now.unwrap_or(0) => Ok(devs.clone()),
-            _ => {
-                let devs = self.scan()?;
-                *scanned = Some((Instant::now(), now.unwrap_or(0), devs.clone()));
-                Ok(devs)
+        if let Some((at, seen, devs)) = &*scanned {
+            // Another USB/IP client on Windows letting go of a device may not be reported.
+            let others = || {
+                let lent = self.lent.lock().unwrap();
+                devs.iter().any(|d| d.attached && !lent.contains_key(&d.dev.busid))
+            };
+            let good_for = if now.is_none() || cfg!(target_os = "android") || others() { POLL } else { RESCAN };
+            if *seen == now.unwrap_or(0) && at.elapsed() < good_for {
+                return Ok(devs.clone());
             }
         }
+        let devs = self.scan()?;
+        let before = scanned.take().map(|(_, _, devs)| devs).unwrap_or_default();
+        let mut known = self.known.lock().unwrap();
+        for d in devs.iter().map(|d| &d.dev) {
+            let key = (d.busid.clone(), d.vid, d.pid);
+            let same = d.driver.as_deref() == Some("usbip-host") || before.iter().any(|b| b.dev == *d);
+            if !same || !known.contains_key(&key) {
+                known.insert(key, (catalog::identify(d, self.ids.as_ref()), catalog::risk(d)));
+            }
+        }
+        drop(known);
+        #[cfg(target_os = "linux")]
+        {
+            let looked = devs.iter().map(|d| (d.dev.busid.clone(), Looked {
+                blocked: self.runs_from(d),
+                battery: sysfs::battery(&self.sys, sysfs::under_usb(&self.sys, &d.dev.busid)),
+            })).collect();
+            *self.looked.lock().unwrap() = looked;
+        }
+        *scanned = Some((Instant::now(), now.unwrap_or(0), devs.clone()));
+        Ok(devs)
     }
 
-    fn bump(&self) {
+    pub(crate) fn bump(&self) {
         if let Some(n) = self.changes.lock().unwrap().as_mut() {
             *n += 1;
         }
@@ -526,10 +686,22 @@ impl Relay {
             None => {}
         }
         ensure!(!dev.attached, "{busid} is already in use");
-        let windows = cfg!(windows);
-        let conn = if windows { Some(s.try_clone()?) } else { None };
-        self.claim(busid, host, conn, windows)?;
+        // Elsewhere the kernel gets the connection first.
+        let ours = !cfg!(target_os = "linux");
+        let conn = if ours { Some(s.try_clone()?) } else { None };
+        self.claim(busid, host, conn, ours)?;
         Ok(dev)
+    }
+
+    /// Why a drive stays here whatever its owner chose: this computer runs from it.
+    fn runs_from(&self, dev: &Device) -> Option<String> {
+        if catalog::risk(&dev.dev) != Some(Risk::Storage) {
+            return None;
+        }
+        match self.in_use_here(dev) {
+            Ok(used) => used.iter().any(|m| crate::sysfs::part_of_system(m)).then(|| format!("{} runs from it", self.name)),
+            Err(e) => Some(format!("Check the drive on {} ({e})", self.name)),
+        }
     }
 
     /// Where this computer uses a drive itself; on Windows only whether it runs from it.
@@ -546,7 +718,12 @@ impl Relay {
             let mounts = fs::read_to_string("/proc/1/mountinfo").or_else(|_| fs::read_to_string("/proc/self/mountinfo")).unwrap_or_default();
             Ok(sysfs::storage_in_use(&self.sys, &dev.dev, &mounts, &fs::read_to_string("/proc/swaps").unwrap_or_default()))
         }
-        #[cfg(not(any(windows, target_os = "linux")))]
+        #[cfg(target_os = "android")]
+        {
+            let _ = dev;
+            Ok(crate::android::usb::mounted())
+        }
+        #[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
         {
             let _ = dev;
             Ok(Vec::new())
@@ -563,7 +740,14 @@ impl Relay {
             let at = at.ip().to_canonical();
             Ok(if_addrs::get_if_addrs()?.iter().any(|i| i.ip() == at && sysfs::net_runs_over(&self.sys, &i.name, &dev.dev)))
         }
-        #[cfg(not(any(windows, target_os = "linux")))]
+        // Android does not say which adapter a network runs over, so any wired one may be this.
+        #[cfg(target_os = "android")]
+        {
+            let _ = dev;
+            let at = s.local_addr()?.ip().to_canonical();
+            Ok(if_addrs::get_if_addrs()?.iter().any(|i| i.ip() == at && ["eth", "usb", "en"].iter().any(|p| i.name.starts_with(p))))
+        }
+        #[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
         {
             let _ = (s, dev);
             Ok(false)
@@ -582,22 +766,22 @@ impl Relay {
             bail!("{busid} was just taken over by {name}");
         }
         promised.remove(busid);
+        self.recalled.lock().unwrap().remove(busid);
         lent.insert(busid.into(), Lend { host_id: host.id.clone(), host: host.name.clone(), live, conn, taken: false });
         Ok(())
     }
 
     /// Lends a Bluetooth device as HID, until the host lets go or the device disconnects.
     fn lend_hid(&self, mut s: TcpStream, magic: &[u8; 4], p: &Pending) -> Result<()> {
-        let (host, nonce) = self.challenge(&mut s, magic)?;
+        let (host, session) = self.open_session(&mut s, magic)?;
         let mut tag = [0u8; auth::TAG_LEN];
         s.read_exact(&mut tag)?;
-        let key = state::decode_key(&host.key)?;
-        let (r, mut w) = tls::wrap(s.try_clone()?, s.try_clone()?, &key, &nonce, true);
+        let (r, mut w) = tls::wrap(s.try_clone()?, s.try_clone()?, &session, true);
         let mut r = BufReader::new(r);
         let asked: serde_json::Value = proto::recv(&mut r)?;
         let busid = asked["busid"].as_str().unwrap_or_default().to_string();
         ensure!(crate::hid::is_bluetooth(&busid) && proto::valid_busid(&busid), "{} asked for {busid:?}, which is not a Bluetooth busid", host.name);
-        ensure!(auth::verify(&key, &nonce, &busid, &tag), "{} failed the challenge", host.name);
+        ensure!(session.verify(&busid, &tag), "{} failed to prove it is paired", host.name);
         p.proven();
         let dev = (|| {
             let dev = crate::hid::list(&self.sys).into_iter().find(|d| d.busid == busid).with_context(|| format!("no Bluetooth device {busid} is connected"))?;
@@ -615,20 +799,22 @@ impl Relay {
                 return Err(e);
             }
         };
-        net::tune(&s)?;
-        s.set_read_timeout(None)?;
         eprintln!("lent {busid} ({}) to {}", dev.info.name, host.name);
         // Bluetooth lends raise no USB uevent, so hosts hear about them from here.
         self.bump();
-        #[cfg(any(windows, target_os = "linux"))]
-        let result = crate::hid::lend(&dev, r, w, s.try_clone()?);
+        // Whatever fails from here on, the device is free again below.
+        let result = (|| {
+            net::tune(&s)?;
+            #[cfg(any(windows, target_os = "linux", target_os = "android"))]
+            return crate::hid::lend(&dev, r, w, s.try_clone()?);
+            #[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
+            {
+                let _ = (r, w);
+                Err(anyhow!("this sender cannot lend Bluetooth devices"))
+            }
+        })();
         // The thread that waits for the device's next report holds the connection too.
         let _ = s.shutdown(std::net::Shutdown::Both);
-        #[cfg(not(any(windows, target_os = "linux")))]
-        let result: Result<()> = {
-            let _ = (r, w);
-            Err(anyhow!("this sender cannot lend Bluetooth devices"))
-        };
         self.lent.lock().unwrap().remove(&busid);
         self.bump();
         eprintln!("{busid} is back from {}", host.name);
@@ -637,28 +823,25 @@ impl Relay {
 
     /// One request from a paired host, on its own encrypted connection.
     fn request(&self, mut s: TcpStream, magic: &[u8; 4], p: &Pending) -> Result<()> {
-        let (host, nonce) = self.challenge(&mut s, magic)?;
+        let (host, session) = self.open_session(&mut s, magic)?;
         let mut tag = [0u8; auth::TAG_LEN];
         s.read_exact(&mut tag)?;
-        let key = state::decode_key(&host.key)?;
-        ensure!(auth::verify(&key, &nonce, proto::REQUEST_CONTEXT, &tag), "{} failed the challenge", host.name);
+        ensure!(session.verify(proto::REQUEST_CONTEXT, &tag), "{} failed to prove it is paired", host.name);
         p.proven();
-        let (r, mut w) = tls::wrap(s.try_clone()?, s.try_clone()?, &key, &nonce, true);
+        let (r, mut w) = tls::wrap(s.try_clone()?, s.try_clone()?, &session, true);
         let req: proto::RelayRequest = proto::recv(&mut BufReader::new(r))?;
         let mut details = None;
         let result = match req {
             proto::RelayRequest::Manage { action } => {
-                let paired = |st: &RelayState| {
-                    ensure!(st.hosts.iter().any(|h| h.id == host.id && h.key == host.key), "Receiver no longer paired");
-                    Ok(())
-                };
+                let looks = matches!(action, Action::Info);
+                let paired = |st: &RelayState| if looks { still_paired(st, &host).map(drop) } else { self.may_manage(st, &host) };
                 self.manage(action, paired).map(|info| {
                     details = Some(info);
                     None
                 })
             }
             proto::RelayRequest::Take { busid, expected_owner } => self.may_have(&busid, &host).and_then(|()| self.take(&busid, &host, expected_owner.as_deref())).map(|()| None),
-            other => bluetooth(other, &host.name, &self.state_path),
+            other => self.state().and_then(|st| self.may_manage(&st, &host)).and_then(|()| bluetooth(other, &host.name, &self.state_path)),
         };
         let reply = match &result {
             Ok(nearby) => proto::RelayReply { ok: true, details, nearby: nearby.clone(), ..Default::default() },
@@ -669,30 +852,39 @@ impl Relay {
     }
 
     /// Reads or changes this installation, for someone `allowed` at the moment of the change.
-    fn manage(&self, action: crate::maintenance::Action, allowed: impl Fn(&RelayState) -> Result<()>) -> Result<serde_json::Value> {
-        use crate::maintenance::Action;
+    fn manage(&self, action: Action, allowed: impl Fn(&RelayState) -> Result<()>) -> Result<serde_json::Value> {
         let st = self.state()?;
         allowed(&st)?;
-        let mut interval = st.reconnect_seconds.unwrap_or(30);
-        let action = if let Action::ReconnectInterval { seconds } = action {
-            ensure!(matches!(seconds, 15 | 30 | 60 | 120), "Unsupported Bluetooth retry interval");
-            state::update(&self.state_path, |current: &mut RelayState| {
-                allowed(current)?;
-                current.reconnect_seconds = Some(seconds);
-                Ok(())
-            })?;
-            interval = seconds;
-            Action::Info
-        } else {
-            action
+        #[cfg(target_os = "android")]
+        let mut info = crate::android::updates::manage(action)?;
+        #[cfg(not(target_os = "android"))]
+        let mut info = {
+            let (action, seconds) = match action {
+                Action::ReconnectInterval { seconds } => {
+                    ensure!(matches!(seconds, 15 | 30 | 60 | 120), "Unsupported Bluetooth retry interval");
+                    state::update(&self.state_path, |current: &mut RelayState| {
+                        allowed(current)?;
+                        current.reconnect_seconds = Some(seconds);
+                        Ok(())
+                    })?;
+                    (Action::Info, seconds)
+                }
+                action => (action, st.reconnect_seconds.unwrap_or(30)),
+            };
+            let mut info = crate::maintenance::run(action, true)?;
+            info["reconnect_seconds"] = seconds.into();
+            info
         };
-        let mut info = crate::maintenance::run(action, true)?;
-        info["reconnect_seconds"] = interval.into();
         info["uptime"] = self.started.elapsed().as_secs().into();
         info["hosts"] = st.hosts.len().into();
         info["port"] = st.port.unwrap_or(proto::DEFAULT_PORT).into();
         info["hostname"] = self.name.clone().into();
         Ok(info)
+    }
+
+    fn may_manage(&self, st: &RelayState, host: &PairedHost) -> Result<()> {
+        ensure!(!still_paired(st, host)?.no_manage, "This computer may not manage {}. Turn that on in Plugover there, under Paired receivers.", self.name);
+        Ok(())
     }
 
     /// Refuses what `host` could not use anyway, before anyone loses it to it.
@@ -739,18 +931,22 @@ impl Relay {
         bail!("{busid} did not come back from the receiver that had it")
     }
 
-    /// `bluetooth`: the host can take Bluetooth devices, so its snapshots list them.
-    fn control(&self, mut s: TcpStream, bluetooth: bool, magic: &[u8; 4], p: &Pending) -> Result<()> {
-        let (host, nonce) = self.challenge(&mut s, magic)?;
+    fn control(&self, mut s: TcpStream, magic: &[u8; 4], p: &Pending) -> Result<()> {
+        let (host, session) = self.open_session(&mut s, magic)?;
         let mut tag = [0u8; auth::TAG_LEN];
         s.read_exact(&mut tag)?;
-        let key = state::decode_key(&host.key)?;
-        ensure!(auth::verify(&key, &nonce, proto::CONTROL_CONTEXT, &tag), "{} failed the challenge", host.name);
+        ensure!(session.verify(proto::CONTROL_CONTEXT, &tag), "{} failed to prove it is paired", host.name);
         p.proven();
         net::tune(&s)?;
         s.set_write_timeout(Some(HEARTBEAT))?;
         let _online = local::Online::new(self, &host.id);
-        let (r, w) = tls::wrap(s.try_clone()?, s.try_clone()?, &key, &nonce, true);
+        let wireless = net::wireless(s.local_addr()?.ip());
+        #[cfg(any(target_os = "linux", windows))]
+        let wake = crate::wake::cards();
+        // A phone sleeps in its own way, in which the app keeps running.
+        #[cfg(not(any(target_os = "linux", windows)))]
+        let wake = Vec::new();
+        let (r, w) = tls::wrap(s.try_clone()?, s.try_clone()?, &session, true);
         // Pings come in on the same connection; answering them shares the writer.
         let w = Arc::new(Mutex::new(w));
         let (mut r, pong) = (BufReader::new(r), w.clone());
@@ -765,9 +961,10 @@ impl Relay {
             let (mut last, mut sent_at) = (None, Instant::now());
             let mut seen = *self.changes.lock().unwrap();
             loop {
+                ensure!(!self.stopped(), "sharing was turned off");
                 let st = self.state()?;
                 ensure!(st.hosts.iter().any(|h| h.id == host.id), "{} was unpaired", host.name);
-                let snap = self.snapshot(&st, &host, bluetooth)?;
+                let snap = Snapshot { wireless, wake: wake.clone(), ..self.snapshot(&st, &host)? };
                 if last.as_ref() != Some(&snap) || sent_at.elapsed() >= HEARTBEAT {
                     proto::send(&mut *w.lock().unwrap(), &snap)?;
                     (last, sent_at) = (Some(snap), Instant::now());
@@ -780,21 +977,28 @@ impl Relay {
         result
     }
 
-    fn snapshot(&self, st: &RelayState, host: &PairedHost, bluetooth: bool) -> Result<Snapshot> {
-        let mut devices = self.here(bluetooth)?;
+    fn snapshot(&self, st: &RelayState, host: &PairedHost) -> Result<Snapshot> {
+        let mut devices = self.here(true)?;
         for d in &mut devices {
             if d.identity.blocked.is_none() {
                 d.identity.blocked = st.withheld(&host.id, &d.id, d.risk).map(str::to_string);
             }
+            #[cfg(target_os = "android")]
+            if d.identity.blocked.is_none() && crate::android::waiting(&d.busid) {
+                d.identity.blocked = Some(format!("Allow it in Plugover on {}", self.name));
+            }
         }
+        let now = st.hosts.iter().find(|h| h.id == host.id);
         Ok(Snapshot {
-            free_only: st.hosts.iter().any(|h| h.id == host.id && h.free_only),
-            management: Some(true),
+            free_only: now.is_some_and(|h| h.free_only),
+            no_manage: now.is_some_and(|h| h.no_manage),
+            using: self.lent.lock().unwrap().values().any(|l| l.host_id == host.id),
+            wireless: false, wake: vec![],
             relay_id: self.id.clone(), relay: self.name.clone(), devices, version: proto::VERSION.into(),
             #[cfg(any(target_os = "linux", windows))]
-            bluetooth: Some(crate::bluetooth::adapter(&self.sys)),
+            bluetooth: crate::bluetooth::adapter(&self.sys),
             #[cfg(not(any(target_os = "linux", windows)))]
-            bluetooth: Some(false),
+            bluetooth: false,
         })
     }
 
@@ -810,27 +1014,24 @@ impl Relay {
             }
         }
         drop(loans);
-        let mut known = self.known.lock().unwrap();
-        let mut devices: Vec<DeviceInfo> = self
-            .devices()?
+        let recalled = self.recalled.lock().unwrap().clone();
+        let found = self.devices()?;
+        let known = self.known.lock().unwrap();
+        #[cfg(target_os = "linux")]
+        let looked = self.looked.lock().unwrap();
+        let mut devices: Vec<DeviceInfo> = found
             .iter()
-            .map(|device @ Device { dev: d, attached, #[cfg(windows)] instance_id, .. }| {
-                let key = (d.busid.clone(), d.vid, d.pid);
-                let fresh = (catalog::identify(d, self.ids.as_ref()), catalog::risk(d));
-                let (mut identity, risk) = if d.driver.as_deref() == Some("usbip-host") {
-                    known.get(&key).cloned().unwrap_or(fresh)
-                } else {
-                    known.insert(key, fresh.clone());
-                    fresh
-                };
+            .map(|#[allow(unused_variables)] device @ Device { dev: d, attached, #[cfg(windows)] instance_id, .. }| {
+                let (mut identity, risk) = known[&(d.busid.clone(), d.vid, d.pid)].clone();
                 let id = format!("{:04x}:{:04x}", d.vid, d.pid);
-                if risk == Some(Risk::Storage) {
-                    match self.in_use_here(device) {
-                        Ok(used) if used.iter().any(|m| crate::sysfs::part_of_system(m)) => identity.blocked = Some(format!("{} runs from it", self.name)),
-                        Err(e) => identity.blocked = Some(format!("Check the drive on {} ({e})", self.name)),
-                        _ => {}
-                    }
-                }
+                // Asked again before a drive is lent.
+                #[cfg(target_os = "linux")]
+                let now = looked.get(&d.busid).cloned().unwrap_or_default();
+                #[cfg(target_os = "linux")]
+                let why = now.blocked;
+                #[cfg(not(target_os = "linux"))]
+                let why = self.runs_from(device);
+                identity.blocked = why.or(identity.blocked);
                 DeviceInfo {
                     busid: d.busid.clone(),
                     id,
@@ -838,10 +1039,11 @@ impl Relay {
                     // Attached but not by us: WSL or another USB/IP client on Windows.
                     lent_to: lent.get(&d.busid).map(|(name, _)| name.clone()).or_else(|| attached.then(|| proto::OTHER_CLIENT.into())),
                     reserved: lent.get(&d.busid).is_some_and(|(_, reserved)| *reserved),
+                    recalled: recalled.contains(&d.busid),
                     serial: d.serial.clone(),
                     risk,
                     #[cfg(target_os = "linux")]
-                    battery: sysfs::battery(&self.sys, sysfs::under_usb(&self.sys, &d.busid)),
+                    battery: now.battery,
                     // Lent out, its driver runs on the host.
                     #[cfg(windows)]
                     battery: if *attached { None } else {
@@ -861,6 +1063,7 @@ impl Relay {
                     battery: self.bt_battery(&d.busid),
                     lent_to: lent.get(&d.busid).map(|(name, _)| name.clone()),
                     reserved: lent.get(&d.busid).is_some_and(|(_, reserved)| *reserved),
+                    recalled: recalled.contains(&d.busid),
                     identity: Identity {
                         title: name.clone(),
                         name,
@@ -945,14 +1148,14 @@ impl Relay {
         if !window.anywhere && !net::local(from) {
             return Err(refuse(
                 &mut w,
-                "the sender pairs only with receivers on its own network or a VPN; for one elsewhere, get the code with `plugover code --anywhere`".into(),
+                format!("the sender pairs only with receivers on its own network or a VPN; for one elsewhere, {ANYWHERE_HINT}"),
             ));
         }
         let host_id: auth::HostId =
             hex::decode(&hello.host_id).ok().and_then(|b| b.try_into().ok()).context("pairing request has a malformed id")?;
         let host_msg = hex::decode(&hello.pake).context("pairing request has a malformed key")?;
         let (pake, msg) = auth::pake_start(&window.code, false);
-        proto::send(&mut w, &PairReply::Pake { relay_id: self.id.clone(), relay: self.name.clone(), pake: hex::encode(msg), version: proto::VERSION.into() })?;
+        proto::send(&mut w, &PairReply::Pake { relay_id: self.id.clone(), relay: self.name.clone(), pake: hex::encode(msg) })?;
         let confirm: PairConfirm = proto::recv(&mut r)?;
         let key = auth::pake_finish(pake, &host_msg).context("pairing request has a malformed key")?;
         // The host proves the code first; a wrong guess learns nothing and costs an attempt.
@@ -1065,9 +1268,9 @@ impl Relay {
 
 /// Tells the host its import failed, and `why` unless that is empty; through `crypt` when it
 /// encrypts and the kernel does not already.
-fn refuse(s: &TcpStream, crypt: Option<(&auth::Key, &[u8])>, why: &str) -> std::io::Result<()> {
+fn refuse(s: &TcpStream, crypt: Option<&auth::Session>, why: &str) -> std::io::Result<()> {
     match crypt {
-        Some((key, nonce)) => usbip::write_refusal(&mut tls::wrap(std::io::empty(), s, key, nonce, true).1, why),
+        Some(session) => usbip::write_refusal(&mut tls::wrap(std::io::empty(), s, session, true).1, why),
         None => usbip::write_refusal(&mut &*s, why),
     }
 }
@@ -1090,6 +1293,19 @@ pub fn set_takeover(path: &Path, who: &str, allow: bool) -> Result<RelayState> {
     state::load(path)
 }
 
+/// Whether a paired host may change things on this relay, not only use its devices.
+pub fn set_managing(path: &Path, who: &str, allow: bool) -> Result<RelayState> {
+    state::update(path, |st: &mut RelayState| {
+        one_host(&mut st.hosts, who)?.no_manage = !allow;
+        Ok(())
+    })?;
+    state::load(path)
+}
+
+fn still_paired<'a>(st: &'a RelayState, host: &PairedHost) -> Result<&'a PairedHost> {
+    st.hosts.iter().find(|h| h.id == host.id && h.key == host.key).context("Receiver no longer paired")
+}
+
 /// What to know before sharing such a device.
 pub fn warning(risk: Risk) -> &'static str {
     match risk {
@@ -1105,8 +1321,6 @@ pub struct Change<'a> {
     pub on: bool,
     /// It is storage or a network adapter, which the share list does not cover.
     pub risk: Option<Risk>,
-    /// Turning a model on where all are shared leaves only that one, as `plugover share` does.
-    pub narrow: bool,
 }
 
 /// Turns a model on or off for every host, or for one paired host (`with`); `None` shares
@@ -1129,7 +1343,7 @@ pub fn share(state_path: &Path, with: Option<&str>, change: Option<Change>) -> R
             }
         };
         match (change, device) {
-            (Some(c), Some(device)) => state::set_shared(share, unshared, &device, c.on, c.narrow),
+            (Some(c), Some(device)) => state::set_shared(share, unshared, &device, c.on),
             _ => (*share, *unshared) = (None, Vec::new()),
         }
         Ok(())
@@ -1137,9 +1351,19 @@ pub fn share(state_path: &Path, with: Option<&str>, change: Option<Change>) -> R
     state::load(state_path)
 }
 
+/// Shares these models and nothing else.
+pub fn share_only(path: &Path, chosen: &[(Option<Risk>, String)]) -> Result<RelayState> {
+    state::update(path, |st: &mut RelayState| {
+        let those = |risky: bool| chosen.iter().filter(|(risk, _)| risk.is_some() == risky).map(|(_, id)| state::device_id(id)).collect::<Result<Vec<_>>>();
+        (st.share, st.risky, st.unshared) = (Some(those(false)?), those(true)?, Vec::new());
+        Ok(())
+    })?;
+    state::load(path)
+}
+
 /// The paired host called `who`, or with that id.
 fn one_host<'a>(hosts: &'a mut [PairedHost], who: &str) -> Result<&'a mut PairedHost> {
-    let mut found = hosts.iter_mut().filter(|h| h.id == who || h.name == who);
+    let mut found = hosts.iter_mut().filter(|h| h.is(who));
     let host = found.next().with_context(|| format!("no paired receiver called {who} (see `plugover status`)"))?;
     ensure!(found.next().is_none(), "several computers match; use the receiver id from plugover status");
     Ok(host)
@@ -1222,6 +1446,15 @@ mod tests {
     }
 
     #[test]
+    fn the_log_says_once_why_a_receiver_cannot_connect() {
+        let told = Told::default();
+        let (a, b) = ("192.168.1.2".parse().unwrap(), "192.168.1.3".parse().unwrap());
+        assert!(news(&told, a, "other version"));
+        assert!(!news(&told, a, "other version"));
+        assert!(news(&told, a, "not paired") && news(&told, b, "other version"));
+    }
+
+    #[test]
     fn paired_host_watches_devices_and_strangers_are_refused() {
         let root = std::env::temp_dir().join(format!("plugover-relay-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
@@ -1249,7 +1482,7 @@ mod tests {
             id: "r1".into(),
             name: "relay".into(),
             address,
-            named: None,
+            named: None, wake: vec![],
             host_id: hex::encode([1u8; 8]),
             key: key.clone(),
         };
@@ -1269,7 +1502,8 @@ mod tests {
         // A relay too old for the handshake hangs up on it.
         let real = std::mem::replace(&mut paired.address, old_relay());
         let err = host::watch(&paired, |_| false, |_| {}).unwrap_err();
-        assert!(format!("{err:#}").contains("older than 0.10"), "{err:#}");
+        assert!(format!("{err:#}").contains("older Plugover"), "{err:#}");
+        assert!(format!("{:#}", host::pair(&paired.address, "desktop", "482913").unwrap_err()).contains("older Plugover"));
         paired.address = real;
         assert_eq!((snap.devices[0].id.as_str(), snap.devices[0].identity.title.as_str()), ("046d:c24f", "Logitech G29 Driving Force"));
 
@@ -1286,12 +1520,12 @@ mod tests {
         // must not outlive the attempt.
         #[cfg(target_os = "linux")]
         {
-            let Err(err) = crate::vhci::attach(&root.join("sys"), &paired, "1-2", None) else { panic!("attached without usbip-host") };
+            let Err(err) = crate::vhci::attach(&root.join("sys"), &paired, "1-2", None, None) else { panic!("attached without usbip-host") };
             assert!(format!("{err:#}").contains("refused"), "the refusal arrives encrypted: {err:#}");
             assert!(relay.lent.lock().unwrap().is_empty(), "a failed lend leaves nothing claimed");
-            // The older handshake, whose keys do not cover the channel, gets no nonce: someone in
-            // the middle could otherwise pass one channel off as another.
-            for magic in [proto::DATA_ENCRYPTED, proto::CONTROL_ENCRYPTED, b"PLG1", b"PLC1"] {
+            // Neither a channel without the handshake nor the handshake from before 0.21, which had
+            // no key exchange, gets an answer: nobody in the middle can ask for a weaker one.
+            for magic in [proto::DATA, proto::CONTROL, b"PLV3"] {
                 let mut s = TcpStream::connect(&paired.address).unwrap();
                 s.write_all(magic).unwrap();
                 s.write_all(&[1u8; 8]).unwrap();
@@ -1299,10 +1533,15 @@ mod tests {
                 // Hung up on, with or without reading the rest.
                 assert!(!matches!(s.read(&mut [0u8; 32]), Ok(n) if n > 0), "{} is refused", String::from_utf8_lossy(magic));
             }
+            // One that pairs as before 0.21 is told why not.
+            let mut s = TcpStream::connect(&paired.address).unwrap();
+            s.write_all(b"PLP2{\"name\":\"old\"}\n").unwrap();
+            let reply: PairReply = proto::recv(&mut BufReader::new(s)).unwrap();
+            assert!(matches!(&reply, PairReply::Refused { reason } if reason.contains("update both")), "{reply:?}");
         }
 
         // The share list applies to a running relay right away.
-        share(&root.join("relay.toml"), None, Some(on("045e:028e"))).unwrap();
+        share_only(&root.join("relay.toml"), &[(None, "045e:028e".into())]).unwrap();
         let mut seen = None;
         host::watch(
             &paired,
@@ -1315,18 +1554,44 @@ mod tests {
         .unwrap();
         assert_eq!(seen.unwrap().devices[0].identity.blocked.as_deref(), Some("not shared by the sender"));
 
-        let request = proto::RelayRequest::Manage { action: crate::maintenance::Action::Info };
+        let request = proto::RelayRequest::Manage { action: Action::Info };
         let details = host::request(&paired, &request).unwrap().details.unwrap();
         assert_eq!(details["current"], proto::VERSION);
         assert_eq!(details["hosts"], 1);
         assert_eq!(details["port"], proto::DEFAULT_PORT);
         assert!(details.get("key").is_none());
-        let interval = |seconds| proto::RelayRequest::Manage { action: crate::maintenance::Action::ReconnectInterval { seconds } };
+        let interval = |seconds| proto::RelayRequest::Manage { action: Action::ReconnectInterval { seconds } };
         assert!(host::request(&paired, &interval(1)).is_err());
         host::request(&paired, &interval(60)).unwrap();
         assert_eq!(relay.state().unwrap().reconnect_seconds, Some(60));
-        let invalid = proto::RelayRequest::BtReconnect { address: "bad".into(), on: true };
-        assert!(host::request(&paired, &invalid).is_err());
+        let invalid = || proto::RelayRequest::BtReconnect { address: "bad".into(), on: true };
+        assert!(host::request(&paired, &invalid()).is_err());
+
+        // One that may not manage the relay still sees how it is, and changes nothing there.
+        let rules = root.join("relay.toml");
+        let limited = set_managing(&rules, "Desktop", false).unwrap();
+        assert!(relay.snapshot(&limited, &limited.hosts[0]).unwrap().no_manage);
+        let refused = |req: proto::RelayRequest| format!("{:#}", host::request(&paired, &req).unwrap_err()).contains("may not manage");
+        for action in [Action::ReconnectInterval { seconds: 30 }, Action::Check, Action::Install { version: "99.0.0".into() }] {
+            assert!(refused(proto::RelayRequest::Manage { action }));
+        }
+        let address = || "AA:BB:CC:DD:EE:FF".to_string();
+        for req in [
+            invalid(),
+            proto::RelayRequest::BtScan { seconds: 0 },
+            proto::RelayRequest::BtPair { address: address() },
+            proto::RelayRequest::BtForget { address: address() },
+            proto::RelayRequest::BtDisconnect { address: address() },
+        ] {
+            assert!(refused(req));
+        }
+        assert_eq!(relay.state().unwrap().reconnect_seconds, Some(60));
+        host::request(&paired, &request).unwrap();
+        set_managing(&rules, "desktop", true).unwrap();
+        host::request(&paired, &interval(30)).unwrap();
+
+        let only = share_only(&rules, &[(None, "046D:c24f".into()), (Some(Risk::Storage), "0781:5581".into())]).unwrap();
+        assert_eq!((only.share, only.risky, only.unshared), (Some(vec!["046d:c24f".into()]), vec!["0781:5581".to_string()], vec![]));
 
         // So does unpairing: the host is told, not just dropped.
         assert_eq!(unpair(&root.join("relay.toml"), "desktop").unwrap().name, "desktop");
@@ -1338,7 +1603,7 @@ mod tests {
     }
 
     fn on(device: &str) -> Change<'_> {
-        Change { device, on: true, risk: None, narrow: true }
+        Change { device, on: true, risk: None }
     }
 
     #[test]
@@ -1359,13 +1624,13 @@ mod tests {
         let (desktop, laptop) = (host(1, "desktop"), host(2, "laptop"));
         state::save(&rules, &RelayState { id: "r1".into(), hosts: vec![desktop.clone(), laptop.clone()], ..Default::default() }).unwrap();
         let relay = Relay::open(root.join("sys"), rules.clone()).unwrap();
-        let blocked = |h: &PairedHost| relay.snapshot(&relay.state().unwrap(), h, false).unwrap().devices.into_iter().map(|d| d.identity.blocked).collect::<Vec<_>>();
+        let blocked = |h: &PairedHost| relay.snapshot(&relay.state().unwrap(), h).unwrap().devices.into_iter().map(|d| d.identity.blocked).collect::<Vec<_>>();
         assert_eq!(blocked(&desktop), [Some("storage device".into()), None]);
         let (s, _other) = net::loopback().unwrap();
         let refused = |h: &PairedHost| format!("{:#}", relay.reserve("1-2", h, &s).err().expect("refused"));
         assert!(refused(&desktop).contains("turn it on"), "{}", refused(&desktop));
 
-        let stick = Change { device: "0781:5581", on: true, risk: Some(Risk::Storage), narrow: false };
+        let stick = Change { device: "0781:5581", on: true, risk: Some(Risk::Storage) };
         share(&rules, None, Some(stick)).unwrap();
         assert_eq!(blocked(&desktop), [None, None], "and the rest stays shared");
         share(&rules, Some("laptop"), Some(Change { on: false, ..stick })).unwrap();
@@ -1381,6 +1646,39 @@ mod tests {
         assert_eq!(blocked(&desktop), [None, None], "turning it on again starts no list");
         share(&rules, None, Some(Change { on: false, ..stick })).unwrap();
         assert_eq!(blocked(&desktop)[0].as_deref(), Some("storage device"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn devices_are_looked_at_again_once_something_is_plugged_in_or_out() {
+        let root = std::env::temp_dir().join(format!("plugover-relay-scan-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let plug = |busid: &str, pid: &str| {
+            let dev = root.join("sys/bus/usb/devices").join(busid);
+            fs::create_dir_all(&dev).unwrap();
+            for (f, v) in [("busnum", "1"), ("devnum", "5"), ("speed", "12"), ("idVendor", "046d"), ("idProduct", pid)] {
+                fs::write(dev.join(f), v).unwrap();
+            }
+        };
+        plug("1-2", "c24f");
+        let relay = Relay::open(root.join("sys"), root.join("relay.toml")).unwrap();
+        let here = || relay.here(false).unwrap().into_iter().map(|d| (d.busid, d.identity.title)).collect::<Vec<_>>();
+        *relay.changes.lock().unwrap() = Some(0);
+        let first = here();
+        assert_eq!(first.len(), 1);
+        plug("1-3", "c294");
+        assert_eq!(here(), first, "nothing was reported");
+        relay.bump();
+        assert_eq!(here().len(), 2);
+        // Another device in the same port is told apart.
+        plug("1-2", "c266");
+        relay.bump();
+        assert_ne!(here()[0].1, first[0].1);
+        // Without reports it looks by itself.
+        *relay.changes.lock().unwrap() = None;
+        fs::remove_dir_all(root.join("sys/bus/usb/devices/1-3")).unwrap();
+        thread::sleep(POLL);
+        assert_eq!(here().len(), 1);
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1406,7 +1704,7 @@ mod tests {
             id: "r1".into(),
             name: "relay".into(),
             address: address.clone(),
-            named: None,
+            named: None, wake: vec![],
             host_id: h.id.clone(),
             key: h.key.clone(),
         };
@@ -1429,7 +1727,7 @@ mod tests {
         assert!(format!("{:#}", take(&laptop, Some("desktop")).unwrap_err()).contains("not shared with this computer"), "turned off while the rest is on");
         share(&rules, Some("laptop"), None).unwrap();
         assert!(share(&rules, Some("nobody"), None).is_err());
-        share(&rules, Some("laptop"), Some(on("054c:0ce6"))).unwrap();
+        share(&rules, Some("laptop"), Some(Change { on: false, ..on("046d:c24f") })).unwrap();
         assert!(format!("{:#}", take(&laptop, Some("desktop")).unwrap_err()).contains("not shared with this computer"));
         let (a, _b) = net::loopback().unwrap();
         assert!(relay.lent.lock().unwrap().contains_key("1-2"), "the desktop keeps it");
@@ -1442,7 +1740,7 @@ mod tests {
         }
         share(&rules, Some("laptop"), None).unwrap();
         let limited = set_takeover(&rules, "laptop", false).unwrap();
-        let snap = relay.snapshot(&limited, &laptop, false).unwrap();
+        let snap = relay.snapshot(&limited, &laptop).unwrap();
         assert!(snap.free_only && snap.devices[0].identity.blocked.is_none());
         assert!(format!("{:#}", take(&laptop, Some("desktop")).unwrap_err()).contains("only connect free devices"));
         assert!(!relay.lent.lock().unwrap()["1-2"].taken);
@@ -1463,6 +1761,15 @@ mod tests {
         relay.reserve("1-2", &laptop, &a).unwrap();
         assert!(relay.promised.lock().unwrap().is_empty(), "the promise is kept");
 
+        // Someone here takes it back, which every host is told until one connects it again.
+        let recalled = || relay.here(false).unwrap()[0].recalled;
+        assert!(!recalled());
+        relay.do_here(local::Ask::TakeBack { busid: "1-2".into() }).unwrap();
+        assert!(recalled());
+        relay.lent.lock().unwrap().clear();
+        relay.reserve("1-2", &laptop, &a).unwrap();
+        assert!(!recalled());
+
         let _ = fs::remove_dir_all(root);
     }
 
@@ -1476,6 +1783,81 @@ mod tests {
             }
         });
         address
+    }
+
+    /// A sender before 0.21 hangs up on the handshake of this one, and still takes an update.
+    #[test]
+    fn an_older_sender_can_be_told_to_update() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let (address, key) = (l.local_addr().unwrap().to_string(), [7u8; 32]);
+        let sender = thread::spawn(move || {
+            let mut asked = Vec::new();
+            for mut s in l.incoming().flatten().take(3) {
+                let mut hello = [0u8; 4 + 4 + 8 + 32];
+                s.read_exact(&mut hello[..4]).unwrap();
+                if &hello[..4] != b"PLV3" {
+                    continue;
+                }
+                s.read_exact(&mut hello[4..]).unwrap();
+                let nonce = [5u8; 32];
+                s.write_all(&nonce).unwrap();
+                let both = [&nonce[..], &hello[16..], &hello[4..8]].concat();
+                let mut tag = [0u8; auth::TAG_LEN];
+                s.read_exact(&mut tag).unwrap();
+                assert!(auth::verify(&key, &both, proto::REQUEST_CONTEXT, &tag));
+                let (r, mut w) = tls::wrap(s.try_clone().unwrap(), s, &auth::Session::before_0_21(key, both), true);
+                asked.push(proto::read_line(&mut BufReader::new(r)).unwrap().unwrap());
+                proto::send(&mut w, &proto::RelayReply { ok: true, details: Some(serde_json::json!({ "current": "0.20.0" })), ..Default::default() }).unwrap();
+            }
+            asked
+        });
+        let relay = PairedRelay { id: "r".into(), name: "rig".into(), address, named: None, wake: vec![], host_id: hex::encode([1u8; 8]), key: hex::encode(key) };
+        let install = proto::RelayRequest::Manage { action: proto::Action::Install { version: "0.21.1".into() } };
+        assert_eq!(host::request(&relay, &install).unwrap().details.unwrap()["current"], "0.20.0");
+        assert!(host::request(&relay, &proto::RelayRequest::Take { busid: "1-2".into(), expected_owner: None }).is_err(), "and nothing else");
+        assert_eq!(sender.join().unwrap(), ["{\"op\":\"manage\",\"action\":{\"action\":\"install\",\"version\":\"0.21.1\"}}\n"]);
+    }
+
+    /// How many pings a sender gets in the two seconds after it sent `snap`, and how many of them
+    /// the receiver timed.
+    fn pings(snap: Snapshot) -> (usize, usize) {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let (address, key) = (l.local_addr().unwrap().to_string(), [7u8; 32]);
+        let sender = thread::spawn(move || {
+            let mut s = l.accept().unwrap().0;
+            let mut hello = [0u8; 4 + 4 + 8 + 32];
+            s.read_exact(&mut hello).unwrap();
+            let ours = auth::Half::new();
+            s.write_all(&ours.public).unwrap();
+            let session = ours.meet(hello[16..].try_into().unwrap(), &key, proto::CONTROL, true).unwrap();
+            s.read_exact(&mut [0u8; auth::TAG_LEN]).unwrap();
+            let (r, mut w) = tls::wrap(s.try_clone().unwrap(), s.try_clone().unwrap(), &session, true);
+            proto::send(&mut w, &snap).unwrap();
+            let (mut r, start, mut n) = (BufReader::new(r), Instant::now(), 0);
+            while start.elapsed() < Duration::from_millis(2200) {
+                let Ping { ping } = proto::recv(&mut r).unwrap();
+                proto::send(&mut w, &Pong { pong: ping }).unwrap();
+                n += 1;
+            }
+            let _ = s.shutdown(std::net::Shutdown::Both);
+            n
+        });
+        let relay = PairedRelay { id: "r".into(), name: "rig".into(), address, named: None, wake: vec![], host_id: hex::encode([1u8; 8]), key: hex::encode(key) };
+        let timed = std::cell::Cell::new(0);
+        let _ = host::watch(&relay, |_| true, |_| timed.set(timed.get() + 1));
+        (sender.join().unwrap(), timed.get())
+    }
+
+    #[test]
+    fn a_device_over_wifi_keeps_the_radios_awake() {
+        let snap = Snapshot { free_only: false, no_manage: false, using: true, wireless: true, wake: vec![], bluetooth: false, relay_id: "r".into(), relay: "rig".into(), devices: vec![], version: "1".into() };
+        let quiet = [Snapshot { using: false, ..snap.clone() }, Snapshot { wireless: false, wake: vec![], ..snap.clone() }].map(|s| thread::spawn(move || pings(s)));
+        let (sent, timed) = pings(snap);
+        assert!(sent > 20 && timed <= 3, "{sent} sent, {timed} timed");
+        for q in quiet {
+            let (sent, _) = q.join().unwrap();
+            assert!(sent <= 4, "{sent} sent over a cable or for nothing");
+        }
     }
 
     #[test]
@@ -1526,10 +1908,10 @@ mod tests {
         }
         assert!(relay.unproven.lock().unwrap().is_empty(), "their threads end with them");
         let mut s = TcpStream::connect(address).unwrap();
-        s.write_all(&[&proto::BOUND[..], proto::CONTROL_ENCRYPTED, &[1u8; 8], &[2u8; 32]].concat()).unwrap();
-        let mut nonce = [0u8; 32];
-        s.read_exact(&mut nonce).unwrap();
-        assert_eq!(&nonce, proto::UNPAIRED, "and others get answers again");
+        s.write_all(&[&proto::HELLO[..], proto::CONTROL, &[1u8; 8], &[2u8; 32]].concat()).unwrap();
+        let mut answer = [0u8; 32];
+        s.read_exact(&mut answer).unwrap();
+        assert_eq!(&answer, proto::UNPAIRED, "and others get answers again");
         fs::remove_dir_all(root).unwrap();
 
         // One machine fills its share, others still get in, up to the limit for all.
@@ -1544,6 +1926,32 @@ mod tests {
         assert_eq!(m.lock().unwrap().values().sum::<usize>(), UNPROVEN);
         release(&m, ip(1));
         assert!(admit(&m, ip(n)), "a slot freed is taken again");
+    }
+
+    #[test]
+    fn a_sender_that_stops_lets_go_of_everyone() {
+        let root = std::env::temp_dir().join(format!("plugover-relay-stop-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("sys/bus/usb/devices")).unwrap();
+        let relay = Arc::new(Relay::open(root.join("sys"), root.join("relay.toml")).unwrap());
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let server = relay.clone();
+        let serving = thread::spawn(move || server.accept(listener));
+        let code = open_pairing(&root.join("relay.toml"), false).unwrap();
+        let paired = host::pair(&address, "desktop", &code).unwrap();
+        let (seen, first) = std::sync::mpsc::channel();
+        let watching = thread::spawn(move || host::watch(&paired, |_| seen.send(()).is_ok(), |_| {}));
+        first.recv_timeout(Duration::from_secs(5)).unwrap();
+        let (ours, mut theirs) = net::loopback().unwrap();
+        relay.lent.lock().unwrap().insert("1-2".into(), Lend { host_id: "h".into(), host: "desktop".into(), live: true, conn: Some(ours), taken: false });
+
+        relay.stop();
+        assert_eq!(theirs.read(&mut [0; 1]).unwrap(), 0, "what is lent comes back");
+        serving.join().unwrap().unwrap();
+        assert!(watching.join().unwrap().is_err(), "the receiver is hung up on");
+        assert!(TcpStream::connect(&address).is_err(), "nobody listens anymore");
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

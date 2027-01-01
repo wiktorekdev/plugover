@@ -31,6 +31,16 @@ You can also install from PowerShell, where SmartScreen does not ask:
 irm https://github.com/wiktorekdev/plugover/releases/latest/download/installer.ps1 | iex
 ```
 
+## Android
+
+An Android phone, tablet or TV box can be a sender. [Android](android.md) says how to install the
+app and what is different there.
+
+## For a computer without Plugover
+
+A Raspberry Pi can be the receiver for a computer you cannot install anything on, and hand the
+devices on to it [over a USB cable](cable.md).
+
 ## What setup does
 
 Setup shows its plan first and changes nothing until you agree. [Files and services](files.md) lists
@@ -68,9 +78,8 @@ lists the other options.
 
 ## Updating
 
-Open **Settings** and choose **Check for updates**, or run `plugover update`. Update the receiver
-and every sender; a receiver can also [update its senders](panel.md#senders). Pairings and settings
-stay.
+Open **Settings** on the receiver and choose **Check for updates**. It can update its senders right
+after itself. `plugover update` updates only the computer you run it on. Pairings and settings stay.
 
 Plugover installs only releases with a valid signature. If a new version does not work, the previous
 one comes back.

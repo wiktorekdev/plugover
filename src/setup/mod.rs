@@ -7,19 +7,21 @@ mod linux;
 #[cfg(not(windows))]
 use linux as os;
 #[cfg(not(windows))]
-pub use linux::{add_launcher, input_readable, punktfunk_lacks_plugin};
+pub use linux::{CABLE_SOCKET, CABLE_STATE, add_launcher, cable, input_readable, is_root, punktfunk_lacks_plugin};
 pub use os::{autostart, fix, installed, open, open_window, set_autostart};
 #[cfg(windows)]
 pub use windows::{finish_usbip, notify, ps, supervise, usbip_outdated, usbip_postponed, usbip_version};
-#[cfg(all(windows, feature = "window"))]
-pub use windows::start_if_stopped;
+#[cfg(feature = "window")]
+pub use os::start_if_stopped;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
 use windows as os;
 
+pub use crate::release::newer;
 use crate::{
     proto::VERSION,
+    release::{self, DOWNLOADS, RELEASES, check_sha256, check_signature},
     term::{ACCENT, BAD, BOLD, DIM, cmd, fail, ok, paint, warn},
 };
 use anstream::println;
@@ -31,7 +33,7 @@ use crossterm::{
 };
 use std::{
     fs,
-    io::{IsTerminal, Read, Write, stdin, stdout},
+    io::{IsTerminal, Write, stdin, stdout},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
@@ -45,12 +47,17 @@ use std::{
 #[derive(clap::Args, Clone, Default)]
 pub struct Args {
     /// Install the receiver (the devices are used here); with --uninstall, remove only the receiver.
-    // The updater of 0.13 and older passes the names from before 0.20 to the new version's setup.
+    // The updater of 0.13 and older passes these older names to the new version's setup.
     #[arg(long = "receiver", alias = "host")]
     pub host: bool,
     /// Install the sender (the devices are plugged in here); with --uninstall, remove only the sender.
     #[arg(long = "sender", alias = "relay")]
     pub relay: bool,
+    /// Install the receiver on a small computer that hands the devices on over its USB cable, such as
+    /// a Raspberry Pi 4 or 5, to a computer without Plugover.
+    #[cfg(not(windows))]
+    #[arg(long, conflicts_with_all = ["host", "relay", "uninstall"])]
+    pub cable: bool,
     /// Remove Plugover from this computer: every role installed, or the one --sender or --receiver names.
     #[arg(long)]
     pub uninstall: bool,
@@ -255,6 +262,8 @@ fn setup(args: Args) -> Result<()> {
         (true, true, _) => BOTH.into(),
         (true, _, _) => vec![Role::Host],
         (_, true, _) => vec![Role::Relay],
+        #[cfg(not(windows))]
+        _ if ctx.args.cable => vec![Role::Host],
         _ if !ctx.interactive => bail!("no terminal to ask on; pass --receiver, --sender or --uninstall"),
         _ => choose(&found)?,
     };
@@ -430,18 +439,6 @@ pub fn report(endpoint: &Path, host_config: &Path, relay_state: &Path) {
     }
 }
 
-const RELEASES: &str = "https://api.github.com/repos/wiktorekdev/plugover/releases/latest";
-const DOWNLOADS: &str = "https://github.com/wiktorekdev/plugover/releases/download";
-/// Signs every release's SHA256SUMS (scripts/build.sh); the same key as packaging/release-key.pem.
-const RELEASE_KEY: &str = "36f00a35e08acd30f5b87010dfa33c62c9e4b4e8318f5a332e5c4b515ba7cb72";
-
-/// "0.10.1" > "0.9.3", compared as numbers.
-pub fn newer(a: &str, b: &str) -> bool {
-    // A build between releases (`0.9.0+abc1234`) counts as the release it follows.
-    let parse = |v: &str| v.split('+').next().unwrap_or(v).split('.').map(|p| p.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>();
-    parse(a) > parse(b)
-}
-
 pub fn packaged_install() -> bool { os::is_packaged() }
 
 fn curl() -> &'static str {
@@ -459,9 +456,7 @@ fn asset(version: &str) -> String {
 
 /// The newest release's version, from GitHub.
 pub fn latest_release() -> Result<String> {
-    let release: serde_json::Value = serde_json::from_str(&exec(Command::new(curl()).args(["-fsSL", "-m", "20", "-H", "Accept: application/vnd.github+json", RELEASES]))?)
-        .context("GitHub answered something unexpected")?;
-    Ok(release["tag_name"].as_str().context("the latest release has no tag")?.trim_start_matches('v').to_string())
+    release::version_in(&exec(Command::new(curl()).args(["-fsSL", "-m", "20", "-H", "Accept: application/vnd.github+json", RELEASES]))?)
 }
 
 pub fn service_binary(relay: bool) -> Option<PathBuf> {
@@ -487,11 +482,7 @@ pub fn verified_download(latest: &str, verifying: impl FnOnce()) -> Result<(Path
         // Whoever could swap the file on GitHub could swap the checksums too, but not sign them.
         verifying();
         check_signature(&fs::read(&sums)?, &fs::read(&sig)?)?;
-        let want = fs::read_to_string(&sums)?
-            .lines()
-            .find_map(|l| l.strip_suffix(&asset(latest)).map(|h| h.trim().to_string()))
-            .context("SHA256SUMS does not list this platform's file")?;
-        check_sha256(&file, &want)?;
+        check_sha256(&file, &release::sum_of(&asset(latest), &fs::read_to_string(&sums)?)?)?;
         #[cfg(unix)]
         fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
         Ok(file)
@@ -855,37 +846,23 @@ pub fn plugin_file() -> String {
     format!("punktfunk-plugin-plugover-{VERSION}.tgz")
 }
 
+/// The files of our plugin in punktfunk's folder, one for each version that was installed there.
+pub fn plugin_files(vendor: &Path) -> impl Iterator<Item = PathBuf> {
+    let ours = |p: &PathBuf| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("punktfunk-plugin-plugover-"));
+    fs::read_dir(vendor).into_iter().flatten().flatten().map(|e| e.path()).filter(ours)
+}
+
+/// Removes the plugin's files from earlier versions, once punktfunk has the one at `now`.
+fn drop_old_plugins(now: &Path) {
+    for old in now.parent().into_iter().flat_map(plugin_files).filter(|p| p != now) {
+        let _ = fs::remove_file(old);
+    }
+}
+
 /// Whether `path` is the binary running now, which cannot (Windows) or need not be copied over.
 pub fn is_me(path: &Path) -> bool {
     let me = std::env::current_exe().and_then(fs::canonicalize).ok();
     me.is_some() && fs::canonicalize(path).ok() == me
-}
-
-/// Checks that a release's SHA256SUMS was signed with Plugover's release key.
-fn check_signature(sums: &[u8], sig: &[u8]) -> Result<()> {
-    use ed25519_dalek::{Signature, VerifyingKey};
-    let key: [u8; 32] = hex::decode(RELEASE_KEY)?.try_into().expect("32 bytes");
-    let key = VerifyingKey::from_bytes(&key).expect("a valid release key");
-    let sig = Signature::from_slice(sig).map_err(|_| anyhow::anyhow!("the release's signature is malformed"))?;
-    key.verify_strict(sums, &sig).map_err(|_| anyhow::anyhow!("the release is not signed with Plugover's key; nothing was installed"))
-}
-
-/// Checks a downloaded file against its pinned SHA-256.
-pub fn check_sha256(path: &Path, want: &str) -> Result<()> {
-    use sha2::{Digest, Sha256};
-    let mut f = fs::File::open(path)?;
-    let mut h = Sha256::new();
-    let mut buf = vec![0u8; 1 << 16];
-    loop {
-        let n = f.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        h.update(&buf[..n]);
-    }
-    let got = hex::encode(h.finalize());
-    anyhow::ensure!(got == want, "{} does not match its checksum (got {got}); nothing from it was installed", path.display());
-    Ok(())
 }
 
 pub fn next_steps_host() {
@@ -944,22 +921,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_build_between_releases_counts_as_the_one_it_follows() {
-        assert!(newer("0.10.0", "0.9.0+abc1234") && !newer("0.9.0+abc1234", "0.9.0") && !newer("0.9.0", "0.9.0+abc1234"));
-        assert!(newer("0.9.1", "0.9.0") && !newer("0.9.0", "0.10.0"));
-    }
-
-    #[test]
-    fn releases_must_be_signed_with_the_release_key() {
-        let sums = b"abc  plugover-9.9.9-linux-x86_64\n";
-        // Made with: openssl pkeyutl -sign -inkey <release key> -rawin -in <sums>
-        let sig = hex::decode(
-            "a39fd7a6f819be4d94eae718f194786cdf2854fa5643ca4fa19b59948021a5ffb39656562689a5b4a0935c658ffb6dd362f022c0c216cdc303a99fb37cbfa903",
-        )
-        .unwrap();
-        check_signature(sums, &sig).unwrap();
-        assert!(check_signature(b"abd  plugover-9.9.9-linux-x86_64\n", &sig).is_err(), "changed checksums");
-        assert!(check_signature(sums, &sig[1..]).is_err());
+    fn an_update_leaves_one_plugin_file_and_what_is_not_ours() {
+        let dir = std::env::temp_dir().join(format!("plugover-plugins-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let now = dir.join(plugin_file());
+        for name in ["punktfunk-plugin-plugover-0.1.1.tgz", "punktfunk-plugin-other-1.0.0.tgz"] {
+            fs::write(dir.join(name), "").unwrap();
+        }
+        fs::write(&now, "").unwrap();
+        drop_old_plugins(&now);
+        assert_eq!(plugin_files(&dir).collect::<Vec<_>>(), [now]);
+        assert!(dir.join("punktfunk-plugin-other-1.0.0.tgz").exists());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

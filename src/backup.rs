@@ -76,6 +76,7 @@ mod tests {
             r#"
             desktop = ["046d:c52b"]
             no_update_checks = true
+            no_reconnect = true
             sources = ["sunshine"]
             [[relay]]
             id = "r1"
@@ -105,7 +106,7 @@ mod tests {
         assert_eq!((back.automation, back.window["theme"].as_str()), (automation, Some("dark")));
         let mut there = HostConfig { relay: here.relay.clone(), ..Default::default() };
         back.receiver.put_into(&mut there);
-        assert_eq!((&there.auto, &there.device_name, &there.desktop, there.no_update_checks, &there.alerts), (&here.auto, &here.device_name, &here.desktop, true, &here.alerts));
+        assert_eq!((&there.auto, &there.device_name, &there.desktop, there.no_update_checks, there.no_reconnect, &there.alerts), (&here.auto, &here.device_name, &here.desktop, true, true, &here.alerts));
         assert_eq!(there.relay.len(), 1);
         for bad in ["theme = \"dark\"", "nonsense", "[[relay]]\nid = \"r1\""] {
             assert!(format!("{:#}", read(bad).unwrap_err()).contains("not a file with settings"));

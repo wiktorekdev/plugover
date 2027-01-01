@@ -8,6 +8,16 @@ impl Daemon {
         Some(self.automations.doing())
     }
 
+    #[cfg(any(target_os = "linux", windows))]
+    fn automations_changed(&self) -> u64 {
+        self.automations.changed()
+    }
+
+    #[cfg(not(any(target_os = "linux", windows)))]
+    fn automations_changed(&self) -> u64 {
+        0
+    }
+
     #[cfg(not(any(target_os = "linux", windows)))]
     fn doing(&self) -> Option<Vec<crate::automations::Doing>> {
         None
@@ -22,6 +32,7 @@ impl Daemon {
         #[cfg(not(target_os = "linux"))]
         let ports = Vec::new();
         let (failed, rtt, tracks) = (self.failed.lock().unwrap(), self.rtt.lock().unwrap(), self.tracks.lock().unwrap());
+        let missed = self.missed.lock().unwrap();
         let relays = cfg
             .relay
             .iter()
@@ -87,7 +98,8 @@ impl Daemon {
                         overlap,
                         mode: matched.map(|a| a.mode).unwrap_or_default(),
                         always: matched.is_some_and(|a| a.always(watching)),
-                        error: (!here && !elsewhere && matched.is_some()).then(|| failed.get(slot).map(|(why, _)| why.clone())).flatten(),
+                        returning: !here && missed.contains_key(slot),
+                        error: (!here && !elsewhere && (matched.is_some() || missed.contains_key(slot))).then(|| failed.get(slot).map(|(why, _)| why.clone())).flatten(),
                         history: tracks.get(slot).map(|t| t.history.clone()).unwrap_or_default(),
                         naming: Some(api::DeviceNaming { model_title, model_name, model_kind, instance_name, serial }),
                         no_force_feedback,
@@ -114,7 +126,7 @@ impl Daemon {
                         });
                         let named = names.clone().find(|n| n.serial.is_none())
                             .or_else(|| names.next().filter(|_| names.next().is_none()));
-                        // Rules from before 0.5 have no title; the catalog may still know the device.
+                        // A rule made while the device was away has no title; the catalog may know it.
                         let title = named.map(|n| n.name.clone())
                             .or_else(|| cfg.model_label(&a.device).and_then(|l| l.name.clone()))
                             .or_else(|| a.title.clone())
@@ -123,6 +135,7 @@ impl Daemon {
                         api::Missing {
                             id: a.device.clone(),
                             title,
+                            kind: cfg.model_label(&a.device).and_then(|l| l.kind).or_else(|| catalog::catalog_kind(&a.device)),
                             port: a.port.clone(),
                             serial: a.serial.clone(),
                             ambiguous: a.serial.as_ref().is_some_and(|sn| devices.iter().any(|d|
@@ -133,21 +146,25 @@ impl Daemon {
                     .collect();
                 api::RelayStatus {
                     free_only: snap.is_some_and(|s| s.free_only),
-                    management: snap.and_then(|s| s.management),
+                    no_manage: snap.is_some_and(|s| s.no_manage),
                     id: r.id.clone(),
                     name: r.name.clone(),
                     address: r.address.clone(),
                     online: snap.is_some(),
-                    version: snap.map(|s| s.version.clone()).filter(|v| !v.is_empty()),
-                    bluetooth: snap.and_then(|s| s.bluetooth),
-                    pairing_required: Some(snap.is_none() && errors.get(&r.id).is_some_and(|e| e.pairing_required)),
+                    version: snap.map(|s| s.version.clone()),
+                    bluetooth: snap.is_some_and(|s| s.bluetooth),
+                    pairing_required: snap.is_none() && errors.get(&r.id).is_some_and(|e| e.pairing_required),
+                    hung_up: snap.is_none() && errors.get(&r.id).is_some_and(|e| e.hung_up),
+                    wake: if snap.is_some() { None } else { self.wake_state(r) },
                     error: if snap.is_some() { None } else { errors.get(&r.id).map(|e| e.message.clone()) },
+                    trouble: errors.get(&r.id).filter(|_| snap.is_none()).and_then(|e| e.trouble),
+                    gone_since: errors.get(&r.id).filter(|_| snap.is_none()).and_then(|e| e.gone_since),
                     latency: snap.and(rtt.get(&r.id)).and_then(|s| api::Latency::of(&s.iter().copied().collect::<Vec<_>>())),
                     devices: devices.iter().zip(&keys).map(status).collect(),
                     missing,
                 }
             })
             .collect();
-        api::Status { host: self.name.clone(), version: proto::VERSION.into(), session: self.session.load(Ordering::SeqCst), sessions, watching, bluetooth: cfg!(any(target_os = "linux", windows)), screens: cfg!(target_os = "linux"), tests: cfg!(any(target_os = "linux", windows)), update: self.update.lock().unwrap().clone(), relays, ports, quitting: self.quitting.load(Ordering::SeqCst), automations: self.doing() }
+        api::Status { host: self.name.clone(), version: proto::VERSION.into(), session: self.session.load(Ordering::SeqCst), sessions, watching, bluetooth: cfg!(any(target_os = "linux", windows)), screens: cfg!(target_os = "linux"), tests: cfg!(any(target_os = "linux", windows)), update: self.update.lock().unwrap().clone(), relays, ports, quitting: self.quitting.load(Ordering::SeqCst), automations: self.doing(), automations_changed: self.automations_changed() }
     }
 }

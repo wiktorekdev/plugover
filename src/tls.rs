@@ -1,7 +1,7 @@
 //! Encryption of Plugover's connections: TLS 1.3 records with AES-128-GCM, byte for byte what the
 //! kernel's TLS (kTLS) writes, so either side can encrypt in the kernel or here and they still
-//! understand each other. There is no TLS handshake: both sides derive the keys from the pairing
-//! key and the connection's nonce, so every connection gets its own.
+//! understand each other. There is no TLS handshake: both sides derive the keys from the
+//! connection's `auth::Session`, so every connection gets its own.
 //!
 //! The kernel does it for USB traffic on Linux when its tls module is there (`net::encrypt`);
 //! Plugover does it for the control channel, on Windows, and where the kernel cannot.
@@ -14,7 +14,7 @@ use aes_gcm::{
 use std::io::{self, Read, Write};
 
 /// Largest plaintext in one record, as TLS 1.3 allows.
-const MAX_RECORD: usize = 1 << 14;
+pub const MAX_RECORD: usize = 1 << 14;
 const TAG: usize = 16;
 const HEADER: usize = 5;
 /// TLS 1.3 records all say application data, TLS 1.2, on the outside.
@@ -27,9 +27,9 @@ pub struct Keys {
 }
 
 /// The keys this side sends with and receives with.
-pub fn keys(pairing: &auth::Key, nonce: &[u8], relay: bool) -> (Keys, Keys) {
+pub fn keys(session: &auth::Session, relay: bool) -> (Keys, Keys) {
     let derive = |direction| {
-        let t = auth::sign(pairing, nonce, direction);
+        let t = session.sign(direction);
         Keys { key: t[..16].try_into().unwrap(), iv: t[16..28].try_into().unwrap() }
     };
     let (to_host, to_relay) = (derive("plugover relay to host"), derive("plugover host to relay"));
@@ -147,8 +147,8 @@ impl<R: Read> Read for Reader<R> {
 }
 
 /// Encrypts a connection here: the reader and writer to use instead of the stream.
-pub fn wrap<R: Read, W: Write>(read: R, write: W, pairing: &auth::Key, nonce: &[u8], relay: bool) -> (Reader<R>, Writer<W>) {
-    let (tx, rx) = keys(pairing, nonce, relay);
+pub fn wrap<R: Read, W: Write>(read: R, write: W, session: &auth::Session, relay: bool) -> (Reader<R>, Writer<W>) {
+    let (tx, rx) = keys(session, relay);
     let inner = io::BufReader::with_capacity(HEADER + MAX_RECORD + 256, read);
     (Reader { inner, cipher: Cipher::new(rx), plain: Vec::new(), at: 0 }, Writer { inner: write, cipher: Cipher::new(tx), record: Vec::new() })
 }
@@ -164,14 +164,14 @@ mod tests {
         (a, l.accept().unwrap().0)
     }
 
-    fn wrapped(s: &TcpStream, key: &auth::Key, relay: bool) -> (Reader<TcpStream>, Writer<TcpStream>) {
-        wrap(s.try_clone().unwrap(), s.try_clone().unwrap(), key, &[9u8; 32], relay)
+    fn wrapped(s: &TcpStream, key: auth::Key, relay: bool) -> (Reader<TcpStream>, Writer<TcpStream>) {
+        wrap(s.try_clone().unwrap(), s.try_clone().unwrap(), &auth::Session::of(key), relay)
     }
 
     #[test]
     fn records_round_trip_and_hide_the_data() {
         let (host, relay) = pair();
-        let ((mut hr, mut hw), (mut rr, mut rw)) = (wrapped(&host, &[7; 32], false), wrapped(&relay, &[7; 32], true));
+        let ((mut hr, mut hw), (mut rr, mut rw)) = (wrapped(&host, [7; 32], false), wrapped(&relay, [7; 32], true));
         let big = vec![0xab; MAX_RECORD * 2 + 5];
         hw.write_all(b"submit urb").unwrap();
         hw.write_all(&big).unwrap();
@@ -184,7 +184,7 @@ mod tests {
         assert_eq!(&got, b"urb done");
 
         let (host, mut plain) = pair();
-        wrapped(&host, &[7; 32], false).1.write_all(b"submit urb").unwrap();
+        wrapped(&host, [7; 32], false).1.write_all(b"submit urb").unwrap();
         let mut wire = [0u8; HEADER + 10 + 1 + TAG];
         plain.read_exact(&mut wire).unwrap();
         assert_eq!(wire[..3], [0x17, 0x03, 0x03]);
@@ -194,14 +194,14 @@ mod tests {
     #[test]
     fn tampering_and_wrong_keys_fail() {
         let (host, relay) = pair();
-        wrapped(&host, &[7; 32], false).1.write_all(b"submit urb").unwrap();
-        assert!(wrapped(&relay, &[8; 32], true).0.read_exact(&mut [0u8; 10]).is_err(), "another key");
+        wrapped(&host, [7; 32], false).1.write_all(b"submit urb").unwrap();
+        assert!(wrapped(&relay, [8; 32], true).0.read_exact(&mut [0u8; 10]).is_err(), "another key");
 
         // One flipped bit on the way.
         let mut record = Vec::new();
-        wrap(io::empty(), &mut record, &[7; 32], &[9; 32], false).1.write_all(b"press A").unwrap();
+        wrap(io::empty(), &mut record, &auth::Session::of([7; 32]), false).1.write_all(b"press A").unwrap();
         record[HEADER + 2] ^= 1;
-        let (mut r, _) = wrap(&record[..], io::sink(), &[7; 32], &[9; 32], true);
+        let (mut r, _) = wrap(&record[..], io::sink(), &auth::Session::of([7; 32]), true);
         assert_eq!(r.read(&mut [0u8; 7]).unwrap_err().kind(), io::ErrorKind::InvalidData);
     }
 }

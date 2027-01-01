@@ -10,6 +10,8 @@
 #   installer.sh, installer.ps1              download the binary of this release and run setup
 #   plugover_<version>_{amd64,arm64,armhf}.deb   Debian packages
 #   winget/                                  manifests for a microsoft/winget-pkgs pull request
+#   plugover-android.apk                     the Android app, which scripts/android.sh builds and the
+#                                            release workflow adds
 #   aur/                                     PKGBUILD for the plugover-bin AUR package
 #   SHA256SUMS, SHA256SUMS.sig                checksums, signed with the release key
 # The punktfunk plugin is built first and goes inside every binary.
@@ -44,14 +46,18 @@ prepare() {
 # Every Linux release is a static musl build. The window needs the desktop's own graphics drivers,
 # so it is a second build for glibc 2.31 and later, packed inside the first; 32-bit ARM has none.
 compile() {
-    local arch=${1#*-} window=
+    local arch=${1#*-} window= target linker
     case $1 in
     linux-*)
         if [ "$arch" != armv7 ]; then
             cargo zigbuild --profile window --features window --target "$arch-unknown-linux-gnu.2.31"
             window=$PWD/target/$arch-unknown-linux-gnu/window/plugover
         fi
-        PLUGOVER_WINDOW=$window cargo zigbuild --release --target "${linux[$arch]}"
+        # Linked by Rust alone, with the musl it brings: the malloc in zig's musl keeps memory that was
+        # given back, and a sender grew by a megabyte a minute with it. Nothing in here is C.
+        target=${linux[$arch]}
+        linker=CARGO_TARGET_$(tr a-z- A-Z_ <<<"$target")_LINKER
+        env "$linker=rust-lld" PLUGOVER_WINDOW="$window" cargo build --release --target "$target"
         cp "target/${linux[$arch]}/release/plugover" "dist/plugover-$version-$1"
         ;;
     windows-*)
@@ -125,7 +131,7 @@ done
 
 (cd dist && sha256sum -- plugover* installer.* >SHA256SUMS)
 # `plugover update` installs only releases signed with this key (its public half is
-# packaging/release-key.pem, and in src/setup/mod.rs). Keep a backup: without it, no update can be
+# packaging/release-key.pem, and in src/release.rs). Keep a backup: without it, no update can be
 # signed and every install would have to be updated by hand.
 key=${PLUGOVER_SIGNING_KEY:-$HOME/.config/plugover-release/key.pem}
 if [ -r "$key" ]; then

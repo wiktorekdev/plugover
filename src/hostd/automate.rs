@@ -31,6 +31,8 @@ type Key = (u32, String);
 pub(super) struct Automations {
     path: PathBuf,
     list: Mutex<Vec<Automation>>,
+    /// Another number with each change, also after a restart.
+    changed: std::sync::atomic::AtomicU64,
     runs: Mutex<HashMap<Key, Arc<Run>>>,
     /// Devices that automations keep connected, by automation.
     asked: Mutex<HashMap<Key, Vec<AutoRule>>>,
@@ -150,10 +152,17 @@ impl Automations {
     pub(super) fn load(config: &Path) -> Self {
         let path = config.with_file_name("automations.toml");
         let list = state::load::<auto::File>(&path).unwrap_or_else(|e| {
-            eprintln!("the automations were not read: {e:#}");
+            // The next change writes the file anew, and someone may still want what is in it.
+            let kept = path.with_extension("unread.toml");
+            let _ = fs::copy(&path, &kept);
+            eprintln!("the automations were not read, a copy is in {}: {e:#}", kept.display());
             Default::default()
         });
-        Self { path, list: Mutex::new(list.automation), runs: Mutex::default(), asked: Mutex::default(), unready: Mutex::default(), met: Mutex::default(), known: Mutex::default(), stores: Mutex::default() }
+        Self { path, list: Mutex::new(list.automation), changed: (state::now() * 1000).into(), runs: Mutex::default(), asked: Mutex::default(), unready: Mutex::default(), met: Mutex::default(), known: Mutex::default(), stores: Mutex::default() }
+    }
+
+    pub(super) fn changed(&self) -> u64 {
+        self.changed.load(Ordering::SeqCst)
     }
 
     /// The devices automations want connected now.
@@ -293,7 +302,10 @@ impl Daemon {
                 When::Battery { .. } | When::Charging { .. } => match seen.batteries.get(&key).filter(|(at, _)| at.elapsed() < BATTERIES) {
                     Some((_, now)) => *now,
                     None => {
-                        let now = self.is_so(when).unwrap_or(false);
+                        // A device that changes hands says nothing for a moment, which is no news.
+                        let before = seen.batteries.get(&key).is_some_and(|(_, now)| *now);
+                        let there = || when.device().is_some_and(|d| matches!(d, Which::One(d) if !self.spots(d).is_empty()));
+                        let now = self.is_so(when).unwrap_or_else(|_| before && there());
                         seen.batteries.insert(key.clone(), (Instant::now(), now));
                         now
                     }
@@ -532,11 +544,9 @@ impl Daemon {
                     Some(Which::Any) => self.attached.lock().unwrap().keys().cloned().collect(),
                     device => self.here(&chosen(device)?),
                 };
-                for (relay, busid) in &here {
-                    self.handle(Request::Detach { relay: Some(relay.clone()), busid: busid.clone() })?;
-                }
-                if !here.is_empty() {
-                    undo.push(Undo::Connect(here));
+                for slot in here {
+                    self.handle(Request::Detach { relay: Some(slot.0.clone()), busid: slot.1.clone() })?;
+                    undo.push(Undo::Connect(vec![slot]));
                 }
             }
             Step::Reconnect { device } => {
@@ -760,6 +770,7 @@ impl Daemon {
             drop(unready);
             state::save(&a.path, &auto::File { automation: list.clone() })?;
             *current = list.clone();
+            a.changed.fetch_add(1, Ordering::SeqCst);
         }
         // One that is on its way goes on as it was; what no longer starts it ends it.
         a.runs.lock().unwrap().retain(|key, run| {
@@ -790,8 +801,10 @@ impl Daemon {
         Ok(())
     }
 
-    pub(super) fn automations(&self) -> Vec<Automation> {
-        self.automations.list.lock().unwrap().clone()
+    /// The automations, and the number of their last change.
+    pub(super) fn automations(&self) -> (Vec<Automation>, u64) {
+        let list = self.automations.list.lock().unwrap();
+        (list.clone(), self.automations.changed())
     }
 }
 
@@ -917,9 +930,11 @@ mod tests {
         b.stream("steam", true);
         b.until("started again", || b.log().contains(&"other start".into()));
         // Turned off while it runs, it is over at once.
-        let mut off = b.d.automations();
+        let mut off = b.d.automations().0;
         off[0].on = false;
+        let before = b.d.status().automations_changed;
         b.d.set_automations(off).unwrap();
+        assert_ne!(b.d.status().automations_changed, before, "an open window reads them again");
         b.until("ended", || b.ended());
         assert_eq!(b.log().last().unwrap(), "a end");
     }
@@ -997,7 +1012,7 @@ mod tests {
         b.until("ended", || b.ended());
         assert_eq!(b.log(), ["last start", "last end"]);
         // Its problems go once it was changed.
-        let mut changed = b.d.automations();
+        let mut changed = b.d.automations().0;
         changed[0].steps.pop();
         b.d.set_automations(changed).unwrap();
         assert!(b.d.automations.doing()[0].problems.is_empty());
@@ -1045,9 +1060,9 @@ mod tests {
             let info = |(busid, battery): &(&str, u8)| -> proto::DeviceInfo {
                 serde_json::from_value(json!({"title":format!("Pad {busid}"),"name":"Pad","maker":"","kind":"gamepad","source":"catalog","blocked":if *busid == "1-9" { json!("hub") } else { json!(null) },"lent_to":null,"id":"054c:0ce6","busid":busid,"battery":{"percent":battery,"charging":false}})).unwrap()
             };
-            d.live.lock().unwrap().insert("r".into(), Snapshot { free_only: false, management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(), devices: ports.iter().map(info).collect(), version: proto::VERSION.into() });
+            d.live.lock().unwrap().insert("r".into(), Snapshot { free_only: false, no_manage: false, using: false, wireless: false, wake: vec![], bluetooth: false, relay_id: "r".into(), relay: "rig".into(), devices: ports.iter().map(info).collect(), version: proto::VERSION.into() });
         };
-        d.cfg.lock().unwrap().relay.push(PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), named: None, host_id: "00".repeat(8), key: "00".repeat(32) });
+        d.cfg.lock().unwrap().relay.push(PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), named: None, wake: vec![], host_id: "00".repeat(8), key: "00".repeat(32) });
         sees(&[("1-1", 80), ("1-9", 80)]);
         let any = |level| Step::If { ask: Ask::one(When::Battery { device: Some(Which::Same), under: level }), then: vec![b.script("low")], other: Some(vec![b.script("full")]) };
         let said = b.root.join("said");
@@ -1112,6 +1127,44 @@ mod tests {
     }
 
     #[test]
+    fn a_low_battery_starts_it_once_although_the_device_changes_hands() {
+        let b = Bench::new("battery");
+        let d = &b.d;
+        d.cfg.lock().unwrap().relay.push(PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), named: None, wake: vec![], host_id: "00".repeat(8), key: "00".repeat(32) });
+        let mut seen = Seen::default();
+        let mut look = |battery: Value| {
+            let pad = json!({"title":"Pad","name":"Pad","maker":"","kind":"gamepad","source":"catalog","blocked":null,"lent_to":null,"id":"054c:0ce6","busid":"1-1","battery":battery});
+            let snap = json!({"relay_id":"r","relay":"rig","devices":[pad],"bluetooth":false,"version":proto::VERSION});
+            d.live.lock().unwrap().insert("r".into(), serde_json::from_value(snap).unwrap());
+            for (at, _) in seen.batteries.values_mut() {
+                *at = Instant::now() - BATTERIES;
+            }
+            d.look(&mut seen);
+            b.until("ended", || b.ended());
+        };
+        let level = |percent: u8| json!({"percent":percent,"charging":false});
+        look(level(80));
+        d.set_automations(vec![automation(When::Battery { device: Some(Which::Any), under: 15 }, vec![b.script("low")])]).unwrap();
+        for battery in [level(80), level(10), json!(null), level(10)] {
+            look(battery);
+        }
+        assert_eq!(b.log(), ["low start"]);
+        look(level(90));
+        look(level(10));
+        assert_eq!(b.log(), ["low start", "low start"]);
+    }
+
+    #[test]
+    fn automations_that_cannot_be_read_are_not_lost() {
+        let b = Bench::new("unread");
+        let path = b.root.join("automations.toml");
+        fs::write(&path, "[[automation]]\nid = 1\n[[automation.steps]]\ndo = \"from another version\"\n").unwrap();
+        let a = Automations::load(&b.root.join("host.toml"));
+        assert!(a.list.lock().unwrap().is_empty());
+        assert!(fs::read_to_string(b.root.join("automations.unread.toml")).unwrap().contains("from another version"));
+    }
+
+    #[test]
     #[cfg(target_os = "linux")]
     fn a_device_stays_for_as_long_as_the_automation_and_no_longer() {
         let b = Bench::new("device");
@@ -1119,8 +1172,8 @@ mod tests {
         let info = |busid: &str| -> proto::DeviceInfo {
             serde_json::from_value(json!({"title":"G29","name":"G29","maker":"","kind":"wheel","source":"catalog","blocked":null,"lent_to":null,"id":"046d:c24f","busid":busid})).unwrap()
         };
-        d.live.lock().unwrap().insert("r".into(), Snapshot { free_only: false, management: None, bluetooth: None, relay_id: "r".into(), relay: "rig".into(), devices: vec![info("1-1"), info("1-2")], version: proto::VERSION.into() });
-        d.cfg.lock().unwrap().relay.push(PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), named: None, host_id: "00".repeat(8), key: "00".repeat(32) });
+        d.live.lock().unwrap().insert("r".into(), Snapshot { free_only: false, no_manage: false, using: false, wireless: false, wake: vec![], bluetooth: false, relay_id: "r".into(), relay: "rig".into(), devices: vec![info("1-1"), info("1-2")], version: proto::VERSION.into() });
+        d.cfg.lock().unwrap().relay.push(PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), named: None, wake: vec![], host_id: "00".repeat(8), key: "00".repeat(32) });
         let wheel = Device { relay: "r".into(), device: "046d:c24f".into(), title: "G29".into(), kind: catalog::Kind::Wheel, port: Some("1-1".into()), serial: None };
         let slot: Slot = ("r".into(), "1-1".into());
         assert_eq!(d.spots(&wheel).len(), 1, "only the one at its port");
@@ -1136,6 +1189,10 @@ mod tests {
         assert!(b.log().is_empty(), "the next step waits for the device");
         plug(&slot);
         b.until("the next step", || b.log().len() == 1);
+        // Turning Auto off leaves it to the automation, which gives it back when it ends.
+        d.cfg.lock().unwrap().auto = vec![AutoRule { relay: "r".into(), device: "046d:c24f".into(), title: None, port: None, serial: None, mode: state::Mode::Always }];
+        d.handle(Request::Auto { relay: Some("r".into()), device: "046d:c24f".into(), on: false, port: None, serial: None, mode: None }).unwrap();
+        assert!(!d.manual.lock().unwrap().contains(&slot));
         b.stream("cli", false);
         b.until("ended", || b.ended());
         assert!(!d.attached.lock().unwrap().contains_key(&slot) && d.automations.rules().is_empty());

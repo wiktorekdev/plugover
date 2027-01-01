@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="keys_short">Lets other computers use this device\'s keyboards</string>
+    <string name="keys">Lets a computer you paired use a keyboard connected to this device.\n\nPlugover gets the keys of a keyboard only while that computer uses it, and sends them there encrypted. It keeps nothing of what you type and cannot see the screen.</string>
+</resources>

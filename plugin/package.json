@@ -1,6 +1,6 @@
 {
 	"name": "punktfunk-plugin-plugover",
-	"version": "0.20.0",
+	"version": "0.21.1",
 	"description": "punktfunk plugin for Plugover: connects USB devices from a sender while a stream runs.",
 	"license": "GPL-3.0-or-later",
 	"type": "module",

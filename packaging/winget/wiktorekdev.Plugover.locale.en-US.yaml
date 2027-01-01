@@ -4,6 +4,7 @@ PackageVersion: __VERSION__
 PackageLocale: en-US
 Publisher: wiktorekdev
 PublisherUrl: https://github.com/wiktorekdev
+PrivacyUrl: https://wiktorekdev.github.io/plugover/privacy.html
 PackageName: Plugover
 PackageUrl: https://github.com/wiktorekdev/plugover
 License: GPL-3.0-or-later

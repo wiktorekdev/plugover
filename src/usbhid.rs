@@ -437,6 +437,7 @@ pub fn serve(busid: &str, usb: TcpStream, info: &Info, mut from_relay: impl Read
 
     let (to_driver, relay2) = (usb.clone(), relay.try_clone()?);
     thread::spawn(move || {
+        crate::net::hurry();
         let mut one = || -> io::Result<()> {
             let (what, p) = hid::recv(&mut from_relay)?;
             let mut usb = to_driver.lock().unwrap();
@@ -487,6 +488,7 @@ pub fn serve(busid: &str, usb: TcpStream, info: &Info, mut from_relay: impl Read
         });
     }
 
+    crate::net::hurry();
     let mut output = Output { kind, sequence: 0 };
     let mut one = || -> io::Result<()> {
         let mut h = [0u8; 48];

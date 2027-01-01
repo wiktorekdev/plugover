@@ -10,21 +10,30 @@ pub struct State {
     name: TextEdit,
 }
 
+impl App {
+    pub fn manage_sender(&mut self, id: &str) {
+        self.open(Sheet::Relay { id: id.into() });
+        // One that runs an older Plugover answers this much.
+        if self.relay(id).is_some_and(|r| r.online || r.hung_up) {
+            self.look_up(Some(id.into()));
+        }
+    }
+}
+
 pub fn menu(s: &App, l: &Look, r: &RelayStatus, layer: &mut Vec<El>) -> El {
     let id = format!("relay-menu-{}", r.id);
     let (toggle, manage, rename, forget, name) = (id.clone(), r.id.clone(), r.id.clone(), r.id.clone(), r.name.clone());
-    Menu::new(id.clone())
+    let mut menu = Menu::new(id.clone())
         .label(format!("Options for {}", r.name))
         .trigger(quiet(l, "options", &format!("Options for {}", r.name), &icons::ELLIPSIS))
         .open(s.menu.as_ref() == Some(&id))
         .on_toggle(move |s: &mut App| s.menu = if s.menu.as_ref() == Some(&toggle) { None } else { Some(toggle.clone()) })
-        .on_close(|s: &mut App| s.menu = None)
-        .item(MenuItem::new("Manage sender").icon(&icons::SERVER).on_select(move |s: &mut App| {
-            s.open(Sheet::Relay { id: manage.clone() });
-            if s.relay(&manage).is_some_and(|r| r.online && r.management == Some(true)) {
-                s.look_up(Some(manage.clone()));
-            }
-        }))
+        .on_close(|s: &mut App| s.menu = None);
+    // One that does not answer has nothing to manage, and its row says why.
+    if r.reachable() {
+        menu = menu.item(MenuItem::new("Manage sender").icon(&icons::SERVER).on_select(move |s: &mut App| s.manage_sender(&manage)));
+    }
+    menu
         .item(MenuItem::new("Rename").icon(&icons::PENCIL).on_select_tx(move |s: &mut App, tx: &mut Tx| {
             s.relay.name = TextEdit::new(name.clone());
             s.open(Sheet::Rename { id: rename.clone() });
@@ -40,26 +49,21 @@ pub fn sheet(s: &App, l: &Look, id: &str, layer: &mut Vec<El>) {
     let mut over = Vec::new();
     let key = Some(r.id.clone());
     let state = s.updates.get(&key);
-    let mut facts = col().key("facts").w_full().gap(10.0)
-        .child(fact(l, "Sender ID", r.id.clone()))
-        .child(fact(l, "Connection", if r.online { "Online · Encrypted" } else { "Offline" }));
-    if let Some(i) = state.and_then(|u| u.info.as_ref()) {
-        let up = i.uptime;
-        facts = facts
-            .child(fact(l, "System", format!("{} · {} {}", i.hostname, i.platform, i.arch)))
-            .child(fact(l, "Service uptime", format!("{}h {}m", up / 3600, up / 60 % 60)))
-            .child(fact(l, "Paired receivers", i.hosts.to_string()))
-            .child(fact(l, "Listening port", i.port.to_string()));
-        if let Some(now) = i.reconnect_seconds.filter(|_| r.online) {
-            let times: Vec<(String, String)> = [15, 30, 60, 120].iter().map(|t| (t.to_string(), format!("Every {t} s"))).collect();
-            let options: Vec<(&str, &str)> = times.iter().map(|(v, n)| (v.as_str(), n.as_str())).collect();
-            let id = r.id.clone();
-            facts = facts.child(fact_el(l, "Bluetooth retry", choice(s, l, "bt-retry", "Bluetooth retry interval", &options, &now.to_string(), 160.0, &mut over, move |s, v, _| {
-                if let Ok(seconds) = v.parse() {
-                    s.set_retry(&id, seconds);
-                }
-            })));
-        }
+    // Only what someone may have to act on.
+    let mut facts = Vec::new();
+    if let Some(e) = r.error.as_ref().filter(|_| !r.online && !r.hung_up) {
+        facts.push(fact(l, "Problem", e.clone()));
+    }
+    let retry = state.and_then(|u| u.info.as_ref()).and_then(|i| i.reconnect_seconds);
+    if let Some(now) = retry.filter(|_| r.online && !r.no_manage) {
+        let times: Vec<(String, String)> = [15, 30, 60, 120].iter().map(|t| (t.to_string(), format!("Every {t} s"))).collect();
+        let options: Vec<(&str, &str)> = times.iter().map(|(v, n)| (v.as_str(), n.as_str())).collect();
+        let id = r.id.clone();
+        facts.push(fact_el(l, "Bluetooth retry", choice(s, l, "bt-retry", "Bluetooth retry interval", &options, &now.to_string(), 160.0, &mut over, move |s, v, _| {
+            if let Ok(seconds) = v.parse() {
+                s.set_retry(&id, seconds);
+            }
+        })));
     }
     // Hubs are left out: they never leave, and nobody looks for them.
     let kept: Vec<String> = r.devices.iter().filter(|d| !d.available_or_connected()).filter_map(|d| {
@@ -67,16 +71,27 @@ pub fn sheet(s: &App, l: &Look, id: &str, layer: &mut Vec<El>) {
         i.blocked.as_ref().filter(|why| *why != "USB hub").map(|why| format!("{} ({why})", i.title))
     }).collect();
     if !kept.is_empty() {
-        facts = facts.child(fact(l, "Stays there", kept.join(", ")));
+        facts.push(fact(l, "Stays there", kept.join(", ")));
     }
-    let end = if r.management == Some(true) || state.is_some_and(|u| u.running()) {
-        l.panel("updates").child(updates::panel(s, l, key, &r.name, r.version.as_deref(), None))
+    let end = if r.no_manage {
+        text(format!("Plugover {}. This computer may not manage {}. Turn that on in Plugover there, under Paired receivers.", r.version.as_deref().unwrap_or_default(), r.name)).key("how").font(look::SMALL).color(l.dim).wrap()
+    } else if r.online || state.is_some_and(|u| u.running() || r.hung_up && u.info.is_some()) {
+        let theirs = state.and_then(|u| u.info.as_ref()).map(|i| i.current.as_str());
+        let ours = s.status.as_ref().map(|s| s.version.as_str()).filter(|v| r.hung_up && theirs.is_some_and(|t| crate::setup::newer(v, t)));
+        l.panel("updates").child(updates::panel(s, l, key, &r.name, r.version.as_deref(), ours))
     } else {
-        let how = if r.online { "Update Plugover on the sender itself once; later updates work from here." } else { "Reconnect to manage updates." };
-        let version = r.version.as_ref().map(|v| format!("Plugover {v} · ")).unwrap_or_default();
-        text(format!("{version}{how}")).key("how").font(look::SMALL).color(l.dim).wrap()
+        let how = match state {
+            _ if r.pairing_required => "Pair it again with Add sender to manage it.",
+            _ if !r.hung_up => r.trouble.map_or("It does not answer.", |t| t.says().1),
+            Some(u) if u.waits() => "Asking which Plugover runs there…",
+            _ => "It does not say which Plugover runs there. Update it on that computer, in Settings or with plugover update.",
+        };
+        text(how).key("how").font(look::SMALL).color(l.dim).wrap()
     };
-    dialog("relay-dialog", &r.name, &r.address, 560.0).child(look::inside(col().key("body").w_full().gap(20.0).child(facts).child(end))).build(&l.k, layer);
+    let body = col().key("body").w_full().gap(16.0)
+        .children((!facts.is_empty()).then(|| col().key("facts").w_full().gap(10.0).children(facts)))
+        .child(end);
+    dialog("relay-dialog", &r.name, &r.address, 560.0).child(look::inside(body)).build(&l.k, layer);
     layer.extend(over);
 }
 

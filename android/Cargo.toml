@@ -1,0 +1,24 @@
+# The Android app as the library its Kotlin half loads. Everything is in the plugover package; see
+# docs/building.md for how to build the .apk.
+[package]
+name = "plugover-android"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+plugover = { path = ".." }
+rune = { git = "https://github.com/anomalyco/rune", rev = "04405c01d2ec43ac73db9aee046906f3a5bdf013", default-features = false }
+
+[package.metadata.rune.android]
+manifest = "AndroidManifest.xml"
+res = "res"
+sources = ["kotlin"]
+abis = ["arm64-v8a", "armeabi-v7a"]
+min_sdk = 26
+minify = true
+proguard_rules = ["keep.pro"]

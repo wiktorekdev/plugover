@@ -168,9 +168,117 @@ pub fn read_import_reply(r: &mut impl Read) -> io::Result<ExportedDevice> {
     Ok(ExportedDevice::decode(&b))
 }
 
+/// The connection of the Windows driver. It sends -1 packets in every request that is not
+/// isochronous. Linux passes that on, and the USB controller of a Raspberry Pi up to 3 then resets
+/// the device over and over, so the sender gets the 0 that a Linux receiver sends.
+#[cfg(any(windows, test))]
+pub struct Driver<S> {
+    stream: S,
+    buf: Box<[u8]>,
+    /// How much of `buf` is filled, what of it goes out next, and where the next request starts.
+    have: usize,
+    sent: usize,
+    next: usize,
+}
+
+#[cfg(any(windows, test))]
+impl<S> Driver<S> {
+    pub fn new(stream: S) -> Self {
+        Self { stream, buf: vec![0; 64 << 10].into(), have: 0, sent: 0, next: 0 }
+    }
+}
+
+#[cfg(any(windows, test))]
+impl<S: Read> Read for Driver<S> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        const REQUEST: usize = 48;
+        while self.sent == self.next.min(self.have) {
+            // Only the part of a request that is not whole yet stays.
+            self.buf.copy_within(self.sent..self.have, 0);
+            (self.have, self.next, self.sent) = (self.have - self.sent, self.next - self.sent, 0);
+            let n = self.stream.read(&mut self.buf[self.have..])?;
+            if n == 0 {
+                return if self.have == 0 { Ok(0) } else { Err(io::ErrorKind::UnexpectedEof.into()) };
+            }
+            self.have += n;
+            while let Some(request) = self.buf[..self.have].get_mut(self.next..self.next + REQUEST) {
+                let word = |i: usize| u32::from_be_bytes(request[4 * i..4 * i + 4].try_into().unwrap());
+                let (submit, out, length, packets) = (word(0) == 1, word(3) == 0, word(6) as usize, word(8));
+                if !submit && word(0) != 2 {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "the driver sent something that is no USB request"));
+                }
+                if submit && packets == u32::MAX {
+                    request[32..36].fill(0);
+                }
+                let packets = if submit && packets != u32::MAX { packets as usize } else { 0 };
+                self.next += REQUEST + if submit && out { length } else { 0 } + 16 * packets;
+            }
+        }
+        let ready = &self.buf[self.sent..self.next.min(self.have)];
+        let n = ready.len().min(out.len());
+        out[..n].copy_from_slice(&ready[..n]);
+        self.sent += n;
+        Ok(n)
+    }
+}
+
+#[cfg(any(windows, test))]
+impl<S: Write> Write for Driver<S> {
+    fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+        self.stream.write(b)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream.flush()
+    }
+}
+
+#[cfg(windows)]
+impl crate::net::Local for Driver<std::net::TcpStream> {
+    fn dup(&self) -> io::Result<Self> {
+        Ok(Self::new(self.stream.try_clone()?))
+    }
+    fn close(&self) {
+        crate::net::Local::close(&self.stream);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_isochronous_requests_say_how_many_packets() {
+        let request = |command: u32, out: bool, length: u32, packets: u32, after: usize| {
+            let words = [command, 7, 0x10005, u32::from(!out), 2, 0, length, 0, packets, 0, u32::MAX, u32::MAX];
+            let mut r: Vec<u8> = words.iter().flat_map(|w| w.to_be_bytes()).collect();
+            r.resize(48 + after, 0xff);
+            r
+        };
+        let all = |none: u32| [
+            request(1, true, 100_000, none, 100_000),
+            request(1, false, 64, none, 0),
+            request(2, true, u32::MAX, u32::MAX, 0),
+            request(1, true, 300, 3, 300 + 48),
+            request(1, false, 300, 3, 48),
+            request(1, true, 0, none, 0),
+        ].concat();
+        /// Hands out at most `.1` bytes at a time.
+        struct Bits<'a>(&'a [u8], usize);
+        impl Read for Bits<'_> {
+            fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
+                let n = b.len().min(self.1);
+                self.0.read(&mut b[..n])
+            }
+        }
+        for at_once in [1, 7, 47, 48, 49, 5000, 1 << 20] {
+            let mut got = Vec::new();
+            Driver::new(Bits(&all(u32::MAX), at_once)).read_to_end(&mut got).unwrap();
+            assert!(got == all(0), "{at_once} bytes at a time");
+        }
+        assert!(Driver::new(&all(0)[..100]).read_to_end(&mut Vec::new()).is_ok(), "it hung up during the data");
+        assert!(Driver::new(&all(0)[..40]).read_to_end(&mut Vec::new()).is_err());
+        assert!(Driver::new(&[9u8; 48][..]).read_to_end(&mut Vec::new()).is_err());
+    }
 
     #[test]
     fn a_refusal_says_why_when_both_sides_know_how() {

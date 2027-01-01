@@ -60,7 +60,7 @@ pub enum Source {
     UsbIds,
     Device,
     Unknown,
-    /// Set with `plugover label`.
+    /// Set with `plugover rename`.
     User,
 }
 
@@ -164,10 +164,20 @@ static SDL: LazyLock<Sdl> = LazyLock::new(|| {
         .collect()
 });
 
+fn sdl(id: &str) -> Option<&'static SdlDevice> {
+    let (v, p) = id.split_once(':')?;
+    SDL.get(&(u16::from_str_radix(v, 16).ok()?, u16::from_str_radix(p, 16).ok()?))
+}
+
 /// Whose button labels the pad with this vendor:product id has, when SDL knows it.
 pub fn pad_family(id: &str) -> Option<PadFamily> {
-    let (v, p) = id.split_once(':')?;
-    SDL.get(&(u16::from_str_radix(v, 16).ok()?, u16::from_str_radix(p, 16).ok()?))?.family
+    sdl(id)?.family
+}
+
+/// Whether SDL names this as a pad for the PS5, such as the DualSense.
+#[cfg(any(feature = "window", test))]
+pub fn is_ps5_pad(id: &str) -> bool {
+    sdl(id).and_then(|d| d.name).is_some_and(|n| n.contains("PS5"))
 }
 
 /// The usb.ids database that usbutils/hwdata install.
@@ -204,11 +214,12 @@ impl UsbIds {
     }
 }
 
-/// "Logitech, Inc." reads better as "Logitech".
+/// "Logitech, Inc." reads better as "Logitech", and "Nintendo Co., Ltd" as "Nintendo".
 fn tidy_vendor(v: &str) -> String {
+    const FORMS: [&str; 10] = ["Inc.", "Inc", "Ltd.", "Ltd", "Co.", "Corp.", "Corporation", "LLC", "GmbH", "USA"];
     let mut v = v.trim();
-    for suffix in [", Inc.", " Inc.", ", Ltd", " Co., Ltd", ", Ltd.", " Ltd.", " Corp.", " Corporation", ", LLC", " GmbH", " USA"] {
-        v = v.strip_suffix(suffix).unwrap_or(v);
+    while let Some(rest) = FORMS.iter().find_map(|f| v.strip_suffix(f)?.strip_suffix([' ', ','])) {
+        v = rest.trim_end_matches([' ', ',']);
     }
     v.to_string()
 }
@@ -229,7 +240,8 @@ pub fn blocked_reason(dev: &UsbDevice) -> Option<&'static str> {
         return Some("USB hub");
     }
     // Borrowed from another relay, on a computer that is a host too: usbip-host cannot lend it on.
-    if dev.path.contains("/vhci_hcd.") {
+    // On Windows it is at the made-up controller of usbip-win2.
+    if dev.path.contains("/vhci_hcd.") || dev.path.starts_with("ROOT\\USB\\") {
         return Some("plugged in from another sender");
     }
     None
@@ -243,7 +255,7 @@ pub fn identify(dev: &UsbDevice, ids: Option<&UsbIds>) -> Identity {
     let (vendor, product) = ids.map(|i| i.lookup(dev.vid, dev.pid)).unwrap_or_default();
     let sdl = SDL.get(&(dev.vid, dev.pid));
     // SDL_GameControllerDB names controllers usb.ids does not know, better than they name themselves
-    // ("Wireless Controller"). Its own names count as the catalog's: older hosts know no other source.
+    // ("Wireless Controller"). Its own names count as the catalog's.
     let (name, source) = match (product, sdl.and_then(|s| s.name), &dev.product) {
         (Some(p), _, _) => (p.to_string(), Source::UsbIds),
         (None, Some(n), _) => (n.to_string(), Source::Catalog),
@@ -264,13 +276,22 @@ pub fn identify(dev: &UsbDevice, ids: Option<&UsbIds>) -> Identity {
 
 /// The catalog's title for a vendor:product id, for a device that is not plugged in.
 pub fn catalog_title(id: &str) -> Option<String> {
-    let (v, p) = id.split_once(':')?;
-    let e = CATALOG.get(&(u16::from_str_radix(v, 16).ok()?, u16::from_str_radix(p, 16).ok()?))?;
+    let e = entry(id)?;
     Some(Identity::new(e.name.clone(), e.maker.clone(), e.kind, Source::Catalog, None).title)
 }
 
+/// The catalog's kind for such a device.
+pub fn catalog_kind(id: &str) -> Option<Kind> {
+    entry(id).map(|e| e.kind)
+}
+
+fn entry(id: &str) -> Option<&'static Entry> {
+    let (v, p) = id.split_once(':')?;
+    CATALOG.get(&(u16::from_str_radix(v, 16).ok()?, u16::from_str_radix(p, 16).ok()?))
+}
+
 impl Identity {
-    /// Applies what the user set with `plugover label`; their name is shown as is.
+    /// Applies what the user set with `plugover rename`; their name is shown as is.
     pub fn relabel(&mut self, name: Option<&str>, kind: Option<Kind>) {
         if let Some(name) = name {
             (self.title, self.name) = (name.to_string(), name.to_string());
@@ -461,6 +482,9 @@ mod tests {
     fn identifies_devices() {
         let borrowed = UsbDevice { path: "/sys/devices/platform/vhci_hcd.0/usb8/8-1".into(), ..device(0x054c, 0x09cc, 0, vec![iface(3, Some(GAMEPAD))]) };
         assert_eq!(blocked_reason(&borrowed), Some("plugged in from another sender"));
+        for (path, why) in [("ROOT\\USB\\0000", Some("plugged in from another sender")), ("PCI\\VEN_1B36&DEV_000D\\3&11583659&0&20", None)] {
+            assert_eq!(blocked_reason(&UsbDevice { path: path.into(), ..borrowed.clone() }), why);
+        }
         let g29 = identify(&device(0x046d, 0xc24f, 0, vec![iface(3, Some(GAMEPAD))]), None);
         assert_eq!((g29.title.as_str(), g29.kind, g29.source), ("Logitech G29 Driving Force", Kind::Wheel, Source::Catalog));
 
@@ -470,6 +494,8 @@ mod tests {
         assert_eq!(pad_family("045e:0719"), Some(PadFamily::Xbox));
         assert_eq!(pad_family("054c:09cc"), Some(PadFamily::Playstation));
         assert_eq!(pad_family("046d:c24f"), None, "a wheel");
+        assert!(is_ps5_pad("054c:0ce6") && is_ps5_pad("054c:0df2"), "DualSense and its Edge");
+        assert!(!is_ps5_pad("054c:09cc") && !is_ps5_pad("045e:0719"));
         // A controller only SDL_GameControllerDB names.
         let hori = identify(&device(0x0f0d, 0x009c, 0, vec![iface(3, Some(GAMEPAD))]), None);
         assert_eq!((hori.name.as_str(), hori.source), ("Hori TAC Pro", Source::Catalog));
@@ -522,6 +548,8 @@ mod tests {
         assert_eq!(ids.lookup(0x046d, 0xc24f), (Some("Logitech, Inc."), Some("G29 Driving Force Racing Wheel [PS3]")));
         assert_eq!(ids.lookup(0x046d, 0xffff), (Some("Logitech, Inc."), None));
         assert_eq!(ids.lookup(0xdead, 0xc24f), (None, None));
-        assert_eq!(tidy_vendor("Logitech, Inc."), "Logitech");
+        for (long, short) in [("Logitech, Inc.", "Logitech"), ("Nintendo Co., Ltd", "Nintendo"), ("Giga-Byte Technology Co., Ltd.", "Giga-Byte Technology"), ("HP, Inc", "HP"), ("Nisco", "Nisco"), ("USA", "USA")] {
+            assert_eq!(tidy_vendor(long), short);
+        }
     }
 }

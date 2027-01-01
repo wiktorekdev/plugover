@@ -1,17 +1,18 @@
 //! What the host daemon reports, shared by the CLI, `doctor` and the window.
 
+pub use crate::host::Trouble;
 use crate::{proto::DeviceInfo, state::Mode};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Status {
     pub host: String,
-    /// Plugover on this host; empty from daemons before 0.5.
+    /// Plugover on this host.
     #[serde(default)]
     pub version: String,
     /// A stream is running.
     pub session: bool,
-    /// What says so: "punktfunk", "cli", or another source; empty from daemons before 0.7.
+    /// What says so: "punktfunk", "cli", or another source.
     #[serde(default)]
     pub sessions: Vec<String>,
     /// Something here reports streams, so devices in auto mode connect only during them.
@@ -35,9 +36,12 @@ pub struct Status {
     /// other programs hold.
     #[serde(default)]
     pub ports: Vec<u32>,
-    /// How the automations here are doing; none before 0.20.
+    /// How the automations here are doing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub automations: Option<Vec<crate::automations::Doing>>,
+    /// Another number each time someone changes them, so a window that shows them reads them again.
+    #[serde(default)]
+    pub automations_changed: u64,
     /// Plugover is quitting, so its window closes too.
     #[serde(default)]
     pub quitting: bool,
@@ -48,8 +52,9 @@ pub struct RelayStatus {
     /// This host can connect free devices but cannot interrupt another host.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub free_only: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub management: Option<bool>,
+    /// This host may not manage the relay.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_manage: bool,
     pub id: String,
     pub name: String,
     pub address: String,
@@ -60,18 +65,46 @@ pub struct RelayStatus {
     /// Why it is offline.
     #[serde(default)]
     pub error: Option<String>,
-    /// How quickly the relay answers; none until it has answered a few times (or before 0.5.1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trouble: Option<Trouble>,
+    /// When it was last there, if it was since this computer started Plugover.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gone_since: Option<u64>,
+    /// How quickly the relay answers; none until it has answered a few times.
     #[serde(default)]
     pub latency: Option<Latency>,
     pub devices: Vec<DeviceStatus>,
     /// Devices chosen for auto-connect that the relay does not have right now.
     #[serde(default)]
     pub missing: Vec<Missing>,
-    // Older daemons only sent a human-readable error.
+    /// It is offline because it does not know this computer (any more).
+    #[serde(default)]
+    pub pairing_required: bool,
+    /// It is offline because it hangs up on the handshake, as another version of Plugover does.
+    #[serde(default)]
+    pub hung_up: bool,
+    /// Whether it can be woken while it is offline, and how that goes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pairing_required: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bluetooth: Option<bool>,
+    pub wake: Option<Wake>,
+    /// It has a Bluetooth adapter.
+    #[serde(default)]
+    pub bluetooth: bool,
+}
+
+impl RelayStatus {
+    /// Whether it answers anything at all, if only that it runs an older Plugover.
+    #[cfg(feature = "window")]
+    pub fn reachable(&self) -> bool {
+        self.online || self.hung_up
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Wake {
+    Ready,
+    Waking,
+    Failed,
 }
 
 /// What one input node of a game device plugged in here reads now, for the window's control test.
@@ -123,6 +156,9 @@ pub struct DeviceStatus {
     /// It connects outside streams too, with its mode as it works out here now.
     #[serde(default)]
     pub always: bool,
+    /// Connected by hand until the connection broke; it comes back by itself.
+    #[serde(default)]
+    pub returning: bool,
     /// Why the last try to connect it failed, while it keeps failing.
     #[serde(default)]
     pub error: Option<String>,
@@ -239,6 +275,9 @@ pub struct Missing {
     /// vendor:product.
     pub id: String,
     pub title: String,
+    /// What it was last known as, if anything.
+    #[serde(default)]
+    pub kind: Option<crate::catalog::Kind>,
     /// Set when the rule is for one port.
     #[serde(default)]
     pub port: Option<String>,

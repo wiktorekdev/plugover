@@ -90,7 +90,9 @@ impl Daemon {
         });
         for slot in dropped {
             eprintln!("{} dropped out", slot.1);
-            self.manual.lock().unwrap().remove(&slot);
+            if self.manual.lock().unwrap().remove(&slot) {
+                self.missed.lock().unwrap().insert(slot.clone(), None);
+            }
             let mut tracks = self.tracks.lock().unwrap();
             let t = tracks.entry(slot).or_default();
             t.dropped = Some(Instant::now());
@@ -121,6 +123,8 @@ impl Daemon {
         }
         #[cfg(windows)]
         self.resume();
+        self.heed_recalls();
+        let back = self.missing_back();
         let todo: Vec<Plug> = {
             let (cfg, live) = (self.cfg.lock().unwrap(), self.live.lock().unwrap());
             let (attached, held, failed) = (self.attached.lock().unwrap(), self.held.lock().unwrap(), self.failed.lock().unwrap());
@@ -137,8 +141,10 @@ impl Daemon {
                     }
                     let key = DeviceKey::seen(d, &snap.devices);
                     if held.contains(&key.instance(&slot)) { continue; }
-                    if let Some(always) = wanted(&rules, &slot, &key, d, tracks.get(&slot), session, watching) {
-                        todo.push((relay.clone(), d.busid.clone(), key.model, key.serial, d.identity.kind, always));
+                    let always = wanted(&rules, &slot, &key, d, tracks.get(&slot), session, watching);
+                    if always.is_some() || back.contains(&slot) {
+                        let (always, by_hand) = (always.unwrap_or(false), always.is_none());
+                        todo.push(Plug { relay: relay.clone(), busid: slot.1, key, kind: d.identity.kind, risk: d.risk, always, by_hand });
                     }
                 }
             }
@@ -148,7 +154,7 @@ impl Daemon {
         // Wi-Fi link, say) does not hold up the devices of another.
         let mut by_relay: Vec<Vec<Plug>> = Vec::new();
         for p in todo {
-            match by_relay.iter_mut().find(|g| g[0].0.id == p.0.id) {
+            match by_relay.iter_mut().find(|g| g[0].relay.id == p.relay.id) {
                 Some(g) => g.push(p),
                 None => by_relay.push(vec![p]),
             }
@@ -168,14 +174,75 @@ impl Daemon {
         self.remember();
     }
 
+    /// A device taken back at its sender counts as returned here: it stays there until the next
+    /// stream, or until someone connects it again.
+    fn heed_recalls(&self) {
+        let (live, mut held, mut tracks) = (self.live.lock().unwrap(), self.held.lock().unwrap(), self.tracks.lock().unwrap());
+        for (relay, snap) in live.iter() {
+            for d in &snap.devices {
+                let slot = (relay.clone(), d.busid.clone());
+                if !d.recalled && !tracks.contains_key(&slot) {
+                    continue;
+                }
+                let t = tracks.entry(slot.clone()).or_default();
+                if std::mem::replace(&mut t.recalled, d.recalled) || !d.recalled {
+                    continue;
+                }
+                let key = DeviceKey::seen(d, &snap.devices);
+                if let Some(origin) = t.origin_of(&key) {
+                    held.insert(origin.instance(&slot));
+                }
+                held.insert(key.instance(&slot));
+            }
+        }
+    }
+
+    /// Devices connected by hand that their sender has again after the connection broke. One that
+    /// was unplugged there, taken back or taken by someone else is not waited for any more.
+    fn missing_back(&self) -> Vec<Slot> {
+        if !self.reconnects() {
+            self.missed.lock().unwrap().clear();
+            return Vec::new();
+        }
+        let live = self.live.lock().unwrap();
+        let tracks = self.tracks.lock().unwrap();
+        let mut back = Vec::new();
+        self.missed.lock().unwrap().retain(|slot, gone| {
+            let Some(snap) = live.get(&slot.0) else {
+                *gone = None;
+                return true;
+            };
+            let Some(d) = snap.devices.iter().find(|d| d.busid == slot.1) else {
+                return gone.get_or_insert_with(Instant::now).elapsed() < FOLLOW;
+            };
+            *gone = None;
+            let key = DeviceKey::seen(d, &snap.devices);
+            if d.recalled || !tracks.get(slot).is_some_and(|t| t.is(&key) || t.follows(d)) {
+                return false;
+            }
+            match &d.lent_to {
+                // The sender has yet to notice that the connection broke.
+                Some(owner) => *owner == self.name || owner == proto::OTHER_CLIENT,
+                None => {
+                    back.push(slot.clone());
+                    true
+                }
+            }
+        });
+        back
+    }
+
     /// Plugs one device in for `reconcile`, and notes how that went.
-    pub(super) fn plug_in(&self, (relay, busid, id, serial, kind, always): Plug) {
+    pub(super) fn plug_in(&self, Plug { relay, busid, key, kind, risk, always, by_hand }: Plug) {
         let slot = (relay.id.clone(), busid);
-        match vhci::attach(&self.sys, &relay, &slot.1, vhci::vendor(&id)) {
+        match vhci::attach(&self.sys, &relay, &slot.1, vhci::vendor(&key.model), risk) {
             Ok(a) => {
                 eprintln!("plugged in {} from {} (port {})", slot.1, relay.name, a.port);
-                self.plugged(&slot, &id, serial, Some(kind), always);
-                self.manual.lock().unwrap().remove(&slot);
+                self.plugged(&slot, &key.model, key.serial, Some(kind), always);
+                self.missed.lock().unwrap().remove(&slot);
+                let mut manual = self.manual.lock().unwrap();
+                if by_hand { manual.insert(slot.clone()); } else { manual.remove(&slot); }
+                drop(manual);
                 self.failed.lock().unwrap().remove(&slot);
                 self.attached.lock().unwrap().insert(slot, a);
             }

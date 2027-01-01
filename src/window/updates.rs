@@ -1,7 +1,7 @@
 //! Updating Plugover, here and on relays.
 
 use super::{App, Sheet, icons, look::{self, Look, Tone, button, notice}};
-use crate::{api::Status, relay::local::Ask};
+use crate::{api::{RelayStatus, Status}, relay::local::Ask, setup::newer};
 use rune::{El, Tx, col, el, icon, row, text};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 const STAGES: [(&str, &str); 5] =
     [("checking", "Checking release"), ("downloading", "Downloading"), ("verifying", "Verifying signature"), ("installing", "Installing"), ("restarting", "Restarting service")];
 const POLL: Duration = Duration::from_millis(1150);
+/// How long the senders of a receiver that was just updated have to show up.
+const SENDERS: Duration = Duration::from_secs(60);
 /// Longer than an update may take, so silence after this means it went wrong.
 const PATIENCE: Duration = Duration::from_secs(760);
 
@@ -28,12 +30,7 @@ pub struct Info {
     installable: bool,
     stage: String,
     failure: Option<String>,
-    pub hostname: String,
     pub platform: String,
-    pub arch: String,
-    pub hosts: u32,
-    pub uptime: u64,
-    pub port: u16,
     pub reconnect_seconds: Option<u64>,
 }
 
@@ -49,11 +46,17 @@ pub struct State {
     finished: Option<String>,
     /// What to call it when asking to update, once the check it waits for says which version is the newest.
     offer: Option<String>,
+    /// It was told to update along with others: the check is followed by the update.
+    along: bool,
 }
 
 impl State {
     pub fn running(&self) -> bool {
         self.target.is_some() || self.stage().is_some()
+    }
+
+    pub fn waits(&self) -> bool {
+        self.asking.is_some()
     }
 
     fn stage(&self) -> Option<usize> {
@@ -70,13 +73,31 @@ impl State {
     }
 
     fn done(&mut self, version: &str) {
-        *self = Self { finished: Some(format!("Updated to {version}")), ..Self::default() };
+        *self = Self { finished: Some(format!("Updated to {version}")), along: self.along, ..Self::default() };
     }
 
     #[cfg(any(test, debug_assertions))]
     pub fn sample(&mut self) {
         self.info = Some(Info { current: crate::proto::VERSION.into(), latest: Some("9.0.0".into()), available: Some(true), installable: true, ..Info::default() });
         self.checked = true;
+    }
+
+    /// What a sender before 0.21 says.
+    #[cfg(any(test, debug_assertions))]
+    pub fn sample_older(&mut self) {
+        self.info = Some(Info { current: "0.20.0".into(), installable: true, platform: "linux".into(), ..Info::default() });
+    }
+
+    /// Told to update together with others.
+    #[cfg(any(test, debug_assertions))]
+    pub fn sample_along(&mut self, stage: &str) {
+        self.info = Some(Info { current: "0.21.0".into(), stage: stage.into(), installable: true, ..Info::default() });
+        (self.along, self.target) = (true, Some((crate::proto::VERSION.into(), Instant::now())));
+    }
+
+    /// What it does while it updates.
+    pub fn doing(&self) -> Option<&'static str> {
+        self.running().then(|| self.stage().map_or("Waiting for the service…", |i| STAGES[i].1))
     }
 
     /// Being looked at again, with a newer version seen before or not.
@@ -142,12 +163,19 @@ impl App {
         let Some(u) = self.updates.get_mut(&relay) else { return };
         u.asking = None;
         let offer = u.offer.take();
-        let mut ask = None;
+        let (mut ask, mut go) = (None, None);
         match answer {
             Ok(mut new) => {
                 if action == "check" {
                     (u.checked, u.finished) = (true, None);
-                    ask = offer.zip(new.latest.clone().filter(|_| new.available == Some(true)));
+                    let latest = new.latest.clone().filter(|_| new.available == Some(true));
+                    if u.along && latest.is_some() {
+                        match new.cannot() {
+                            Some(why) => u.error = Some(why.into()),
+                            None => go = latest.clone(),
+                        }
+                    }
+                    ask = offer.zip(latest);
                 }
                 if new.stage == "failed" && action != "check" {
                     (u.error, u.target) = (Some(new.failure.clone().unwrap_or_else(|| "The update failed".into())), None);
@@ -171,7 +199,14 @@ impl App {
             Err(_) if u.target.is_some() => u.give_up(),
             Err(e) => u.error = Some(e),
         }
-        if let Some((name, version)) = ask {
+        if relay.is_none() && self.prefs.senders_next.is_some() && self.updates[&None].error.is_some() {
+            self.set_prefs(|p| p.senders_next = None);
+        }
+        let u = &self.updates[&relay];
+        if let Some(version) = go {
+            self.manage(relay, "install", json!({ "version": version, "confirm": true }));
+        } else if let Some((name, version)) = ask {
+            self.senders_too = true;
             self.open(Sheet::Change { relay, name, version });
         } else if u.running() {
             self.later(POLL, move |s, _| s.look_up(relay));
@@ -192,6 +227,96 @@ impl App {
     }
 }
 
+impl Info {
+    /// Why a newer version has to be installed some other way.
+    fn cannot(&self) -> Option<&'static str> {
+        match self {
+            i if i.packaged => Some("Update it with its package manager"),
+            i if i.platform == "android" => Some("Update it in Plugover on that device"),
+            i if !i.installable => Some("Run setup on it to enable updates"),
+            _ => None,
+        }
+    }
+}
+
+impl App {
+    /// Whether the sender runs an older Plugover than the receiver here, which may update it.
+    fn is_older(&self, r: &RelayStatus, ours: &str) -> bool {
+        let said = self.updates.get(&Some(r.id.clone())).and_then(|u| u.info.as_ref()).map(|i| &i.current);
+        let older = |v: Option<&String>| v.map(|v| newer(ours, v));
+        // One that hangs up runs another version, and older ones say which when asked.
+        !r.no_manage && !r.pairing_required && if r.online { older(r.version.as_ref()) == Some(true) } else { r.hung_up && older(said) != Some(false) }
+    }
+
+    fn update_senders(&mut self) {
+        for u in self.updates.iter_mut().filter(|(relay, u)| relay.is_some() && !u.running() && !u.waits()).map(|(_, u)| u) {
+            u.along = false;
+        }
+        self.update_older();
+    }
+
+    /// Starts on every older sender that was not told to update yet.
+    fn update_older(&mut self) {
+        let Some(status) = &self.status else { return };
+        let older: Vec<String> = status.relays.iter().filter(|r| self.is_older(r, &status.version)).map(|r| r.id.clone()).collect();
+        for id in older {
+            let u = self.updates.entry(Some(id.clone())).or_default();
+            if !u.along && !u.running() && !u.waits() {
+                u.along = true;
+                self.manage(Some(id), "check", json!({}));
+            }
+        }
+    }
+
+    /// In the first minute after this computer was updated, its senders are too.
+    pub fn senders_follow(&mut self) {
+        let ours = crate::proto::VERSION;
+        if let Some(to) = self.prefs.senders_next.clone().filter(|to| !newer(to, ours)) {
+            self.senders_until = (!newer(ours, &to)).then(|| Instant::now() + SENDERS);
+            self.set_prefs(|p| p.senders_next = None);
+        }
+        if self.senders_until.take_if(|until| *until <= Instant::now()).is_none() && self.senders_until.is_some() {
+            self.update_older();
+        }
+    }
+}
+
+/// Senders left behind by the receiver here, updated together.
+pub fn senders(s: &App, l: &Look, status: &Status) -> Option<El> {
+    let state = |r: &RelayStatus| s.updates.get(&Some(r.id.clone())).filter(|u| u.along);
+    let older: Vec<&RelayStatus> = status.relays.iter().filter(|r| s.is_older(r, &status.version)).collect();
+    let told: Vec<(&RelayStatus, &State)> = status.relays.iter().filter_map(|r| state(r).map(|u| (r, u))).collect();
+    let busy = told.iter().any(|(_, u)| u.running() || u.waits());
+    if older.is_empty() && !busy {
+        return None;
+    }
+    let title = match &older[..] {
+        _ if busy => "Updating senders".into(),
+        [one] => format!("{} runs an older version", one.name),
+        more => format!("{} senders run an older version", more.len()),
+    };
+    let how = |r: &RelayStatus, u: &State| {
+        let now = match (&u.error, &u.finished) {
+            _ if u.running() => u.doing()?,
+            _ if u.waits() => STAGES[0].1,
+            (Some(e), _) => e,
+            (_, Some(done)) => done,
+            _ => return None,
+        };
+        Some(format!("{}: {now}", r.name))
+    };
+    let mut detail = told.iter().filter_map(|(r, u)| how(r, u)).collect::<Vec<_>>().join("\n");
+    if detail.is_empty() && older.len() > 1 {
+        detail = older.iter().map(|r| r.name.as_str()).collect::<Vec<_>>().join(", ");
+    }
+    let end = if busy {
+        look::spinner(l)
+    } else {
+        button(l, "all", if older.len() > 1 { "Update all" } else { "Update" }, Some(&icons::DOWNLOAD), Tone::Main).on_press(|s: &mut App| s.update_senders())
+    };
+    Some(look::line(l, "senders", &icons::SERVER, &title, &detail, end).live_region(rune::LiveRegion::Polite))
+}
+
 /// The version there and what can be done about it. `hint` is a newer release seen elsewhere.
 pub fn panel(s: &App, l: &Look, relay: Option<String>, name: &str, current: Option<&str>, hint: Option<&str>) -> El {
     let none = State::default();
@@ -210,6 +335,7 @@ pub fn panel(s: &App, l: &Look, relay: Option<String>, name: &str, current: Opti
     } else if let Some(v) = latest {
         let how = match info {
             Some(i) if i.packaged => ". Update with your package manager.",
+            Some(i) if i.platform == "android" => ". Update it in Plugover on that device.",
             Some(i) if !i.installable => ". Run setup on that computer to enable updates.",
             _ => "",
         };
@@ -249,18 +375,28 @@ pub fn panel(s: &App, l: &Look, relay: Option<String>, name: &str, current: Opti
     out
 }
 
-pub fn confirm(l: &Look, relay: &Option<String>, name: &str, version: &str, layer: &mut Vec<El>) {
+pub fn confirm(s: &App, l: &Look, relay: &Option<String>, name: &str, version: &str, layer: &mut Vec<El>) {
     let (relay, to) = (relay.clone(), version.to_string());
-    look::ask(
-        l,
-        "change-dialog",
-        &format!("Update {name} to {version}?"),
-        "Plugover will restart there. Devices in use may disconnect.",
-        "Update now",
-        Tone::Main,
-        layer,
-        move |s, _| s.manage(relay.clone(), "install", json!({ "version": to, "confirm": true })),
-    );
+    let senders = s.status.as_ref().filter(|_| relay.is_none()).map_or(0, |st| st.relays.iter().filter(|r| !r.no_manage).count());
+    let too = senders > 0 && s.senders_too;
+    let mut body = col().key("body").w_full().gap(20.0);
+    if senders > 0 {
+        let what = if senders == 1 { "Update its sender too" } else { "Update its senders too" };
+        body = body.child(l.panel("too").child(look::line(l, "senders", &icons::SERVER, what, "Right after this computer. Different versions may not work together.", look::switch(l, "switch", what, too, true, |s, _| s.senders_too = !s.senders_too))));
+    }
+    let actions = row().key("actions").w_full().gap(10.0).justify_end()
+        .child(button(l, "no", "Cancel", None, Tone::Plain).on_press(|s: &mut App| s.close()))
+        .child(button(l, "yes", "Update now", None, Tone::Main).on_press(move |s: &mut App| {
+            s.close();
+            if relay.is_none() {
+                let next = too.then(|| to.clone());
+                s.set_prefs(|p| p.senders_next = next);
+            }
+            s.manage(relay.clone(), "install", json!({ "version": to, "confirm": true }));
+        }));
+    look::dialog("change-dialog", &format!("Update {name} to {version}?"), "Plugover will restart there. Devices in use may disconnect.", 480.0)
+        .child(look::inside(body.child(actions)))
+        .build(&l.k, layer);
 }
 
 #[cfg(test)]
@@ -289,6 +425,57 @@ mod tests {
         s.sheets.clear();
         s.managed(None, "check", None, Ok(found("3.0.0")));
         assert!(s.sheets.is_empty(), "looking alone does not ask");
+    }
+
+    #[test]
+    fn older_senders_are_updated_together() {
+        let mut s = App::new(None, (true, false));
+        let sender = |id: &str, version: &str, more: Value| {
+            let mut r = json!({ "id": id, "name": id, "address": "", "online": true, "version": version, "devices": [] });
+            r.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            r
+        };
+        let status: Status = serde_json::from_value(json!({ "host": "pc", "version": "1.2.0", "session": false, "relays": [
+            sender("old", "1.1.0", json!({})),
+            sender("older", "", json!({ "online": false, "version": null, "hung_up": true })),
+            sender("new", "1.2.0", json!({})),
+            sender("friend", "1.1.0", json!({ "no_manage": true })),
+            sender("off", "1.1.0", json!({ "online": false })),
+        ] })).unwrap();
+        s.status = Some(status);
+        s.update_senders();
+        let mut asked: Vec<_> = s.updates.iter().filter(|(_, u)| u.along && u.waits()).map(|(r, _)| r.clone().unwrap()).collect();
+        asked.sort();
+        assert_eq!(asked, ["old", "older"]);
+
+        let found = |more: Info| Info { latest: Some("1.2.0".into()), available: Some(true), installable: true, ..more };
+        s.managed(Some("old".into()), "check", None, Ok(found(info("1.1.0", "idle"))));
+        assert_eq!(s.updates[&Some("old".into())].asking, Some("install"), "goes on without a question");
+        assert!(s.sheets.is_empty());
+        s.managed(Some("older".into()), "check", None, Ok(found(Info { platform: "android".into(), installable: false, ..info("1.0.0", "idle") })));
+        let phone = &s.updates[&Some("older".into())];
+        assert!(!phone.waits() && phone.error.as_deref().is_some_and(|e| e.contains("on that device")));
+
+        // Each is told once while the receiver waits for them, and again when someone asks.
+        s.update_older();
+        assert!(!s.updates[&Some("older".into())].waits());
+        s.update_senders();
+        assert!(s.updates[&Some("older".into())].waits());
+    }
+
+    #[test]
+    fn senders_follow_only_the_update_they_were_promised() {
+        for (to, follow, keep) in [(crate::proto::VERSION, true, false), ("0.0.1", false, false), ("999.0.0", false, true)] {
+            let mut s = App::new(None, (true, false));
+            s.prefs.senders_next = Some(to.into());
+            s.senders_follow();
+            assert_eq!((s.senders_until.is_some(), s.prefs.senders_next.is_some()), (follow, keep), "{to}");
+        }
+        let mut s = App::new(None, (true, false));
+        s.updates.insert(None, State::default());
+        s.prefs.senders_next = Some("999.0.0".into());
+        s.managed(None, "info", None, Ok(Info { failure: Some("no space".into()), ..info("1.0.0", "failed") }));
+        assert!(s.prefs.senders_next.is_none(), "an update that failed takes nobody along later");
     }
 
     #[test]

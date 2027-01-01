@@ -65,7 +65,7 @@ impl Told {
                         }
                     }
                 } else if d.history.drops > drops && tell {
-                    news.push(gone(title, match (&d.state, d.auto) {
+                    news.push(gone(title, match (&d.state, d.auto || d.returning) {
                         (DeviceState::Here, _) => "It is back already.".into(),
                         (DeviceState::Elsewhere, _) => "Another computer uses it now.".into(),
                         (DeviceState::Free, true) => "Plugover connects it again as soon as it can.".into(),

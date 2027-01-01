@@ -67,6 +67,17 @@ jobs:
           ~/.local/bin/plugover doctor | tee checked || true
           grep -x Receiver checked
           if grep -x Sender checked; then exit 1; fi
+      - name: A receiver for the cable, as on a Raspberry Pi before its restart
+        run: |
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus"
+          ~/.local/bin/plugover setup --uninstall --receiver --yes
+          sudo mkdir -p /boot/firmware && printf 'arm_64bit=1\n' | sudo tee /boot/firmware/config.txt
+          ./target/debug/plugover setup --cable --yes
+          grep -x dtoverlay=dwc2,dr_mode=peripheral /boot/firmware/config.txt
+          systemctl is-enabled plugover-cable
+          /usr/local/bin/plugover setup --uninstall --yes
+          test "$(cat /boot/firmware/config.txt)" = arm_64bit=1
+          test ! -e /etc/systemd/system/plugover-cable.service
       - name: The firewall keeps what it was opened for, and lets Tailscale in later
         run: |
           sudo ufw --force enable

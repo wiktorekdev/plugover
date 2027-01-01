@@ -51,10 +51,16 @@ On Linux, choose **Unlock** first and enter an administrator's password.
 
 ## Settings
 
-- **Check for updates** looks for a newer version and then turns into **Update**.
+- **Check for updates** looks for a newer version and then turns into **Update**. The same step can
+  update the receiver's senders right after it.
+- **Update all** appears when senders run an older version than this receiver. A sender that is off is
+  left out, and one on Android is updated on the device itself.
 - **Role** makes this computer a receiver, a sender or both.
 - **Start at login** has Plugover connect devices and run automations from the moment you sign in.
   With it off, Plugover starts when you open it.
+- **Reconnect after a dropout** connects a device you connected yourself again when the network or
+  its cable dropped out. It does not when you return the device, when someone takes it back or over,
+  or when a stream ends. With it off, only devices with **Auto** come back.
 - **Stream detection** lists the streaming apps on this computer and whether Plugover [follows
   them](auto-connect.md#streams).
 - **Notifications** tell you about a low battery or a device that was lost.

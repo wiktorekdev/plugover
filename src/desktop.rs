@@ -46,7 +46,7 @@ pub fn run(
                     .context("Sender no longer paired")?;
                 return crate::host::request(&paired, &proto::RelayRequest::Manage { action })?
                     .details
-                    .context("Update the sender to enable management");
+                    .context("The sender did not say how it is");
             }
             let info = maintenance::run(action, false)?;
             if let Some(v) = info["latest"].as_str() {
@@ -91,6 +91,12 @@ pub fn run(
                 daemon.set_update_checks(on)?;
             }
             Ok(json!({"ok":true,"on":daemon.update_checks()}))
+        }
+        "reconnect" => {
+            if let Some(on) = body["on"].as_bool() {
+                daemon.set_reconnects(on)?;
+            }
+            Ok(json!({"ok":true,"on":daemon.reconnects()}))
         }
         "alerts" => {
             if !body["set"].is_null() {

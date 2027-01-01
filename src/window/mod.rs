@@ -9,7 +9,6 @@ mod bluetooth;
 mod controls;
 mod curve;
 mod devices;
-mod icons;
 #[cfg(any(windows, test, debug_assertions))]
 pub mod installer;
 mod look;
@@ -26,10 +25,10 @@ mod updates;
 use crate::{
     api::{RelayStatus, Status},
     hostd::{self, Request},
+    icons,
 };
 use look::{Look, quiet};
 use rune::{App as RuneApp, AppHandle, AppSpec, Cx, El, ScrollSpec, Tx, col, el, icon, row, text};
-use rune_kit::{Toast, ToastRegion};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
@@ -108,11 +107,15 @@ struct Prefs {
     /// Kept by the host since 0.20, which takes them over from here once.
     battery_alerts: bool,
     battery_at: u8,
+    /// This computer was told to update to this version and its senders after it, which the window
+    /// of the new version does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    senders_next: Option<String>,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { theme: Theme::System, compact: false, round_corners: true, graphs: false, battery_alerts: true, battery_at: 15 }
+        Self { theme: Theme::System, compact: false, round_corners: true, graphs: false, battery_alerts: true, battery_at: 15, senders_next: None }
     }
 }
 
@@ -121,6 +124,8 @@ struct Note {
     title: String,
     detail: Option<String>,
     bad: bool,
+    /// Its words are out. They slide out of the icon, and back in before it goes.
+    open: bool,
 }
 
 pub struct App {
@@ -154,6 +159,12 @@ pub struct App {
     sharing: sharing::State,
     settings: settings::State,
     updates: HashMap<Option<String>, updates::State>,
+    /// Updating this computer updates its senders too.
+    senders_too: bool,
+    /// Whether the header says what streams: under the pointer, and for a moment after a change.
+    stream: (bool, bool),
+    /// Until when senders that show up are updated without being asked about.
+    senders_until: Option<std::time::Instant>,
 }
 
 fn prefs_file() -> PathBuf {
@@ -187,6 +198,9 @@ impl App {
             sharing: Default::default(),
             settings: Default::default(),
             updates: HashMap::new(),
+            senders_too: true,
+            stream: (false, false),
+            senders_until: None,
         }
     }
 
@@ -278,6 +292,18 @@ impl App {
         });
     }
 
+    /// Starts the daemon, which the window then sees by itself.
+    fn start(&mut self) {
+        let Some((socket, _)) = self.api.clone() else { return };
+        self.busy.insert(START.into(), "Starting…");
+        self.aside(move || crate::setup::start_if_stopped(&socket), |s, answer, _| {
+            s.busy.remove(START);
+            if let Err(e) = answer {
+                s.problem("Plugover did not start", e);
+            }
+        });
+    }
+
     fn refresh(&self, then: impl FnOnce(&mut App) + Send + 'static) {
         self.ask::<Status>(Request::Status, move |s, answer, tx| {
             s.take_status(answer, tx);
@@ -304,7 +330,14 @@ impl App {
                 if status.version != ours && self.status.as_ref().is_some_and(|s| s.version == ours) {
                     self.app_action::<Value>("window", serde_json::json!({}), |_, _, tx| tx.quit());
                 }
+                let streams = |s: &Status| (s.session, s.sessions.clone());
+                if self.status.as_ref().is_some_and(|s| streams(s) != streams(&status)) {
+                    self.stream.1 = true;
+                    self.later(Duration::from_secs(4), |s, _| s.stream.1 = false);
+                }
                 self.status = Some(status);
+                self.senders_follow();
+                self.automations_follow();
                 self.bluetooth_moved();
                 if self.status.as_ref().is_some_and(|s| s.relays.is_empty()) {
                     self.look_for_first();
@@ -337,17 +370,28 @@ impl App {
     }
 
     fn problem(&mut self, title: impl Into<String>, detail: impl Into<String>) {
-        self.show_note(title.into(), Some(detail.into()), true);
+        // Errors begin small, to follow others; here one stands alone.
+        let detail: String = detail.into();
+        let mut rest = detail.chars();
+        let detail = rest.next().map(|c| c.to_uppercase().chain(rest).collect()).unwrap_or_default();
+        self.show_note(title.into(), Some(detail), true);
     }
 
     fn show_note(&mut self, title: String, detail: Option<String>, bad: bool) {
         self.next_note += 1;
         let id = self.next_note;
-        self.notes.push(Note { id, title, detail, bad });
+        // What went well is told one at a time.
+        self.notes.retain(|n| bad || n.bad);
+        // The sample screens stand still.
+        self.notes.push(Note { id, title, detail, bad, open: self.api.is_none() });
         if self.notes.len() > 3 {
             self.notes.remove(0);
         }
-        self.later(Duration::from_secs(if bad { 9 } else { 4 }), move |s, _| s.notes.retain(|n| n.id != id));
+        let turn = move |s: &mut App, open: bool| s.notes.iter_mut().filter(|n| n.id == id).for_each(|n| n.open = open);
+        let stay = Duration::from_secs(if bad { 9 } else { 3 });
+        self.later(Duration::from_millis(160), move |s, _| turn(s, true));
+        self.later(stay, move |s, _| turn(s, false));
+        self.later(stay + Duration::from_millis(260), move |s, _| s.notes.retain(|n| n.id != id));
     }
 
     fn open(&mut self, sheet: Sheet) {
@@ -406,14 +450,11 @@ fn header(s: &App, l: &Look, controls: (f32, f32)) -> El {
         }
         tabs = tabs.child(tab);
     }
-    let mut right = row().key("right").gap(6.0).center_y();
+    // One pace for all of it, or the words of `stream` slide over what is next to them.
+    let mut right = row().key("right").gap(6.0).center_y().motion(rune::Spring::new(0.36, 0.0));
     if let Some(status) = &s.status {
         // Many never stream; only those who do want to know that nothing streams now.
-        right = right.children((status.session || status.watching).then(|| {
-            row().key("stream").gap(8.0).center_y().px(8.0)
-                .child(el().key("dot").size(7.0, 7.0).radius(3.5).fill(if status.session { l.good } else { l.dim.alpha(0.6) }))
-                .child(look::words(stream_line(status)).font(look::BODY).color(if status.session { l.ink } else { l.dim }).max_w(if l.width < 1000.0 { 150.0 } else { 300.0 }).truncate())
-        }));
+        right = right.children((status.session || status.watching).then(|| stream(s, l, status)));
         if !status.relays.is_empty() {
             right = right.child(look::ghost(l, "pair", "Add sender", &icons::PLUS).on_press(|s: &mut App| s.start_pairing()));
         }
@@ -434,12 +475,35 @@ fn header(s: &App, l: &Look, controls: (f32, f32)) -> El {
         .child(right)
 }
 
-fn stream_line(s: &Status) -> String {
-    match s.session {
-        true if s.sessions.is_empty() => "Streaming".into(),
-        true => format!("{} active", s.sessions.join(", ")),
-        false => "Waiting for a stream".into(),
-    }
+/// The apps that stream, or that none does. Their icons are enough to know at a glance; what they
+/// say slides out from behind them under the pointer, and by itself when that changes.
+fn stream(s: &App, l: &Look, status: &Status) -> El {
+    let what = if !status.session {
+        "Waiting for a stream".into()
+    } else if status.sessions.is_empty() {
+        "Streaming".into()
+    } else if l.width < 1000.0 {
+        status.sessions.join(", ")
+    } else {
+        format!("Streaming with {}", status.sessions.join(" and "))
+    };
+    let open = s.stream.0 || s.stream.1;
+    let apps = if status.sessions.is_empty() { vec![String::new()] } else { status.sessions.clone() };
+    let last = apps.len() - 1;
+    let icons = apps.iter().enumerate().map(|(i, app)| {
+        let glyph = icon(icons::app(&app.to_ascii_lowercase()), 20.0).key("icon").color(if status.session { l.ink } else { l.dim });
+        let live = (status.session && i == last).then(|| el().key("live").size(8.0, 8.0).radius(4.0).fill(l.good).border(1.5, l.frame[0]).absolute(14.0, 13.0));
+        el().key(app.clone()).size(20.0, 20.0).ml(if i == 0 { 0.0 } else { 6.0 }).child(glyph).children(live)
+    });
+    let words = row().key("words").clip_x().h_full().center_y()
+        .child(text(what.clone()).key("text").font(look::BODY).color(if status.session { l.ink } else { l.dim }).ml(9.0).nowrap().opacity(if open { 1.0 } else { 0.0 }).a11y_hidden());
+    row().key("stream").role("status").label(what).h(32.0).px(8.0).center_y()
+        .on_hover_change(|s: &mut App, inside, tx| {
+            tx.animated();
+            s.stream.0 = inside;
+        })
+        .children(icons)
+        .child(if open { words } else { words.w(0.0) })
 }
 
 impl App {
@@ -458,6 +522,9 @@ impl App {
     }
 }
 
+/// What is busy while the daemon starts.
+const START: &str = "start";
+
 const SIZE: (f32, f32) = (1040.0, 700.0);
 
 fn view(s: &App, cx: &mut Cx<App>) -> El {
@@ -471,7 +538,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     cx.press_on_return();
     let mut layer = Vec::new();
     let body = match (&s.status, s.page) {
-        (_, Page::Sharing) => sharing::page(s, l, &mut layer),
+        (_, Page::Sharing) => sharing::page(s, l),
         (_, Page::Settings) if s.roles == (false, true) => settings::relay_page(s, l),
         (None, _) => waiting(s, l),
         (Some(status), Page::Devices) if status.relays.is_empty() => pairing::first(s, l),
@@ -485,7 +552,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     let whole = s.page == Page::Automations && s.status.is_some();
     let mut page = if whole { col().key("inner").w_full().h_full() } else { col().key("inner").w_full().max_w(1180.0).px(side).pt(14.0).pb(24.0).gap(16.0) };
     if let Some(why) = s.down.as_ref().filter(|_| s.status.is_some()) {
-        page = page.child(look::notice(l, "down", &format!("Plugover does not answer: {why}")));
+        page = page.child(l.panel("down").border(1.0, l.danger.alpha(0.35)).child(row().key("in").w_full().px(18.0).py(14.0).gap(16.0).center_y().child(stopped(l, why).grow(1.0).shrink()).child(start(s, l))));
     }
     page = page.child(body);
     for sheet in &s.sheets {
@@ -503,24 +570,11 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             Sheet::Roles { to } => settings::ask_roles(s, l, *to, &mut layer),
             Sheet::Restore => settings::restore(l, &mut layer),
             Sheet::Report => settings::report(s, l, &mut layer),
-            Sheet::Change { relay, name, version } => updates::confirm(l, relay, name, version, &mut layer),
+            Sheet::Change { relay, name, version } => updates::confirm(s, l, relay, name, version, &mut layer),
         }
     }
     if !s.notes.is_empty() {
-        let mut region = ToastRegion::new();
-        for n in &s.notes {
-            let id = n.id;
-            let mut toast = Toast::new(format!("note{id}"), n.title.clone())
-                .wrap_title(true)
-                .lead(icon(if n.bad { &icons::CIRCLE_ALERT } else { &icons::CHECK }, 18.0).color(if n.bad { l.danger } else { l.good }))
-                .on_close(move |s: &mut App| s.notes.retain(|n| n.id != id))
-                .closable();
-            if let Some(detail) = &n.detail {
-                toast = toast.description(detail.clone());
-            }
-            region = region.toast(toast.build(&l.k));
-        }
-        layer.push(region.build(&l.k));
+        layer.push(notes(s, l));
     }
     // Pages change on the pane, which stays.
     let holder = col()
@@ -577,15 +631,46 @@ fn shaped(cx: &mut Cx<App>, round: bool, content: El) -> El {
         .child(content)
 }
 
+/// What was done and what went wrong, in the middle at the bottom, away from the rows' buttons.
+fn notes(s: &App, l: &Look) -> El {
+    let one = |n: &Note| {
+        let (id, color) = (n.id, if n.bad { l.danger } else { l.good });
+        let mut words = col().key("words").pl(10.0).pr(6.0).gap(2.0).max_w(440.0).child(text(n.title.clone()).key("title").font(look::STRONG).color(l.ink).nowrap());
+        if let Some(detail) = &n.detail {
+            words = words.child(text(detail.clone()).key("detail").font(look::BODY).color(l.dim).wrap());
+        }
+        let clip = row().key("clip").clip_x().items_center().opacity(if n.open { 1.0 } else { 0.0 }).a11y_hidden().child(words);
+        let mark = icon(if n.bad { &icons::CIRCLE_ALERT } else { &icons::CHECK }, 18.0).key("icon").color(color);
+        let pill = row().key(format!("note{id}")).role(if n.bad { "alert" } else { "status" }).label(n.title.clone()).description(n.detail.clone().unwrap_or_default())
+            .min_h(40.0).px(11.0).py(if n.detail.is_some() { 11.0 } else { 0.0 }).center_y().radius(20.0).fill(l.k.c.layer_01).cursor(rune::Cursor::Pointer)
+            .motion(look::SNAP).transition(rune::Transition::move_edge(rune::Edge::Bottom))
+            .on_press(move |s: &mut App| s.notes.retain(|n| n.id != id))
+            .child(mark).child(if n.open { clip } else { clip.w(0.0).h(18.0) });
+        l.k.elevate(pill, &l.k.elevation.floating)
+    };
+    col().key("notes").role("region").label("Notifications").pin(Some(0.0), None, Some(0.0), Some(24.0)).items_center().gap(8.0).children(s.notes.iter().map(one))
+}
+
 fn waiting(s: &App, l: &Look) -> El {
     let mut body = col().key("waiting").w_full().h(320.0).center().gap(14.0);
     body = match &s.down {
         None => body.child(look::ring(l, 22.0, l.dim)),
         Some(why) => body
-            .child(text("Plugover does not answer").key("title").font(look::HEAD).color(l.ink))
-            .child(text(why.clone()).key("why").font(look::BODY).color(l.dim).max_w(560.0).wrap()),
+            .child(stopped(l, why))
+            .child(start(s, l)),
     };
     body
+}
+
+/// Why the window has nothing new to show, in words for who only wants it back.
+fn stopped(l: &Look, why: &str) -> El {
+    let what = if why.contains("is not running") { "Plugover is not running".into() } else { format!("Plugover does not answer: {why}") };
+    text(what).key("stopped").role("alert").font(look::BODY).color(l.dim).max_w(560.0).wrap()
+}
+
+fn start(s: &App, l: &Look) -> El {
+    let busy = s.busy.contains_key(START);
+    look::when(!busy, look::button(l, "start", if busy { "Starting…" } else { "Start" }, None, look::Tone::Plain), |s, _| s.start())
 }
 
 fn spec() -> AppSpec<App> {
@@ -599,6 +684,37 @@ fn spec() -> AppSpec<App> {
     }
 }
 
+/// Where the system looks for graphics drivers.
+#[cfg(target_os = "linux")]
+const DRIVERS: [&str; 3] = ["VK_DRIVER_FILES", "VK_ICD_FILENAMES", "__EGL_VENDOR_LIBRARY_FILENAMES"];
+
+/// Rune gives a window with round corners to the graphics card whenever it finds one, so it is not
+/// to find one. Where this does not help, the window is drawn by the card as before.
+#[cfg(target_os = "linux")]
+fn hide_drivers() -> [Option<std::ffi::OsString>; 3] {
+    DRIVERS.map(|name| {
+        let before = std::env::var_os(name);
+        // SAFETY: nothing else runs in this process yet.
+        unsafe { std::env::set_var(name, "/dev/null") };
+        before
+    })
+}
+
+/// Undoes [`hide_drivers`] once the window is there, or a browser opened from it would find none.
+#[cfg(target_os = "linux")]
+fn show_drivers(before: &[Option<std::ffi::OsString>; 3]) {
+    for (name, value) in DRIVERS.iter().zip(before) {
+        // SAFETY: only the thread this runs on, the window's, uses libraries that read variables
+        // without Rust's lock.
+        unsafe {
+            match value {
+                Some(value) => std::env::set_var(name, value),
+                None => std::env::remove_var(name),
+            }
+        }
+    }
+}
+
 pub fn run(socket: PathBuf, roles: (bool, bool), _args: Args) {
     // Run from memory on Linux, the process would be named after a number.
     #[cfg(target_os = "linux")]
@@ -608,9 +724,15 @@ pub fn run(socket: PathBuf, roles: (bool, bool), _args: Args) {
         return installer::show_samples();
     }
     #[cfg(debug_assertions)]
+    if !_args._tool.is_empty() && std::env::var_os("PLUGOVER_ANDROID").is_some() {
+        return crate::app::show_samples();
+    }
+    #[cfg(debug_assertions)]
     if !_args._tool.is_empty() {
         return rune::run(spec());
     }
+    #[cfg(target_os = "linux")]
+    let drivers = hide_drivers();
     rune::set_app_id(APP_ID);
     // The icon build.rs puts into the program.
     #[cfg(windows)]
@@ -625,12 +747,16 @@ pub fn run(socket: PathBuf, roles: (bool, bool), _args: Args) {
     app.centered()
         // For the round corners, see `shaped`.
         .transparent(cfg!(target_os = "linux"))
+        // A graphics driver alone takes more memory than all the rest, and time to start.
+        .cpu_first(rune::CpuFirst::Only)
         .titlebar(rune::Titlebar::new(HEADER).own_frame(true))
         .init(move || App::new(Some((socket, window)), roles))
         .on_ready(move |_| {
             if std::mem::replace(&mut started, true) {
                 return;
             }
+            #[cfg(target_os = "linux")]
+            show_drivers(&drivers);
             // A laptop's screen can be lower than the window, title bar and taskbar together.
             let low = |d: &rune::Display| d.primary && f64::from(d.size.1) / d.scale < f64::from(SIZE.1) + 90.0;
             if rune::displays().iter().any(low) {
@@ -667,6 +793,21 @@ mod tests {
     }
 
     #[test]
+    fn a_note_leaves_the_buttons_beside_it_alone_and_goes_when_pressed() {
+        let mut s = App::new(None, (true, false));
+        sample::scene(&mut s, "note");
+        // Low enough for the first row to be as far down as the note.
+        let mut rt = rune::Runtime::new(s, view, (1040.0, 218.0), rune::Env { system_dark: true, scale: 1.0 });
+        rt.frame(0.1);
+        let (button, note) = (rt.find("connect").unwrap(), rt.find("note1").unwrap());
+        assert!((button.1 - note.1).abs() < 20.0, "{button:?} {note:?}");
+        rt.click("connect");
+        assert_eq!(rt.state.busy.len(), 1);
+        rt.click("note1");
+        assert!(rt.state.notes.is_empty());
+    }
+
+    #[test]
     fn a_sheet_closes_with_what_it_was_about() {
         let mut s = App::new(None, (true, false));
         s.status = Some(sample::status());
@@ -690,13 +831,26 @@ mod tests {
         rt.frame(0.1);
         assert!(rt.find(&field).is_none(), "Return does not open the details");
         for open in [true, false] {
-            rt.click("names");
+            rt.click("names-here");
             rt.frame(0.1);
             assert_eq!(rt.find(&field).is_some(), open);
         }
         rt.click("speed");
         rt.frame(0.1);
         assert!(rt.find("network").is_some(), "the round trip shows the graphs");
+    }
+
+    #[test]
+    fn a_pairing_code_shows_a_digit_in_each_box() {
+        let mut s = App::new(None, (true, false));
+        sample::scene(&mut s, "code");
+        let mut rt = rune::Runtime::new(s, view, SIZE, rune::Env { system_dark: true, scale: 1.0 });
+        rt.frame(0.1);
+        rt.click("digits");
+        rt.ime(rune::Ime::Commit("48-2 9".into()));
+        rt.frame(0.1);
+        assert_eq!(rt.state.pairing.code.text, "4829");
+        assert!(rt.find("typed3").is_some() && rt.find("typed4").is_none());
     }
 
     #[test]
@@ -744,6 +898,41 @@ mod tests {
         assert!(!rt.state.settings.follows("punktfunk"));
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_streams_is_told_under_the_pointer() {
+        let mut s = App::new(None, (true, false));
+        sample::scene(&mut s, "devices");
+        let mut rt = rune::Runtime::new(s, view, (1180.0, 800.0), rune::Env { system_dark: true, scale: 1.0 });
+        // It gets wider towards the left.
+        let middle = |rt: &mut rune::Runtime<App>| {
+            (0..60).for_each(|i| { rt.frame(f64::from(i) / 60.0); });
+            rt.find("stream").unwrap()
+        };
+        let before = middle(&mut rt);
+        rt.pointer_move(before.0, before.1);
+        assert!(middle(&mut rt).0 < before.0 - 50.0);
+        rt.pointer_move(300.0, 400.0);
+        assert!((middle(&mut rt).0 - before.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn a_battery_says_how_long_it_lasts_under_the_pointer() {
+        let mut s = App::new(None, (true, false));
+        sample::scene(&mut s, "devices");
+        let mut rt = rune::Runtime::new(s, view, (1180.0, 800.0), rune::Env { system_dark: true, scale: 1.0 });
+        let middle = |rt: &mut rune::Runtime<App>| {
+            (0..60).for_each(|i| { rt.frame(f64::from(i) / 60.0); });
+            rt.find("lasting").unwrap()
+        };
+        let before = middle(&mut rt);
+        rt.pointer_move(before.0, before.1);
+        assert!(middle(&mut rt).0 < before.0 - 40.0, "its words slide out to the left");
+        rt.pointer_move(300.0, 700.0);
+        assert!((middle(&mut rt).0 - before.0).abs() < 1.0);
+    }
+
+    /// Windows rounds them by itself, so there is no switch there.
     #[cfg(target_os = "linux")]
     #[test]
     fn corners_are_round_until_turned_off() {

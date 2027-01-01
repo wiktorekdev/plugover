@@ -4,7 +4,9 @@ Bluetooth controllers and other input devices can be paired with the sender, and
 like USB devices. The receiver's own drivers handle the device, so rumble, lights, motion sensors,
 touchpads and adaptive triggers work.
 
-The sender needs a Bluetooth adapter. A Windows sender has some [limits](#on-a-windows-sender).
+The sender needs a Bluetooth adapter. A Windows sender has some [limits](#on-a-windows-sender), and an
+Android sender can only share [a USB Bluetooth
+adapter](android.md#bluetooth-devices-and-mice) as a whole, and [keyboards](android.md#keyboards).
 
 ## Pairing a device
 

@@ -1,9 +1,10 @@
 //! The relay's own window: what it may see and change here. Only root (administrators on Windows)
 //! reaches this; a window running as someone else goes through `plugover relay-bridge`, which the
-//! desktop asks a password for.
+//! desktop asks a password for. On Android the screens are in the same process and ask directly.
 
 use super::*;
-use crate::{hostd, maintenance::Action};
+#[cfg(not(target_os = "android"))]
+use crate::hostd;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -26,6 +27,8 @@ pub enum Ask {
     NewDevices { shared: bool },
     /// Whether `host` may take devices others have.
     Takeover { host: String, allow: bool },
+    /// Whether `host` may manage this relay.
+    Managing { host: String, allow: bool },
     Unpair { host: String },
     /// Opens pairing with a new code.
     Code { anywhere: bool },
@@ -66,12 +69,28 @@ pub struct Shared {
     pub not_for: Vec<String>,
 }
 
+#[cfg(any(feature = "window", target_os = "android"))]
+impl Shared {
+    /// Which of the paired receivers may not use it, in words.
+    pub fn kept_from(&self, here: &Here) -> Option<String> {
+        let off: Vec<&Computer> = here.computers.iter().filter(|c| self.not_for.contains(&c.id)).collect();
+        match off.as_slice() {
+            [] => None,
+            [one] => Some(format!("Not for {}", one.name)),
+            more => Some(format!("Not for {} of {} receivers", more.len(), here.computers.len())),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Computer {
     pub id: String,
     pub name: String,
     pub online: bool,
     pub free_only: bool,
+    /// It may not manage this relay.
+    #[serde(default)]
+    pub no_manage: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -82,6 +101,7 @@ pub struct Pairing {
     pub anywhere: bool,
 }
 
+#[cfg(not(target_os = "android"))]
 /// Where the relay whose settings are at `state_path` listens: a socket on Linux, the token file on
 /// Windows.
 pub fn endpoint(state_path: &Path) -> PathBuf {
@@ -90,6 +110,7 @@ pub fn endpoint(state_path: &Path) -> PathBuf {
 
 impl Relay {
     /// Lets the window here in, on a thread of its own.
+    #[cfg(not(target_os = "android"))]
     pub(super) fn listen_here(self: &Arc<Self>) -> Result<()> {
         let at = endpoint(&self.state_path);
         #[cfg(unix)]
@@ -121,6 +142,7 @@ impl Relay {
         Ok(())
     }
 
+    #[cfg(not(target_os = "android"))]
     fn answer_here(&self, r: impl Read, mut w: impl Write, token: Option<&str>) {
         let mut r = BufReader::new(r);
         while let Ok(Some(line)) = proto::read_line(&mut r) {
@@ -134,13 +156,13 @@ impl Relay {
         }
     }
 
-    fn do_here(&self, ask: Ask) -> Result<Value> {
+    pub(crate) fn do_here(&self, ask: Ask) -> Result<Value> {
         let path = &self.state_path;
         match ask {
             Ask::Status => return Ok(serde_json::to_value(self.look_here()?)?),
             Ask::Share { device, on, host } => {
                 let risk = self.risk_of(&device)?;
-                share(path, host.as_deref(), Some(Change { device: &device, on, risk, narrow: false }))?;
+                share(path, host.as_deref(), Some(Change { device: &device, on, risk }))?;
             }
             Ask::NewDevices { shared } => {
                 let here: Vec<String> = self.here(true)?.into_iter().filter(|d| d.risk.is_none() && d.identity.blocked.is_none()).map(|d| d.id).collect();
@@ -150,14 +172,19 @@ impl Relay {
                 })?;
             }
             Ask::Takeover { host, allow } => drop(set_takeover(path, &host, allow)?),
+            Ask::Managing { host, allow } => drop(set_managing(path, &host, allow)?),
             Ask::Unpair { host } => drop(unpair(path, &host)?),
             Ask::Code { anywhere } => drop(open_pairing(path, anywhere)?),
             Ask::TakeBack { busid } => {
                 self.lent.lock().unwrap().get_mut(&busid).with_context(|| format!("no computer has {busid}"))?.taken = true;
+                self.recalled.lock().unwrap().insert(busid);
                 self.tend();
                 self.bump();
             }
             Ask::Manage { action } => return self.manage(action, |_| Ok(())),
+            #[cfg(target_os = "android")]
+            Ask::Diagnose => return Ok(json!({ "healthy": true, "report": crate::android::log() })),
+            #[cfg(not(target_os = "android"))]
             Ask::Diagnose => {
                 let out = std::process::Command::new(std::env::current_exe()?).arg("doctor").arg("--state").arg(path).env("NO_COLOR", "1").env("PLUGOVER_FIXES", "1").output()?;
                 let said = [out.stdout, out.stderr].concat();
@@ -175,7 +202,7 @@ impl Relay {
         Ok(self.state()?.risky.iter().any(|d| d == device).then_some(Risk::Storage))
     }
 
-    fn look_here(&self) -> Result<Here> {
+    pub(crate) fn look_here(&self) -> Result<Here> {
         let st = self.state()?;
         let plugged = self.devices()?;
         let devices = self
@@ -200,8 +227,12 @@ impl Relay {
             addresses: net::addresses().into_iter().map(|ip| if port == proto::DEFAULT_PORT { ip.to_string() } else { SocketAddr::new(ip, port).to_string() }).collect(),
             new_devices: st.share.is_none(),
             devices,
-            computers: st.hosts.iter().map(|h| Computer { id: h.id.clone(), name: h.name.clone(), online: online.get(&h.id).is_some_and(|n| *n > 0), free_only: h.free_only }).collect(),
+            computers: st.hosts.iter().map(|h| Computer { id: h.id.clone(), name: h.name.clone(), online: online.get(&h.id).is_some_and(|n| *n > 0), free_only: h.free_only, no_manage: h.no_manage }).collect(),
             pairing: state::load::<PairingWindow>(&PairingWindow::path(&self.state_path)).ok().filter(PairingWindow::is_open).map(|w| Pairing { code: w.code, expires: w.expires, anywhere: w.anywhere }),
+            // Android has no firewall of its own.
+            #[cfg(target_os = "android")]
+            tailscale_shut: false,
+            #[cfg(not(target_os = "android"))]
             tailscale_shut: crate::setup::tailscale_shut(),
         })
     }
@@ -226,11 +257,11 @@ impl Drop for Online<'_> {
 }
 
 /// Said when only an administrator may reach the relay and nobody was asked to be one.
-#[cfg(any(feature = "window", test))]
+#[cfg(all(any(feature = "window", test), not(target_os = "android")))]
 pub const LOCKED: &str = "this needs an administrator";
 
 /// An open way to the relay on this computer.
-#[cfg(any(feature = "window", test))]
+#[cfg(all(any(feature = "window", test), not(target_os = "android")))]
 pub struct Link {
     r: BufReader<Box<dyn Read + Send>>,
     w: Box<dyn Write + Send>,
@@ -238,7 +269,7 @@ pub struct Link {
     bridge: Option<std::process::Child>,
 }
 
-#[cfg(any(feature = "window", test))]
+#[cfg(all(any(feature = "window", test), not(target_os = "android")))]
 impl Link {
     /// Connects to the relay. Without the rights for that, `bridge` is run as root, for which the
     /// desktop asks for a password.
@@ -303,7 +334,7 @@ impl Link {
 }
 
 /// `plugover setup --sender` with its words kept from this process's output, where answers go.
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "android")))]
 fn set_up(state_path: &Path) -> Result<()> {
     let done = std::process::Command::new(std::env::current_exe()?).args(["setup", "--sender", "--yes"]).stdin(std::process::Stdio::null()).output()?;
     if !done.status.success() {
@@ -316,7 +347,7 @@ fn set_up(state_path: &Path) -> Result<()> {
 
 /// Joins this process's input and output to the relay's socket, for a window without its rights.
 /// `setup`: there is no relay yet, so it is set up first.
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "android")))]
 pub fn bridge(state_path: &Path, setup: bool) -> Result<()> {
     use std::os::unix::net::UnixStream;
     let (mut asked, mut out) = (std::io::stdin().lock(), std::io::stdout().lock());
@@ -392,6 +423,7 @@ mod tests {
         let narrowed = told(Ask::Share { device: "046d:c294".into(), on: false, host: Some(laptop.id.clone()) }).unwrap();
         assert_eq!((shared(&narrowed), &narrowed.devices[1].not_for), (vec![false, true], &vec![laptop.id.clone()]));
         assert!(told(Ask::Takeover { host: laptop.id.clone(), allow: false }).unwrap().computers[0].free_only);
+        assert!(told(Ask::Managing { host: laptop.id.clone(), allow: false }).unwrap().computers[0].no_manage);
         let code = told(Ask::Code { anywhere: true }).unwrap().pairing.unwrap();
         assert!(code.code.len() == 6 && code.anywhere && code.expires > state::now());
         assert!(told(Ask::TakeBack { busid: "1-1".into() }).unwrap_err().contains("no computer has 1-1"));

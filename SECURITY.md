@@ -23,13 +23,19 @@ computer gets no list of devices and cannot connect any. An internet address who
 ten times is turned away for ten minutes; addresses on local networks never are.
 
 The device list and all USB traffic are encrypted with AES-128-GCM in TLS 1.3 records. There is no
-TLS handshake: both sides derive the keys from the pairing key, a fresh random value from each side
-and the kind of connection. Every connection therefore has its own keys, and none can be replayed or
-passed off as another. A record that was changed on the way ends the connection. On Linux, the
-kernel does the encryption of USB traffic when its `tls` module is loaded, and Plugover does it
-otherwise.
+TLS handshake. Instead, each side makes a new X25519 key for every connection and sends its public
+half. Both derive the encryption keys from what the two halves give, the pairing key and the kind of
+connection. Every connection therefore has its own keys, and none can be replayed or passed off as
+another. A record that was changed on the way ends the connection. On Linux, the kernel does the
+encryption of USB traffic when its `tls` module is loaded, and Plugover does it otherwise.
 
-There is no unencrypted mode and no older handshake to fall back to.
+The X25519 keys are never saved. Someone who records your connections and steals a pairing key
+later still cannot read the recordings (forward secrecy). With a stolen pairing key they can connect
+as that receiver, until you unpair it.
+
+There is no unencrypted mode. Plugover 0.20 and older had no key exchange, so newer versions do not use
+their devices. The only thing a receiver still asks of such a sender is to update itself. That goes
+over the older connection, which is encrypted too but without forward secrecy.
 
 ## What a paired receiver can do
 
@@ -38,15 +44,18 @@ Pair only computers you trust. A paired receiver can:
 - use every device the sender shares, and take over one that another receiver is using
 - pair, connect, disconnect and forget the sender's Bluetooth input devices, and set whether the
   sender reconnects them
-- read the sender's computer name, system, uptime and Plugover version
-- have the sender install the latest Plugover release
+- read the sender's computer name, system, uptime, Plugover version, number of paired receivers and
+  the hardware addresses of its wired network cards
+- have the sender install the latest Plugover release, except on Android, where only someone at the
+  device can
 
 The sender does not ask before any of these, except that Windows asks there before it pairs a
 Bluetooth device. For an update, the sender itself chooses where to download from and checks the
 signature and checksum. The receiver cannot supply a file or an address, or choose an older version.
 
-On the sender, you can limit a receiver to some devices, forbid it to take over devices in use, or
-unpair it, which ends its access at once. A receiver cannot change these settings.
+On the sender, you can limit a receiver to some devices, forbid it to take over devices in use,
+forbid it to manage the sender, which covers Bluetooth and updates, or unpair it, which ends its
+access at once. A receiver cannot change these settings.
 
 Some devices are never lent: USB hubs, the drive the sender runs from, a drive in use there and the
 network adapter that carries the connection. Other drives and network adapters are lent only after

@@ -1,6 +1,8 @@
-//! USB/IP has no authentication, so every connection starts with a challenge: the relay sends a
-//! fresh nonce and the host answers HMAC(key, nonce || context) with the key both sides agreed
-//! on when they were paired.
+//! USB/IP has no authentication, so every connection starts with a handshake. Each side sends the
+//! public half of an X25519 key it made for this connection alone. What the two halves give, mixed
+//! with the key from pairing, is the connection's `Session`: only paired computers get the same
+//! one, and it is gone when the connection ends, so a pairing key stolen later opens nothing that
+//! was recorded before. The host then proves it has it by signing what it came for.
 //!
 //! Pairing runs SPAKE2 on a six-digit code the relay prints. An eavesdropper learns nothing from
 //! the exchange and someone guessing gets one try per connection, which the relay limits, so a
@@ -9,6 +11,7 @@
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::{Digest, Sha256};
 use spake2::{Ed25519Group, Identity, Password, Spake2};
+use x25519_dalek::{EphemeralSecret, PublicKey};
 
 pub const TAG_LEN: usize = 32;
 
@@ -38,6 +41,55 @@ pub fn sign(key: &Key, nonce: &[u8], context: &str) -> [u8; TAG_LEN] {
 /// Constant-time check.
 pub fn verify(key: &Key, nonce: &[u8], context: &str, tag: &[u8]) -> bool {
     mac(key, nonce, context).verify_slice(tag).is_ok()
+}
+
+/// This side's half of a connection's key exchange. It can be used once.
+pub struct Half {
+    secret: EphemeralSecret,
+    pub public: [u8; 32],
+}
+
+impl Half {
+    pub fn new() -> Self {
+        let secret = EphemeralSecret::random();
+        let public = PublicKey::from(&secret).to_bytes();
+        Self { secret, public }
+    }
+
+    /// The session both sides get from their halves, the pairing key and the channel's magic. None
+    /// for a half that would give the same result whatever ours is.
+    pub fn meet(self, theirs: [u8; 32], pairing: &Key, magic: &[u8; 4], relay: bool) -> Option<Session> {
+        let shared = self.secret.diffie_hellman(&PublicKey::from(theirs));
+        let (relay, host) = if relay { (self.public, theirs) } else { (theirs, self.public) };
+        shared.was_contributory().then(|| Session { key: sign(pairing, &[&shared.as_bytes()[..], &relay, &host, magic].concat(), "plugover session"), nonce: Vec::new() })
+    }
+}
+
+/// The key of one connection, from which its encryption keys and its tag derive.
+pub struct Session {
+    key: Key,
+    /// Empty but for a sender before 0.21.
+    nonce: Vec<u8>,
+}
+
+impl Session {
+    /// As senders before 0.21 make one: from the pairing key and what both sides picked.
+    pub fn before_0_21(pairing: Key, nonce: Vec<u8>) -> Self {
+        Self { key: pairing, nonce }
+    }
+
+    pub fn sign(&self, context: &str) -> [u8; TAG_LEN] {
+        sign(&self.key, &self.nonce, context)
+    }
+
+    pub fn verify(&self, context: &str, tag: &[u8]) -> bool {
+        verify(&self.key, &self.nonce, context, tag)
+    }
+
+    #[cfg(test)]
+    pub fn of(key: Key) -> Self {
+        Self { key, nonce: Vec::new() }
+    }
 }
 
 pub type Pake = Spake2<Ed25519Group>;
@@ -84,6 +136,34 @@ mod tests {
         assert!(!verify(&key, &n, "1-3", &tag));
         assert!(!verify(&[8u8; 32], &n, "1-2", &tag));
         assert!(!verify(&key, &random::<32>(), "1-2", &tag));
+    }
+
+    #[test]
+    fn a_session_needs_the_pairing_key_both_halves_and_the_channel() {
+        let run = |host_key: &Key, relay_key: &Key, host_magic: &[u8; 4], relay_magic: &[u8; 4]| {
+            let (h, r) = (Half::new(), Half::new());
+            let (hp, rp) = (h.public, r.public);
+            (h.meet(rp, host_key, host_magic, false).unwrap().key, r.meet(hp, relay_key, relay_magic, true).unwrap().key)
+        };
+        let (h, r) = run(&[7; 32], &[7; 32], b"AAAA", b"AAAA");
+        assert_eq!(h, r);
+        assert_ne!(run(&[7; 32], &[7; 32], b"AAAA", b"AAAA").0, h, "every connection has its own");
+        let (h, r) = run(&[7; 32], &[8; 32], b"AAAA", b"AAAA");
+        assert_ne!(h, r, "another pairing key");
+        let (h, r) = run(&[7; 32], &[7; 32], b"AAAA", b"BBBB");
+        assert_ne!(h, r, "one channel passed off as another");
+        assert!(Half::new().meet([0; 32], &[7; 32], b"AAAA", false).is_none(), "a half that decides the result alone");
+    }
+
+    /// Someone who recorded a connection and later gets the pairing key has everything that was on
+    /// the wire and still not the session: that takes a secret half, and both are gone.
+    #[test]
+    fn the_pairing_key_and_a_recording_do_not_give_the_session() {
+        let (h, r) = (Half::new(), Half::new());
+        let (hp, rp) = (h.public, r.public);
+        let session = h.meet(rp, &[7; 32], b"AAAA", false).unwrap();
+        let recorded = [&rp[..], &hp, b"AAAA"].concat();
+        assert_ne!(sign(&[7; 32], &recorded, "plugover session"), session.key);
     }
 
     #[test]

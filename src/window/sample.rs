@@ -26,11 +26,19 @@ pub const SCENES: &[Scene] = &[
     }),
     ("details", |s| {
         devices(s);
-        let pad = s.status.as_ref().unwrap().relays[0].devices[2].clone();
-        s.battery.fill(RELAY, &pad);
         s.show_details(PAD_ROW);
     }),
     // Someone who does not stream games.
+    ("sunshine", |s| {
+        devices(s);
+        s.status.as_mut().unwrap().sessions = vec!["Sunshine".into()];
+        s.stream.0 = true;
+    }),
+    ("waiting", |s| {
+        devices(s);
+        let status = s.status.as_mut().unwrap();
+        (status.session, status.sessions) = (false, Vec::new());
+    }),
     ("no-streams", |s| {
         devices(s);
         s.show_details("sim-rig/1-1/046d:c24f");
@@ -101,7 +109,30 @@ pub const SCENES: &[Scene] = &[
         devices(s);
         let r = &mut s.status.as_mut().unwrap().relays[0];
         (r.online, r.error, r.latency) = (false, Some("connection refused".into()), None);
+        (r.trouble, r.gone_since) = (Some(crate::api::Trouble::NotRunning), Some(crate::state::now() - 1500));
         r.devices.clear();
+    }),
+    ("other-version", |s| {
+        scene(s, "offline");
+        s.status.as_mut().unwrap().relays[0].hung_up = true;
+    }),
+    ("asleep", |s| {
+        scene(s, "offline");
+        s.status.as_mut().unwrap().relays[0].wake = Some(crate::api::Wake::Ready);
+    }),
+    ("waking", |s| {
+        scene(s, "offline");
+        s.status.as_mut().unwrap().relays[0].wake = Some(crate::api::Wake::Waking);
+    }),
+    ("offline-silent", |s| {
+        scene(s, "offline");
+        s.status.as_mut().unwrap().relays[0].trouble = Some(crate::api::Trouble::Silent);
+    }),
+    ("update-older", |s| {
+        scene(s, "other-version");
+        let id = s.status.as_ref().unwrap().relays[0].id.clone();
+        s.updates.entry(Some(id.clone())).or_default().sample_older();
+        s.open(Sheet::Relay { id });
     }),
     ("first", |s| {
         devices(s);
@@ -134,16 +165,28 @@ pub const SCENES: &[Scene] = &[
         s.bluetooth.sample_without(RELAY, crate::bluetooth::NO_ADAPTER);
         s.open(Sheet::Bluetooth { relay: RELAY.into() });
     }),
-    // As relays before 0.20 say it.
     ("no-bluez", |s| {
         devices(s);
-        s.bluetooth.sample_without(RELAY, "BlueZ is not running (is the bluetooth service on?): org.freedesktop.systemd1.NoSuchUnit: Unit dbus-org.bluez.service not found.");
+        s.bluetooth.sample_without(RELAY, crate::bluetooth::NO_SERVICE);
         s.open(Sheet::Bluetooth { relay: RELAY.into() });
     }),
     ("relay", |s| {
         devices(s);
         s.updates.entry(Some(RELAY.into())).or_default().sample();
         s.open(Sheet::Relay { id: RELAY.into() });
+    }),
+    ("relay-not-ours", |s| {
+        devices(s);
+        s.status.as_mut().unwrap().relays[0].no_manage = true;
+        s.updates.entry(Some(RELAY.into())).or_default().sample();
+        s.open(Sheet::Relay { id: RELAY.into() });
+    }),
+    ("computer-rights", |s| {
+        relay_here(s);
+        let laptop = &mut s.sharing.here.as_mut().unwrap().computers[1];
+        laptop.no_manage = true;
+        let key = format!("computer/{}", laptop.id);
+        s.sharing.open.insert(key);
     }),
     ("drive", |s| {
         devices(s);
@@ -179,6 +222,7 @@ pub const SCENES: &[Scene] = &[
         s.sharing.sample();
         s.sharing.here.as_mut().unwrap().computers.clear();
         s.page = Page::Sharing;
+        s.stream.0 = true;
     }),
     ("menu", |s| {
         devices(s);
@@ -192,7 +236,7 @@ pub const SCENES: &[Scene] = &[
     ("circles", |s| pad(s, true)),
     ("wheel", |s| {
         devices(s);
-        let axes = json!([{"code":0,"value":9000,"min":-32768,"max":32767},{"code":2,"value":40,"min":0,"max":255},{"code":5,"value":200,"min":0,"max":255},{"code":1,"value":0,"min":0,"max":255}]);
+        let axes = json!([{"code":0,"value":9000,"min":-32768,"max":32767},{"code":1,"value":255,"min":0,"max":255},{"code":2,"value":55,"min":0,"max":255},{"code":5,"value":215,"min":0,"max":255}]);
         s.controls.sample(node(axes, (0x120..0x134).collect(), vec![0x122], "constant"), false);
         s.controls.sample_rate();
         s.open(Sheet::Controls { relay: RELAY.into(), busid: "1-1".into() });
@@ -207,6 +251,26 @@ pub const SCENES: &[Scene] = &[
         scene(s, "settings");
         s.updates.entry(None).or_default().sample_checking(false);
         s.settings.sample_rescanning();
+    }),
+    ("senders-older", |s| {
+        scene(s, "settings");
+        s.updates.clear();
+        more_senders(s);
+    }),
+    ("senders-updating", |s| {
+        scene(s, "senders-older");
+        for (id, stage) in [(RELAY, "downloading"), ("aa02", "checking")] {
+            s.updates.entry(Some(id.into())).or_default().sample_along(stage);
+        }
+    }),
+    ("sender-updating", |s| {
+        scene(s, "other-version");
+        s.updates.entry(Some(RELAY.into())).or_default().sample_along("installing");
+    }),
+    ("update-here", |s| {
+        scene(s, "settings");
+        more_senders(s);
+        s.open(Sheet::Change { relay: None, name: "Desktop PC".into(), version: "9.0.0".into() });
     }),
     ("settings-updating", |s| {
         scene(s, "settings");
@@ -226,8 +290,19 @@ pub const SCENES: &[Scene] = &[
     }),
     ("notes", |s| {
         devices(s);
-        s.note("Connected Logitech G29 Driving Force", None);
+        s.note("Paired with Living Room", None);
         s.problem("That did not work", "the sender refused: Desktop PC has 1-1");
+    }),
+    ("charging", |s| {
+        devices(s);
+        let devices = &mut s.status.as_mut().unwrap().relays[0].devices;
+        for (at, percent) in [(2, 55), (4, 9)] {
+            devices[at].info.battery = Some(crate::proto::Battery { percent, charging: true });
+        }
+    }),
+    ("note", |s| {
+        devices(s);
+        s.note("Paired with Living Room", None);
     }),
     // The pictures in the docs, which scripts/pictures.sh makes.
     ("docs-devices", plain),
@@ -269,6 +344,8 @@ fn relay_here(s: &mut App) {
 fn devices(s: &mut App) {
     s.status = Some(status());
     s.network.fill(RELAY);
+    let pad = s.status.as_ref().unwrap().relays[0].devices[2].clone();
+    s.battery.fill(RELAY, &pad);
 }
 
 /// As most people have it: nothing streams and nothing went wrong.
@@ -294,6 +371,15 @@ fn pad(s: &mut App, circles: bool) {
     ]);
     s.controls.sample(node(axes, vec![0x130, 0x131, 0x133, 0x134, 0x136, 0x137, 0x138, 0x139, 0x13a, 0x13b, 0x13c, 0x13d, 0x13e], vec![0x130, 0x136], "rumble"), circles);
     s.open(Sheet::Controls { relay: RELAY.into(), busid: PAD.into() });
+}
+
+/// Two senders that run an older version.
+fn more_senders(s: &mut App) {
+    let relays = &mut s.status.as_mut().unwrap().relays;
+    relays.push(serde_json::from_value(json!({"id":"aa02","name":"Living room Pi","address":"192.168.1.50:7275","online":true,"devices":[]})).unwrap());
+    for r in relays {
+        r.version = Some("0.21.0".into());
+    }
 }
 
 fn node(axes: Value, buttons: Vec<u16>, pressed: Vec<u16>, feedback: &str) -> InputNode {
@@ -324,9 +410,9 @@ pub fn status() -> Status {
     serde_json::from_value(json!({
         "host":"Desktop PC","version":crate::proto::VERSION,"session":true,"sessions":["punktfunk"],"watching":true,"bluetooth":true,"screens":true,"tests":true,
         "relays":[{
-            "id":RELAY,"name":"Sim Rig","address":"192.168.1.42:7275","online":true,"management":true,"version":crate::proto::VERSION,"bluetooth":true,
+            "id":RELAY,"name":"Sim Rig","address":"192.168.1.42:7275","online":true,"version":crate::proto::VERSION,"bluetooth":true,
             "latency":{"average":1.4,"jitter":0.3,"slowest":1.6},"devices":devices,
-            "missing":[{"id":"044f:b66e","title":"Thrustmaster T300RS","port":"1-3"}]
+            "missing":[{"id":"044f:b66e","title":"Thrustmaster T300RS","kind":"wheel","port":"1-3"}]
         }]
     }))
     .expect("the sample is a valid status")

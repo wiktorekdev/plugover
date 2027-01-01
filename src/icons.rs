@@ -1,7 +1,6 @@
 //! Line icons from Lucide (https://lucide.dev, ISC licence) and @lucide/lab, and Plugover's own
 //! drawings of devices, where the accent marks the part you hold or move.
 
-use crate::catalog::Kind;
 use rune::Icon;
 
 pub static ACTIVITY: Icon = Icon {
@@ -68,11 +67,6 @@ pub static ELLIPSIS: Icon = Icon {
     name: "ellipsis",
     view: 24.0,
     body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></g>"##,
-};
-pub static JOYSTICK: Icon = Icon {
-    name: "joystick",
-    view: 24.0,
-    body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 17a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v2a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-2Z"/><path d="M6 15v-2"/><path d="M12 15V9"/><circle cx="12" cy="6" r="3"/></g>"##,
 };
 pub static KEY_ROUND: Icon = Icon {
     name: "key-round",
@@ -154,20 +148,10 @@ pub static USB: Icon = Icon {
     view: 24.0,
     body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="7" r="1"/><circle cx="4" cy="20" r="1"/><path d="M4.7 19.3 19 5"/><path d="m21 3-3 1 2 2Z"/><path d="M9.26 7.68 5 12l2 5"/><path d="m10 14 5 2 3.5-3.5"/><path d="m18 12 1-1 1 1-1 1Z"/></g>"##,
 };
-pub static WEBCAM: Icon = Icon {
-    name: "webcam",
-    view: 24.0,
-    body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="10" r="8"/><circle cx="12" cy="10" r="3"/><path d="M7 22h10"/><path d="M12 22v-4"/></g>"##,
-};
 pub static PENCIL: Icon = Icon {
     name: "pencil",
     view: 24.0,
     body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></g>"##,
-};
-pub static GEARBOX: Icon = Icon {
-    name: "gearbox",
-    view: 24.0,
-    body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4v16"/><path d="M12 4v16"/><path d="M19 4v8H5"/></g>"##,
 };
 pub static APP_WINDOW: Icon = Icon {
     name: "app-window",
@@ -229,75 +213,57 @@ pub static X: Icon = Icon {
     view: 24.0,
     body: r##"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></g>"##,
 };
-static WHEEL_DARK: Icon = Icon::svg(
+pub static WHEEL_DARK: Icon = Icon::svg(
     "wheel-dark",
     r##"<svg viewBox="0 0 48 48" fill="none" stroke="#f4f3fc" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><circle cx="24" cy="24" r="18" stroke-width="5" /> <path d="M22 6h4" stroke="#b59aff" stroke-width="5" stroke-linecap="butt" /> <path fill="#f4f3fc" d="M6 19l17 3 19-3v5l-13 5-3 13h-4l-3-13-13-5z" /> <circle cx="24" cy="25" r="7" stroke="#191a22" fill="#f4f3fc" /> <circle cx="24" cy="25" r="2" fill="#191a22" /></svg>"##,
 );
-static WHEEL_LIGHT: Icon = Icon::svg(
+pub static WHEEL_LIGHT: Icon = Icon::svg(
     "wheel-light",
     r##"<svg viewBox="0 0 48 48" fill="none" stroke="#191c2b" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><circle cx="24" cy="24" r="18" stroke-width="5" /> <path d="M22 6h4" stroke="#633bce" stroke-width="5" stroke-linecap="butt" /> <path fill="#191c2b" d="M6 19l17 3 19-3v5l-13 5-3 13h-4l-3-13-13-5z" /> <circle cx="24" cy="25" r="7" stroke="#ffffff" fill="#191c2b" /> <circle cx="24" cy="25" r="2" fill="#ffffff" /></svg>"##,
 );
-static AUDIO_DARK: Icon = Icon::svg(
+pub static AUDIO_DARK: Icon = Icon::svg(
     "audio-dark",
     r##"<svg viewBox="0 0 48 48" fill="none" stroke="#f4f3fc" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M7 29v-7a17 17 0 0 1 34 0v7" stroke-width="4" /> <path d="M11 11q13-12 26 0" stroke="#b59aff" stroke-width="5" /> <rect x="5" y="23" width="10" height="17" rx="4" fill="#f4f3fc" /> <rect x="33" y="23" width="10" height="17" rx="4" fill="#f4f3fc" /> <path d="M36 37q-1 6-10 6h-3" stroke-width="2.5" /></svg>"##,
 );
-static AUDIO_LIGHT: Icon = Icon::svg(
+pub static AUDIO_LIGHT: Icon = Icon::svg(
     "audio-light",
     r##"<svg viewBox="0 0 48 48" fill="none" stroke="#191c2b" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M7 29v-7a17 17 0 0 1 34 0v7" stroke-width="4" /> <path d="M11 11q13-12 26 0" stroke="#633bce" stroke-width="5" /> <rect x="5" y="23" width="10" height="17" rx="4" fill="#191c2b" /> <rect x="33" y="23" width="10" height="17" rx="4" fill="#191c2b" /> <path d="M36 37q-1 6-10 6h-3" stroke-width="2.5" /></svg>"##,
 );
-static KEYS_DARK: Icon = Icon::svg(
+pub static KEYS_DARK: Icon = Icon::svg(
     "keys-dark",
     r##"<svg viewBox="0 0 48 48" fill="none" stroke="#f4f3fc" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><rect x="2" y="11" width="44" height="26" rx="4" fill="#f4f3fc" /> <path d="M7 17h34M7 23h34M7 29h6m22 0h6" stroke="#191a22" stroke-width="3" stroke-dasharray="2 4" stroke-linecap="butt" /> <path d="M17 29h14" stroke="#b59aff" stroke-width="4" /></svg>"##,
 );
-static KEYS_LIGHT: Icon = Icon::svg(
+pub static KEYS_LIGHT: Icon = Icon::svg(
     "keys-light",
     r##"<svg viewBox="0 0 48 48" fill="none" stroke="#191c2b" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><rect x="2" y="11" width="44" height="26" rx="4" fill="#191c2b" /> <path d="M7 17h34M7 23h34M7 29h6m22 0h6" stroke="#ffffff" stroke-width="3" stroke-dasharray="2 4" stroke-linecap="butt" /> <path d="M17 29h14" stroke="#633bce" stroke-width="4" /></svg>"##,
 );
-static MICE_DARK: Icon = Icon::svg(
+pub static MICE_DARK: Icon = Icon::svg(
     "mice-dark",
     r##"<svg viewBox="0 0 48 48" fill="none" stroke="#f4f3fc" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><rect x="10" y="3" width="28" height="42" rx="14" fill="#f4f3fc" /> <path d="M24 4v17m-13 0h26" stroke="#191a22" /> <path d="M24 9v6" stroke-width="5" stroke="#b59aff" /></svg>"##,
 );
-static MICE_LIGHT: Icon = Icon::svg(
+pub static MICE_LIGHT: Icon = Icon::svg(
     "mice-light",
     r##"<svg viewBox="0 0 48 48" fill="none" stroke="#191c2b" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><rect x="10" y="3" width="28" height="42" rx="14" fill="#191c2b" /> <path d="M24 4v17m-13 0h26" stroke="#ffffff" /> <path d="M24 9v6" stroke-width="5" stroke="#633bce" /></svg>"##,
 );
-static PAD_DARK: Icon = Icon::svg(
+pub static PAD_DARK: Icon = Icon::svg(
     "pad-dark",
     r##"<svg viewBox="0 0 48 48" fill="none" stroke="#f4f3fc" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M5 19q2-9 10-8l9 1 9-1q8-1 10 8l3 14c1 6-4 9-8 5l-7-7H17l-7 7c-4 4-9 1-8-5z" fill="#f4f3fc" /> <path d="M10 20h8m-4-4v8" stroke="#191a22" stroke-width="2.5" /> <g stroke="none" fill="#191a22"> <circle cx="34" cy="16" r="1.7" /> <circle cx="38" cy="20" r="1.7" /> <circle cx="30" cy="20" r="1.7" /> <circle cx="34" cy="24" r="1.7" /> </g> <circle cx="19" cy="29" r="4" fill="#b59aff" stroke="#191a22" stroke-width="1.5"/><circle cx="29" cy="29" r="4" fill="#b59aff" stroke="#191a22" stroke-width="1.5"/></svg>"##,
 );
-static PAD_LIGHT: Icon = Icon::svg(
+pub static PAD_LIGHT: Icon = Icon::svg(
     "pad-light",
     r##"<svg viewBox="0 0 48 48" fill="none" stroke="#191c2b" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M5 19q2-9 10-8l9 1 9-1q8-1 10 8l3 14c1 6-4 9-8 5l-7-7H17l-7 7c-4 4-9 1-8-5z" fill="#191c2b" /> <path d="M10 20h8m-4-4v8" stroke="#ffffff" stroke-width="2.5" /> <g stroke="none" fill="#ffffff"> <circle cx="34" cy="16" r="1.7" /> <circle cx="38" cy="20" r="1.7" /> <circle cx="30" cy="20" r="1.7" /> <circle cx="34" cy="24" r="1.7" /> </g> <circle cx="19" cy="29" r="4" fill="#633bce" stroke="#ffffff" stroke-width="1.5"/><circle cx="29" cy="29" r="4" fill="#633bce" stroke="#ffffff" stroke-width="1.5"/></svg>"##,
 );
-static PEDALS_DARK: Icon = Icon::svg(
+pub static PEDALS_DARK: Icon = Icon::svg(
     "pedals-dark",
     r##"<svg viewBox="0 0 48 48" fill="none" stroke="#f4f3fc" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M6 36h36l2 5H4zM11 35l1-12m12 12 1-12m11 12 2-12" fill="#f4f3fc" stroke-width="3" /><g transform="translate(6 12) skewX(-5)"><rect x="1" width="10" height="17" rx="2.5" fill="#f4f3fc" stroke="none"/><path d="M4 5h4M4 9h4M4 13h4" stroke="#191a22" stroke-width="1.5"/></g><g transform="translate(19 12) skewX(-5)"><rect x="1" width="10" height="17" rx="2.5" fill="#f4f3fc" stroke="none"/><path d="M4 5h4M4 9h4M4 13h4" stroke="#191a22" stroke-width="1.5"/></g><g transform="translate(32 5) skewX(-5)"><rect x="1" width="10" height="24" rx="2.5" fill="#b59aff" stroke="none"/><path d="M4 5h4M4 9h4M4 13h4" stroke="#191a22" stroke-width="1.5"/></g></svg>"##,
 );
-static PEDALS_LIGHT: Icon = Icon::svg(
+pub static PEDALS_LIGHT: Icon = Icon::svg(
     "pedals-light",
     r##"<svg viewBox="0 0 48 48" fill="none" stroke="#191c2b" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M6 36h36l2 5H4zM11 35l1-12m12 12 1-12m11 12 2-12" fill="#191c2b" stroke-width="3" /><g transform="translate(6 12) skewX(-5)"><rect x="1" width="10" height="17" rx="2.5" fill="#191c2b" stroke="none"/><path d="M4 5h4M4 9h4M4 13h4" stroke="#ffffff" stroke-width="1.5"/></g><g transform="translate(19 12) skewX(-5)"><rect x="1" width="10" height="17" rx="2.5" fill="#191c2b" stroke="none"/><path d="M4 5h4M4 9h4M4 13h4" stroke="#ffffff" stroke-width="1.5"/></g><g transform="translate(32 5) skewX(-5)"><rect x="1" width="10" height="24" rx="2.5" fill="#633bce" stroke="none"/><path d="M4 5h4M4 9h4M4 13h4" stroke="#ffffff" stroke-width="1.5"/></g></svg>"##,
 );
 /// The mark without its tile, for the header.
-pub static MARK_WHITE: Icon = Icon::svg("mark-white", include_str!("../../data/mark-white.svg"));
-pub static MARK: Icon = Icon::svg("mark", include_str!("../../data/plugover.svg"));
-
-/// The picture of a kind of device.
-pub fn device(kind: Kind, dark: bool) -> &'static Icon {
-    let (on_dark, on_light) = match kind {
-        Kind::Wheel => (&WHEEL_DARK, &WHEEL_LIGHT),
-        Kind::Pedals => (&PEDALS_DARK, &PEDALS_LIGHT),
-        Kind::Gamepad => (&PAD_DARK, &PAD_LIGHT),
-        Kind::Audio => (&AUDIO_DARK, &AUDIO_LIGHT),
-        Kind::Keyboard => (&KEYS_DARK, &KEYS_LIGHT),
-        Kind::Mouse => (&MICE_DARK, &MICE_LIGHT),
-        Kind::Shifter => return &GEARBOX,
-        Kind::Joystick => return &JOYSTICK,
-        Kind::Camera => return &WEBCAM,
-        Kind::Bluetooth => return &BLUETOOTH,
-        Kind::Other => return &USB,
-    };
-    if dark { on_dark } else { on_light }
-}
+pub static MARK_WHITE: Icon = Icon::svg("mark-white", include_str!("../data/mark-white.svg"));
+pub static MARK: Icon = Icon::svg("mark", include_str!("../data/plugover.svg"));
 
 // The marks of streaming apps, each its own project's.
 pub static MONITOR_PLAY: Icon = Icon {

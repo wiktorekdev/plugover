@@ -130,7 +130,15 @@ fn check_relay(state_path: &Path) -> bool {
 fn check_host(endpoint: &Path) -> bool {
     let mut healthy = true;
     #[cfg(not(windows))]
-    {
+    if crate::setup::cable() {
+        match crate::cable::port() {
+            Ok(port) => ok("USB port for the cable", port),
+            Err(e) => {
+                healthy = false;
+                fail("USB port for the cable", "not there", Some(&e.to_string()));
+            }
+        }
+    } else {
         let sys: &Path = SYS.as_ref();
         match crate::sysfs::vhci_free(sys) {
             Ok((usb2, usb3)) => ok("Virtual USB ports", format!("ready, {usb2} for USB 2 and {usb3} for USB 3 free")),
@@ -185,7 +193,8 @@ fn check_host(endpoint: &Path) -> bool {
         Ok(v) => v,
         Err(e) => {
             let hint = if cfg!(windows) { "Get-ScheduledTask 'Plugover host' (or run the installer again)" } else { "systemctl --user status plugover-host" };
-            fail("Receiver daemon", format!("{e:#}"), Some(hint));
+            // Then the error says what to do.
+            fail("Receiver daemon", format!("{e:#}"), (!crate::hidden(endpoint)).then_some(hint));
             return false;
         }
     };
@@ -266,9 +275,14 @@ fn vhci_others(sys: &Path, ours: &[u32]) -> bool {
 fn check_paired(r: &RelayStatus, ours: Option<&str>) -> bool {
     let name = format!("Sender {}", r.name);
     if !r.online {
-        let why = r.error.as_deref().unwrap_or("no answer yet");
-        let hint = if r.pairing_required.unwrap_or_else(|| why.contains("pair again")) {
+        let said = r.trouble.map(|t| t.says());
+        let why = said.map_or_else(|| r.error.as_deref().unwrap_or("no answer yet"), |(what, _)| what);
+        let hint = if r.pairing_required {
             format!("{} on the sender, then {} here", cmd(&sudo("plugover code")), cmd("plugover pair"))
+        } else if r.hung_up {
+            format!("{} on {}, or click Update in the window here", cmd("plugover update"), r.name)
+        } else if let Some((_, how)) = said {
+            how.to_string()
         } else {
             let port = crate::host::split(&r.address).1;
             format!("check that it runs ({} on it) and that TCP {port} is open to this machine", cmd("plugover doctor"))

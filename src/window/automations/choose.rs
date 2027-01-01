@@ -427,7 +427,7 @@ fn run(s: &App, l: &Look, pop: &Pop, script: &Script, then: Option<&Script>, ove
 }
 
 fn chip(l: &Look, name: String, on: bool) -> El {
-    row().key(name.clone()).role("checkbox").checked(on).focusable(true).cursor(Cursor::Pointer).grow(1.0).flex_basis(0.0).h(30.0).center().radius(8.0)
+    row().key(name.clone()).role("checkbox").label(name.clone()).checked(on).focusable(true).cursor(Cursor::Pointer).grow(1.0).flex_basis(0.0).h(30.0).center().radius(8.0)
         .fill(if on { l.violet.alpha(0.2) } else { l.raised }).hover(l.hover)
         .child(text(name).key("name").font(look::STRONG).color(if on { l.violet } else { l.dim }).a11y_hidden())
 }

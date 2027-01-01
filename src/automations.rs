@@ -172,8 +172,7 @@ impl When {
         let yesterday = days[(day + 6) % 7];
         match from.cmp(&to) {
             std::cmp::Ordering::Less => days[day] && (from..to).contains(&minute),
-            std::cmp::Ordering::Equal => (days[day] && minute >= from) || (yesterday && minute < to),
-            std::cmp::Ordering::Greater => (days[day] && minute >= from) || (yesterday && minute < to),
+            _ => (days[day] && minute >= from) || (yesterday && minute < to),
         }
     }
 }

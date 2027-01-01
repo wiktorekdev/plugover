@@ -13,7 +13,8 @@ add `--purge`, and the USB drivers setup installed on Windows.
 | Program | `/usr/local/bin/plugover`; on SteamOS, where updates wipe `/usr`, `/var/lib/plugover/plugover` |
 | Service | `/etc/systemd/system/plugover-relay.service` |
 | Update service, runs only during an update | `/etc/systemd/system/plugover-relay-update.service` |
-| Pairings, sharing and Bluetooth choices | `/var/lib/plugover/relay.toml`, readable only by root |
+| Helper that asks a desktop not to sleep, runs only while a device is in use | `plugover-awake-….service`, which systemd keeps in memory |
+| Pairings, sharing and Bluetooth choices | `/var/lib/plugover/relay.toml`, readable only by root, and an empty `relay.lock` |
 | Open pairing code | `/var/lib/plugover/pairing.toml` |
 | Update request and progress | `/var/lib/plugover/relay-update.toml` and `relay-update.lock` |
 | Socket for the Plugover app | `/var/lib/plugover/relay.sock`, only for root |
@@ -28,9 +29,9 @@ add `--purge`, and the USB drivers setup installed on Windows.
 |---|---|
 | Program | `~/.local/bin/plugover` |
 | Service, for your user | `~/.config/systemd/user/plugover-host.service` |
-| Pairings, connection rules and names | `~/.config/plugover/host.toml` |
+| Pairings, connection rules and names | `~/.config/plugover/host.toml`, and an empty `host.lock` |
 | Connected devices, to keep them when Plugover restarts | `~/.config/plugover/host.plugged.toml` |
-| Automations | `~/.config/plugover/automations.toml` |
+| Automations | `~/.config/plugover/automations.toml`, and a copy called `automations.unread.toml` if it could not be read |
 | Window settings and battery history | `~/.config/plugover/window.toml` and `battery.toml` |
 | Socket for the app and commands | `~/.local/state/plugover/host.sock` |
 | Kernel modules loaded at boot | `/etc/modules-load.d/plugover-vhci-hcd.conf` |
@@ -42,7 +43,19 @@ add `--purge`, and the USB drivers setup installed on Windows.
 | Sunshine and its forks | A prep command in the app's configuration file, with a copy of the original beside it |
 
 The `.deb` package puts the program in `/usr/bin` and the menu entry, icon and tab completion in
-`/usr/share`. Logs go to the system journal.
+`/usr/share`. Logs go to the system journal, and the log of the last setup to `plugover-setup.log` in
+the temporary folder.
+
+## Linux receiver for a USB cable
+
+| What | Where |
+|---|---|
+| Program and tab completion | The same as on a sender |
+| Service | `/etc/systemd/system/plugover-cable.service` |
+| Pairings, settings and connected devices | `/var/lib/plugover-cable/`, only for root |
+| Socket for the commands | `/run/plugover-cable/api.sock`, only for root |
+| Kernel modules loaded at boot | `/etc/modules-load.d/plugover-libcomposite.conf` |
+| The port for the cable | Three lines at the end of `/boot/firmware/config.txt`, on a Raspberry Pi |
 
 ## Windows
 
@@ -67,11 +80,26 @@ the desktop. To change that, sign in as an administrator and run setup again.
 An update of the usbip-win2 driver may have to wait until Windows restarts. Until then its installer
 and a file called `driver-update` are in `C:\ProgramData\Plugover\`.
 
+## Android
+
+The app keeps everything in its own storage, which Android deletes with the app. **Start over** in
+its settings deletes the pairings and settings without uninstalling it.
+
+| What | File |
+|---|---|
+| Settings of the app | `app.toml` |
+| Pairings and sharing choices | `relay.toml` |
+| Open pairing code | `pairing.toml` |
+| A downloaded update, until it is installed | `update/` |
+
+None of it goes into Android's backups.
+
 ## Network ports
 
 | Port | Used for |
 |---|---|
 | TCP 7275 | Connections to the sender, over IPv4 and IPv6. Setup opens it for your local network and the networks you name |
 | UDP 5353 | mDNS, with which receivers find senders on the local network |
+| UDP 9 | Wake-on-LAN, which a receiver sends to wake a sender. No port has to be open for it |
 | TCP 7276 and 7277 | On Windows, how the app and commands reach the receiver and the sender. Reachable only from the computer itself |
 | TCP 3240 | On a Windows sender, usbipd-win. Setup blocks it for other computers |

@@ -23,10 +23,18 @@ If that does not work either, the sender's firewall may not know the receiver's 
 The receiver connects from an internet address, which a normal code does not allow. See [Over the
 internet](remote.md).
 
-## "Hung up on the handshake"
+## "Runs an older Plugover"
 
-The sender closed the connection. Most often it runs a much older Plugover: update it with `plugover
-update`. It also does this for ten minutes to an internet address after several failed connections.
+Versions up to 0.20 and newer ones cannot use each other's devices. Click **Update** beside the
+message in the Plugover app, or run `plugover update` on the sender. They stay paired.
+
+A sender on a current version also shows up like this for ten minutes when your internet address had
+several failed connections to it.
+
+## The sender is offline
+
+The Plugover app says why under the sender's name. If it does not answer although it is on, its
+firewall may block TCP port 7275.
 
 ## A device keeps dropping out
 

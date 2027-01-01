@@ -78,10 +78,8 @@ fn listed(share: &Option<Vec<String>>, unshared: &[String], device: &str) -> boo
     }
 }
 
-/// Turns one model on or off in a share list. `narrow`: turning one on where there is no list yet
-/// starts one with only that model, as `plugover share` does.
-pub fn set_shared(share: &mut Option<Vec<String>>, unshared: &mut Vec<String>, device: &str, on: bool, narrow: bool) {
-    let was_off = unshared.iter().any(|d| d == device);
+/// Turns one model on or off in a share list.
+pub fn set_shared(share: &mut Option<Vec<String>>, unshared: &mut Vec<String>, device: &str, on: bool) {
     unshared.retain(|d| d != device);
     match share {
         Some(list) => {
@@ -91,7 +89,6 @@ pub fn set_shared(share: &mut Option<Vec<String>>, unshared: &mut Vec<String>, d
             }
         }
         None if !on => unshared.push(device.into()),
-        None if narrow && !was_off => *share = Some(vec![device.into()]),
         None => {}
     }
 }
@@ -101,6 +98,9 @@ pub struct PairedHost {
     /// This host can connect free devices but cannot interrupt another host.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub free_only: bool,
+    /// This host may not change anything on the relay: its Bluetooth devices and its Plugover.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_manage: bool,
     pub id: String,
     pub name: String,
     pub key: String,
@@ -113,6 +113,11 @@ pub struct PairedHost {
 }
 
 impl PairedHost {
+    /// Whether someone means this one by `who`, its name in any case or its id.
+    pub fn is(&self, who: &str) -> bool {
+        self.id == who || self.name.to_lowercase() == who.to_lowercase()
+    }
+
     pub fn may_use(&self, device: &str) -> bool {
         listed(&self.share, &self.unshared, device)
     }
@@ -152,7 +157,7 @@ pub struct HostConfig {
     /// Devices passed through whenever a stream runs.
     #[serde(default)]
     pub auto: Vec<AutoRule>,
-    /// Names and kinds set with `plugover label`, for devices Plugover gets wrong.
+    /// Names and kinds set with `plugover rename`, for devices Plugover gets wrong.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub label: Vec<Label>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -163,9 +168,8 @@ pub struct HostConfig {
     pub desktop: Vec<String>,
     /// Sources that have reported streams here (punktfunk, a host app's hook). After a restart they
     /// count as watching for a while, so devices in auto mode do not connect before they speak up.
-    /// None in a config from before 0.7; see `remembered_sources`.
     #[serde(default)]
-    pub sources: Option<Vec<String>>,
+    pub sources: Vec<String>,
     /// Sources that report streams through a hook in their host app (Sunshine's prep commands),
     /// and the port that app listens on while it runs: while it answers, the source is watching.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -176,6 +180,9 @@ pub struct HostConfig {
     /// Never ask GitHub for new releases unless told to.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_update_checks: bool,
+    /// Devices connected by hand stay away after the connection broke.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_reconnect: bool,
     /// What the desktop's notifications tell. None until someone changes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alerts: Option<Alerts>,
@@ -202,6 +209,7 @@ impl Default for Alerts {
 #[serde(default)]
 pub struct Portable {
     pub no_update_checks: bool,
+    pub no_reconnect: bool,
     pub desktop: Vec<String>,
     pub ignored: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -214,23 +222,17 @@ pub struct Portable {
 impl Portable {
     pub fn of(c: &HostConfig) -> Self {
         let c = c.clone();
-        Self { no_update_checks: c.no_update_checks, desktop: c.desktop, ignored: c.ignored, alerts: c.alerts, auto: c.auto, label: c.label, device_name: c.device_name }
+        Self { no_update_checks: c.no_update_checks, no_reconnect: c.no_reconnect, desktop: c.desktop, ignored: c.ignored, alerts: c.alerts, auto: c.auto, label: c.label, device_name: c.device_name }
     }
 
     pub fn put_into(self, c: &mut HostConfig) {
         (c.no_update_checks, c.desktop, c.ignored, c.alerts) = (self.no_update_checks, self.desktop, self.ignored, self.alerts);
+        c.no_reconnect = self.no_reconnect;
         (c.auto, c.label, c.device_name) = (self.auto, self.label, self.device_name);
     }
 }
 
 impl HostConfig {
-    /// The sources, filled in for a config from before 0.7: rules made then were for punktfunk
-    /// streams, the only kind there was.
-    pub fn remembered_sources(&mut self) -> &mut Vec<String> {
-        let old_rules = !self.auto.is_empty();
-        self.sources.get_or_insert_with(|| if old_rules { vec!["punktfunk".into()] } else { Vec::new() })
-    }
-
     pub fn model_label(&self, id: &str) -> Option<&Label> {
         self.label.iter().find(|label| label.device == id)
     }
@@ -303,6 +305,9 @@ pub struct PairedRelay {
     /// answering, which happens after mDNS found the relay on a LAN and the host left it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub named: Option<String>,
+    /// Hardware addresses of its network cards that wake it, as it last said (`wake`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wake: Vec<String>,
     /// Our id towards this relay.
     pub host_id: String,
     pub key: String,
@@ -455,7 +460,9 @@ pub fn update<T: Serialize + DeserializeOwned + Default, R>(path: &Path, change:
 pub fn hostname() -> String {
     #[cfg(windows)]
     let name = std::env::var("COMPUTERNAME").ok();
-    #[cfg(not(windows))]
+    #[cfg(target_os = "android")]
+    let name = Some(crate::android::name());
+    #[cfg(not(any(windows, target_os = "android")))]
     let name = fs::read_to_string("/proc/sys/kernel/hostname").ok().map(|s| s.trim().to_string());
     name.filter(|n| !n.is_empty()).unwrap_or_else(|| "unknown".into())
 }
@@ -473,7 +480,7 @@ mod tests {
                 id: "ab".into(),
                 name: "simrig".into(),
                 address: "192.168.1.50:7275".into(),
-                named: None,
+                named: None, wake: vec![],
                 host_id: "01".into(),
                 key: "00".repeat(32),
             }],
@@ -481,10 +488,11 @@ mod tests {
             label: Vec::new(),
             device_name: Vec::new(),
             desktop: vec!["046d:c31c".into()],
-            sources: Some(vec!["punktfunk".into()]),
+            sources: vec!["punktfunk".into()],
             watch: [("sunshine".to_string(), 47989)].into(),
             ignored: vec!["steam".into()],
             no_update_checks: true,
+            no_reconnect: true,
             alerts: Some(Alerts { battery_at: 25, ..Default::default() }),
         };
         let mut cfg = cfg;
@@ -497,12 +505,9 @@ mod tests {
         save(&path, &cfg).unwrap();
         let back: HostConfig = load(&path).unwrap();
         assert_eq!((back.auto, back.label, back.desktop, back.sources, back.watch), (cfg.auto, cfg.label, cfg.desktop, cfg.sources, cfg.watch));
-        let old: HostConfig = toml::from_str("[[auto]]\nrelay = \"ab\"\ndevice = \"046d:c24f\"\n").unwrap();
-        let mut old = old;
-        assert_eq!(old.auto[0].mode, Mode::Auto, "rules from before 0.7 are in auto mode");
-        assert!(old.device_name.is_empty());
-        assert_eq!(old.remembered_sources(), &["punktfunk"], "and were for punktfunk streams");
-        assert!(HostConfig::default().remembered_sources().is_empty());
+        let short: HostConfig = toml::from_str("[[auto]]\nrelay = \"ab\"\ndevice = \"046d:c24f\"\n").unwrap();
+        assert_eq!(short.auto[0].mode, Mode::Auto, "a rule that names no mode is in auto mode");
+        assert!(short.device_name.is_empty() && short.sources.is_empty());
         assert_eq!(decode_key(&back.relay[0].key).unwrap(), [0u8; 32]);
         #[cfg(unix)]
         assert_eq!(std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&path).unwrap().permissions()) & 0o777, 0o600);

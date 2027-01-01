@@ -8,3 +8,7 @@ for name in devices pair code sharing test automations; do
         "${CARGO_TARGET_DIR:-target}/debug/plugover" window --snap "docs/img/$name-$theme.png" --scene "docs-$name" --theme "$theme" --scale 2 --at 0.5
     done
 done
+# The Android app, on a television. Its scenes are in src/app/sample.rs.
+for name in devices code; do
+    PLUGOVER_ANDROID=1 PLUGOVER_TV=1 "${CARGO_TARGET_DIR:-target}/debug/plugover" window --snap "docs/img/android-$name.png" --scene "$name" --size 960x540 --scale 1.5 --at 0.5
+done

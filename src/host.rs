@@ -7,11 +7,12 @@ use crate::{
     proto::{self, FromRelay, PairConfirm, PairHello, PairReply, Ping, Snapshot},
     state::{self, PairedRelay},
 };
+use serde::{Deserialize, Serialize};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     io::{self, BufReader, Write},
     net::{IpAddr, Ipv6Addr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}},
     thread,
     time::{Duration, Instant},
 };
@@ -20,6 +21,9 @@ use std::{
 const SILENCE: Duration = Duration::from_secs(8);
 /// How often the link is timed.
 const PING: Duration = Duration::from_secs(1);
+/// A Wi-Fi radio dozes after 50 to 200 ms without packets, and what comes next waits for it to wake
+/// up, up to a few hundred milliseconds. Pings this close, and their answers, keep both ends up.
+const AWAKE: Duration = Duration::from_millis(30);
 
 /// The host and port in an address as people type it: a name or an IP address, with or without
 /// a port; an IPv6 address takes one only in brackets, like `[fd7a::1]:7275`.
@@ -76,11 +80,23 @@ pub fn check(address: &str) -> Result<()> {
     Ok(())
 }
 
+/// Nobody knows the name in an address.
+#[derive(Debug)]
+struct Unresolved(String);
+
+impl std::fmt::Display for Unresolved {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "cannot resolve {}", self.0)
+    }
+}
+
 /// Every address a name stands for. A name can have IPv4 and IPv6 ones, and not all of them
 /// need to work from here.
 pub fn resolve(address: &str) -> Result<Vec<SocketAddr>> {
-    let all: Vec<SocketAddr> = split(address).to_socket_addrs().with_context(|| format!("cannot resolve {address}"))?.collect();
-    anyhow::ensure!(!all.is_empty(), "cannot resolve {address}");
+    let all: Vec<SocketAddr> = split(address).to_socket_addrs().with_context(|| Unresolved(address.into()))?.collect();
+    if all.is_empty() {
+        return Err(io::Error::from(io::ErrorKind::NotFound)).with_context(|| Unresolved(address.into()));
+    }
     Ok(all)
 }
 
@@ -91,12 +107,65 @@ pub fn connect(address: &str) -> Result<TcpStream> {
         match TcpStream::connect_timeout(&a, net::HANDSHAKE_TIMEOUT) {
             Ok(s) => {
                 s.set_read_timeout(Some(net::HANDSHAKE_TIMEOUT))?;
+                // The handshake is small messages in turns; one would wait 40 ms for the last's receipt.
+                s.set_nodelay(true)?;
                 return Ok(s);
             }
             Err(e) => last = e,
         }
     }
     Err(last).with_context(|| format!("connecting to {address}"))
+}
+
+/// What an offline sender's network answers, which tells where to look.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Trouble {
+    /// The computer answers, but nothing listens there.
+    NotRunning,
+    /// No computer is at the address.
+    NotThere,
+    /// Nothing comes back: it is off, or a firewall swallows it.
+    Silent,
+    /// Nothing comes back from a VPN's address.
+    Vpn,
+    /// This computer has no network.
+    NoNetwork,
+    /// Nobody has that name.
+    NoSuchName,
+}
+
+impl Trouble {
+    /// What it is and what to do about it.
+    pub fn says(self) -> (&'static str, &'static str) {
+        match self {
+            Self::NotRunning => ("Plugover is not running there", "The computer is on. Open Plugover on it."),
+            Self::NotThere => ("Turned off or on another network", "It connects by itself once it is back."),
+            Self::Silent => ("Does not answer", "It may be off. If it is on, its firewall may block Plugover (TCP port 7275)."),
+            Self::Vpn => ("Cannot be reached through the VPN", "Check that it is on and that the VPN is connected on both computers."),
+            Self::NoNetwork => ("This computer is not connected to a network", "It connects by itself once the network is back."),
+            Self::NoSuchName => ("Its name was not found on the network", "It may be off. If its name changed, pair it again."),
+        }
+    }
+}
+
+/// What a failed connection to `address` says about where the relay is.
+pub fn trouble(e: &anyhow::Error, address: &str) -> Option<Trouble> {
+    use io::ErrorKind::*;
+    let vpn = |other| {
+        let at = resolve(address).unwrap_or_default();
+        if at.iter().any(|a| tailscale(a.ip())) { Trouble::Vpn } else { other }
+    };
+    if e.is::<Unresolved>() {
+        return Some(if split(address).0.ends_with(".ts.net") { Trouble::Vpn } else { Trouble::NoSuchName });
+    }
+    Some(match e.downcast_ref::<io::Error>()?.kind() {
+        ConnectionRefused => Trouble::NotRunning,
+        HostUnreachable => vpn(Trouble::NotThere),
+        TimedOut | WouldBlock => vpn(Trouble::Silent),
+        NetworkUnreachable | NetworkDown => vpn(Trouble::NoNetwork),
+        _ => return None,
+    })
 }
 
 pub fn credentials(relay: &PairedRelay) -> Result<(auth::HostId, auth::Key)> {
@@ -114,8 +183,8 @@ pub fn pair(address: &str, our_name: &str, code: &str) -> Result<PairedRelay> {
     s.write_all(proto::PAIR)?;
     proto::send(&mut s, &PairHello { name: our_name.into(), host_id: hex::encode(host_id), pake: hex::encode(msg) })?;
     let mut r = BufReader::new(s.try_clone()?);
-    let (relay_id, relay, relay_msg) = match proto::recv(&mut r)? {
-        PairReply::Pake { relay_id, relay, pake, .. } => (relay_id, relay, pake),
+    let (relay_id, relay, relay_msg) = match proto::answered(proto::recv(&mut r))? {
+        PairReply::Pake { relay_id, relay, pake } => (relay_id, relay, pake),
         PairReply::Refused { reason } => bail!("the sender refused: {reason}"),
         PairReply::Paired { .. } => bail!("unexpected pairing message"),
     };
@@ -140,6 +209,7 @@ pub fn pair(address: &str, our_name: &str, code: &str) -> Result<PairedRelay> {
                 name: relay,
                 address: at,
                 named,
+                wake: vec![],
                 host_id: hex::encode(host_id),
                 key: hex::encode(key),
             })
@@ -154,10 +224,16 @@ pub fn pair(address: &str, our_name: &str, code: &str) -> Result<PairedRelay> {
 pub fn request(relay: &PairedRelay, req: &proto::RelayRequest) -> Result<proto::RelayReply> {
     let (id, key) = credentials(relay)?;
     let mut s = connect(&relay.address)?;
-    let nonce = proto::challenge(&mut s, proto::REQUEST, &id)?;
-    s.write_all(&auth::sign(&key, &nonce, proto::REQUEST_CONTEXT))?;
+    let session = match proto::open(&mut s, proto::REQUEST, &id, &key) {
+        Err(e) if proto::hung_up(&e) && matches!(req, proto::RelayRequest::Manage { .. }) => {
+            s = connect(&relay.address)?;
+            proto::open_before_0_21(&mut s, proto::REQUEST, &id, &key)?
+        }
+        r => r?,
+    };
+    s.write_all(&session.sign(proto::REQUEST_CONTEXT))?;
     s.set_read_timeout(Some(std::time::Duration::from_secs(60)))?;
-    let (r, mut w) = tls::wrap(s.try_clone()?, s.try_clone()?, &key, &nonce, false);
+    let (r, mut w) = tls::wrap(s.try_clone()?, s.try_clone()?, &session, false);
     proto::send(&mut w, req)?;
     let reply: proto::RelayReply = proto::recv(&mut io::BufReader::new(r))?;
     if !reply.ok {
@@ -166,37 +242,30 @@ pub fn request(relay: &PairedRelay, req: &proto::RelayRequest) -> Result<proto::
     Ok(reply)
 }
 
-/// Opens the control channel. A relay that hangs up on it runs a Plugover too old for the only
-/// handshake there is, or someone in between is in the way.
-fn open_control(relay: &PairedRelay, id: &auth::HostId) -> Result<(TcpStream, Vec<u8>)> {
-    // Hosts that can take Bluetooth devices ask for them too.
-    let magic = if cfg!(any(target_os = "linux", windows)) { proto::CONTROL_HID } else { proto::CONTROL_ENCRYPTED };
-    let mut s = connect(&relay.address)?;
-    match proto::challenge(&mut s, magic, id) {
-        Ok(nonce) => Ok((s, nonce)),
-        Err(e) if proto::hung_up(&e) => bail!(
-            "{} hung up on the handshake: it runs a Plugover older than 0.10 (run plugover update on it), turned this address away for ten minutes after failed connections from it, or something on the network is in the way",
-            relay.name
-        ),
-        Err(e) => Err(e.into()),
-    }
-}
-
 /// Streams the relay's device snapshots into `on_snapshot` until the link fails or the
 /// callback returns false, and each round trip of the link into `on_rtt`.
 pub fn watch(relay: &PairedRelay, mut on_snapshot: impl FnMut(Snapshot) -> bool, mut on_rtt: impl FnMut(Duration)) -> Result<()> {
     let (id, key) = credentials(relay)?;
-    let (mut s, nonce) = open_control(relay, &id)?;
-    s.write_all(&auth::sign(&key, &nonce, proto::CONTROL_CONTEXT))?;
+    let mut s = connect(&relay.address)?;
+    let session = proto::open(&mut s, proto::CONTROL, &id, &key)?;
+    s.write_all(&session.sign(proto::CONTROL_CONTEXT))?;
     net::tune(&s)?;
     s.set_read_timeout(Some(SILENCE))?;
-    let (r, mut w) = tls::wrap(s.try_clone()?, s.try_clone()?, &key, &nonce, false);
+    let (r, mut w) = tls::wrap(s.try_clone()?, s.try_clone()?, &session, false);
     let last_ping: Arc<Mutex<(u64, Instant)>> = Arc::new(Mutex::new((0, Instant::now())));
     let pinged = last_ping.clone();
+    let wireless = net::wireless(s.local_addr()?.ip());
+    let close = Arc::new(AtomicBool::new(false));
+    let closer = close.clone();
     thread::spawn(move || {
         for n in 1.. {
-            thread::sleep(PING);
-            *pinged.lock().unwrap() = (n, Instant::now());
+            thread::sleep(if closer.load(Ordering::Relaxed) { AWAKE } else { PING });
+            // One a second is timed, however many there are.
+            let mut timed = pinged.lock().unwrap();
+            if timed.1.elapsed() >= PING {
+                *timed = (n, Instant::now());
+            }
+            drop(timed);
             // Fails once `watch` returns and shuts the socket down.
             if proto::send(&mut w, &Ping { ping: n }).is_err() {
                 break;
@@ -210,6 +279,7 @@ pub fn watch(relay: &PairedRelay, mut on_snapshot: impl FnMut(Snapshot) -> bool,
     let result = loop {
         match proto::recv(&mut r) {
             Ok(FromRelay::Snapshot(snap)) => {
+                close.store(snap.using && (wireless || snap.wireless), Ordering::Relaxed);
                 if !on_snapshot(snap) {
                     break Ok(());
                 }
@@ -260,4 +330,19 @@ fn addresses_split_as_typed() {
         assert_eq!(split(typed), (host, port), "{typed}");
     }
     assert_eq!(resolve("[::1]:7300").unwrap(), ["[::1]:7300".parse().unwrap()]);
+}
+
+#[test]
+fn a_failed_connection_says_where_to_look() {
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
+    assert_eq!(trouble(&connect(&closed).unwrap_err(), &closed), Some(Trouble::NotRunning));
+    for (name, what) in [("rig.invalid", Trouble::NoSuchName), ("rig.tail1234.ts.net", Trouble::Vpn)] {
+        let unknown = anyhow::Error::from(io::Error::other("no such name")).context(Unresolved(name.into()));
+        assert_eq!(trouble(&unknown, name), Some(what));
+    }
+    let failed = |kind: io::ErrorKind| anyhow::Error::from(io::Error::from(kind)).context("connecting");
+    assert_eq!(trouble(&failed(io::ErrorKind::HostUnreachable), "192.168.1.20"), Some(Trouble::NotThere));
+    assert_eq!(trouble(&failed(io::ErrorKind::TimedOut), "192.168.1.20"), Some(Trouble::Silent));
+    assert_eq!(trouble(&failed(io::ErrorKind::TimedOut), "100.101.110.1"), Some(Trouble::Vpn));
+    assert_eq!(trouble(&failed(io::ErrorKind::InvalidData), "192.168.1.20"), None);
 }

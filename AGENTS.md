@@ -36,7 +36,12 @@ cd plugin && bun test && bun run typecheck && bun run build
   a separate process and a client of the daemon's API. After changing a screen, look at it:
   `cargo run --features window,rune/devtools -- window --snap out.png --scene devices` (scenes are
   in `sample.rs`). Without `rune/devtools` this opens a real window instead.
-- `src/proto.rs` the wire format. Every channel except pairing starts with `proto::BOUND`;
+- `src/lib.rs` is the Android app's sender, with `android/` around it: `src/usbfs.rs` lends a device
+  itself, as Android has no USB/IP server; `src/android/` talks with the Kotlin in `android/kotlin/`,
+  which holds only what Android has to start; `src/app/` are its screens. They run on Linux in tests
+  and pictures (`docs/building.md`). Everything has to be reachable with a remote: a test walks every
+  screen with the arrow keys.
+- `src/proto.rs` the wire format. Every channel except pairing starts with `proto::HELLO`;
   there is no other handshake and no unencrypted channel. A protocol change also updates
   `SECURITY.md`, which states what Plugover guarantees.
 - `src/setup/` installs and removes both roles. Whatever setup writes, uninstall removes, and
@@ -51,8 +56,11 @@ cd plugin && bun test && bun run typecheck && bun run build
   that `scripts/build.sh` packs inside the static one.
 - Rune is young and changes fast, so it is pinned to one revision in `Cargo.toml`.
 - Hosts and relays are often on different versions for a while. Fields added to the wire or the
-  API get `#[serde(default)]`; `doctor` warns about version mismatches.
-- Settings files (`host.toml`, `relay.toml`) from older versions must keep loading.
+  API get `#[serde(default)]`; `doctor` warns about version mismatches. 0.21 broke this once, on
+  purpose: it has a new handshake and does not use the devices of 0.20 and older. All a receiver
+  still does with such a sender is tell it to update. Do not add another fallback.
+- Settings files (`host.toml`, `relay.toml`) from older versions must keep loading, and
+  setup has to accept what the updater of 0.13 passes it.
 - Everything people read says **sender** and **receiver**. The code, the wire format, the API, the
   settings files and the installed services still say `relay` (the sender) and `host` (the receiver),
   from before 0.20. Keep it that way: updates from older versions look for those services by name,
@@ -75,6 +83,9 @@ when you are not sure of the model, name the tool and the vendor and say the mod
 Never guess a version. The same goes for a pull request a person opens with your help.
 
 ## Releases
+
+The Android app is signed with a key of its own, from the secrets `ANDROID_KEYSTORE` (the keystore in
+base64) and `ANDROID_STORE_PASS`, alias `plugover`. Installed apps accept updates only with that key.
 
 Bump the version in `Cargo.toml` and `plugin/package.json` (CI checks they match), push a
 `vX.Y.Z` tag. The release workflow builds everything, waits for approval to sign, and creates a

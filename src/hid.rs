@@ -4,11 +4,11 @@
 //! the host itself: rumble, lights, motion sensors, touchpads and adaptive triggers included. A
 //! Windows host makes a USB device of it (see `usbhid`).
 //!
-//! On the wire, after the usual challenge and inside the usual encryption: the host sends the busid
+//! On the wire, after the usual handshake and inside the usual encryption: the host sends the busid
 //! as a JSON line, the relay answers with a `CREATE` frame, and then both sides exchange frames that
 //! map one to one onto uhid's events.
 
-use crate::{auth, host, net, proto, state::PairedRelay, tls};
+use crate::{host, net, proto, state::PairedRelay, tls};
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -35,8 +35,15 @@ mod windows;
 pub use windows::{lend, list};
 #[cfg(all(test, windows))]
 pub use windows::check_descriptor;
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "android")))]
 pub use list_sysfs as list;
+/// Android keeps Bluetooth devices from apps, all but keyboards.
+#[cfg(target_os = "android")]
+pub fn list(_: &Path) -> Vec<Paired> {
+    crate::android::keys::list()
+}
+#[cfg(target_os = "android")]
+pub use crate::android::keys::lend;
 
 const BUS_BLUETOOTH: u16 = 0x05;
 /// Frame kinds. Report types inside them use uhid's numbers: 0 feature, 1 output, 2 input.
@@ -195,11 +202,11 @@ impl Read for Shared {
 pub fn borrow(relay: &PairedRelay, busid: &str) -> Result<Borrowed<impl Read + Send + use<>, impl Write + Send + use<>>> {
     let (id, key) = host::credentials(relay)?;
     let mut s = host::connect(&relay.address)?;
-    let nonce = proto::challenge(&mut s, proto::HID, &id)?;
-    s.write_all(&auth::sign(&key, &nonce, busid))?;
+    let session = proto::open(&mut s, proto::HID, &id, &key)?;
+    s.write_all(&session.sign(busid))?;
     net::tune(&s)?;
     let (stream, s) = (s.try_clone()?, Arc::new(s));
-    let (r, mut w) = tls::wrap(Shared(s.clone()), stream.try_clone()?, &key, &nonce, false);
+    let (r, mut w) = tls::wrap(Shared(s.clone()), stream.try_clone()?, &session, false);
     s.set_read_timeout(Some(net::HANDSHAKE_TIMEOUT))?;
     proto::send(&mut w, &serde_json::json!({ "busid": busid }))?;
     let mut r = BufReader::new(r);
@@ -291,6 +298,7 @@ mod linux {
 
         let (mut from_dev, to_host) = (file.try_clone()?, w.clone());
         thread::spawn(move || {
+            net::hurry();
             let mut buf = vec![0u8; MAX_REPORT];
             // Ends when the device disconnects or the host's connection does.
             while let Ok(n) = from_dev.read(&mut buf) {
@@ -301,6 +309,7 @@ mod linux {
             let _ = stop.shutdown(Shutdown::Both);
         });
 
+        net::hurry();
         let mut r = r;
         let mut to_dev = file;
         loop {
@@ -313,7 +322,8 @@ mod linux {
                 OUTPUT if !p.is_empty() => {
                     let mut out = if numbered { Vec::new() } else { vec![0] };
                     out.extend(&p[1..]);
-                    to_dev.write_all(&out)?;
+                    // One report the device does not take is no reason to take the device away.
+                    let _ = to_dev.write_all(&out);
                 }
                 GET if p.len() >= 6 => {
                     let (id, rnum, rtype) = (&p[..4], p[4], p[5]);
@@ -390,6 +400,11 @@ mod linux {
     }
 
     impl Link {
+        /// Something that runs until `alive` is false, which closing `stream` brings about.
+        pub(crate) fn new(alive: Arc<AtomicBool>, stream: TcpStream) -> Self {
+            Self { alive, stream }
+        }
+
         pub fn alive(&self) -> bool {
             self.alive.load(Ordering::SeqCst)
         }
@@ -410,6 +425,7 @@ mod linux {
         // Relay to uhid: reports from the device, and answers to the host's requests.
         let (to_uhid, gone, stop) = (uhid.try_clone()?, alive.clone(), s.try_clone()?);
         thread::spawn(move || {
+            net::hurry();
             let mut to_uhid = to_uhid;
             while let Ok((kind, p)) = recv(&mut r) {
                 let e = match kind {
@@ -448,6 +464,7 @@ mod linux {
         // uhid's own, carried through as they are.
         let (gone, stop) = (alive.clone(), s.try_clone()?);
         thread::spawn(move || {
+            net::hurry();
             let mut buf = vec![0u8; EVENT];
             let mut pfd = libc::pollfd { fd: uhid.as_raw_fd(), events: libc::POLLIN, revents: 0 };
             while gone.load(Ordering::SeqCst) {

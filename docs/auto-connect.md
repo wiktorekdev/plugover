@@ -8,19 +8,23 @@ plugover auto g29 on
 plugover auto g29 off
 ```
 
+Turning it off does not disconnect the device. It stays until you return it, as if you had connected
+it yourself.
+
 To connect a device only while a certain program runs, or to do more than connect it, use an
 [automation](automations.md).
 
 ## When it connects
 
-You can choose this under **Connects** in the device's details, or with `--mode`:
+You can choose this under **Connects** in the device's details, or in a terminal, such as
+`plugover auto g29 always`:
 
-| In the app | `--mode` | The device is connected |
+| In the app | In a terminal | The device is connected |
 |---|---|---|
 | **Always** | `always` | Whenever its sender is there |
-| **During streams** | `session` | Only while a stream runs |
+| **During streams** | `streams` | Only while a stream runs |
 
-If you choose neither, the mode is `auto`: during streams when a streaming app here [reports
+With a plain `plugover auto g29 on`, it connects during streams if a streaming app here [reports
 them](#streams), and always otherwise.
 
 ## Several of the same model

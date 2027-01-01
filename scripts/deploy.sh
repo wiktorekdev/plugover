@@ -13,7 +13,7 @@ relay_bin=$(find dist -name "plugover-*-linux-$(arch "$(ssh "$relay" uname -m)")
 
 echo "== Relay on $relay"
 scp -q "$relay_bin" "$relay:plugover-setup"
-ssh -t "$relay" "./plugover-setup setup --relay --lan $lan --yes; rm -f plugover-setup"
+ssh -t "$relay" "./plugover-setup setup --sender --lan $lan --yes; rm -f plugover-setup"
 
 echo "== This computer"
-"$bin" setup --host --yes
+"$bin" setup --receiver --yes

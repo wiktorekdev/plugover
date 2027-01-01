@@ -1,4 +1,4 @@
-//! The relay on Windows. usbipd-win serves the devices; Plugover runs its challenge, then
+//! The relay on Windows. usbipd-win serves the devices; Plugover runs its handshake, then
 //! connects to usbipd on loopback and only copies bytes, like the Windows host does with
 //! usbip-win2. usbipd has no authentication of its own, so the installer blocks its port from
 //! the network.
@@ -30,7 +30,7 @@ struct Entry {
     persisted_guid: Option<String>,
 }
 
-/// A device plugged into the relay. Linux fills in only `dev`.
+/// A device plugged into the relay. Linux fills in only `dev`, Android also `instance_id`.
 #[derive(Clone)]
 pub struct Device {
     pub dev: UsbDevice,
@@ -39,7 +39,7 @@ pub struct Device {
     /// Shared in usbipd; we only unbind what we bound.
     #[cfg_attr(not(windows), allow(dead_code))]
     pub bound: bool,
-    /// What Windows calls it.
+    /// What Windows, or Android, calls it.
     #[cfg_attr(not(windows), allow(dead_code))]
     pub instance_id: String,
 }
@@ -196,13 +196,23 @@ mod imp {
         Ok(text)
     }
 
+    /// The USB controller a device is plugged into, past any hubs.
+    fn controller(instance_id: &str) -> Option<String> {
+        let chain = crate::winhid::lineage(crate::winhid::node(instance_id)?);
+        let root_hub = chain.iter().position(|(_, name)| name.starts_with("USB\\ROOT_HUB"))?;
+        chain.get(root_hub + 1).map(|(_, name)| name.clone())
+    }
+
     pub fn list() -> Result<Vec<Device>> {
         let mut devices = parse(&run(&["state"])?, cm::classes)?;
+        for d in &mut devices {
+            d.dev.path = controller(&d.instance_id).unwrap_or_default();
+        }
         crate::winnet::identify(&mut devices)?;
         Ok(devices)
     }
 
-    /// Serves one import that already passed Plugover's challenge, until either side hangs up,
+    /// Serves one import that already passed Plugover's handshake, until either side hangs up,
     /// encrypting towards the host through `crypt`.
     pub fn lend(host: TcpStream, dev: &Device, crypt: (tls::Reader<TcpStream>, tls::Writer<TcpStream>)) -> Result<()> {
         let busid = dev.dev.busid.as_str();
@@ -214,7 +224,7 @@ mod imp {
             io::Write::write_all(&mut up, &usbip::import_request(busid))?;
             net::tune(&up)?;
             let (r, w) = crypt;
-            net::pump(up, host, r, w)?;
+            net::pump(up, host, r, w, crate::catalog::risk(&dev.dev).is_none())?;
             Ok(())
         })();
         if !dev.bound {

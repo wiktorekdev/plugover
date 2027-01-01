@@ -1,8 +1,6 @@
 //! Battery levels seen while the window was open, for up to a week, and how long one may last.
 
-use super::{curve, time::clock, look::{self, Look}};
 use crate::{api::{DeviceStatus, Status}, state};
-use rune::{El, LineCap, Shape, col, el, row, text};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, path::PathBuf};
 
@@ -61,7 +59,7 @@ impl State {
     }
 
     pub fn save(&self) {
-        // Only a convenience: without it the graph starts over.
+        // Only a convenience: without it the guesses start over.
         let _ = state::save(&file(), self);
     }
 
@@ -72,49 +70,34 @@ impl State {
     }
 }
 
-/// Minutes left at the pace of the current stretch without charging, once it says enough.
+/// Stretches in which the level only fell, with nobody looking away for long.
+fn falls(points: &[Charge]) -> impl DoubleEndedIterator<Item = (u64, u64)> {
+    points.chunk_by(|a, b| !a.charging && !b.charging && b.percent <= a.percent && b.at - a.at < GAP)
+        .filter(|run| run.len() > 1)
+        .map(|run| (u64::from(run[0].percent - run[run.len() - 1].percent), (run[run.len() - 1].at - run[0].at) / 60))
+}
+
+/// Minutes left at the pace of the current stretch or, until that says enough, of the whole week.
 fn estimate(points: &[Charge]) -> Option<u64> {
     let last = points.last().filter(|p| !p.charging)?;
-    let mut first = last;
-    for p in points.iter().rev().skip(1) {
-        if p.charging || p.percent < first.percent || first.at - p.at > GAP {
-            break;
-        }
-        first = p;
-    }
-    let (drop, minutes) = (u64::from(first.percent - last.percent), (last.at - first.at) / 60);
-    (drop >= 3 && minutes >= 10).then(|| minutes * u64::from(last.percent) / drop)
+    let enough = |&(drop, minutes): &(u64, u64)| drop >= 3 && minutes >= 10;
+    let now = falls(points).next_back().filter(enough);
+    let week = || Some(falls(points).fold((0, 0), |(d, m), (drop, minutes)| (d + drop, m + minutes))).filter(enough);
+    now.or_else(week).map(|(drop, minutes)| minutes * u64::from(last.percent) / drop)
 }
 
-/// Where the level changed, and both ends: between two of those it went down or up evenly, though it
-/// is only known in whole percents.
-fn bends(run: &[Charge]) -> impl Iterator<Item = &Charge> {
-    run.iter().enumerate().filter(|(i, p)| *i == 0 || i + 1 == run.len() || (run[i - 1].percent, run[i - 1].charging) != (p.percent, p.charging)).map(|(_, p)| p)
-}
-
-pub fn history(s: &State, l: &Look, relay: &str, d: &DeviceStatus) -> Option<El> {
-    const SIZE: [f32; 2] = [300.0, 52.0];
+/// How long it lasts, for under the pointer. As exact as such a guess can be.
+pub fn left(s: &State, relay: &str, d: &DeviceStatus) -> Option<String> {
     let now = d.info.battery?;
-    let points = s.levels.get(&key(relay, d)).map(Vec::as_slice).unwrap_or_default();
-    let left = if now.charging { " · Charging".into() } else { estimate(points).map(|m| format!(" · About {}h {}m left", m / 60, m % 60)).unwrap_or_default() };
-    let mut out = col().key("charge").gap(6.0).child(text(format!("{}%{left}", now.percent)).key("now").font(look::BODY).color(l.ink));
-    let (Some(first), Some(last)) = (points.first(), points.last().filter(|_| points.len() > 1)) else {
-        return Some(out.child(text("Collecting battery history…").key("wait").font(look::SMALL).color(l.dim)));
-    };
-    let span = (last.at - first.at).max(1) as f32;
-    let place = |p: &Charge| [(p.at - first.at) as f32 / span * SIZE[0], (1.0 - f32::from(p.percent.min(100)) / 100.0) * (SIZE[1] - 4.0) + 2.0];
-    let mut shape = Shape::new();
-    for y in [2.0, SIZE[1] / 2.0, SIZE[1] - 2.0] {
-        shape = shape.line([0.0, y], [SIZE[0], y], 1.0, LineCap::Butt, l.line);
+    if now.charging {
+        return None;
     }
-    for run in points.chunk_by(|a, b| b.at - a.at < GAP).filter(|run| run.len() > 1) {
-        shape = shape.stroke(curve::through(&bends(run).map(place).collect::<Vec<_>>()), 2.0, l.good);
-    }
-    let small = |key: &str, what: String| text(what).key(key).font(look::SMALL).color(l.dim);
-    out = out
-        .child(el().key("graph").role("img").label("Battery level history").size(SIZE[0], SIZE[1]).shape(shape))
-        .child(row().key("times").w(SIZE[0]).justify_between().child(small("from", format!("{} {}", super::time::day(first.at), clock(first.at)))).child(small("to", "Now".into())));
-    Some(out)
+    Some(match s.levels.get(&key(relay, d)).and_then(|points| estimate(points)) {
+        None => "Time left shows after some use".into(),
+        Some(m) if m < 60 => format!("About {} min left", (m / 5 * 5).max(5)),
+        Some(m) if m < 90 => "About an hour left".into(),
+        Some(m) => format!("About {} hours left", (m + 30) / 60),
+    })
 }
 
 #[cfg(test)]
@@ -128,6 +111,7 @@ mod tests {
         assert_eq!(at(&[(0, 52, false), (10, 50, false)]), None, "too small a drop");
         assert_eq!(at(&[(0, 90, false), (60, 60, false), (70, 50, false)]), Some(50), "only since the last gap");
         assert_eq!(at(&[(0, 60, false), (20, 50, true)]), None);
+        assert_eq!(at(&[(0, 90, false), (10, 85, false), (20, 80, false), (600, 50, false)]), Some(100), "at the pace of before, when just opened");
         assert_eq!(at(&[]), None);
     }
 
