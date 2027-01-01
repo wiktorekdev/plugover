@@ -151,6 +151,9 @@ pub fn choice(s: &App, l: &Look, key: &str, label: &str, options: &[(&str, &str)
     let now = options.iter().find(|(v, _)| *v == current).map(|(_, name)| *name);
     let values: Vec<(String, String)> = options.iter().map(|(v, n)| (v.to_string(), n.to_string())).collect();
     let (toggle, id) = (key.to_string(), key.to_string());
+    // It looks like a button, which opens something too; only what is typed into is a field.
+    let mut flat = l.k.clone();
+    flat.elevation = flat.elevation.with_input(Vec::new());
     let select = Select::new(id, &names)
         .label(label)
         .appearance(SelectAppearance::Field)
@@ -164,8 +167,8 @@ pub fn choice(s: &App, l: &Look, key: &str, label: &str, options: &[(&str, &str)
                 f(s, v, tx);
             }
         })
-        .build(&l.k, layer);
-    col().key(format!("{key}-box")).w(width).child(select.w_full())
+        .build(&flat, layer);
+    col().key(format!("{key}-box")).w(width).child(select.w_full().h(32.0).radius(8.0).fill(l.raised).border(0.0, l.raised).hover(l.hover).press(l.press))
 }
 
 pub fn input(l: &Look, key: &str, label: &str, hint: &str, edit: &TextEdit, width: Option<f32>, access: impl Fn(&mut App) -> &mut TextEdit + 'static, submit: impl Fn(&mut App, &mut Tx) + 'static) -> El {
