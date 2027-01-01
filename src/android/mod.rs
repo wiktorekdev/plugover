@@ -450,6 +450,8 @@ pub fn reset() -> Result<()> {
         }
     }
     restart();
+    // Sharing is on again at first, and so is what Android has to know of.
+    wake();
     Ok(())
 }
 
