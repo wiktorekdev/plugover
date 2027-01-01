@@ -95,6 +95,9 @@ pub struct Relay {
     recalled: Mutex<HashSet<String>>,
     /// When, and at which `changes` count, the last scan ran.
     scanned: Mutex<Option<(Instant, u64, Vec<Device>)>>,
+    /// What that scan found out about what changes without a plug, by busid.
+    #[cfg(target_os = "linux")]
+    looked: Mutex<HashMap<String, Looked>>,
     /// Bumped on every USB uevent; `None` while nothing watches them, so everything polls.
     changes: Mutex<Option<u64>>,
     changed: Condvar,
@@ -115,6 +118,13 @@ pub struct Relay {
     /// Batteries of devices here, by Windows' names for them.
     #[cfg(windows)]
     watched: Mutex<HashMap<String, crate::winhid::Watch>>,
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Clone, Default)]
+struct Looked {
+    blocked: Option<String>,
+    battery: Option<proto::Battery>,
 }
 
 /// Bluetooth batteries as Windows last told them, by address as busids spell it.
@@ -247,6 +257,8 @@ impl Relay {
             promised: Mutex::default(),
             recalled: Mutex::default(),
             scanned: Mutex::default(),
+            #[cfg(target_os = "linux")]
+            looked: Mutex::default(),
             changes: Mutex::default(),
             changed: Condvar::new(),
             pairing: Mutex::default(),
@@ -592,6 +604,15 @@ impl Relay {
                 known.insert(key, (catalog::identify(d, self.ids.as_ref()), catalog::risk(d)));
             }
         }
+        drop(known);
+        #[cfg(target_os = "linux")]
+        {
+            let looked = devs.iter().map(|d| (d.dev.busid.clone(), Looked {
+                blocked: self.runs_from(d),
+                battery: sysfs::battery(&self.sys, sysfs::under_usb(&self.sys, &d.dev.busid)),
+            })).collect();
+            *self.looked.lock().unwrap() = looked;
+        }
         *scanned = Some((Instant::now(), now.unwrap_or(0), devs.clone()));
         Ok(devs)
     }
@@ -650,6 +671,17 @@ impl Relay {
         let conn = if ours { Some(s.try_clone()?) } else { None };
         self.claim(busid, host, conn, ours)?;
         Ok(dev)
+    }
+
+    /// Why a drive stays here whatever its owner chose: this computer runs from it.
+    fn runs_from(&self, dev: &Device) -> Option<String> {
+        if catalog::risk(&dev.dev) != Some(Risk::Storage) {
+            return None;
+        }
+        match self.in_use_here(dev) {
+            Ok(used) => used.iter().any(|m| crate::sysfs::part_of_system(m)).then(|| format!("{} runs from it", self.name)),
+            Err(e) => Some(format!("Check the drive on {} ({e})", self.name)),
+        }
     }
 
     /// Where this computer uses a drive itself; on Windows only whether it runs from it.
@@ -963,18 +995,21 @@ impl Relay {
         let recalled = self.recalled.lock().unwrap().clone();
         let found = self.devices()?;
         let known = self.known.lock().unwrap();
+        #[cfg(target_os = "linux")]
+        let looked = self.looked.lock().unwrap();
         let mut devices: Vec<DeviceInfo> = found
             .iter()
-            .map(|device @ Device { dev: d, attached, #[cfg(windows)] instance_id, .. }| {
+            .map(|#[allow(unused_variables)] device @ Device { dev: d, attached, #[cfg(windows)] instance_id, .. }| {
                 let (mut identity, risk) = known[&(d.busid.clone(), d.vid, d.pid)].clone();
                 let id = format!("{:04x}:{:04x}", d.vid, d.pid);
-                if risk == Some(Risk::Storage) {
-                    match self.in_use_here(device) {
-                        Ok(used) if used.iter().any(|m| crate::sysfs::part_of_system(m)) => identity.blocked = Some(format!("{} runs from it", self.name)),
-                        Err(e) => identity.blocked = Some(format!("Check the drive on {} ({e})", self.name)),
-                        _ => {}
-                    }
-                }
+                // Asked again before a drive is lent.
+                #[cfg(target_os = "linux")]
+                let now = looked.get(&d.busid).cloned().unwrap_or_default();
+                #[cfg(target_os = "linux")]
+                let why = now.blocked;
+                #[cfg(not(target_os = "linux"))]
+                let why = self.runs_from(device);
+                identity.blocked = why.or(identity.blocked);
                 DeviceInfo {
                     busid: d.busid.clone(),
                     id,
@@ -986,7 +1021,7 @@ impl Relay {
                     serial: d.serial.clone(),
                     risk,
                     #[cfg(target_os = "linux")]
-                    battery: sysfs::battery(&self.sys, sysfs::under_usb(&self.sys, &d.busid)),
+                    battery: now.battery,
                     // Lent out, its driver runs on the host.
                     #[cfg(windows)]
                     battery: if *attached { None } else {
