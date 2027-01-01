@@ -38,7 +38,7 @@ wait until the device is free.
 
 A sender that is asleep can be woken over the network. Plugover does it by itself when something
 here starts to want one of its devices: a stream or an automation starts, you turn **Auto** on, or
-this computer starts. You can also click **Wake it up** under the sender, or run `plugover wake`. A
+this computer starts. You can also click **Wake up** under the sender, or run `plugover wake`. A
 sender you put to sleep in the meantime stays asleep.
 
 It works when

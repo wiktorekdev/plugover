@@ -278,7 +278,7 @@ fn check_paired(r: &RelayStatus, ours: Option<&str>) -> bool {
         let hint = if r.pairing_required {
             format!("{} on the sender, then {} here", cmd(&sudo("plugover code")), cmd("plugover pair"))
         } else if r.hung_up {
-            format!("{} on {}, or Update it in the window here", cmd("plugover update"), r.name)
+            format!("{} on {}, or click Update in the window here", cmd("plugover update"), r.name)
         } else {
             let port = crate::host::split(&r.address).1;
             format!("check that it runs ({} on it) and that TCP {port} is open to this machine", cmd("plugover doctor"))

@@ -111,6 +111,15 @@ pub const SCENES: &[Scene] = &[
         scene(s, "offline");
         s.status.as_mut().unwrap().relays[0].wake = Some(crate::api::Wake::Ready);
     }),
+    ("waking", |s| {
+        scene(s, "offline");
+        s.status.as_mut().unwrap().relays[0].wake = Some(crate::api::Wake::Waking);
+    }),
+    ("offline-why", |s| {
+        scene(s, "offline");
+        let id = s.status.as_ref().unwrap().relays[0].id.clone();
+        s.open(Sheet::Relay { id });
+    }),
     ("update-older", |s| {
         scene(s, "other-version");
         let id = s.status.as_ref().unwrap().relays[0].id.clone();

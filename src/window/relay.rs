@@ -50,6 +50,9 @@ pub fn sheet(s: &App, l: &Look, id: &str, layer: &mut Vec<El>) {
     let mut facts = col().key("facts").w_full().gap(10.0)
         .child(fact(l, "Sender ID", r.id.clone()))
         .child(fact(l, "Connection", if r.online { "Online · Encrypted" } else { "Offline" }));
+    if let Some(e) = r.error.as_ref().filter(|_| !r.online && !r.hung_up) {
+        facts = facts.child(fact(l, "Problem", e.clone()));
+    }
     if let Some(i) = state.and_then(|u| u.info.as_ref()) {
         let up = i.uptime;
         facts = facts
@@ -84,7 +87,8 @@ pub fn sheet(s: &App, l: &Look, id: &str, layer: &mut Vec<El>) {
         l.panel("updates").child(updates::panel(s, l, key, &r.name, r.version.as_deref(), ours))
     } else {
         let how = match state {
-            _ if !r.hung_up => "Reconnect to manage updates.",
+            _ if r.pairing_required => "Pair it again with Add sender to manage it.",
+            _ if !r.hung_up => "Check that it is on, that Plugover runs on it and that its firewall allows TCP 7275 from this computer. On an Android device, open Plugover and turn sharing on. Running plugover doctor on either computer says what is wrong.",
             Some(u) if u.waits() => "Asking which Plugover runs there…",
             _ => "It does not say which Plugover runs there. Update it on that computer, in Settings or with plugover update.",
         };

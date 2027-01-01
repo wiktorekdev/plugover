@@ -23,13 +23,14 @@ If that does not work either, the sender's firewall may not know the receiver's 
 The receiver connects from an internet address, which a normal code does not allow. See [Over the
 internet](remote.md).
 
-## "Closed the connection"
+## "Runs an older Plugover"
 
-Most often the sender runs an older Plugover. Versions up to 0.20 and newer ones cannot use each
-other's devices. Click **Update it** below the message in the Plugover app, or run `plugover update`
+Versions up to 0.20 and newer ones cannot use each
+other's devices. Click **Update** beside the message in the Plugover app, or run `plugover update`
 on the sender. They stay paired.
 
-The sender also does this for ten minutes to an internet address after several failed connections.
+A sender on a current version also shows up like this for ten minutes when your internet address had
+several failed connections to it.
 
 ## A device keeps dropping out
 

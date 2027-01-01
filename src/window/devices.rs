@@ -231,42 +231,7 @@ fn relay(s: &App, l: &Look, status: &Status, r: &RelayStatus, layer: &mut Vec<El
     }
 
     if !r.online {
-        let (title, detail) = if unpaired {
-            (format!("{} no longer knows this computer.", r.name), "Use Add sender with a new code to restore access.".to_string())
-        } else if r.hung_up {
-            (
-                format!("{} closed the connection.", r.name),
-                "It most likely runs an older Plugover, whose devices this one cannot use. After an update it connects here by itself, still paired.".to_string(),
-            )
-        } else if r.wake == Some(Wake::Waking) {
-            (format!("Waking {}…", r.name), "It usually answers within a few seconds.".to_string())
-        } else if r.wake == Some(Wake::Failed) {
-            (
-                format!("{} did not wake up.", r.name),
-                "If it is only asleep, turn on Wake-on-LAN in its BIOS, where it may be called Power On By PCI-E. Otherwise check that it is on and that Plugover runs on it.".to_string(),
-            )
-        } else {
-            (
-                format!("{} is not responding at {}.", r.name, r.address),
-                format!(
-                    "{}heck that it is on, that Plugover runs on it and that its firewall allows TCP 7275 from this computer. On an Android device, open Plugover and turn sharing on. Running plugover doctor on either computer says what is wrong.{}",
-                    if r.wake.is_some() { "If it is asleep, wake it up here. Otherwise c" } else { "C" },
-                    r.error.as_ref().map(|e| format!(" The error was: {e}.")).unwrap_or_default()
-                ),
-            )
-        };
-        let mut note = message(l, "offline", &title, &detail, l.line);
-        if r.hung_up && !unpaired {
-            let id = r.id.clone();
-            note = note.child(row().key("do").pt(8.0).child(button(l, "update", "Update it", Some(&icons::DOWNLOAD), Tone::Tint).on_press(move |s: &mut App| s.manage_sender(&id))));
-        }
-        if !unpaired && !r.hung_up && matches!(r.wake, Some(Wake::Ready | Wake::Failed)) {
-            let id = r.id.clone();
-            note = note.child(row().key("do").pt(8.0).child(button(l, "wake", "Wake it up", Some(&icons::POWER), Tone::Tint).on_press(move |s: &mut App| {
-                s.act(format!("wake/{id}"), "Waking…", Request::Wake { relay: Some(id.clone()) }, None);
-            })));
-        }
-        out = out.child(note);
+        out = out.child(offline(s, l, r));
     }
     if let Some(v) = r.version.as_ref().filter(|v| r.online && **v != status.version) {
         let which = if crate::setup::newer(v, &status.version) { "this computer" } else { r.name.as_str() };
@@ -334,6 +299,38 @@ fn group_head(l: &Look, key: &str, title: &str, first: bool) -> El {
         return head;
     }
     head.mt(8.0)
+}
+
+/// Why a sender's devices are not here and the one thing to do about it, laid out like a device.
+/// Its name is right above.
+fn offline(s: &App, l: &Look, r: &RelayStatus) -> El {
+    let id = r.id.clone();
+    let wake = |label: &str| {
+        let id = id.clone();
+        button(l, "wake", label, None, Tone::Tint).on_press(move |s: &mut App| s.act(format!("wake/{id}"), "Waking…", Request::Wake { relay: Some(id.clone()) }, None))
+    };
+    let (lead, title, detail, action) = if r.pairing_required {
+        (&icons::UNPLUG, "No longer knows this computer", "Pair it again with a new code.", Some(button(l, "pair", "Pair again", None, Tone::Tint).on_press(|s: &mut App| s.open(Sheet::Pair))))
+    } else if r.hung_up {
+        let id = id.clone();
+        (&icons::DOWNLOAD, "Runs an older Plugover", "Update it to use its devices here. It stays paired.", Some(button(l, "update", "Update", None, Tone::Tint).on_press(move |s: &mut App| s.manage_sender(&id))))
+    } else {
+        match r.wake {
+            Some(Wake::Waking) => (&icons::POWER, "Waking up…", "This usually takes a few seconds.", None),
+            Some(Wake::Failed) => (&icons::POWER, "Did not wake up", "It may be off, or Wake-on-LAN is off in its BIOS.", Some(wake("Try again"))),
+            Some(Wake::Ready) => (&icons::POWER, "Asleep or turned off", "It does not answer.", Some(wake("Wake up"))),
+            None => (&icons::POWER, "Not responding", "Check that it is on and that Plugover runs there.", Some(button(l, "why", "Details", None, Tone::Plain).on_press(move |s: &mut App| s.manage_sender(&id)))),
+        }
+    };
+    let lead = if r.wake == Some(Wake::Waking) { look::spinner(l) } else { icon(lead, 20.0).key("icon").color(l.dim).a11y_hidden() };
+    row().key("offline").w_full().min_h(if s.prefs.compact { 44.0 } else { 56.0 }).px(PAD).py(6.0).gap(GAP).center_y()
+        .child(row().key("lead").w(if s.prefs.compact { 28.0 } else { PICTURE }).justify_center().child(lead))
+        .child(
+            col().key("text").grow(1.0).shrink().gap(2.0).live_region(rune::LiveRegion::Polite)
+                .child(text(title).key("title").font(look::NAME).color(l.ink).truncate())
+                .child(look::words(detail).font(look::SMALL).color(l.dim).wrap()),
+        )
+        .children(action)
 }
 
 fn message(l: &Look, key: &str, title: &str, detail: &str, edge: rune::Color) -> El {
