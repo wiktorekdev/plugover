@@ -235,7 +235,8 @@ pub fn get_root() -> Result<()> {
 }
 
 fn has_module(name: &str) -> bool {
-    Path::new("/sys/module").join(name.replace('-', "_")).exists() || probe("modinfo", &[name]).is_some()
+    // Debian keeps modinfo where programs of an ordinary user are not looked for.
+    Path::new("/sys/module").join(name.replace('-', "_")).exists() || ["modinfo", "/usr/sbin/modinfo", "/sbin/modinfo"].iter().any(|p| probe(p, &[name]).is_some())
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -246,9 +247,15 @@ enum Firewall {
     Nftables,
 }
 
-/// Ubuntu runs ufw's service even while ufw itself is turned off, and then its rules do nothing.
+/// Whether ufw blocks here. Its service does not say: Ubuntu runs it also while ufw is turned off, and
+/// on Debian it stays stopped until the next boot after ufw was turned on. `ufw status` refuses an
+/// ordinary user. Its settings stay when it is uninstalled, so the program has to be there too.
 fn ufw_on() -> bool {
-    Command::new("ufw").arg("status").env("LC_ALL", "C").output().is_ok_and(|o| String::from_utf8_lossy(&o.stdout).starts_with("Status: active"))
+    ["/usr/sbin/ufw", "/usr/bin/ufw"].iter().any(|p| Path::new(p).exists()) && fs::read_to_string("/etc/ufw/ufw.conf").is_ok_and(|c| ufw_enabled(&c))
+}
+
+fn ufw_enabled(conf: &str) -> bool {
+    conf.lines().filter_map(|l| l.trim().strip_prefix("ENABLED=")).next_back().is_some_and(|v| v.trim_matches('"').eq_ignore_ascii_case("yes"))
 }
 
 impl Firewall {
@@ -256,7 +263,7 @@ impl Firewall {
         let active = |unit: &str| Command::new("systemctl").args(["is-active", "-q", unit]).status().is_ok_and(|s| s.success());
         if active("firewalld") {
             Self::Firewalld
-        } else if active("ufw") && ufw_on() {
+        } else if ufw_on() {
             Self::Ufw
         } else if active("nftables") {
             Self::Nftables
@@ -670,6 +677,13 @@ fn user_in_group(group: &str) -> bool {
     probe("id", &["-un"]).and_then(|me| probe("id", &["-nG", &me])).is_some_and(|g| g.split_whitespace().any(|x| x == group))
 }
 
+/// Applies a rule just written to the devices there. By itself udev looks for changed rules only every
+/// few seconds, and would miss one written right after another.
+fn apply_rules(devices: &[&str]) -> Result<()> {
+    root("udevadm", &["control", "--reload"])?;
+    root("udevadm", &[&["trigger"], devices].concat()).map(drop)
+}
+
 /// Lets the logged-in user read a relay's keyboards and mice.
 fn add_input_rule() -> Result<()> {
     root_write(
@@ -682,7 +696,7 @@ fn add_input_rule() -> Result<()> {
     // Only for what is plugged in from a relay now; later ones get it as they appear.
     for parent in ["/sys/devices/platform/vhci_hcd.0", "/sys/devices/virtual/misc/uhid"] {
         if Path::new(parent).is_dir() {
-            let _ = root("udevadm", &["trigger", "--subsystem-match=input", &format!("--parent-match={parent}")]);
+            let _ = apply_rules(&["--subsystem-match=input", &format!("--parent-match={parent}")]);
         }
     }
     Ok(())
@@ -692,7 +706,7 @@ fn add_input_rule() -> Result<()> {
 fn add_uhid_rule() -> Result<()> {
     root("modprobe", &["uhid"])?;
     root_write(UHID_RULE, "# Plugover: the logged-in user may recreate a sender's Bluetooth devices.\nKERNEL==\"uhid\", TAG+=\"uaccess\"\n")?;
-    root("udevadm", &["trigger", "--name-match=uhid"]).map(drop)
+    apply_rules(&["--name-match=uhid"])
 }
 
 /// Lets the plugover group plug devices in.
@@ -706,7 +720,7 @@ fn add_vhci_rule() -> Result<()> {
          ACTION==\"add\", SUBSYSTEM==\"platform\", KERNEL==\"vhci_hcd.*\", RUN+=\"/bin/sh -c 'chgrp plugover /sys%p/attach /sys%p/detach && chmod 0660 /sys%p/attach /sys%p/detach'\"\n",
     )?;
     // vhci_hcd is there already, so its add event has passed: apply the rule now.
-    root("udevadm", &["trigger", "--action=add", "--subsystem-match=platform", "--sysname-match=vhci_hcd.*"]).map(drop)
+    apply_rules(&["--action=add", "--subsystem-match=platform", "--sysname-match=vhci_hcd.*"])
 }
 
 /// The group that may plug devices in: punktfunk's where its udev rule gives it that, or our own.
@@ -771,18 +785,24 @@ pub fn remove_role(role: Role) -> Result<()> {
     if role == Role::Relay {
         return as_root(&["setup", "--uninstall", "--sender", "--yes"]).map(drop);
     }
-    if HOST_RULES.iter().any(|r| Path::new(r).exists()) {
+    if host_left_in_etc() {
         fix_as_root(&["rules"])?;
     }
     exec(Command::new(program()).args(["setup", "--uninstall", "--receiver", "--yes"])).map(drop)
 }
 
-/// The receiver's udev rules, and the group one of them is for.
+/// Whether there is something for `remove_rules`, which takes root.
+fn host_left_in_etc() -> bool {
+    HOST_RULES.iter().any(|r| Path::new(r).exists()) || Path::new(&modules_file("vhci-hcd")).exists()
+}
+
+/// The receiver's udev rules, the group one of them is for, and its module at boot.
 fn remove_rules() -> Result<()> {
-    let group = Path::new(VHCI_RULE).exists();
-    for rule in HOST_RULES.iter().filter(|r| Path::new(r).exists()) {
-        root("rm", &["-f", rule])?;
+    if !host_left_in_etc() {
+        return Ok(());
     }
+    let group = Path::new(VHCI_RULE).exists();
+    root("rm", &[&["-f", &modules_file("vhci-hcd")][..], &HOST_RULES].concat())?;
     if group {
         // Members lose it at their next login; the files keep the group until the next boot.
         let _ = root("groupdel", &["plugover"]);
@@ -1206,9 +1226,8 @@ fn plan_uninstall(found: &Found, ctx: &Ctx) -> Result<Plan> {
         Ok(())
     });
     // The host's completion for everyone goes with the last role.
-    let rules = HOST_RULES.iter().any(|r| Path::new(r).exists());
     let completion = found.relay.is_none() && Path::new(ZSH_COMPLETION).exists();
-    Ok(Plan { lines, notices: Vec::new(), steps, root: relay || (host && (rules || completion || cable())), after })
+    Ok(Plan { lines, notices: Vec::new(), steps, root: relay || (host && (host_left_in_etc() || completion || cable())), after })
 }
 
 fn remove_relay(purge: bool) -> Result<()> {
@@ -1280,6 +1299,13 @@ fn remove_host(purge: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ufw_says_whether_it_is_on() {
+        assert!(ufw_enabled("# /etc/ufw/ufw.conf\n\n# Set to yes to start on boot.\nENABLED=yes\n\nLOGLEVEL=low\n"));
+        assert!(!ufw_enabled("# ENABLED=yes\nENABLED=no\nLOGLEVEL=low\n"));
+        assert!(!ufw_enabled(""));
+    }
 
     #[test]
     fn nft_rules_go_right_after_the_input_hook() {
