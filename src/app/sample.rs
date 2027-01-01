@@ -146,6 +146,12 @@ mod tests {
 
     fn show(s: App, size: (f32, f32)) -> Runtime<App> {
         let mut rt = Runtime::new(s, view, size, Env { system_dark: true, scale: 1.0 });
+        // In the app's own font, or what fits would depend on the fonts of this computer.
+        let app = super::super::spec();
+        for font in app.fonts {
+            rt.add_static_font(font);
+        }
+        rt.set_font_families(app.families.0, app.families.1);
         settle(&mut rt);
         rt
     }

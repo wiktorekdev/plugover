@@ -932,6 +932,8 @@ mod tests {
         assert!((middle(&mut rt).0 - before.0).abs() < 1.0);
     }
 
+    /// Windows rounds them by itself, so there is no switch there.
+    #[cfg(target_os = "linux")]
     #[test]
     fn corners_are_round_until_turned_off() {
         let prefs: Prefs = serde_json::from_str(r#"{"theme":"dark","compact":true}"#).unwrap();
