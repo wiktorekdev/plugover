@@ -119,7 +119,7 @@ pub fn fill(s: &mut App) {
         ],
         "computers":[{"id":"pc","name":"Desktop PC","online":true,"free_only":false},{"id":"laptop","name":"Laptop","online":false,"free_only":true}]
     })).expect("the sample is valid"));
-    s.now.allowed = Some(Allowed { notifications: true, background: true, can_ask_background: true, can_add_tile: true });
+    s.now.allowed = Some(Allowed { notifications: true, background: true, can_ask_background: true, can_add_tile: !crate::android::television() });
 }
 
 #[cfg(test)]
