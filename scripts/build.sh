@@ -46,14 +46,18 @@ prepare() {
 # Every Linux release is a static musl build. The window needs the desktop's own graphics drivers,
 # so it is a second build for glibc 2.31 and later, packed inside the first; 32-bit ARM has none.
 compile() {
-    local arch=${1#*-} window=
+    local arch=${1#*-} window= target linker
     case $1 in
     linux-*)
         if [ "$arch" != armv7 ]; then
             cargo zigbuild --profile window --features window --target "$arch-unknown-linux-gnu.2.31"
             window=$PWD/target/$arch-unknown-linux-gnu/window/plugover
         fi
-        PLUGOVER_WINDOW=$window cargo zigbuild --release --target "${linux[$arch]}"
+        # Linked by Rust alone, with the musl it brings: the malloc in zig's musl keeps memory that was
+        # given back, and a sender grew by a megabyte a minute with it. Nothing in here is C.
+        target=${linux[$arch]}
+        linker=CARGO_TARGET_$(tr a-z- A-Z_ <<<"$target")_LINKER
+        env "$linker=rust-lld" PLUGOVER_WINDOW="$window" cargo build --release --target "$target"
         cp "target/${linux[$arch]}/release/plugover" "dist/plugover-$version-$1"
         ;;
     windows-*)
