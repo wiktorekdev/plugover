@@ -15,6 +15,7 @@ mod host;
 mod icons;
 mod look;
 mod net;
+mod pictures;
 mod proto;
 mod relay;
 mod release;

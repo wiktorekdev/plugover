@@ -69,7 +69,7 @@ pub struct Shared {
     pub not_for: Vec<String>,
 }
 
-#[cfg(feature = "window")]
+#[cfg(any(feature = "window", target_os = "android"))]
 impl Shared {
     /// Which of the paired receivers may not use it, in words.
     pub fn kept_from(&self, here: &Here) -> Option<String> {

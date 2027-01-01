@@ -1,5 +1,6 @@
 //! What the host daemon reports, shared by the CLI, `doctor` and the window.
 
+pub use crate::host::Trouble;
 use crate::{proto::DeviceInfo, state::Mode};
 use serde::{Deserialize, Serialize};
 
@@ -85,38 +86,6 @@ pub struct RelayStatus {
     /// It has a Bluetooth adapter.
     #[serde(default)]
     pub bluetooth: bool,
-}
-
-/// What an offline sender's network answers, which tells where to look.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Trouble {
-    /// The computer answers, but nothing listens there.
-    NotRunning,
-    /// No computer is at the address.
-    NotThere,
-    /// Nothing comes back: it is off, or a firewall swallows it.
-    Silent,
-    /// Nothing comes back from a VPN's address.
-    Vpn,
-    /// This computer has no network.
-    NoNetwork,
-    /// Nobody has that name.
-    NoSuchName,
-}
-
-impl Trouble {
-    /// What it is and what to do about it.
-    pub fn says(self) -> (&'static str, &'static str) {
-        match self {
-            Self::NotRunning => ("Plugover is not running there", "The computer is on. Open Plugover on it."),
-            Self::NotThere => ("Turned off or on another network", "It connects by itself once it is back."),
-            Self::Silent => ("Does not answer", "It may be off. If it is on, its firewall may block Plugover (TCP port 7275)."),
-            Self::Vpn => ("Cannot be reached through the VPN", "Check that it is on and that the VPN is connected on both computers."),
-            Self::NoNetwork => ("This computer is not connected to a network", "It connects by itself once the network is back."),
-            Self::NoSuchName => ("Its name was not found on the network", "It may be off. If its name changed, pair it again."),
-        }
-    }
 }
 
 impl RelayStatus {
