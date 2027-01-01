@@ -81,6 +81,18 @@
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
 
+        <service
+            android:name=".SharingTile"
+            android:exported="true"
+            android:icon="@drawable/ic_notification"
+            android:label="Plugover"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE" android:value="true" />
+        </service>
+
         <!-- Off until the user turns it on in Android's settings. -->
         <service
             android:name=".KeyService"

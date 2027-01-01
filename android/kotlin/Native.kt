@@ -46,6 +46,7 @@ object Native {
             "look" -> MainActivity.look(r.getString("theme"))
             "notifications" -> onScreen { it.askNotifications() }
             "background" -> onScreen { it.askBackground() }
+            "tile" -> onScreen(SharingTile::offer)
             "keys" -> onScreen { it.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
             "storage" -> onScreen { it.startActivity(Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)) }
             "fetch" -> return fetch(r.getString("url"), if (r.isNull("file")) null else File(r.getString("file")))

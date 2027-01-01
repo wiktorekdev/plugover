@@ -77,13 +77,14 @@ class MainActivity : RuneActivity() {
         super.onDestroy()
     }
 
-    private fun report() {
+    fun report() {
         Native.tell(
             "allowed",
             "notifications" to (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).areNotificationsEnabled(),
             "background" to (getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(packageName),
             // A television has no battery to save, and answers the question with an empty screen.
             "can_ask_background" to (!television(this) && batteryQuestion().resolveActivity(packageManager) != null),
+            "can_add_tile" to SharingTile.offered(this),
         )
     }
 

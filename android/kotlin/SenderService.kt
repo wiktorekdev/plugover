@@ -88,6 +88,7 @@ class SenderService : Service() {
 
         fun say(title: String, text: String) {
             said = title to text
+            SharingTile.changed()
             val service = current ?: return
             manager(service).notify(NOTE, notification(service, title, text))
         }

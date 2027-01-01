@@ -56,6 +56,10 @@ Sharing goes on when you close the app or turn the screen off, and starts again 
 notification shows which devices are used and has a button to stop. TVs do not show it; use the
 **Sharing** switch in the app there.
 
+The panel you pull down from the top of the screen can have a **Plugover** tile that turns sharing on
+and off. Add it in the app under **Settings**, or on Android 12 and older with the pencil in that
+panel.
+
 To save the battery, phones and tablets may stop apps in the background. The app offers to turn that
 off for Plugover. If devices still drop out after a while, look for battery settings that the maker
 of your device added; [dontkillmyapp.com](https://dontkillmyapp.com) describes them by brand.

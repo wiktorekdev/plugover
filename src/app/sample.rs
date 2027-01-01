@@ -25,7 +25,7 @@ pub const SCENES: &[Scene] = &[
     ("allow", |s| {
         fill(s);
         s.now.waiting.insert("0-1.1.1.1.1".into());
-        s.now.allowed = Some(Allowed { notifications: false, background: false, can_ask_background: true });
+        s.now.allowed = Some(Allowed { notifications: false, background: false, can_ask_background: true, can_add_tile: true });
     }),
     ("trouble", |s| {
         fill(s);
@@ -119,7 +119,7 @@ pub fn fill(s: &mut App) {
         ],
         "computers":[{"id":"pc","name":"Desktop PC","online":true,"free_only":false},{"id":"laptop","name":"Laptop","online":false,"free_only":true}]
     })).expect("the sample is valid"));
-    s.now.allowed = Some(Allowed { notifications: true, background: true, can_ask_background: true });
+    s.now.allowed = Some(Allowed { notifications: true, background: true, can_ask_background: true, can_add_tile: true });
 }
 
 #[cfg(test)]

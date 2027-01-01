@@ -90,6 +90,9 @@ pub fn page(s: &App, r: &Room) -> El {
         } else if may.can_ask_background {
             sharing.push(link(l, "background", "Running in the background", "Android may stop it to save the battery", |s, _| s.system(android::Ask::Background)));
         }
+        if may.can_add_tile {
+            sharing.push(link(l, "tile", "Add to quick settings", "A tile that turns sharing on and off", |s, _| s.system(android::Ask::Tile)));
+        }
     }
     let left = vec![group("sharing", "This device", sharing)];
 

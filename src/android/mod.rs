@@ -39,6 +39,10 @@ pub enum Event {
     Begin { boot: bool },
     /// Pressed in the notification.
     Stop,
+    /// The tile in Android's panel was pressed.
+    Flip,
+    /// The tile is seen. The answer is what it shows.
+    Tile,
     /// The service that keeps the process alive runs, or no longer does.
     Service { running: bool },
     Allowed(Allowed),
@@ -55,6 +59,9 @@ pub struct Allowed {
     pub background: bool,
     /// Whether Android has a screen to change that on; televisions often do not.
     pub can_ask_background: bool,
+    /// Whether Android can put the tile into its panel, and it is not there.
+    #[serde(default)]
+    pub can_add_tile: bool,
 }
 
 /// What Android is asked for.
@@ -76,6 +83,8 @@ pub enum Ask<'a> {
     Offer { on: bool },
     Notifications,
     Background,
+    /// Offers to put the tile into Android's panel.
+    Tile,
     /// Opens Android's settings for accessibility services, to let the app see the keys.
     Keys,
     /// Opens Android's settings for drives, to eject one.
@@ -267,6 +276,12 @@ pub fn hear(event: &str) -> Result<String> {
             return Ok(if s.sharing && (s.boot || !boot) { "serve" } else { "" }.into());
         }
         Event::Stop => drop(set(|s| s.sharing = false)?),
+        Event::Flip => drop(set(|s| s.sharing = !s.sharing)?),
+        Event::Tile => {
+            let on = settings().sharing;
+            let here = RELAY.lock().unwrap().clone().filter(|_| on).and_then(|r| r.look_here().ok());
+            return Ok(serde_json::json!({ "on": on, "says": brief(on, here.as_ref()) }).to_string());
+        }
         Event::Service { running: true } => serve(),
         Event::Service { running: false } => {
             SERVING.lock().unwrap().on = false;
@@ -408,6 +423,17 @@ fn summary(here: &Here) -> (String, String) {
     (title, text)
 }
 
+/// The same in a few words, for the tile.
+fn brief(on: bool, here: Option<&Here>) -> String {
+    let used: Vec<&str> = here.iter().flat_map(|h| &h.devices).filter(|d| d.info.lent_to.is_some()).map(|d| d.info.identity.title.as_str()).collect();
+    match used[..] {
+        _ if !on => "Off".into(),
+        [] => "On".into(),
+        [one] => format!("{one} in use"),
+        _ => format!("{} devices in use", used.len()),
+    }
+}
+
 /// The app's log, which `eprintln!` ends up in; for someone who reports a problem.
 pub fn log() -> String {
     let out = std::process::Command::new("logcat").args(["-d", "-t", "400", "-v", "time", "-s", "Rune:V", "Plugover:V", "AndroidRuntime:E"]).output();
@@ -441,6 +467,8 @@ mod tests {
                 "interfaces":[[3,0,0]]}]}),
             json!({"event":"begin","boot":false}),
             json!({"event":"stop"}),
+            json!({"event":"flip"}),
+            json!({"event":"tile"}),
             json!({"event":"service","running":true}),
             json!({"event":"allowed","notifications":true,"background":false,"can_ask_background":true}),
             json!({"event":"installing","state":"asking"}),
@@ -461,5 +489,7 @@ mod tests {
         assert_eq!(summary(&here(pad(None), pc.clone())), ("Sharing is on".into(), "DualSense".into()));
         assert_eq!(summary(&here(json!([]), pc)).1, "No device is plugged in");
         assert!(summary(&here(pad(None), json!([]))).1.contains("Add a receiver"));
+        assert_eq!(brief(true, Some(&here(pad(Some("Desktop")), json!([])))), "DualSense in use");
+        assert_eq!([brief(true, Some(&here(pad(None), json!([])))), brief(false, None)], ["On", "Off"]);
     }
 }
