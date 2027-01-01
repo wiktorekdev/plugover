@@ -157,10 +157,12 @@ pub fn hook(host: &Host, bin: &Path, on: bool) -> Result<bool> {
     if !backup.exists() {
         fs::copy(&host.config, &backup).with_context(|| format!("keeping a copy as {}", backup.display()))?;
     }
-    let tmp = host.config.with_extension("conf.plugover-tmp");
+    // Someone may keep it elsewhere and have a link here, which stays one.
+    let config = fs::canonicalize(&host.config)?;
+    let tmp = config.with_extension("conf.plugover-tmp");
     fs::write(&tmp, new)?;
-    fs::set_permissions(&tmp, fs::metadata(&host.config)?.permissions())?;
-    fs::rename(&tmp, &host.config).with_context(|| format!("writing {}", host.config.display()))?;
+    fs::set_permissions(&tmp, fs::metadata(&config)?.permissions())?;
+    fs::rename(&tmp, &config).with_context(|| format!("writing {}", host.config.display()))?;
     Ok(true)
 }
 
@@ -241,6 +243,15 @@ mod tests {
         assert!(!hook(&h, bin, true).unwrap(), "already there");
         assert!(hooked(&fs::read_to_string(&h.config).unwrap()));
         assert!(hook(&h, bin, false).unwrap());
+        // A link to a file kept elsewhere stays a link.
+        #[cfg(unix)]
+        {
+            let kept = dir.join("dotfiles.conf");
+            fs::rename(&h.config, &kept).unwrap();
+            std::os::unix::fs::symlink(&kept, &h.config).unwrap();
+            assert!(hook(&h, bin, true).unwrap());
+            assert!(h.config.is_symlink() && hooked(&fs::read_to_string(&kept).unwrap()));
+        }
         assert_eq!(fs::read_to_string(dir.join("sunshine.conf.before-plugover")).unwrap(), "sunshine_name = rig\n");
         let _ = fs::remove_dir_all(dir);
     }
