@@ -396,6 +396,7 @@ impl Relay {
 
     fn handle(&self, mut s: TcpStream, p: &Pending) -> Result<()> {
         s.set_read_timeout(Some(net::HANDSHAKE_TIMEOUT))?;
+        s.set_nodelay(true)?;
         let mut magic = [0u8; 4];
         match s.read_exact(&mut magic) {
             // Hosts check that the port answers by connecting and hanging up.

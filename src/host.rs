@@ -91,6 +91,8 @@ pub fn connect(address: &str) -> Result<TcpStream> {
         match TcpStream::connect_timeout(&a, net::HANDSHAKE_TIMEOUT) {
             Ok(s) => {
                 s.set_read_timeout(Some(net::HANDSHAKE_TIMEOUT))?;
+                // The handshake is small messages in turns; one would wait 40 ms for the last's receipt.
+                s.set_nodelay(true)?;
                 return Ok(s);
             }
             Err(e) => last = e,
