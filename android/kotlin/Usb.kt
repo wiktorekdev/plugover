@@ -147,12 +147,19 @@ class Usb(private val app: Plugover) {
 /**
  * What Android opens for a device that was plugged in, once the user chose Plugover for it. That lets the
  * app use the device; there is nothing to show, so whatever is on the screen stays there.
+ *
+ * While Android starts, it looks for who uses the devices left plugged in before it unlocks the user's
+ * apps, and only once. That is why the manifest marks this one as directBootAware: without it those
+ * devices would have to be allowed again after every restart.
  */
 class UsbActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        Native.app.usb.refresh()
-        if (Native.tell("begin", "boot" to false) == "serve") SenderService.start(this)
+        // Else BootReceiver goes on from here.
+        if (Native.app.start()) {
+            Native.app.usb.refresh()
+            if (Native.tell("begin", "boot" to false) == "serve") SenderService.start(this)
+        }
         finish()
     }
 }

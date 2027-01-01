@@ -66,6 +66,7 @@
             android:name=".UsbActivity"
             android:exported="true"
             android:enabled="false"
+            android:directBootAware="true"
             android:excludeFromRecents="true"
             android:taskAffinity=""
             android:theme="@android:style/Theme.NoDisplay">

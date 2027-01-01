@@ -53,11 +53,12 @@ Android device itself.
 ## Running in the background
 
 Sharing goes on when you close the app or turn the screen off, and starts again after a restart. A
-notification shows which devices are used and has a button to stop.
+notification shows which devices are used and has a button to stop. TVs do not show it; use the
+**Sharing** switch in the app there.
 
-To save the battery, Android may stop apps in the background. The app offers to turn that off for
-Plugover. If devices still drop out after a while, look for battery settings that the maker of your
-device added; [dontkillmyapp.com](https://dontkillmyapp.com) describes them by brand.
+To save the battery, phones and tablets may stop apps in the background. The app offers to turn that
+off for Plugover. If devices still drop out after a while, look for battery settings that the maker
+of your device added; [dontkillmyapp.com](https://dontkillmyapp.com) describes them by brand.
 
 ## Bluetooth devices, keyboards and mice
 
@@ -78,8 +79,7 @@ went](https://github.com/wiktorekdev/plugover/issues/new?template=2-works-with.y
 ## What is different on Android
 
 - **Keyboards and mice.** Android hides most USB keyboards and mice from apps, so they are not
-  listed. Nothing in Plugover can change that, but [an adapter](#bluetooth-devices-keyboards-and-mice)
-  may help.
+  listed. [An adapter](#bluetooth-devices-keyboards-and-mice) may help.
 - **Bluetooth.** Only USB devices can be shared. Controllers paired with the Android device stay
   there, unless you use [an adapter](#bluetooth-devices-keyboards-and-mice).
 - **Drives.** Android opens a drive as soon as it is plugged in. Eject it in Android's storage

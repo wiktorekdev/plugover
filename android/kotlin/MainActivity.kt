@@ -22,6 +22,7 @@ class MainActivity : RuneActivity() {
     private var webcam: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        Native.app.start()
         super.onCreate(savedInstanceState)
         webcam = savedInstanceState?.getString(WEBCAM)
     }
@@ -81,7 +82,8 @@ class MainActivity : RuneActivity() {
             "allowed",
             "notifications" to (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).areNotificationsEnabled(),
             "background" to (getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(packageName),
-            "can_ask_background" to (batteryQuestion().resolveActivity(packageManager) != null),
+            // A television has no battery to save, and answers the question with an empty screen.
+            "can_ask_background" to (!television(this) && batteryQuestion().resolveActivity(packageManager) != null),
         )
     }
 

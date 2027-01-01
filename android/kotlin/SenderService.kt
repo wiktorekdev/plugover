@@ -23,6 +23,7 @@ class SenderService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        Native.app.start()
         val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
         // Without it Android drops the questions of receivers looking for senders.
         multicast = wifi.createMulticastLock("plugover").apply { setReferenceCounted(false); acquire() }
