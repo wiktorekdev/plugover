@@ -21,6 +21,8 @@ While a receiver has one of its devices, and for two minutes after, the sender d
 by itself. You can still put it to sleep, close its lid or press its power button, and its screen
 turns off as usual. Return the devices, or quit Plugover on the receiver, to let it sleep.
 
+A sender on a cable can also be [woken over the network](connecting.md#waking-a-sender).
+
 On Linux this works with KDE, GNOME, Cinnamon, MATE, Xfce, COSMIC, swayidle and hypridle. The Steam
 Deck's Game Mode and LXQt have timers that nothing can hold back, so turn off automatic sleep there.
 

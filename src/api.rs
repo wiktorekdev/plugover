@@ -74,9 +74,20 @@ pub struct RelayStatus {
     /// It is offline because it hangs up on the handshake, as another version of Plugover does.
     #[serde(default)]
     pub hung_up: bool,
+    /// Whether it can be woken while it is offline, and how that goes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wake: Option<Wake>,
     /// It has a Bluetooth adapter.
     #[serde(default)]
     pub bluetooth: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Wake {
+    Ready,
+    Waking,
+    Failed,
 }
 
 /// What one input node of a game device plugged in here reads now, for the window's control test.

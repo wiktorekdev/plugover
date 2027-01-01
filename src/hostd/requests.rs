@@ -180,6 +180,11 @@ impl Daemon {
                 eprintln!("{previous} is now called {name}");
                 json!({"ok":true})
             }
+            Request::Wake { relay } => {
+                let relay = self.pick(relay.as_deref())?;
+                self.wake(&relay.id)?;
+                json!({ "ok": true, "relay": { "id": relay.id, "name": relay.name } })
+            }
             Request::Forget { relay } => {
                 let _pass = self.reconciling.lock().unwrap();
                 let forgotten = self.pick(Some(&relay))?;

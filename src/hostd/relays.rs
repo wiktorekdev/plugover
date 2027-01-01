@@ -33,6 +33,8 @@ impl Daemon {
                         }
                         fails = 0;
                         me.errors.lock().unwrap().remove(&id);
+                        me.waking.lock().unwrap().answered(&id);
+                        me.keep_wake(&id, &snap.wake);
                         me.live.lock().unwrap().insert(id.clone(), snap);
                         me.reconcile();
                         me.relay(&id).is_some()

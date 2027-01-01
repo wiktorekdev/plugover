@@ -73,7 +73,7 @@ fn a_stream_runs_while_any_source_holds_a_lease() {
         d.heard.lock().unwrap().clear();
     }
     d.live.lock().unwrap().insert("r".into(), Snapshot {
-        free_only: false, no_manage: false, using: false, wireless: false, bluetooth: false, relay_id: "r".into(), relay: "rig".into(),
+        free_only: false, no_manage: false, using: false, wireless: false, wake: vec![], bluetooth: false, relay_id: "r".into(), relay: "rig".into(),
         devices: vec![device("1-1", "046d:c24f")], version: proto::VERSION.into(),
     });
     let stays = || d.stays(&("r".into(), "1-1".into()), d.watching());
@@ -136,7 +136,7 @@ fn device_names_follow_a_serial_or_stay_with_the_port() {
     let daemon = open();
     let model = "046d:c24f";
     let paired = |id: &str| PairedRelay {
-        id: id.into(), name: id.into(), address: "127.0.0.1:1".into(), named: None, host_id: "00".repeat(8),
+        id: id.into(), name: id.into(), address: "127.0.0.1:1".into(), named: None, wake: vec![], host_id: "00".repeat(8),
         key: "00".repeat(32),
     };
     {
@@ -147,7 +147,7 @@ fn device_names_follow_a_serial_or_stay_with_the_port() {
     daemon.handle(Request::Label { device: model.into(), name: Some("Wheel model".into()), kind: Some(catalog::Kind::Other) }).unwrap();
 
     let serial_pad = |busid: &str| proto::DeviceInfo { serial: Some("ABCD".into()), ..device(busid, model) };
-    let snapshot = |relay: &str, devices: Vec<_>| Snapshot { free_only: false, no_manage: false, using: false, wireless: false,
+    let snapshot = |relay: &str, devices: Vec<_>| Snapshot { free_only: false, no_manage: false, using: false, wireless: false, wake: vec![],
         bluetooth: false, relay_id: relay.into(), relay: relay.into(), devices, version: proto::VERSION.into(),
     };
     let show = |relay, devices| daemon.live.lock().unwrap().insert(relay, devices);
@@ -218,11 +218,11 @@ fn narrowing_auto_connect_releases_only_connections_that_lose_their_rule() {
     let devices = (1..=3).map(|p| device(&format!("1-{p}"), id)).collect();
     d.live.lock().unwrap().insert(
         "r".into(),
-        Snapshot { free_only: false, no_manage: false, using: false, wireless: false, bluetooth: false, relay_id: "r".into(), relay: "rig".into(), devices, version: proto::VERSION.into() },
+        Snapshot { free_only: false, no_manage: false, using: false, wireless: false, wake: vec![], bluetooth: false, relay_id: "r".into(), relay: "rig".into(), devices, version: proto::VERSION.into() },
     );
     {
         let mut cfg = d.cfg.lock().unwrap();
-        cfg.relay.push(PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), named: None, host_id: "00".repeat(8), key: "00".repeat(32) });
+        cfg.relay.push(PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), named: None, wake: vec![], host_id: "00".repeat(8), key: "00".repeat(32) });
         cfg.auto.push(rule(id, state::Mode::Always));
     }
     for (port, busid) in [(1, "1-1"), (2, "1-2"), (3, "1-3")] {
@@ -339,10 +339,10 @@ fn a_slow_relay_does_not_hold_up_another() {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = l.local_addr().unwrap().to_string();
         held.push(l);
-        let relay = PairedRelay { id: id.into(), name: id.into(), address, named: None, host_id: "00".repeat(8), key: "00".repeat(32) };
+        let relay = PairedRelay { id: id.into(), name: id.into(), address, named: None, wake: vec![], host_id: "00".repeat(8), key: "00".repeat(32) };
         d.cfg.lock().unwrap().relay.push(relay);
         d.cfg.lock().unwrap().auto.push(AutoRule { relay: id.into(), ..rule("046d:c24f", state::Mode::Always) });
-        let snap = Snapshot { free_only: false, no_manage: false, using: false, wireless: false, bluetooth: false, relay_id: id.into(), relay: id.into(), devices: vec![device("1-1", "046d:c24f")], version: proto::VERSION.into() };
+        let snap = Snapshot { free_only: false, no_manage: false, using: false, wireless: false, wake: vec![], bluetooth: false, relay_id: id.into(), relay: id.into(), devices: vec![device("1-1", "046d:c24f")], version: proto::VERSION.into() };
         d.live.lock().unwrap().insert(id.into(), snap);
     }
     let started = Instant::now();
@@ -358,11 +358,11 @@ fn a_rule_for_one_serial_number_follows_that_device_to_any_port() {
     let root = std::env::temp_dir().join(format!("plugover-hostd-serial-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let d = Daemon::open(root.join("sys"), root.join("host.toml")).unwrap();
-    let relay = PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), named: None, host_id: "00".repeat(8), key: "00".repeat(32) };
+    let relay = PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), named: None, wake: vec![], host_id: "00".repeat(8), key: "00".repeat(32) };
     d.cfg.lock().unwrap().relay.push(relay);
     let pad = |busid: &str, serial: &str| proto::DeviceInfo { serial: Some(serial.into()), ..device(busid, "054c:0ce6") };
     let show = |devices| {
-        let snap = Snapshot { free_only: false, no_manage: false, using: false, wireless: false, bluetooth: false, relay_id: "r".into(), relay: "rig".into(), devices, version: proto::VERSION.into() };
+        let snap = Snapshot { free_only: false, no_manage: false, using: false, wireless: false, wake: vec![], bluetooth: false, relay_id: "r".into(), relay: "rig".into(), devices, version: proto::VERSION.into() };
         d.live.lock().unwrap().insert("r".into(), snap);
     };
     show(vec![pad("1-1", "AAA"), pad("1-2", "BBB")]);
@@ -406,7 +406,7 @@ fn a_restarted_daemon_takes_back_what_it_left_plugged_in() {
                   hs  0001 006 002 00010005 000003 3-1\n\
                   hs  0002 006 002 00070002 000004 3-2\n";
     fs::write(vhci.join("status"), status).unwrap();
-    let relay = PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), named: None, host_id: "00".repeat(8), key: "00".repeat(32) };
+    let relay = PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), named: None, wake: vec![], host_id: "00".repeat(8), key: "00".repeat(32) };
     let d = Daemon::open(root.join("sys"), root.join("host.toml")).unwrap();
     d.cfg.lock().unwrap().relay.push(relay.clone());
     state::save(&d.config_path, &*d.cfg.lock().unwrap()).unwrap();
@@ -443,7 +443,7 @@ fn a_stream_ending_keeps_only_what_stays_connected() {
     let devices = vec![device("1-1", "046d:c24f"), device("1-2", "046d:c266"), device("1-3", "0eb7:0e04")];
     d.live.lock().unwrap().insert(
         "r".into(),
-        Snapshot { free_only: false, no_manage: false, using: false, wireless: false, bluetooth: false, relay_id: "r".into(), relay: "rig".into(), devices, version: proto::VERSION.into() },
+        Snapshot { free_only: false, no_manage: false, using: false, wireless: false, wake: vec![], bluetooth: false, relay_id: "r".into(), relay: "rig".into(), devices, version: proto::VERSION.into() },
     );
     d.cfg.lock().unwrap().auto = vec![rule("046d:c24f", state::Mode::Always), rule("046d:c266", state::Mode::Auto)];
     for (port, busid) in [(1, "1-1"), (2, "1-2"), (3, "1-3")] {
@@ -481,11 +481,11 @@ fn keyboards_go_into_a_streams_own_screen_only_during_it() {
 
     let mut d = Daemon::open(sys, root.join("host.toml")).unwrap();
     Arc::get_mut(&mut d).unwrap().runtime = runtime;
-    let relay = PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), named: None, host_id: "00".repeat(8), key: "00".repeat(32) };
+    let relay = PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), named: None, wake: vec![], host_id: "00".repeat(8), key: "00".repeat(32) };
     d.cfg.lock().unwrap().relay.push(relay);
     let mut kbd = device("1-2", "046d:c31c");
     kbd.identity.kind = catalog::Kind::Keyboard;
-    d.live.lock().unwrap().insert("r".into(), Snapshot { free_only: false, no_manage: false, using: false, wireless: false, bluetooth: false, relay_id: "r".into(), relay: "rig".into(), devices: vec![kbd], version: proto::VERSION.into() });
+    d.live.lock().unwrap().insert("r".into(), Snapshot { free_only: false, no_manage: false, using: false, wireless: false, wake: vec![], bluetooth: false, relay_id: "r".into(), relay: "rig".into(), devices: vec![kbd], version: proto::VERSION.into() });
     d.attached.lock().unwrap().insert(("r".into(), "1-2".into()), vhci::Attachment { port: 3, devid: 0x0003_0002, hid: None });
     let status = || d.status().relays[0].devices[0].clone();
 
@@ -552,7 +552,7 @@ fn devices_that_will_not_unplug_stay_tracked_and_forget_unplugs() {
     let sys = root.join("sys");
     fs::create_dir_all(&sys).unwrap();
     let d = Daemon::open(sys.clone(), root.join("host.toml")).unwrap();
-    let relay = PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), named: None, host_id: "00".repeat(8), key: "00".repeat(32) };
+    let relay = PairedRelay { id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), named: None, wake: vec![], host_id: "00".repeat(8), key: "00".repeat(32) };
     d.cfg.lock().unwrap().relay.push(relay);
     let slot = ("r".to_string(), "1-2".to_string());
     d.attached.lock().unwrap().insert(slot.clone(), vhci::Attachment { port: 3, devid: 0, hid: None });
@@ -589,7 +589,7 @@ fn failed_config_writes_leave_the_running_settings_intact() {
     let path = root.join("host.toml");
     let d = Daemon::open(root.join("sys"), path.clone()).unwrap();
     d.cfg.lock().unwrap().relay.push(PairedRelay {
-        id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), named: None, host_id: "00".repeat(8), key: "00".repeat(32),
+        id: "r".into(), name: "rig".into(), address: "127.0.0.1:1".into(), named: None, wake: vec![], host_id: "00".repeat(8), key: "00".repeat(32),
     });
     let config = || serde_json::to_value(&*d.cfg.lock().unwrap()).unwrap();
     let before = config();
@@ -672,7 +672,7 @@ fn renaming_a_relay_only_changes_the_host_label() {
     let path = dir.join("host.toml");
     let daemon = Daemon::open(dir.join("sys"), path.clone()).unwrap();
     daemon.cfg.lock().unwrap().relay = ["rig","office"].map(|id| PairedRelay {
-        id:id.into(), name:id.into(), address:"127.0.0.1:1".into(), named:None,
+        id:id.into(), name:id.into(), address:"127.0.0.1:1".into(), named:None, wake: vec![],
         host_id:"00".repeat(8), key:"01".repeat(32),
     }).to_vec();
     let rename = |s: &str| daemon.handle(Request::RenameRelay { relay:"rig".into(), name:s.into() });
@@ -694,10 +694,10 @@ fn enabling_auto_during_a_stream_retries_the_selected_device_before_replying() {
     let model = "054c:0ce6";
     // A closed local port gives us a real attach error without needing hardware.
     daemon.cfg.lock().unwrap().relay.push(PairedRelay {
-        id: "r".into(), name: "rig".into(), address: "127.0.0.1:0".into(), named: None, host_id: "00".repeat(8), key: "00".repeat(32),
+        id: "r".into(), name: "rig".into(), address: "127.0.0.1:0".into(), named: None, wake: vec![], host_id: "00".repeat(8), key: "00".repeat(32),
     });
     daemon.live.lock().unwrap().insert("r".into(), Snapshot {
-        relay_id: "r".into(), relay: "rig".into(), version: proto::VERSION.into(), free_only: false, no_manage: false, using: false, wireless: false,
+        relay_id: "r".into(), relay: "rig".into(), version: proto::VERSION.into(), free_only: false, no_manage: false, using: false, wireless: false, wake: vec![],
         bluetooth: false, devices: vec![device("1-1", model), device("1-2", model)],
     });
     daemon.set_session("punktfunk", true, None);
@@ -749,10 +749,10 @@ fn auto_during_a_stream_attaches_before_the_next_poll() {
     let server = thread::spawn(move || relay.accept_one(listener));
     let host = Daemon::open(sys, dir.join("host.toml")).unwrap();
     host.cfg.lock().unwrap().relay.push(PairedRelay {
-        id:"r".into(), name:"Rig".into(), address, named:None, host_id:pc.id, key:pc.key,
+        id:"r".into(), name:"Rig".into(), address, named:None, wake: vec![], host_id:pc.id, key:pc.key,
     });
     host.live.lock().unwrap().insert("r".into(),Snapshot {
-        relay_id:"r".into(), relay:"Rig".into(), version:proto::VERSION.into(), free_only:false, no_manage:false, using:false, wireless:false,
+        relay_id:"r".into(), relay:"Rig".into(), version:proto::VERSION.into(), free_only:false, no_manage:false, using:false, wireless:false, wake: vec![],
         bluetooth: false, devices:vec![device("1-2","046d:c24f")],
     });
     host.set_session("punktfunk",true,None);
@@ -803,14 +803,14 @@ fn returning_a_restricted_device_follows_it_across_ports() {
     let serial = Some("SN1".to_string());
     let slot = ("r".to_owned(), "1-1".to_owned());
     d.cfg.lock().unwrap().relay.push(PairedRelay {
-        id: "r".into(), name: "rig".into(), address: "127.0.0.1:0".into(), named: None, host_id: "00".repeat(8), key: "00".repeat(32),
+        id: "r".into(), name: "rig".into(), address: "127.0.0.1:0".into(), named: None, wake: vec![], host_id: "00".repeat(8), key: "00".repeat(32),
     });
     let show = |busid, blocked| {
         let mut w = device(busid, model);
         w.serial = serial.clone();
         w.identity.blocked = blocked;
         d.live.lock().unwrap().insert("r".into(), Snapshot {
-            free_only: false, no_manage: false, using: false, wireless: false, bluetooth: false, relay_id: "r".into(), relay: "rig".into(),
+            free_only: false, no_manage: false, using: false, wireless: false, wake: vec![], bluetooth: false, relay_id: "r".into(), relay: "rig".into(),
             devices: vec![w], version: proto::VERSION.into(),
         });
     };
@@ -846,14 +846,14 @@ fn a_returned_device_is_free_before_its_relay_says_so() {
     fs::write(vhci.join("detach"), "").unwrap();
     let d = Daemon::open(dir.join("sys"), dir.join("host.toml")).unwrap();
     d.cfg.lock().unwrap().relay.push(PairedRelay {
-        id: "r".into(), name: "rig".into(), address: "127.0.0.1:0".into(), named: None, host_id: "00".repeat(8), key: "00".repeat(32),
+        id: "r".into(), name: "rig".into(), address: "127.0.0.1:0".into(), named: None, wake: vec![], host_id: "00".repeat(8), key: "00".repeat(32),
     });
     let slot = ("r".to_owned(), "1-1".to_owned());
     let has = |who: Option<&str>| {
         let mut pad = device("1-1", "045e:0719");
         pad.lent_to = who.map(Into::into);
         d.live.lock().unwrap().insert("r".into(), Snapshot {
-            free_only: false, no_manage: false, using: false, wireless: false, bluetooth: false, relay_id: "r".into(), relay: "rig".into(),
+            free_only: false, no_manage: false, using: false, wireless: false, wake: vec![], bluetooth: false, relay_id: "r".into(), relay: "rig".into(),
             devices: vec![pad], version: proto::VERSION.into(),
         });
     };
@@ -890,12 +890,12 @@ fn a_wheel_that_switched_modes_keeps_the_rule_it_was_chosen_by() {
     let (before, after) = ("046d:c294", "046d:c24f");
     let slot = ("r".to_owned(), "1-1".to_owned());
     d.cfg.lock().unwrap().relay.push(PairedRelay {
-        id: "r".into(), name: "rig".into(), address: "127.0.0.1:0".into(), named: None, host_id: "00".repeat(8), key: "00".repeat(32),
+        id: "r".into(), name: "rig".into(), address: "127.0.0.1:0".into(), named: None, wake: vec![], host_id: "00".repeat(8), key: "00".repeat(32),
     });
     d.cfg.lock().unwrap().auto = vec![rule(before, state::Mode::Session)];
     let show = |id| {
         d.live.lock().unwrap().insert("r".into(), Snapshot {
-            free_only: false, no_manage: false, using: false, wireless: false, bluetooth: false, relay_id: "r".into(), relay: "rig".into(),
+            free_only: false, no_manage: false, using: false, wireless: false, wake: vec![], bluetooth: false, relay_id: "r".into(), relay: "rig".into(),
             devices: vec![device("1-1", id)], version: proto::VERSION.into(),
         });
     };
@@ -945,11 +945,11 @@ fn what_was_connected_by_hand_comes_back_after_a_dropout() {
     let (wheel, other) = ("046d:c294", "045e:0719");
     let slot = ("r".to_owned(), "1-1".to_owned());
     d.cfg.lock().unwrap().relay.push(PairedRelay {
-        id: "r".into(), name: "rig".into(), address: "127.0.0.1:0".into(), named: None, host_id: "00".repeat(8), key: "00".repeat(32),
+        id: "r".into(), name: "rig".into(), address: "127.0.0.1:0".into(), named: None, wake: vec![], host_id: "00".repeat(8), key: "00".repeat(32),
     });
     let show = |devices: Vec<proto::DeviceInfo>| {
         d.live.lock().unwrap().insert("r".into(), Snapshot {
-            free_only: false, no_manage: false, using: false, wireless: false, bluetooth: false, relay_id: "r".into(), relay: "rig".into(), devices, version: proto::VERSION.into(),
+            free_only: false, no_manage: false, using: false, wireless: false, wake: vec![], bluetooth: false, relay_id: "r".into(), relay: "rig".into(), devices, version: proto::VERSION.into(),
         });
     };
     let one = |id, lent_to: Option<&str>| {

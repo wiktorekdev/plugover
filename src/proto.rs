@@ -269,6 +269,9 @@ pub struct Snapshot {
     /// The relay is on Wi-Fi.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub wireless: bool,
+    /// Hardware addresses of its network cards that wake it from sleep.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wake: Vec<String>,
     pub relay_id: String,
     pub relay: String,
     pub devices: Vec<DeviceInfo>,
@@ -311,7 +314,7 @@ mod tests {
 
     #[test]
     fn pongs_and_snapshots_tell_apart() {
-        let snap = Snapshot { free_only: false, no_manage: false, using: false, wireless: false, bluetooth: false, relay_id: "r".into(), relay: "rig".into(), devices: vec![], version: "0.5.1".into() };
+        let snap = Snapshot { free_only: false, no_manage: false, using: false, wireless: false, wake: vec![], bluetooth: false, relay_id: "r".into(), relay: "rig".into(), devices: vec![], version: "0.5.1".into() };
         let mut buf = Vec::new();
         send(&mut buf, &Pong { pong: 7 }).unwrap();
         send(&mut buf, &snap).unwrap();

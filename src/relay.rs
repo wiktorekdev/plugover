@@ -887,6 +887,11 @@ impl Relay {
         s.set_write_timeout(Some(HEARTBEAT))?;
         let _online = local::Online::new(self, &host.id);
         let wireless = net::wireless(s.local_addr()?.ip());
+        #[cfg(any(target_os = "linux", windows))]
+        let wake = crate::wake::cards();
+        // A phone sleeps in its own way, in which the app keeps running.
+        #[cfg(not(any(target_os = "linux", windows)))]
+        let wake = Vec::new();
         let (r, w) = tls::wrap(s.try_clone()?, s.try_clone()?, &session, true);
         // Pings come in on the same connection; answering them shares the writer.
         let w = Arc::new(Mutex::new(w));
@@ -905,7 +910,7 @@ impl Relay {
                 ensure!(!self.stopped(), "sharing was turned off");
                 let st = self.state()?;
                 ensure!(st.hosts.iter().any(|h| h.id == host.id), "{} was unpaired", host.name);
-                let snap = Snapshot { wireless, ..self.snapshot(&st, &host)? };
+                let snap = Snapshot { wireless, wake: wake.clone(), ..self.snapshot(&st, &host)? };
                 if last.as_ref() != Some(&snap) || sent_at.elapsed() >= HEARTBEAT {
                     proto::send(&mut *w.lock().unwrap(), &snap)?;
                     (last, sent_at) = (Some(snap), Instant::now());
@@ -934,7 +939,7 @@ impl Relay {
             free_only: now.is_some_and(|h| h.free_only),
             no_manage: now.is_some_and(|h| h.no_manage),
             using: self.lent.lock().unwrap().values().any(|l| l.host_id == host.id),
-            wireless: false,
+            wireless: false, wake: vec![],
             relay_id: self.id.clone(), relay: self.name.clone(), devices, version: proto::VERSION.into(),
             #[cfg(any(target_os = "linux", windows))]
             bluetooth: crate::bluetooth::adapter(&self.sys),
@@ -1411,7 +1416,7 @@ mod tests {
             id: "r1".into(),
             name: "relay".into(),
             address,
-            named: None,
+            named: None, wake: vec![],
             host_id: hex::encode([1u8; 8]),
             key: key.clone(),
         };
@@ -1633,7 +1638,7 @@ mod tests {
             id: "r1".into(),
             name: "relay".into(),
             address: address.clone(),
-            named: None,
+            named: None, wake: vec![],
             host_id: h.id.clone(),
             key: h.key.clone(),
         };
@@ -1740,7 +1745,7 @@ mod tests {
             }
             asked
         });
-        let relay = PairedRelay { id: "r".into(), name: "rig".into(), address, named: None, host_id: hex::encode([1u8; 8]), key: hex::encode(key) };
+        let relay = PairedRelay { id: "r".into(), name: "rig".into(), address, named: None, wake: vec![], host_id: hex::encode([1u8; 8]), key: hex::encode(key) };
         let install = proto::RelayRequest::Manage { action: proto::Action::Install { version: "0.21.1".into() } };
         assert_eq!(host::request(&relay, &install).unwrap().details.unwrap()["current"], "0.20.0");
         assert!(host::request(&relay, &proto::RelayRequest::Take { busid: "1-2".into(), expected_owner: None }).is_err(), "and nothing else");
@@ -1771,7 +1776,7 @@ mod tests {
             let _ = s.shutdown(std::net::Shutdown::Both);
             n
         });
-        let relay = PairedRelay { id: "r".into(), name: "rig".into(), address, named: None, host_id: hex::encode([1u8; 8]), key: hex::encode(key) };
+        let relay = PairedRelay { id: "r".into(), name: "rig".into(), address, named: None, wake: vec![], host_id: hex::encode([1u8; 8]), key: hex::encode(key) };
         let timed = std::cell::Cell::new(0);
         let _ = host::watch(&relay, |_| true, |_| timed.set(timed.get() + 1));
         (sender.join().unwrap(), timed.get())
@@ -1779,8 +1784,8 @@ mod tests {
 
     #[test]
     fn a_device_over_wifi_keeps_the_radios_awake() {
-        let snap = Snapshot { free_only: false, no_manage: false, using: true, wireless: true, bluetooth: false, relay_id: "r".into(), relay: "rig".into(), devices: vec![], version: "1".into() };
-        let quiet = [Snapshot { using: false, ..snap.clone() }, Snapshot { wireless: false, ..snap.clone() }].map(|s| thread::spawn(move || pings(s)));
+        let snap = Snapshot { free_only: false, no_manage: false, using: true, wireless: true, wake: vec![], bluetooth: false, relay_id: "r".into(), relay: "rig".into(), devices: vec![], version: "1".into() };
+        let quiet = [Snapshot { using: false, ..snap.clone() }, Snapshot { wireless: false, wake: vec![], ..snap.clone() }].map(|s| thread::spawn(move || pings(s)));
         let (sent, timed) = pings(snap);
         assert!(sent > 20 && timed <= 3, "{sent} sent, {timed} timed");
         for q in quiet {

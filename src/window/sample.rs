@@ -107,6 +107,10 @@ pub const SCENES: &[Scene] = &[
         scene(s, "offline");
         s.status.as_mut().unwrap().relays[0].hung_up = true;
     }),
+    ("asleep", |s| {
+        scene(s, "offline");
+        s.status.as_mut().unwrap().relays[0].wake = Some(crate::api::Wake::Ready);
+    }),
     ("update-older", |s| {
         scene(s, "other-version");
         let id = s.status.as_ref().unwrap().relays[0].id.clone();

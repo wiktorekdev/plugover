@@ -366,7 +366,7 @@ fn bluetooth_relay() -> PairedRelay {
             thread::spawn(move || println!("a Bluetooth lend ends: {:?}", lend_bluetooth(s, &key)));
         }
     });
-    PairedRelay { id: "r2".into(), name: "linux".into(), address, named: None, host_id: hex::encode([1u8; 8]), key: hex::encode(key) }
+    PairedRelay { id: "r2".into(), name: "linux".into(), address, named: None, wake: vec![], host_id: hex::encode([1u8; 8]), key: hex::encode(key) }
 }
 
 static QUIET: AtomicBool = AtomicBool::new(false);
@@ -462,7 +462,7 @@ fn lend(root: &Path) -> (PairedRelay, Arc<Mutex<i32>>) {
     let relay = Arc::new(Relay::open(root.join("sys"), root.join("relay.toml")).unwrap());
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let paired = PairedRelay {
-        id: "r1".into(), name: "relay".into(), address: listener.local_addr().unwrap().to_string(), named: None, host_id: host.id, key: host.key,
+        id: "r1".into(), name: "relay".into(), address: listener.local_addr().unwrap().to_string(), named: None, wake: vec![], host_id: host.id, key: host.key,
     };
     thread::spawn(move || relay.accept(listener));
     (paired, served)

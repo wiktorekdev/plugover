@@ -15,6 +15,7 @@ Windows, use an administrator terminal.
 | `pair`, `unpair` | [Pairs](pairing.md) with a sender or removes one |
 | `discover` | Finds senders on the network |
 | `connect`, `return` | [Connects](connecting.md) a device or gives it back |
+| `wake` | [Wakes a sender](connecting.md#waking-a-sender) that sleeps |
 | `auto` | Turns [Auto-connect](auto-connect.md) on or off for a device |
 | `rename` | Changes the [name or kind](names.md) of a device |
 | `automations`, `run` | Lists, switches, [exports and imports](automation-files.md) automations, or starts one |

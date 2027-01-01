@@ -145,6 +145,7 @@ pub fn pair(address: &str, our_name: &str, code: &str) -> Result<PairedRelay> {
                 name: relay,
                 address: at,
                 named,
+                wake: vec![],
                 host_id: hex::encode(host_id),
                 key: hex::encode(key),
             })

@@ -125,6 +125,13 @@ mod imp {
         i.index.and_then(row).is_some_and(|r| r.Type == 71)
     }
 
+    /// The hardware address of a network card for cables that is in use.
+    pub fn wired(i: &if_addrs::Interface) -> Option<String> {
+        // IF_TYPE_ETHERNET_CSMACD
+        let r = i.index.and_then(row).filter(|r| r.Type == 6 && r.OperStatus == IfOperStatusUp && r.PhysicalAddressLength == 6)?;
+        hardware(i).then(|| r.PhysicalAddress[..6].iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(":"))
+    }
+
     pub fn hardware(i: &if_addrs::Interface) -> bool {
         // The first bit says that an interface is hardware.
         i.index.and_then(row).is_some_and(|r| r.InterfaceAndOperStatusFlags._bitfield & 1 == 1)

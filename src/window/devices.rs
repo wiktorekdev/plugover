@@ -6,7 +6,7 @@ use super::{
     network,
 };
 use crate::{
-    api::{DeviceNaming, DeviceState, DeviceStatus, Missing, RelayStatus, Status},
+    api::{DeviceNaming, DeviceState, DeviceStatus, Missing, RelayStatus, Status, Wake},
     catalog::{Kind, Risk},
     hostd::Request,
     state::Mode,
@@ -238,11 +238,19 @@ fn relay(s: &App, l: &Look, status: &Status, r: &RelayStatus, layer: &mut Vec<El
                 format!("{} closed the connection.", r.name),
                 "It most likely runs an older Plugover, whose devices this one cannot use. After an update it connects here by itself, still paired.".to_string(),
             )
+        } else if r.wake == Some(Wake::Waking) {
+            (format!("Waking {}…", r.name), "It usually answers within a few seconds.".to_string())
+        } else if r.wake == Some(Wake::Failed) {
+            (
+                format!("{} did not wake up.", r.name),
+                "If it is only asleep, turn on Wake-on-LAN in its BIOS, where it may be called Power On By PCI-E. Otherwise check that it is on and that Plugover runs on it.".to_string(),
+            )
         } else {
             (
                 format!("{} is not responding at {}.", r.name, r.address),
                 format!(
-                    "Check that it is on, that Plugover runs on it and that its firewall allows TCP 7275 from this computer. On an Android device, open Plugover and turn sharing on. Running plugover doctor on either computer says what is wrong.{}",
+                    "{}heck that it is on, that Plugover runs on it and that its firewall allows TCP 7275 from this computer. On an Android device, open Plugover and turn sharing on. Running plugover doctor on either computer says what is wrong.{}",
+                    if r.wake.is_some() { "If it is asleep, wake it up here. Otherwise c" } else { "C" },
                     r.error.as_ref().map(|e| format!(" The error was: {e}.")).unwrap_or_default()
                 ),
             )
@@ -251,6 +259,12 @@ fn relay(s: &App, l: &Look, status: &Status, r: &RelayStatus, layer: &mut Vec<El
         if r.hung_up && !unpaired {
             let id = r.id.clone();
             note = note.child(row().key("do").pt(8.0).child(button(l, "update", "Update it", Some(&icons::DOWNLOAD), Tone::Tint).on_press(move |s: &mut App| s.manage_sender(&id))));
+        }
+        if !unpaired && !r.hung_up && matches!(r.wake, Some(Wake::Ready | Wake::Failed)) {
+            let id = r.id.clone();
+            note = note.child(row().key("do").pt(8.0).child(button(l, "wake", "Wake it up", Some(&icons::POWER), Tone::Tint).on_press(move |s: &mut App| {
+                s.act(format!("wake/{id}"), "Waking…", Request::Wake { relay: Some(id.clone()) }, None);
+            })));
         }
         out = out.child(note);
     }

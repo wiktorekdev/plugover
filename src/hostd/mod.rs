@@ -23,6 +23,7 @@ mod routing;
 mod serve;
 mod sessions;
 mod status;
+mod waking;
 #[cfg(test)]
 mod tests;
 
@@ -76,6 +77,8 @@ pub enum Request {
     /// `code` is what `plugover code` printed on the relay.
     Pair { address: String, code: String },
     Forget { relay: String },
+    /// Wake a sender that sleeps.
+    Wake { relay: Option<String> },
     /// Pass `device` (vendor:product) through whenever a stream runs; with `port`, only the one
     /// plugged in there; with `serial`, only the one with that serial number, wherever it is.
     Auto {
@@ -308,6 +311,7 @@ pub struct Daemon {
     /// Where gamescope puts its sockets.
     #[cfg(target_os = "linux")]
     runtime: PathBuf,
+    waking: Mutex<waking::Waking>,
     reconciling: Mutex<()>,
     #[cfg(any(target_os = "linux", windows))]
     automations: automate::Automations,
@@ -339,6 +343,7 @@ impl Daemon {
             rtt: Mutex::default(),
             tracks: Mutex::default(),
             watched: Mutex::default(),
+            waking: Mutex::default(),
             leases: Mutex::default(),
             heard: Mutex::default(),
             started: Instant::now(),
@@ -408,6 +413,7 @@ impl Daemon {
         thread::spawn(move || loop {
             thread::sleep(Duration::from_millis(500));
             me.reconcile();
+            me.wake_wanted();
         });
         self.serve(socket)
     }

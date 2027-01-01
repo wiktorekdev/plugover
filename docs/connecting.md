@@ -33,3 +33,20 @@ still wants it.
 
 A sender can [forbid a receiver to take over devices](sharing.md#devices-in-use). It then has to
 wait until the device is free.
+
+## Waking a sender
+
+A sender that is asleep can be woken over the network. Plugover does it by itself when something
+here starts to want one of its devices: a stream or an automation starts, you turn **Auto** on, or
+this computer starts. You can also click **Wake it up** under the sender, or run `plugover wake`. A
+sender you put to sleep in the meantime stays asleep.
+
+It works when
+
+- the sender is a PC connected by cable, and was connected here at least once before,
+- both computers are on the same network at home, not only on a VPN,
+- its network card and BIOS allow it. Plugover turns waking on in the card on Linux. In the BIOS it is
+  called **Wake-on-LAN** or **Power On By PCI-E**, and on Windows it is in the network card's
+  properties in Device Manager, under **Power Management**.
+
+Anyone on your network can wake a computer this way, but only paired receivers get to its devices.

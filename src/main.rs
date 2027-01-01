@@ -61,6 +61,8 @@ mod usbip;
 mod usbfs;
 mod usbipd;
 mod vhci;
+#[cfg(any(target_os = "linux", windows))]
+mod wake;
 #[cfg(feature = "window")]
 mod window;
 #[cfg(any(windows, test))]
@@ -196,6 +198,14 @@ enum Cmd {
         /// Which sender, by name or id; needed only when several are paired.
         #[arg(long = "sender", value_name = "SENDER", add = ArgValueCandidates::new(cli::complete::relays))]
         relay: Option<String>,
+    },
+    /// Wake a sender that sleeps.
+    ///
+    /// Works on the same network, for a sender on a cable that was connected here before.
+    Wake {
+        /// Its name or id; needed only when several are paired.
+        #[arg(add = ArgValueCandidates::new(cli::complete::relays))]
+        sender: Option<String>,
     },
     /// Return a connected device to the sender.
     Return {
@@ -864,6 +874,22 @@ fn run(cli: Cli) -> Result<()> {
                 format!("{} goes into the game when a stream runs it on its own screen.", paint(BOLD, &device))
             });
         }
+        Cmd::Wake { sender } => {
+            let woken = call(Request::Wake { relay: sender })?;
+            let (id, name) = (woken["relay"]["id"].as_str().unwrap_or_default(), woken["relay"]["name"].as_str().unwrap_or_default());
+            print!("{}", paint(DIM, format!("Waking {name}… ")));
+            std::io::Write::flush(&mut std::io::stdout())?;
+            for _ in 0..60 {
+                if status()?.relays.iter().any(|r| r.id == id && r.online) {
+                    println!();
+                    done(format!("{} is awake.", paint(BOLD, name)));
+                    return Ok(());
+                }
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+            println!();
+            anyhow::bail!("{name} did not wake up within a minute. Turn on Wake-on-LAN in its BIOS, where it may be called Power On By PCI-E");
+        }
         Cmd::Return { device, relay } => {
             let found = cli::find_device(&status()?, relay.as_deref(), device.as_deref(), false, |d| d.state == api::DeviceState::Here)?;
             call(Request::Detach { relay: Some(found.relay), busid: found.busid })?;
@@ -941,7 +967,7 @@ fn welcome() {
 }
 
 /// Commands by where they are used, in the order `plugover --help` lists them.
-const HOST_COMMANDS: &[&str] = &["open", "status", "pair", "unpair", "connect", "return", "auto", "rename"];
+const HOST_COMMANDS: &[&str] = &["open", "status", "pair", "unpair", "connect", "return", "wake", "auto", "rename"];
 const HOST_MORE: &[&str] = &[
     #[cfg(any(target_os = "linux", windows))]
     "automations",

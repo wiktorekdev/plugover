@@ -305,6 +305,9 @@ pub struct PairedRelay {
     /// answering, which happens after mDNS found the relay on a LAN and the host left it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub named: Option<String>,
+    /// Hardware addresses of its network cards that wake it, as it last said (`wake`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wake: Vec<String>,
     /// Our id towards this relay.
     pub host_id: String,
     pub key: String,
@@ -477,7 +480,7 @@ mod tests {
                 id: "ab".into(),
                 name: "simrig".into(),
                 address: "192.168.1.50:7275".into(),
-                named: None,
+                named: None, wake: vec![],
                 host_id: "01".into(),
                 key: "00".repeat(32),
             }],
