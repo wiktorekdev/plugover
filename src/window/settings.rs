@@ -51,6 +51,7 @@ pub struct State {
     changed: HashSet<String>,
     changing: bool,
     pub autostart: Option<bool>,
+    pub reconnect: Option<bool>,
     pub alerts: Option<Alerts>,
     diagnosis: Option<(Diagnosis, u64)>,
     diagnosing: bool,
@@ -90,6 +91,10 @@ impl App {
             // Switches show where they are when the page opens; they do not move there.
             tx.instant();
             s.settings.autostart = answer.ok().map(|a| a.on);
+        });
+        self.app_action::<Setting>("reconnect", json!({}), |s, answer, tx| {
+            tx.instant();
+            s.settings.reconnect = answer.ok().map(|a| a.on);
         });
         self.app_action::<Chosen>("alerts", json!({}), |s, answer, tx| {
             tx.instant();
@@ -303,7 +308,7 @@ fn headed(l: &Look, key: &str, title: &str, end: Option<El>, body: El) -> El {
 }
 
 pub fn page(s: &App, l: &Look, status: &Status, layer: &mut Vec<El>) -> El {
-    columns(l, [vec![section(l, "computer", &status.host, look::rows(l, l.panel("panel"), [updates::panel(s, l, None, &status.host, Some(&status.version), status.update.as_deref()), roles(s, l), autostart(s, l)])), streams(s, l, status)], vec![appearance(s, l), alerts(s, l, layer), section(l, "maintenance", "Maintenance", look::rows(l, l.panel("panel"), [diagnostics(s, l), backup_line(l)]))]])
+    columns(l, [vec![section(l, "computer", &status.host, look::rows(l, l.panel("panel"), [updates::panel(s, l, None, &status.host, Some(&status.version), status.update.as_deref()), roles(s, l), autostart(s, l), reconnect(s, l)])), streams(s, l, status)], vec![appearance(s, l), alerts(s, l, layer), section(l, "maintenance", "Maintenance", look::rows(l, l.panel("panel"), [diagnostics(s, l), backup_line(l)]))]])
 }
 
 /// Side by side where there is room.
@@ -408,6 +413,21 @@ fn autostart(s: &App, l: &Look) -> El {
             Ok(a) => s.settings.autostart = Some(a.on),
             Err(e) => {
                 s.settings.autostart = Some(!on);
+                s.problem("The setting was not changed", e);
+            }
+        });
+    }))
+}
+
+fn reconnect(s: &App, l: &Look) -> El {
+    let on = s.settings.reconnect;
+    line(l, "reconnect", &icons::CABLE, "Reconnect after a dropout", "Devices you connected yourself", switch(l, "switch", "Reconnect devices after a dropout", on == Some(true), on.is_some(), move |s, _| {
+        let on = on != Some(true);
+        s.settings.reconnect = Some(on);
+        s.app_action::<Setting>("reconnect", json!({ "on": on }), move |s, answer, _| match answer {
+            Ok(a) => s.settings.reconnect = Some(a.on),
+            Err(e) => {
+                s.settings.reconnect = Some(!on);
                 s.problem("The setting was not changed", e);
             }
         });
@@ -651,6 +671,7 @@ impl State {
     #[cfg(any(test, debug_assertions))]
     pub fn sample(&mut self) {
         self.autostart = Some(true);
+        self.reconnect = Some(true);
         self.alerts = Some(Alerts::default());
         self.found = Some(Integrations {
             punktfunk: true,

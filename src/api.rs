@@ -125,6 +125,9 @@ pub struct DeviceStatus {
     /// It connects outside streams too, with its mode as it works out here now.
     #[serde(default)]
     pub always: bool,
+    /// Connected by hand until the connection broke; it comes back by itself.
+    #[serde(default)]
+    pub returning: bool,
     /// Why the last try to connect it failed, while it keeps failing.
     #[serde(default)]
     pub error: Option<String>,

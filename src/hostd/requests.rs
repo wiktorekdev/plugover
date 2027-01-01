@@ -202,6 +202,7 @@ impl Daemon {
                 self.errors.lock().unwrap().remove(&id);
                 self.held.lock().unwrap().retain(|(r, _, _)| *r != id);
                 self.failed.lock().unwrap().retain(|(r, _), _| *r != id);
+                self.missed.lock().unwrap().retain(|(r, _), _| *r != id);
                 self.tracks.lock().unwrap().retain(|(r, _), _| *r != id);
                 json!({ "ok": true })
             }
@@ -294,6 +295,7 @@ impl Daemon {
                 self.plugged(&slot, &id, serial, kind, false);
                 eprintln!("plugged in {} from {} by hand (port {port})", slot.1, relay.name);
                 self.attached.lock().unwrap().insert(slot.clone(), a);
+                self.missed.lock().unwrap().remove(&slot);
                 self.manual.lock().unwrap().insert(slot);
                 json!({ "ok": true, "port": port })
             }

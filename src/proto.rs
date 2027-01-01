@@ -216,6 +216,9 @@ pub struct DeviceInfo {
     /// The host has reserved the device during a takeover and has yet to connect it.
     #[serde(default)]
     pub reserved: bool,
+    /// Someone at the sender took it back. Whoever had it does not connect it again by itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub recalled: bool,
     /// Its USB serial number, when it has a real one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub serial: Option<String>,

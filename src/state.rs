@@ -175,6 +175,9 @@ pub struct HostConfig {
     /// Never ask GitHub for new releases unless told to.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_update_checks: bool,
+    /// Devices connected by hand stay away after the connection broke.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_reconnect: bool,
     /// What the desktop's notifications tell. None until someone changes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alerts: Option<Alerts>,
@@ -201,6 +204,7 @@ impl Default for Alerts {
 #[serde(default)]
 pub struct Portable {
     pub no_update_checks: bool,
+    pub no_reconnect: bool,
     pub desktop: Vec<String>,
     pub ignored: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -213,11 +217,12 @@ pub struct Portable {
 impl Portable {
     pub fn of(c: &HostConfig) -> Self {
         let c = c.clone();
-        Self { no_update_checks: c.no_update_checks, desktop: c.desktop, ignored: c.ignored, alerts: c.alerts, auto: c.auto, label: c.label, device_name: c.device_name }
+        Self { no_update_checks: c.no_update_checks, no_reconnect: c.no_reconnect, desktop: c.desktop, ignored: c.ignored, alerts: c.alerts, auto: c.auto, label: c.label, device_name: c.device_name }
     }
 
     pub fn put_into(self, c: &mut HostConfig) {
         (c.no_update_checks, c.desktop, c.ignored, c.alerts) = (self.no_update_checks, self.desktop, self.ignored, self.alerts);
+        c.no_reconnect = self.no_reconnect;
         (c.auto, c.label, c.device_name) = (self.auto, self.label, self.device_name);
     }
 }
@@ -479,6 +484,7 @@ mod tests {
             watch: [("sunshine".to_string(), 47989)].into(),
             ignored: vec!["steam".into()],
             no_update_checks: true,
+            no_reconnect: true,
             alerts: Some(Alerts { battery_at: 25, ..Default::default() }),
         };
         let mut cfg = cfg;

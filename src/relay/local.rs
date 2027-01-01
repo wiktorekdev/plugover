@@ -158,6 +158,7 @@ impl Relay {
             Ask::Code { anywhere } => drop(open_pairing(path, anywhere)?),
             Ask::TakeBack { busid } => {
                 self.lent.lock().unwrap().get_mut(&busid).with_context(|| format!("no computer has {busid}"))?.taken = true;
+                self.recalled.lock().unwrap().insert(busid);
                 self.tend();
                 self.bump();
             }

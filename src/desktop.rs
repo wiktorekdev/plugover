@@ -92,6 +92,12 @@ pub fn run(
             }
             Ok(json!({"ok":true,"on":daemon.update_checks()}))
         }
+        "reconnect" => {
+            if let Some(on) = body["on"].as_bool() {
+                daemon.set_reconnects(on)?;
+            }
+            Ok(json!({"ok":true,"on":daemon.reconnects()}))
+        }
         "alerts" => {
             if !body["set"].is_null() {
                 let set: crate::state::Alerts = serde_json::from_value(body["set"].clone())?;

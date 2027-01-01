@@ -22,6 +22,7 @@ impl Daemon {
         #[cfg(not(target_os = "linux"))]
         let ports = Vec::new();
         let (failed, rtt, tracks) = (self.failed.lock().unwrap(), self.rtt.lock().unwrap(), self.tracks.lock().unwrap());
+        let missed = self.missed.lock().unwrap();
         let relays = cfg
             .relay
             .iter()
@@ -87,7 +88,8 @@ impl Daemon {
                         overlap,
                         mode: matched.map(|a| a.mode).unwrap_or_default(),
                         always: matched.is_some_and(|a| a.always(watching)),
-                        error: (!here && !elsewhere && matched.is_some()).then(|| failed.get(slot).map(|(why, _)| why.clone())).flatten(),
+                        returning: !here && missed.contains_key(slot),
+                        error: (!here && !elsewhere && (matched.is_some() || missed.contains_key(slot))).then(|| failed.get(slot).map(|(why, _)| why.clone())).flatten(),
                         history: tracks.get(slot).map(|t| t.history.clone()).unwrap_or_default(),
                         naming: Some(api::DeviceNaming { model_title, model_name, model_kind, instance_name, serial }),
                         no_force_feedback,

@@ -117,6 +117,7 @@ fn device(busid: &str, id: &str) -> proto::DeviceInfo {
         },
         lent_to: None,
         reserved: false,
+        recalled: false,
         serial: None,
         risk: None,
         battery: None,
@@ -299,7 +300,7 @@ fn modes_decide_when_a_device_is_wanted() {
     assert_eq!(wanted(&[], &slot, &key, &d, None, true, true), None, "no rule, nothing to follow");
 
     // The G29 comes back as another product; it keeps the mode it was plugged in with.
-    let track = |always| Track { id: "046d:c294".into(), origin: None, serial: None, kind: None, dropped: Some(Instant::now()), always, history: api::History::default() };
+    let track = |always| Track { id: "046d:c294".into(), origin: None, serial: None, kind: None, dropped: Some(Instant::now()), always, recalled: false, history: api::History::default() };
     assert_eq!(wanted(&[], &slot, &key, &d, Some(&track(true)), false, true), Some(true));
     assert_eq!(wanted(&[], &slot, &key, &d, Some(&track(false)), false, true), None);
     assert_eq!(wanted(&[], &slot, &key, &d, Some(&track(false)), true, true), Some(false));
@@ -519,7 +520,7 @@ fn keyboards_go_into_a_streams_own_screen_only_during_it() {
 #[test]
 fn a_device_that_comes_back_with_another_id_is_followed() {
     let dev = |id: &str| device("1-2", id);
-    let mut t = Track { id: "046d:c294".into(), origin: None, serial: None, kind: Some(catalog::Kind::Wheel), dropped: Some(Instant::now()), always: false, history: api::History::default() };
+    let mut t = Track { id: "046d:c294".into(), origin: None, serial: None, kind: Some(catalog::Kind::Wheel), dropped: Some(Instant::now()), always: false, recalled: false, history: api::History::default() };
     let of = |id: &str, kind| {
         let mut d = dev(id);
         d.identity.kind = kind;
@@ -932,5 +933,89 @@ fn a_wheel_that_switched_modes_keeps_the_rule_it_was_chosen_by() {
     show(after);
     d.cfg.lock().unwrap().auto.clear();
     assert!(!tried(), "the rule is gone");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn what_was_connected_by_hand_comes_back_after_a_dropout() {
+    let dir = std::env::temp_dir().join(format!("plugover-missed-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let d = Daemon::open(dir.join("sys"), dir.join("host.toml")).unwrap();
+    let (wheel, other) = ("046d:c294", "045e:0719");
+    let slot = ("r".to_owned(), "1-1".to_owned());
+    d.cfg.lock().unwrap().relay.push(PairedRelay {
+        id: "r".into(), name: "rig".into(), address: "127.0.0.1:0".into(), named: None, host_id: "00".repeat(8), key: "00".repeat(32),
+    });
+    let show = |devices: Vec<proto::DeviceInfo>| {
+        d.live.lock().unwrap().insert("r".into(), Snapshot {
+            free_only: false, bluetooth: false, relay_id: "r".into(), relay: "rig".into(), devices, version: proto::VERSION.into(),
+        });
+    };
+    let one = |id, lent_to: Option<&str>| {
+        let mut one = device("1-1", id);
+        one.lent_to = lent_to.map(Into::into);
+        vec![one]
+    };
+    // No port of this fake system holds it, so the next look finds that it dropped out.
+    let lose = || {
+        d.plugged(&slot, wheel, None, None, false);
+        d.manual.lock().unwrap().insert(slot.clone());
+        d.attached.lock().unwrap().insert(slot.clone(), vhci::Attachment { port: 1, devid: 0, hid: None });
+        show(one(wheel, Some(&d.name)));
+        d.reconcile();
+        assert!(!d.attached.lock().unwrap().contains_key(&slot));
+    };
+    // The closed test port turns every attempt to connect into an error.
+    let tried = || {
+        d.failed.lock().unwrap().clear();
+        d.reconcile();
+        d.failed.lock().unwrap().contains_key(&slot)
+    };
+    let waits = || d.missed.lock().unwrap().contains_key(&slot);
+
+    lose();
+    assert!(!tried() && waits(), "the sender has yet to notice");
+    d.live.lock().unwrap().clear();
+    assert!(!tried() && waits(), "the sender is away");
+    show(one(wheel, None));
+    assert!(tried() && waits(), "it is tried until it works");
+    let status = d.status();
+    assert!(status.relays[0].devices[0].returning && status.relays[0].devices[0].error.is_some());
+    show(vec![]);
+    assert!(!tried() && waits(), "a loose cable");
+    show(one("046d:c24f", None));
+    assert!(tried(), "a wheel that switched modes");
+    show(vec![]);
+    d.reconcile();
+    *d.missed.lock().unwrap().get_mut(&slot).unwrap() = Instant::now().checked_sub(FOLLOW);
+    assert!(!tried() && !waits(), "unplugged from the sender for good");
+
+    lose();
+    show(one(other, None));
+    assert!(!tried() && !waits(), "another device on that port");
+    lose();
+    show(one(wheel, Some("laptop")));
+    assert!(!tried() && !waits(), "someone else took it over");
+    lose();
+    let mut back = one(wheel, None);
+    back[0].recalled = true;
+    show(back.clone());
+    assert!(!tried() && !waits(), "someone took it back at the sender");
+
+    // The same for a rule: a device taken back stays there until the next stream.
+    d.held.lock().unwrap().clear();
+    d.tracks.lock().unwrap().clear();
+    d.cfg.lock().unwrap().auto = vec![rule(wheel, state::Mode::Always)];
+    assert!(!tried());
+    d.set_session("cli", true, None);
+    assert!(tried());
+    d.set_session("cli", false, None);
+    d.cfg.lock().unwrap().auto.clear();
+
+    d.set_reconnects(false).unwrap();
+    lose();
+    show(one(wheel, None));
+    assert!(!tried() && !waits(), "turned off");
     fs::remove_dir_all(dir).unwrap();
 }

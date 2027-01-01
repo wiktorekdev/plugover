@@ -16,6 +16,9 @@ device, add `--sender <name>`.
 While a device is connected, neither the sender nor any other receiver can use it. To have it
 connect without asking, use [Auto-connect](auto-connect.md).
 
+If the network drops out, the device comes back by itself once the sender can be reached again. You
+can turn this off under **Reconnect after a dropout** in [Settings](panel.md#settings).
+
 ## Taking over a device
 
 When another receiver has the device, Plugover shows which one and offers **Take over** instead of

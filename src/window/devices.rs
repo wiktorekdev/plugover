@@ -388,7 +388,7 @@ fn device(s: &App, l: &Look, status: &Status, r: &RelayStatus, d: &DeviceStatus,
         DeviceState::Here => None,
         DeviceState::Elsewhere => Some(format!("{} {}", if info.reserved { "Reserved for" } else { "In use by" }, info.lent_to.as_deref().unwrap_or("another receiver"))),
         _ if d.auto && !status.session && !d.always => Some("Waiting for a stream".into()),
-        _ if d.auto && d.error.is_some() => Some("Retrying…".into()),
+        _ if (d.auto || d.returning) && d.error.is_some() => Some("Retrying…".into()),
         _ => None,
     };
     let place = if show_port { Some(port_label(&info.busid)) } else { model_rule.then(|| "All ports".to_string()) };

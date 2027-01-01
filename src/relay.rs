@@ -17,7 +17,7 @@ use crate::{
 use crate::sysfs;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io::{BufReader, Read, Write},
     net::{IpAddr, SocketAddr, TcpListener, TcpStream},
     fs,
@@ -88,6 +88,8 @@ pub struct Relay {
     lent: Mutex<HashMap<String, Lend>>,
     /// busid -> the host that took it over (id, name), and when; others may not have it meanwhile.
     promised: Mutex<HashMap<String, (String, String, Instant)>>,
+    /// busids that someone here took back, until the device is lent again.
+    recalled: Mutex<HashSet<String>>,
     /// When, and at which `changes` count, the last scan ran.
     scanned: Mutex<Option<(Instant, u64, Vec<Device>)>>,
     /// Bumped on every USB uevent; `None` while nothing watches them, so everything polls.
@@ -240,6 +242,7 @@ impl Relay {
             known: Mutex::default(),
             lent: Mutex::default(),
             promised: Mutex::default(),
+            recalled: Mutex::default(),
             scanned: Mutex::default(),
             changes: Mutex::default(),
             changed: Condvar::new(),
@@ -689,6 +692,7 @@ impl Relay {
             bail!("{busid} was just taken over by {name}");
         }
         promised.remove(busid);
+        self.recalled.lock().unwrap().remove(busid);
         lent.insert(busid.into(), Lend { host_id: host.id.clone(), host: host.name.clone(), live, conn, taken: false });
         Ok(())
     }
@@ -921,6 +925,7 @@ impl Relay {
             }
         }
         drop(loans);
+        let recalled = self.recalled.lock().unwrap().clone();
         let mut known = self.known.lock().unwrap();
         let mut devices: Vec<DeviceInfo> = self
             .devices()?
@@ -949,6 +954,7 @@ impl Relay {
                     // Attached but not by us: WSL or another USB/IP client on Windows.
                     lent_to: lent.get(&d.busid).map(|(name, _)| name.clone()).or_else(|| attached.then(|| proto::OTHER_CLIENT.into())),
                     reserved: lent.get(&d.busid).is_some_and(|(_, reserved)| *reserved),
+                    recalled: recalled.contains(&d.busid),
                     serial: d.serial.clone(),
                     risk,
                     #[cfg(target_os = "linux")]
@@ -972,6 +978,7 @@ impl Relay {
                     battery: self.bt_battery(&d.busid),
                     lent_to: lent.get(&d.busid).map(|(name, _)| name.clone()),
                     reserved: lent.get(&d.busid).is_some_and(|(_, reserved)| *reserved),
+                    recalled: recalled.contains(&d.busid),
                     identity: Identity {
                         title: name.clone(),
                         name,
@@ -1579,6 +1586,15 @@ mod tests {
         assert!(format!("{err:#}").contains("taken over by laptop"), "{err:#}");
         relay.reserve("1-2", &laptop, &a).unwrap();
         assert!(relay.promised.lock().unwrap().is_empty(), "the promise is kept");
+
+        // Someone here takes it back, which every host is told until one connects it again.
+        let recalled = || relay.here(false).unwrap()[0].recalled;
+        assert!(!recalled());
+        relay.do_here(local::Ask::TakeBack { busid: "1-2".into() }).unwrap();
+        assert!(recalled());
+        relay.lent.lock().unwrap().clear();
+        relay.reserve("1-2", &laptop, &a).unwrap();
+        assert!(!recalled());
 
         let _ = fs::remove_dir_all(root);
     }

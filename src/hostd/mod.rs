@@ -172,8 +172,8 @@ fn punktfunk() -> String {
 
 type Slot = (String, String); // (relay id, busid)
 /// A device `reconcile` plugs in: its relay, busid, id, serial number, kind, and whether it stays
-/// outside streams.
-type Plug = (PairedRelay, String, String, Option<String>, catalog::Kind, bool);
+/// outside streams. The last one says that it was connected by hand before the connection broke.
+type Plug = (PairedRelay, String, String, Option<String>, catalog::Kind, bool, bool);
 
 fn device_name<'a>(
     names: &'a [state::DeviceName],
@@ -225,6 +225,8 @@ struct Track {
     dropped: Option<Instant>,
     /// It was plugged in to stay outside streams too; a device that follows it does as well.
     always: bool,
+    /// Its sender said that someone there took it back, which `held` has noted.
+    recalled: bool,
     history: api::History,
 }
 
@@ -266,6 +268,9 @@ pub struct Daemon {
     left: Mutex<HashMap<Slot, Instant>>,
     /// Plugged in by hand; stays until you unplug it or a stream ends.
     manual: Mutex<HashSet<Slot>>,
+    /// Plugged in by hand until the connection broke, and since when their sender answers without
+    /// having them. They come back by themselves (`missing_back`).
+    missed: Mutex<HashMap<Slot, Option<Instant>>>,
     /// Why plugging a chosen device in failed, and when, while it keeps failing.
     failed: Mutex<HashMap<Slot, (String, Instant)>>,
     /// Latest round trips to each relay.
@@ -320,6 +325,7 @@ impl Daemon {
             held: Mutex::default(),
             left: Mutex::default(),
             manual: Mutex::default(),
+            missed: Mutex::default(),
             failed: Mutex::default(),
             rtt: Mutex::default(),
             tracks: Mutex::default(),
@@ -407,6 +413,7 @@ impl Daemon {
         #[cfg(windows)]
         self.resuming.lock().unwrap().clear();
         self.hold(&all);
+        self.missed.lock().unwrap().clear();
         self.unplug(|_| true);
         #[cfg(any(target_os = "linux", windows))]
         self.remember();
@@ -463,6 +470,18 @@ impl Daemon {
             *self.update.lock().unwrap() = None;
         }
         Ok(())
+    }
+
+    /// Whether devices connected by hand come back after the connection broke.
+    pub(crate) fn reconnects(&self) -> bool {
+        !self.cfg.lock().unwrap().no_reconnect
+    }
+
+    pub(crate) fn set_reconnects(&self, on: bool) -> Result<()> {
+        let mut current = self.cfg.lock().unwrap();
+        let mut next = current.clone();
+        next.no_reconnect = !on;
+        self.commit(&mut current, next)
     }
 
     pub(crate) fn alerts(&self) -> state::Alerts {

@@ -57,5 +57,6 @@ sudo plugover share --with laptop --takeover off
 ```
 
 If you stop sharing a device while a receiver uses it, the receiver keeps it until it returns it.
-**Take back** beside the device returns it at once. To take everything away from a computer, [unpair
+**Take back** beside the device returns it at once, and no receiver connects it again by itself until
+its next stream. To take everything away from a computer, [unpair
 it](pairing.md#removing-a-pairing).

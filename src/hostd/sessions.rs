@@ -208,6 +208,7 @@ impl Daemon {
             self.held.lock().unwrap().clear();
             return;
         }
+        self.missed.lock().unwrap().clear();
         let watching = self.watching();
         let slots: Vec<Slot> = self.attached.lock().unwrap().keys().cloned().collect();
         let going: Vec<Slot> = slots.into_iter().filter(|s| !self.stays(s, watching)).collect();
