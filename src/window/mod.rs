@@ -534,7 +534,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         (Some(status), Page::Settings) => settings::page(s, l, status, &mut layer),
     };
     // Rows of devices reach further out than their text, to light up under the pointer.
-    let side = if s.page == Page::Devices { 12.0 } else { 24.0 };
+    let side = if matches!(s.page, Page::Devices | Page::Sharing) { 12.0 } else { 24.0 };
     // Automations have the whole pane, and scroll by themselves.
     let whole = s.page == Page::Automations && s.status.is_some();
     let mut page = if whole { col().key("inner").w_full().h_full() } else { col().key("inner").w_full().max_w(1180.0).px(side).pt(14.0).pb(24.0).gap(16.0) };
