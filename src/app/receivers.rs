@@ -6,16 +6,17 @@ use rune::{El, TextStyle, Transition, col, el, icon, row, text};
 
 pub fn list(s: &App, r: &Room, here: &Here) -> El {
     let l = &r.l;
+    let out = col().key("receivers").w_full().gap(2.0).child(parts::titles(l, "Paired receivers", None));
     // Until a receiver is paired, that is the first thing to do.
-    let first = here.computers.is_empty();
-    let add = button(l, "add", "Add receiver", Some(&icons::PLUS), if first { Tone::Main } else { Tone::Bare }).on_press(|s: &mut App| s.invite());
-    let out = col().key("receivers").w_full().gap(2.0);
-    if first {
-        return out.child(parts::titles(r, "Paired receivers", None))
-            .child(parts::empty(l, "Add the computer where you want to use your devices."))
-            .child(row().key("add-row").w_full().px(12.0).pt(4.0).child(add));
+    if here.computers.is_empty() {
+        return out.child(parts::empty(l, "Add the computer where you want to use your devices."))
+            .child(row().key("add-row").w_full().px(12.0).pt(4.0).child(button(l, "add", "Add receiver", Some(&icons::PLUS), Tone::Main).on_press(|s: &mut App| s.invite())));
     }
-    out.child(parts::titles(r, "Paired receivers", Some(add))).children(here.computers.iter().map(|c| computer(s, l, here, c)))
+    let add = parts::pressable("add", "button", "Add receiver", row()).w_full().min_h(56.0).px(12.0).gap(12.0).center_y().radius(12.0).hover(l.hover).press(l.press)
+        .child(parts::sign(&icons::PLUS, l.violet))
+        .child(text("Add receiver").key("text").font(parts::NAME).color(l.ink).a11y_hidden())
+        .on_press(|s: &mut App| s.invite());
+    out.children(here.computers.iter().map(|c| computer(s, l, here, c))).child(add)
 }
 
 fn computer(s: &App, l: &Look, here: &Here, c: &Computer) -> El {

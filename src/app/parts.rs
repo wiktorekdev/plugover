@@ -130,8 +130,6 @@ pub fn band(r: &Room, title: &str) -> El {
 pub enum Tone {
     Main,
     Plain,
-    /// Only its words, for what is not the first thing to do.
-    Bare,
     Danger,
 }
 
@@ -144,12 +142,11 @@ pub fn button(l: &Look, key: &str, label: &str, lead: Option<&'static Icon>, ton
     let (fill, ink) = match tone {
         Tone::Main => (l.accent, Color::WHITE),
         Tone::Plain => (l.raised, l.ink),
-        Tone::Bare => (Color::TRANSPARENT, l.ink),
         Tone::Danger => (l.danger.alpha(0.16), l.danger),
     };
     pressable(key, "button", label, row())
         .min_h(TOUCH)
-        .px(if tone == Tone::Bare { 12.0 } else { 18.0 })
+        .px(18.0)
         .gap(8.0)
         .center()
         .radius(12.0)
@@ -214,7 +211,7 @@ impl Entry<'_> {
                     .children((!self.about.is_empty()).then(|| text(self.about).key("about").font(SMALL).color(self.ink).wrap())),
             )
             .child(icon(&icons::CHEVRON_DOWN, 18.0).key("more").color(l.dim.alpha(0.75)).rotate(turn).motion(SNAP).a11y_hidden());
-        let out = col().key(format!("entry-{}", self.key)).w_full().radius(CORNER).fill(if open { l.surface } else { Color::TRANSPARENT }).transition(Transition::opacity())
+        let out = col().key(format!("entry-{}", self.key)).w_full().transition(Transition::opacity())
             .child(row().key("main").w_full().pr(4.0).gap(2.0).center_y().child(main).children(self.end));
         out.children(self.open.map(|all| col().key("more").w_full().pb(10.0).children(all).transition(Transition::opacity())))
     }
@@ -226,10 +223,8 @@ pub fn section(l: &Look, key: &str, what: &str, e: El) -> El {
 }
 
 /// What a list on the first page is called, and the column at its end.
-pub fn titles(r: &Room, what: &str, end: Option<El>) -> El {
-    let l = &r.l;
-    // Beside each other they stand on one line, also when one of them has a button.
-    row().key("titles").w_full().min_h(if r.wide { TOUCH } else { 30.0 }).pl(12.0).pr(4.0).gap(4.0).center_y()
+pub fn titles(l: &Look, what: &str, end: Option<El>) -> El {
+    row().key("titles").w_full().min_h(30.0).pl(12.0).pr(4.0).gap(4.0).center_y()
         .child(text(what).key("title").role("heading").font(SMALL).color(l.dim).grow(1.0))
         .children(end)
 }
@@ -237,6 +232,11 @@ pub fn titles(r: &Room, what: &str, end: Option<El>) -> El {
 /// What a column of switches is called.
 pub fn column(l: &Look, what: &str) -> El {
     row().key("column").w(TOUCH + 6.0).justify_center().child(text(what).key("text").font(SMALL).color(l.dim))
+}
+
+/// The picture's place in a list, for a row that has only a small sign.
+pub fn sign(glyph: &'static Icon, ink: Color) -> El {
+    el().key("lead").size(36.0, 36.0).center().a11y_hidden().child(icon(glyph, 23.0).key("icon").color(ink))
 }
 
 /// Says what to do where a list is empty.

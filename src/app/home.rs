@@ -1,7 +1,7 @@
 //! The first page, as the window of a sender has it: what is plugged in here, and the computers that
 //! may use it.
 
-use super::{App, devices, parts::{self, Room, Tone, button, notice, rows, screen, tabs, toggle}, receivers};
+use super::{App, devices, parts::{self, Room, Tone, button, notice, screen, tabs, toggle}, receivers};
 use crate::{android, icons, relay::local::Ask};
 use rune::{El, col, text};
 
@@ -41,7 +41,7 @@ pub fn view(s: &App, r: &Room) -> El {
         .child(text(about).key("about").font(parts::SMALL).color(l.dim).wrap());
 
     let on = s.placed("new", here.new_devices);
-    let new = rows(l, "rules", [toggle(l, "new", None, "Share new devices", "Drives and network adapters stay off", on, move |s, _| s.tell(Some(("new".into(), !on)), Ask::NewDevices { shared: !on }))]);
+    let new = toggle(l, "new", Some(parts::sign(&icons::USB, l.dim)), "Share new devices", "Drives and network adapters stay off", on, move |s, _| s.tell(Some(("new".into(), !on)), Ask::NewDevices { shared: !on })).pl(12.0).pr(8.0).gap(12.0);
     out = out.child(head);
-    screen(r, tabs(s, r, false), out.child(r.halves(1.2, vec![devices::list(s, r, here)], vec![receivers::list(s, r, here), new])))
+    screen(r, tabs(s, r, false), out.child(r.halves(1.2, vec![col().key("devices").w_full().gap(6.0).child(devices::list(s, r, here)).child(new)], vec![receivers::list(s, r, here)])))
 }

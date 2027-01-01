@@ -49,7 +49,7 @@ fn state(s: &App, l: &Look, here: &Here, d: &Shared) -> (String, Color) {
 pub fn list(s: &App, r: &Room, here: &Here) -> El {
     let l = &r.l;
     let all = shown(here);
-    let out = col().key("list").w_full().gap(2.0).child(parts::titles(r, "Plugged in here", (!all.is_empty()).then(|| parts::column(l, "Shared"))));
+    let out = col().key("list").w_full().gap(2.0).child(parts::titles(l, "Plugged in here", (!all.is_empty()).then(|| parts::column(l, "Shared"))));
     if all.is_empty() {
         return out.child(parts::empty(l, if s.tv { "Plug in a device to share it." } else { "Plug in a device to share it. Phones need a USB\u{2060}-\u{2060}C adapter." }));
     }
