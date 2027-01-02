@@ -32,9 +32,8 @@ curl -fsSL https://github.com/wiktorekdev/plugover/releases/latest/download/inst
 
 ## Support
 
-Plugover is a passion project, free and without ads. If you find it useful, give it a star, share it
-with others, or [buy me a coffee](https://ko-fi.com/wiktorekdev). It all goes into making Plugover
-better.
+Plugover is free and has no ads. If it saved you from buying a license, give it a star, tell a friend, or
+[buy me a coffee](https://ko-fi.com/wiktorekdev).
 
 ## License
 
