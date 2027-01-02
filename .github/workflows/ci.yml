@@ -1,9 +1,12 @@
 name: CI
 
+# Text and pictures are not built or tested, except the one page a test reads (src/cards.rs).
 on:
   push:
     branches: [main]
+    paths: ["**", "!docs/**", "!*.md", "!LICENSE", "!.github/ISSUE_TEMPLATE/**", docs/automation-files.md]
   pull_request:
+    paths: ["**", "!docs/**", "!*.md", "!LICENSE", "!.github/ISSUE_TEMPLATE/**", docs/automation-files.md]
 
 permissions:
   contents: read
