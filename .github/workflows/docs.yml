@@ -29,7 +29,7 @@ jobs:
         working-directory: target/book
         run: |
           for f in img/*.png; do
-            sed -i -E "s~(src=\"|/plugover/)$f([\"#])~\1$f?v=$(sha256sum "$f" | cut -c1-8)\2~g" ./*.html
+            sed -i -E "s~(src=\"|plugover\.github\.io/)$f([\"#])~\1$f?v=$(sha256sum "$f" | cut -c1-8)\2~g" ./*.html
           done
       # mdBook writes no sitemap, and its sidebar is built by JavaScript, so crawlers that skip it
       # see only the next and previous page from each one.
@@ -41,16 +41,18 @@ jobs:
             echo '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
             for f in *.html; do
               case $f in 404.html|print.html|toc.html|google*.html) continue ;; index.html) f= ;; esac
-              echo "<url><loc>https://wiktorekdev.github.io/plugover/$f</loc></url>"
+              echo "<url><loc>https://plugover.github.io/$f</loc></url>"
             done
             echo '</urlset>'
           } > sitemap.xml
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name == 'push'
         with:
+          name: book
           path: target/book
 
-  # Published at https://wiktorekdev.github.io/plugover/ from main only.
+  # Published at https://plugover.github.io/ from main only. A site at the root of that address has
+  # to be in a repository of that name, which holds nothing but the last build.
   deploy:
     if: github.event_name == 'push'
     needs: build
@@ -59,12 +61,26 @@ jobs:
     concurrency:
       group: pages
       cancel-in-progress: false
-    permissions:
-      pages: write
-      id-token: write
     environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+      name: docs
+      url: https://plugover.github.io/
     steps:
-      - id: deploy
-        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: book
+          path: book
+      - name: Publish
+        working-directory: book
+        env:
+          KEY: ${{ secrets.DOCS_DEPLOY_KEY }}
+          GIT_SSH_COMMAND: ssh -i ${{ runner.temp }}/key -o IdentitiesOnly=yes -o UserKnownHostsFile=${{ runner.temp }}/hosts
+        run: |
+          (umask 077 && printf '%s\n' "$KEY" > "$RUNNER_TEMP/key")
+          curl -fsSL https://api.github.com/meta | jq -r '.ssh_keys[] | "github.com " + .' > "$RUNNER_TEMP/hosts"
+          touch .nojekyll
+          echo "The documentation of [Plugover](https://github.com/plugover/plugover), built from its docs folder." > README.md
+          git init -q -b main
+          git add -A
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -qm "Docs of plugover/plugover@${GITHUB_SHA::7}"
+          git push -qf git@github.com:plugover/plugover.github.io.git main

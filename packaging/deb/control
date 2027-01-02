@@ -1,9 +1,9 @@
 Package: plugover
 Version: __VERSION__
 Architecture: __ARCH__
-Maintainer: wiktorekdev <https://github.com/wiktorekdev/plugover>
+Maintainer: wiktorekdev <https://github.com/plugover/plugover>
 Section: utils
 Priority: optional
-Homepage: https://github.com/wiktorekdev/plugover
+Homepage: https://github.com/plugover/plugover
 Description: Use USB devices plugged into another computer, over the network
  Run `plugover setup` after installing to set this computer up as the sender or the receiver.

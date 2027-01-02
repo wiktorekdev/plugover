@@ -23,7 +23,7 @@ voltage, power it through a PoE board or its 5 V pins.
 On the Raspberry Pi, run:
 
 ```sh
-curl -fsSL https://github.com/wiktorekdev/plugover/releases/latest/download/installer.sh | sh -s -- --cable
+curl -fsSL https://github.com/plugover/plugover/releases/latest/download/installer.sh | sh -s -- --cable
 ```
 
 It turns the port into one for the cable, which takes a restart. Then pair with the sender and choose

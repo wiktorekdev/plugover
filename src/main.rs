@@ -91,7 +91,7 @@ use term::{ACCENT, BAD, BOLD, DIM, GOOD, cmd, paint};
 
 const SYS: &str = "/sys";
 const ABOUT: &str = "Use USB devices plugged into another computer, over the network";
-const DOCS: &str = "https://wiktorekdev.github.io/plugover/";
+const DOCS: &str = "https://plugover.github.io/";
 #[cfg(windows)]
 const SUDO: &str = "run it again as administrator";
 #[cfg(not(windows))]

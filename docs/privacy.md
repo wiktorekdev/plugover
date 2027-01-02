@@ -71,6 +71,6 @@ of visitors.
 
 ## Questions and changes
 
-Ask in [an issue](https://github.com/wiktorekdev/plugover/issues), or privately on the [Security
-tab](https://github.com/wiktorekdev/plugover/security). Earlier versions of this page are in [its
-history](https://github.com/wiktorekdev/plugover/commits/main/docs/privacy.md).
+Ask in [an issue](https://github.com/plugover/plugover/issues), or privately on the [Security
+tab](https://github.com/plugover/plugover/security). Earlier versions of this page are in [its
+history](https://github.com/plugover/plugover/commits/main/docs/privacy.md).

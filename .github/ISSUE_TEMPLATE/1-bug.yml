@@ -4,7 +4,7 @@ labels: [bug]
 body:
   - type: markdown
     attributes:
-      value: Run `plugover doctor` on both machines first; it often says exactly what to fix. [Troubleshooting](https://wiktorekdev.github.io/plugover/troubleshooting.html) covers the common problems.
+      value: Run `plugover doctor` on both machines first; it often says exactly what to fix. [Troubleshooting](https://plugover.github.io/troubleshooting.html) covers the common problems.
   - type: textarea
     id: what
     attributes:

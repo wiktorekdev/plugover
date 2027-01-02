@@ -68,6 +68,6 @@ plugover logs --follow       # keep showing new lines
 
 ## Reporting a problem
 
-[Open an issue](https://github.com/wiktorekdev/plugover/issues/new/choose) and attach the output of
+[Open an issue](https://github.com/plugover/plugover/issues/new/choose) and attach the output of
 `plugover doctor --report` from both computers. It contains the checks and recent logs, with
 computer names, device names and network addresses, so read it before you post it.

@@ -9,13 +9,13 @@ Most phones need a USB-C adapter or hub for it.
 ## Installing
 
 Download `plugover-android.apk` from the [latest
-release](https://github.com/wiktorekdev/plugover/releases/latest) on the Android device and open it.
+release](https://github.com/plugover/plugover/releases/latest) on the Android device and open it.
 Android asks whether your browser may install apps; allow it.
 
 On a TV without a browser, use an app that opens web addresses, such as Downloader, and type:
 
 ```text
-github.com/wiktorekdev/plugover/releases/latest/download/plugover-android.apk
+github.com/plugover/plugover/releases/latest/download/plugover-android.apk
 ```
 
 ## Setting up

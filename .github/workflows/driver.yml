@@ -138,7 +138,7 @@ jobs:
         shell: pwsh
         timeout-minutes: 8
         run: |
-          curl.exe -fsSL -o old-plugover.exe https://github.com/wiktorekdev/plugover/releases/download/v0.13.0/plugover-0.13.0-windows-x86_64.exe
+          curl.exe -fsSL -o old-plugover.exe https://github.com/plugover/plugover/releases/download/v0.13.0/plugover-0.13.0-windows-x86_64.exe
           ./old-plugover.exe setup --host --yes
           "exit $LASTEXITCODE"
           # Only test builds look for this file; their host then ends at once.

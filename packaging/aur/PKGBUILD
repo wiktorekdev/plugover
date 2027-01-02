@@ -1,20 +1,20 @@
-# Maintainer: wiktorekdev <https://github.com/wiktorekdev/plugover>
+# Maintainer: wiktorekdev <https://github.com/plugover/plugover>
 # Filled in by scripts/build.sh; publish dist/aur/ to the AUR (makepkg --printsrcinfo > .SRCINFO).
 pkgname=plugover-bin
 pkgver=__VERSION__
 pkgrel=1
 pkgdesc='Use USB devices plugged into another computer, over the network (USB/IP)'
 arch=('x86_64' 'aarch64' 'armv7h')
-url='https://github.com/wiktorekdev/plugover'
+url='https://github.com/plugover/plugover'
 license=('GPL-3.0-or-later')
 depends=('systemd')
 provides=('plugover')
 conflicts=('plugover')
 install=plugover.install
 _url="$url/releases/download/v$pkgver"
-source=("LICENSE::https://raw.githubusercontent.com/wiktorekdev/plugover/v$pkgver/LICENSE"
-        "plugover-$pkgver.desktop::https://raw.githubusercontent.com/wiktorekdev/plugover/v$pkgver/data/plugover.desktop"
-        "plugover-$pkgver.svg::https://raw.githubusercontent.com/wiktorekdev/plugover/v$pkgver/data/plugover.svg")
+source=("LICENSE::https://raw.githubusercontent.com/plugover/plugover/v$pkgver/LICENSE"
+        "plugover-$pkgver.desktop::https://raw.githubusercontent.com/plugover/plugover/v$pkgver/data/plugover.desktop"
+        "plugover-$pkgver.svg::https://raw.githubusercontent.com/plugover/plugover/v$pkgver/data/plugover.svg")
 source_x86_64=("plugover-$pkgver-x86_64::$_url/plugover-$pkgver-linux-x86_64")
 source_aarch64=("plugover-$pkgver-aarch64::$_url/plugover-$pkgver-linux-aarch64")
 source_armv7h=("plugover-$pkgver-armv7h::$_url/plugover-$pkgver-linux-armv7")

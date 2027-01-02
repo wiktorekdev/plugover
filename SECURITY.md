@@ -3,7 +3,7 @@
 ## Reporting a vulnerability
 
 Report it privately with **Report a vulnerability** on the [Security
-tab](https://github.com/wiktorekdev/plugover/security), not in a public issue. Say which version you
+tab](https://github.com/plugover/plugover/security), not in a public issue. Say which version you
 tested and how to reproduce it. Only the latest release gets fixes.
 
 ## Pairing

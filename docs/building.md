@@ -8,7 +8,7 @@ cargo test --features window
 ```
 
 Without the `window` feature you get only the command line and the background services.
-[CONTRIBUTING](https://github.com/wiktorekdev/plugover/blob/main/CONTRIBUTING.md) lists the checks
+[CONTRIBUTING](https://github.com/plugover/plugover/blob/main/CONTRIBUTING.md) lists the checks
 to run before a pull request.
 
 ## The app window

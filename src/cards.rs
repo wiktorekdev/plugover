@@ -9,7 +9,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use toml::{Table, Value};
 
-pub const PAGE: &str = "https://wiktorekdev.github.io/plugover/automation-files.html";
+pub const PAGE: &str = "https://plugover.github.io/automation-files.html";
 const DAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 
 /// What the names in a text can mean here.

@@ -1,5 +1,5 @@
 # Plugover for Windows, in PowerShell:
-#   irm https://github.com/wiktorekdev/plugover/releases/latest/download/installer.ps1 | iex
+#   irm https://github.com/plugover/plugover/releases/latest/download/installer.ps1 | iex
 # Downloads plugover.exe of this release, checks it, and runs `plugover setup`, which asks whether
 # this computer is the sender or the receiver and asks Windows for administrator rights.
 # Keep this file ASCII: `irm | iex` does not always decode anything else correctly.
@@ -11,7 +11,7 @@ $version = '__VERSION__'
 $machine = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment').PROCESSOR_ARCHITECTURE
 if ($machine -eq 'ARM64') { $arch = 'aarch64'; $sha = '__SHA_WINDOWS_ARM__' } else { $arch = 'x86_64'; $sha = '__SHA_WINDOWS__' }
 $file = "plugover-$version-windows-$arch.exe"
-$url = "https://github.com/wiktorekdev/plugover/releases/download/v$version/$file"
+$url = "https://github.com/plugover/plugover/releases/download/v$version/$file"
 
 if (-not [Environment]::Is64BitOperatingSystem) { throw 'Plugover needs 64-bit Windows.' }
 

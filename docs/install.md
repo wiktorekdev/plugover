@@ -7,7 +7,7 @@ them later in **Settings**.
 ## Linux
 
 ```sh
-curl -fsSL https://github.com/wiktorekdev/plugover/releases/latest/download/installer.sh | sh
+curl -fsSL https://github.com/plugover/plugover/releases/latest/download/installer.sh | sh
 ```
 
 The installer works on any distribution with systemd, on x86-64, ARM64 and 32-bit ARM (ARMv7). On
@@ -16,19 +16,19 @@ The installer works on any distribution with systemd, on x86-64, ARM64 and 32-bi
 The sender needs the `usbip-host` kernel module and the receiver `vhci-hcd`. Most distributions
 include both; some keep them in a separate package, usually called `linux-modules-extra` or `usbip`.
 
-The [latest release](https://github.com/wiktorekdev/plugover/releases/latest) also has `.deb`
+The [latest release](https://github.com/plugover/plugover/releases/latest) also has `.deb`
 packages. After installing one, run `plugover setup` to choose the role.
 
 ## Windows
 
 Download the `.exe` for your processor, `x86_64` or `aarch64` (ARM), from the [latest
-release](https://github.com/wiktorekdev/plugover/releases/latest) and open it. If SmartScreen stops
+release](https://github.com/plugover/plugover/releases/latest) and open it. If SmartScreen stops
 it, choose **More info**, then **Run anyway**.
 
 You can also install from PowerShell, where SmartScreen does not ask:
 
 ```powershell
-irm https://github.com/wiktorekdev/plugover/releases/latest/download/installer.ps1 | iex
+irm https://github.com/plugover/plugover/releases/latest/download/installer.ps1 | iex
 ```
 
 ## Android
@@ -70,7 +70,7 @@ Both get Plugover in the app menu and tab completion in the terminal.
 Options passed to the installer go to setup:
 
 ```sh
-curl -fsSL https://github.com/wiktorekdev/plugover/releases/latest/download/installer.sh | sh -s -- --sender --lan 192.168.1.0/24 --yes
+curl -fsSL https://github.com/plugover/plugover/releases/latest/download/installer.sh | sh -s -- --sender --lan 192.168.1.0/24 --yes
 ```
 
 `--lan` names the networks receivers may connect from, separated by commas. `plugover setup --help`

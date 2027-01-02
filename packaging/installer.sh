@@ -1,6 +1,6 @@
 #!/bin/sh
 # Plugover for Linux:
-#   curl -fsSL https://github.com/wiktorekdev/plugover/releases/latest/download/installer.sh | sh
+#   curl -fsSL https://github.com/plugover/plugover/releases/latest/download/installer.sh | sh
 # Downloads the plugover binary of this release, checks it, and runs `plugover setup`, which asks
 # whether this computer is the sender or the receiver. Options go to setup:
 #   ... | sh -s -- --sender --lan 192.168.1.0/24 --yes
@@ -15,7 +15,7 @@ case $(uname -m) in
     *) echo "Plugover has no build for $(uname -m) yet (there are x86_64, aarch64 and armv7)." >&2; exit 1 ;;
 esac
 file=plugover-$version-linux-$arch
-url=https://github.com/wiktorekdev/plugover/releases/download/v$version/$file
+url=https://github.com/plugover/plugover/releases/download/v$version/$file
 
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT

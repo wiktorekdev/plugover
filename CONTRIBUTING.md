@@ -1,9 +1,9 @@
 # Contributing
 
 Bug reports, reports of how Plugover ran on your hardware, and pull requests are all welcome. For
-something bigger than a fix, open an [idea](https://github.com/wiktorekdev/plugover/issues/new?template=3-idea.yml)
+something bigger than a fix, open an [idea](https://github.com/plugover/plugover/issues/new?template=3-idea.yml)
 first, so we can agree on the shape before you write it. Security problems go
-[privately](https://github.com/wiktorekdev/plugover/security/advisories/new), not in an issue.
+[privately](https://github.com/plugover/plugover/security/advisories/new), not in an issue.
 
 ## Building and checking
 

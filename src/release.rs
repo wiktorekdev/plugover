@@ -3,8 +3,8 @@
 use anyhow::{Context, Result};
 use std::{fs, io::Read, path::Path};
 
-pub const RELEASES: &str = "https://api.github.com/repos/wiktorekdev/plugover/releases/latest";
-pub const DOWNLOADS: &str = "https://github.com/wiktorekdev/plugover/releases/download";
+pub const RELEASES: &str = "https://api.github.com/repos/plugover/plugover/releases/latest";
+pub const DOWNLOADS: &str = "https://github.com/plugover/plugover/releases/download";
 /// Signs every release's SHA256SUMS (scripts/build.sh); the same key as packaging/release-key.pem.
 const RELEASE_KEY: &str = "36f00a35e08acd30f5b87010dfa33c62c9e4b4e8318f5a332e5c4b515ba7cb72";
 

@@ -4,7 +4,7 @@ use super::{App, Page, parts::{self, Room, Tone, band, button, choice, input, li
 use crate::{android::{self, Theme, updates::{self, Installing}}, icons, proto::VERSION, state};
 use rune::{El, TextEdit, TextStyle, Tx, col, row, text};
 
-const GUIDE: &str = "https://wiktorekdev.github.io/plugover/android.html";
+const GUIDE: &str = "https://plugover.github.io/android.html";
 
 #[derive(Default)]
 pub struct State {

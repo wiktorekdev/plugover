@@ -8,11 +8,11 @@ the **receiver**, which will use them.
 On Linux, run this in a terminal:
 
 ```sh
-curl -fsSL https://github.com/wiktorekdev/plugover/releases/latest/download/installer.sh | sh
+curl -fsSL https://github.com/plugover/plugover/releases/latest/download/installer.sh | sh
 ```
 
 On Windows, download the `.exe` from the [latest
-release](https://github.com/wiktorekdev/plugover/releases/latest) and open it. If SmartScreen stops
+release](https://github.com/plugover/plugover/releases/latest) and open it. If SmartScreen stops
 it, choose **More info**, then **Run anyway**.
 
 Setup asks what the computer is. Choose **Sender** on one and **Receiver** on the other.
