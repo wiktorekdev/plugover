@@ -23,7 +23,7 @@ curl -fsSL https://github.com/wiktorekdev/plugover/releases/latest/download/inst
 
 [First steps](https://wiktorekdev.github.io/plugover/first-steps.html) shows it with pictures, and the [documentation](https://wiktorekdev.github.io/plugover/) has the rest.
 
-## A free alternative to VirtualHere
+## How it compares
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/readme-comparison-dark.webp">
