@@ -15,12 +15,6 @@ go back when it ends.
 2. Type the code from one on the other.
 3. Press **Connect** next to a device.
 
-On Linux, this installs it:
-
-```sh
-curl -fsSL https://github.com/wiktorekdev/plugover/releases/latest/download/installer.sh | sh
-```
-
 [First steps](https://wiktorekdev.github.io/plugover/first-steps.html) shows it with pictures, and the [documentation](https://wiktorekdev.github.io/plugover/) has the rest.
 
 ## How it compares
