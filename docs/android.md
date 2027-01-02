@@ -63,8 +63,9 @@ of your device added; [dontkillmyapp.com](https://dontkillmyapp.com) describes t
 
 ## Keyboards
 
-Android keeps wired and Bluetooth keyboards to itself, but it can hand their keys to Plugover if you
-allow that:
+Some wired keyboards, mostly gaming ones, and most with a USB receiver work like any other device.
+Android keeps the rest and all Bluetooth ones to itself, but it can hand their keys to Plugover if you
+allow that. The app asks only for the keyboards that need it:
 
 1. Press the keyboard in the app, then **Allow**. Android's accessibility settings open.
 2. Choose **Plugover** there and turn it on. Android warns that it gets full control of the device; it
