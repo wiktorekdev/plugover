@@ -37,6 +37,8 @@ Plugover is free and has no ads. If it saved you from buying a license, give it 
 
 ## License
 
-[GPL-3.0](LICENSE) or later. Copyright (C) 2026 wiktorekdev.
+Copyright (C) 2026 wiktorekdev. Plugover is free software under the [GNU General Public
+License](LICENSE), version 3 or later. You can use, change and share it. If you share a changed version,
+its source code has to stay open under the same license.
 
 [Privacy](https://wiktorekdev.github.io/plugover/privacy.html) · [Code signing](https://wiktorekdev.github.io/plugover/code-signing.html)
