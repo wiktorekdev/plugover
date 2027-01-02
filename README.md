@@ -13,6 +13,10 @@ Plugover lets you use USB devices plugged into another computer. It's a free, op
 alternative to VirtualHere for Windows and Linux, with an Android app for sharing devices from a
 phone, tablet or TV box.
 
+[![Windows](docs/img/download-windows.svg)](https://github.com/wiktorekdev/plugover/releases/latest)
+[![Linux](docs/img/download-linux.svg)](https://wiktorekdev.github.io/plugover/install.html#linux)
+[![Android](docs/img/download-android.svg)](https://github.com/wiktorekdev/plugover/releases/latest/download/plugover-android.apk)
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/devices-dark.png">
   <img alt="The Plugover window: devices in use on this PC and those still on the sender, each with a button to connect or return it" src="docs/img/devices-light.png" width="760">
@@ -29,20 +33,14 @@ With Sunshine, Apollo or punktfunk, devices connect when a stream starts and ret
   <img alt="Plugover, VirtualHere and plain USB/IP compared in that order. Price: free, paid for two or more devices, free. Open source: GPL-3.0, proprietary, yes. Encryption: always on, SSL with a licence, none built in. Stream integration: built in, not built in, not built in. Installation: same installer, separate downloads, manual setup." src="docs/img/readme-comparison-light.webp" width="760">
 </picture>
 
-## Download
+## Getting started
 
-[![Windows](docs/img/download-windows.svg)](https://github.com/wiktorekdev/plugover/releases/latest)
-[![Linux](docs/img/download-linux.svg)](https://wiktorekdev.github.io/plugover/install.html#linux)
-[![Android](docs/img/download-android.svg)](https://github.com/wiktorekdev/plugover/releases/latest/download/plugover-android.apk)
-
-Or install it on Linux with one command:
+Install Plugover on both computers and follow the [first
+steps](https://wiktorekdev.github.io/plugover/first-steps.html). On Linux, this installs it:
 
 ```sh
 curl -fsSL https://github.com/wiktorekdev/plugover/releases/latest/download/installer.sh | sh
 ```
-
-Install it on both computers, then follow the [first
-steps](https://wiktorekdev.github.io/plugover/first-steps.html).
 
 ## License
 
