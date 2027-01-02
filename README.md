@@ -9,13 +9,8 @@ devices](https://wiktorekdev.github.io/plugover/compatibility.html), at home or 
 If you stream games with Sunshine, Apollo or punktfunk, your devices connect when the stream starts and
 go back when it ends.
 
-## How it works
-
-1. Install Plugover on both computers.
-2. Type the code from one on the other.
-3. Press **Connect** next to a device.
-
-[First steps](https://wiktorekdev.github.io/plugover/first-steps.html) shows it with pictures, and the [documentation](https://wiktorekdev.github.io/plugover/) has the rest.
+Install it on both computers, pair them once with a code, and press **Connect**. [First
+steps](https://wiktorekdev.github.io/plugover/first-steps.html) shows how, and the [documentation](https://wiktorekdev.github.io/plugover/) has the rest.
 
 ## How it compares
 
