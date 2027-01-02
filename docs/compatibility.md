@@ -28,10 +28,6 @@ work. This page says what has been tried on real hardware.
 - Printers, scanners, cameras, audio devices and security keys
 - Sunshine on Windows, Parsec and Steam Remote Play
 
-If you use something that is not under **Works**, please [say how it
-went](https://github.com/wiktorekdev/plugover/issues/new?template=2-works-with.yml), also when it
-worked.
-
 ## Linux and Windows
 
 [Android](android.md#what-is-different-on-android) has a page of its own. On Linux and Windows, USB
