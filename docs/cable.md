@@ -4,9 +4,7 @@ A Raspberry Pi 4, 5 or Zero 2 W can hand a sender's device on over a USB cable. 
 other end of the cable sees the device as if it were plugged in there and needs no Plugover, no
 driver for it and no network. That helps with a computer you may not install anything on.
 
-> This is new and experimental. It has been tried with simulated devices and a simulated cable, not
-> on a real Raspberry Pi. Please [say how it
-> went](https://github.com/wiktorekdev/plugover/issues/new?template=2-works-with.yml).
+> This is experimental.
 
 The Raspberry Pi is the receiver here, and the device stays plugged into a [sender](install.md).
 

@@ -14,7 +14,7 @@ work. This page says what has been tried on real hardware.
 **Tested only with simulated devices**
 
 - Windows as sender
-- [Android](android.md) as sender, in emulators with Android 11, 15 and 16
+- [Android](android.md) as sender
 - Bluetooth on Windows, both as sender and as receiver
 - Battery levels and the controls test on Windows
 - A Raspberry Pi as a receiver [over a USB cable](cable.md)
@@ -27,10 +27,6 @@ work. This page says what has been tried on real hardware.
 - Drives and network adapters
 - Printers, scanners, cameras, audio devices and security keys
 - Sunshine on Windows, Parsec and Steam Remote Play
-
-If you use something that is not under **Works**, please [say how it
-went](https://github.com/wiktorekdev/plugover/issues/new?template=2-works-with.yml), also when it
-worked.
 
 ## Linux and Windows
 

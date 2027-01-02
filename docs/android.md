@@ -6,9 +6,6 @@ computer. It cannot be a receiver, so the computer that uses the devices runs Li
 The app needs Android 8 or newer and a device with a USB port that takes accessories (USB host).
 Most phones need a USB-C adapter or hub for it.
 
-So far the app has been tested only on emulators, with simulated USB devices. If you use it on a real
-one, please [say how it went](https://github.com/wiktorekdev/plugover/issues/new?template=2-works-with.yml).
-
 ## Installing
 
 Download `plugover-android.apk` from the [latest
@@ -26,16 +23,16 @@ github.com/wiktorekdev/plugover/releases/latest/download/plugover-android.apk
 1. Open Plugover on the Android device and choose **Add receiver**. It shows a code.
 2. On the computer, open Plugover, choose **Add sender** and type the code. If the Android device is
    not on the list, type the address below the code.
-
-   ![The pairing code in the Android app](img/android-code.png)
-
 3. Plug in a device. Android asks whether to open Plugover for it. Check **Always** and choose
    **OK**, and it does not ask about that device again.
 4. On the computer, choose **Connect** beside the device.
 
-![The devices plugged into an Android TV box](img/android-devices.png)
+![The pairing code and the devices on a phone](img/android-phone-light.png#gh-light-mode-only)
+![The pairing code and the devices on a phone](img/android-phone-dark.png#gh-dark-mode-only)
 
-The app works by touch, with a remote and with a gamepad.
+On a TV the app looks like this, and works with the remote or a gamepad:
+
+![The devices on a TV](img/android-devices.png)
 
 ## Permission for devices
 
@@ -85,7 +82,7 @@ the Plugover app, choose **Allow restricted settings** in the menu at the top ri
 ## Bluetooth devices and mice
 
 Android keeps its own Bluetooth and most wired mice to itself. A USB adapter plugged into the Android
-device can get around that, because Plugover shares the adapter like any other USB device:
+device may get around that, because Plugover shares the adapter like any other USB device:
 
 - **A USB Bluetooth adapter.** Connect it on the computer, then pair the controller, mouse or headset
   in the computer's own Bluetooth settings. The computer sees them as if the adapter were plugged
@@ -93,9 +90,6 @@ device can get around that, because Plugover shares the adapter like any other U
   device.
 - **The USB receiver of a wireless mouse or controller**, such as Logitech Unifying or the Xbox
   Wireless Adapter. Some receivers are hidden like wired mice.
-
-We have not tried this with Plugover yet. If you do, please [say how it
-went](https://github.com/wiktorekdev/plugover/issues/new?template=2-works-with.yml).
 
 ## What is different on Android
 

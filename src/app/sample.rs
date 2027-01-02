@@ -68,6 +68,12 @@ pub const SCENES: &[Scene] = &[
         s.now.here.as_mut().unwrap().pairing = Some(Pairing { code: "482915".into(), expires: crate::state::now() + 872, anywhere: false });
         s.open(Page::Code);
     }),
+    ("phone", phone),
+    ("phone-code", |s| {
+        phone(s);
+        s.now.here.as_mut().unwrap().pairing = Some(Pairing { code: "482915".into(), expires: crate::state::now() + 872, anywhere: false });
+        s.open(Page::Code);
+    }),
     ("expired", |s| {
         fill(s);
         s.open(Page::Code);
@@ -97,6 +103,16 @@ pub const SCENES: &[Scene] = &[
         s.note("Paired with Desktop PC");
     }),
 ];
+
+/// A phone with a controller and a wheel, for the guide.
+fn phone(s: &mut App) {
+    fill(s);
+    let here = s.now.here.as_mut().unwrap();
+    here.name = "My phone".into();
+    here.computers.truncate(1);
+    here.devices.truncate(2);
+    here.devices.iter_mut().for_each(|d| d.not_for.clear());
+}
 
 pub fn fill(s: &mut App) {
     let device = |title: &str, kind: &str, id: &str, nth: u8, extra: Value| {

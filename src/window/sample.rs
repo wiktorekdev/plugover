@@ -360,6 +360,7 @@ fn calm(s: &mut App) {
     (status.session, status.watching, status.automations) = (false, false, Some(Vec::new()));
     status.sessions.clear();
     status.relays[0].devices.iter_mut().for_each(|d| d.error = None);
+    status.relays[0].missing.clear();
 }
 
 fn pad(s: &mut App, circles: bool) {
