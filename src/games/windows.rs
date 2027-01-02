@@ -596,7 +596,7 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
-    /// Run by driver.yml, on a computer where someone is signed in.
+    /// Run by automations.yml, on a computer where someone is signed in.
     #[test]
     #[ignore = "opens and closes a program, and needs a desktop"]
     fn a_program_from_the_start_menu_opens_and_closes() {
@@ -616,19 +616,19 @@ mod tests {
             }
             false
         };
+        // It runs a while before it has a window.
+        let closed = |g: &Game| (0..200).any(|_| matches!(close(g), Ok(true)) || { std::thread::sleep(std::time::Duration::from_millis(100)); false });
         assert!(is(false));
         assert!(!close(&one).unwrap());
         start(&one).unwrap();
         assert!(is(true), "it opened");
-        std::thread::sleep(std::time::Duration::from_secs(2));
-        assert!(close(&one).unwrap());
+        assert!(closed(&one));
         assert!(is(false), "it closed");
         // The same through the Start menu.
         let entry = apps.iter().find(|a| a.id.ends_with(".lnk") && running(std::slice::from_ref(a)) == [false] && a.id.to_lowercase().contains("character map")).expect("Character Map is in the Start menu");
         start(entry).unwrap();
         assert!(is(true), "the entry opened it");
-        std::thread::sleep(std::time::Duration::from_secs(2));
-        assert!(close(entry).unwrap());
+        assert!(closed(entry));
         assert!(is(false));
         #[cfg(feature = "window")]
         assert!(icon(entry).is_some());
